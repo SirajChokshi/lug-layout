@@ -180,6 +180,7 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
+import { StudSolids } from "../connect/stud-solids.ts";
 import type {
   HoverRefusalHit,
   PlacedModelView,
@@ -3032,9 +3033,9 @@ export class Editor implements IEditor, IEditedWorld {
     pose.z = z;
     pose.rot = rot;
     pose.yPlates = this.restingYPlatesAt(x, z);
-    const { model, volumes, boxes, technic } = connected;
+    const { model, volumes, boxes, technic, studs } = connected;
     const choice = this.tileChoice;
-    this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
     if (!choice.accepted) {
       check.refusal = refusalText(placeable.label, this.refusalHit(choice.overlap));
@@ -3205,7 +3206,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private liftUnder(
     placeable: Placeable,
-    { model, volumes, boxes, technic }: Connected,
+    { model, volumes, boxes, technic, studs }: Connected,
     pose: LatticePose,
   ): ReadonlyMap<number, PlacedModel> | null {
     const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
@@ -3214,7 +3215,16 @@ export class Editor implements IEditor, IEditedWorld {
     const choice = this.liftChoice;
     for (;;) {
       this.search.withdrawn(new Set(lifted.keys()), () =>
-        this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice),
+        this.search.check(
+          model,
+          volumes,
+          boxes,
+          technic,
+          studs,
+          pose,
+          RESTS_ON_TABLE_Y_PLATES,
+          choice,
+        ),
       );
       if (choice.accepted) break;
       const blocker = this.searchModels.get(choice.overlap.owner);
@@ -3314,6 +3324,7 @@ export class Editor implements IEditor, IEditedWorld {
       connected.volumes,
       connected.boxes,
       connected.technic,
+      connected.studs,
       this.pick,
       RESTS_ON_TABLE_Y_PLATES,
       moving,
@@ -3699,14 +3710,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
-    const { model, volumes, boxes, technic } = this.connectedOf(placeable);
+    const { model, volumes, boxes, technic, studs } = this.connectedOf(placeable);
     const pose = this.tilePose;
     pose.x = snap.x;
     pose.z = snap.z;
     pose.rot = snap.rot;
     pose.yPlates = this.restingYPlatesAt(snap.x, snap.z);
     const choice = this.tileChoice;
-    this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     if (!choice.accepted) return false;
     if (this.heldPoseRefusal(placeable, pose) !== null) return false;
     this.search.evaluate(model, pose, this.snapMates);
@@ -6105,8 +6116,17 @@ export class Editor implements IEditor, IEditedWorld {
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
-      const { model, volumes, boxes, technic } = connected;
-      this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+      const { model, volumes, boxes, technic, studs } = connected;
+      this.search.check(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        pose,
+        RESTS_ON_TABLE_Y_PLATES,
+        choice,
+      );
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
       if (hit) return refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
       if (choice.accepted) supported.add(component);
@@ -6619,12 +6639,13 @@ export class Editor implements IEditor, IEditedWorld {
       if (!tables) throw new Error(`${placeable.id} has no connector tables loaded yet`);
       const parts = this.catalog.parts();
       const boxes = partBoxes(placeable.partBoxes);
+      const model = this.search.model(
+        tables.tables,
+        placeable.partTransforms,
+        this.trackWorld.modelTrack(placeable)?.openEnds ?? [],
+      );
       connected = {
-        model: this.search.model(
-          tables.tables,
-          placeable.partTransforms,
-          this.trackWorld.modelTrack(placeable)?.openEnds ?? [],
-        ),
+        model,
         volumes: this.volumesOf(placeable),
         boxes,
         technic: FrozenTechnic.ofParts(
@@ -6632,6 +6653,13 @@ export class Editor implements IEditor, IEditedWorld {
           placeable.partTransforms,
           boxes.boxes,
         ),
+        studs: StudSolids.of({
+          instances: placeable.partTransforms,
+          parts,
+          tables: tables.tables,
+          primitiveBoxes: this.catalog.studPrimitiveBoxes(),
+          model,
+        }),
       };
       this.connected.set(placeable.id, connected);
       this.noteStudShapes(placeable, connected.model);
@@ -6652,8 +6680,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.searchIds.has(model.id)) return;
     const { x, z, yPlates, rot } = model.handle;
     const id = this.nextSearchId++;
-    const { model: connectors, volumes, boxes, technic } = this.connectedOf(model.placeable);
-    this.search.add(id, connectors, volumes, boxes, technic, { x, z, yPlates, rot });
+    const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(model.placeable);
+    this.search.add(id, connectors, volumes, boxes, technic, studs, { x, z, yPlates, rot });
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
   }
