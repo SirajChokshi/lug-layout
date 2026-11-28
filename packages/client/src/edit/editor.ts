@@ -1942,7 +1942,7 @@ export class Editor implements IEditor, IEditedWorld {
       const catalog = await this.catalog.start(index);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
-      this.plans.setTableTopY(this.baseplateBottomY());
+      this.plans.setTableTopY(-index.tablePlane.depthBelowTopLdu);
       this.trackWorld.start(index, this.placed);
       this.loadTrackSupport();
       const trackItems = this.tracks.start();
@@ -2385,12 +2385,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
-  }
-
-  private baseplateBottomY(): number {
-    const baseplate = this.loadedPlaceables().find((p) => p.kind === "baseplate");
-    if (!baseplate) throw new Error("the bundle has no baseplate");
-    return baseplate.box.min[1];
   }
 
   cycleTier(): void {

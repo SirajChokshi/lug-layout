@@ -1147,9 +1147,6 @@ fn run(args: &Args) -> Result<(), String> {
         if !applied_errata.is_empty() {
             manifest_entry["errata"] = errata_json(&applied_errata);
         }
-        if !entry["role"].is_null() {
-            manifest_entry["role"] = entry["role"].clone();
-        }
         if args.lod == Lod::Far {
             let model_ldraw = json!({
                 "file": file,
