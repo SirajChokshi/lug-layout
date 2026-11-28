@@ -67,7 +67,10 @@ export function bakeFaces(
     if (part === null) continue;
     for (let k = 0; k < part.count; k++) {
       if (!isAxial(part, k)) continue;
-      sixteenths.set(part.origin.subarray(k * COORDINATES, (k + 1) * COORDINATES), face * COORDINATES);
+      sixteenths.set(
+        part.origin.subarray(k * COORDINATES, (k + 1) * COORDINATES),
+        face * COORDINATES,
+      );
       directions[face] = part.axis[k] ?? AXIS_FREE;
       genders[face] = part.gender[k] ?? 0;
       caps[face] = part.caps[k] ?? 0;

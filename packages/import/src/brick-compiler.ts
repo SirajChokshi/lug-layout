@@ -157,7 +157,10 @@ export interface BakeFailure {
 
 export type BakeOutcome = BakedModel | Need | BakeFailure;
 
-export type BakeNeedsRequest = Pick<BakeInputs, "source" | "drawn" | "studPrimitives" | "vehicles"> & {
+export type BakeNeedsRequest = Pick<
+  BakeInputs,
+  "source" | "drawn" | "studPrimitives" | "vehicles"
+> & {
   readonly faces?: BakeFaces;
 };
 
