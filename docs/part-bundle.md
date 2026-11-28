@@ -60,6 +60,17 @@ A row is dropped when the other pass already reports the same triangles with rou
 | curved components with no revolution axis | curved, but about no line (fillets, spheres, narrow printed patches) | 216,353 | 15,000 |
 | inward strips, inward curved components and inward tilted revolutions | bores and tubes: a rolling surface faces outward | 128,615; 21,599; 8,486 | 13,753; 5,592; 2,237 |
 
+### Wheelsets
+
+`brick_compile::wheelset::wheelsets` finds a part's wheelsets in its served rolling surfaces alone, with no rail data, and the compile publishes them as `extras.rolling.wheelsets` (`RollingWheelset` in `@brr/schema`), only on parts that have one. Everything is exact, in sixteenths along the axle line (`axis`, `at`). On one axle line:
+- **Pair:** two wheels that mirror each other exactly about one centre (`centreHalves`, twice the centre in sixteenths). A line with no such centre, or more than one, holds no wheelset.
+- **Wheel:** on each side, one contiguous run of bands that continues inboard of the wheel, toward the centre, as an axle or a stub.
+- **Flange:** where the run reaches its largest radius (`flange.from`, `flange.to`, `flange.radius`).
+- **Axle:** the bands that cross the centre or lie wholly inboard of the flange; its radius is their largest.
+- **Tread:** outboard of the flange, among the bands no single other band covers, those below the flange's radius and above the axle's; the widest run of them that lies on one straight line (`tread.from`, `tread.to`, `tread.radii` at each end). A tie means no wheel.
+
+Over the 24,983 parts of the pinned library, 54 have a wheelset. 41 of them ride a measured rail head (*Vehicles* in `docs/architecture.md`), and every one of the 41 is a train wheel part: `2878c01`, `2878c02`, `2879c01`, `38339c01`, `38339c02`, `57877c01`, `70720c01`, the 4.5V and 12V motors and the train bases, battery box cars and bricks with red train wheels. The other 13 are wheels that don't fit the rails, such as Technic rims (`2994`, `32020`, `86652`), a Technic racing wheel (`22969a`), pull-back motors (`2574c01`, `74572`) and a Duplo vehicle base (`42093`).
+
 ### Top surfaces
 
 The top surface (`brick_compile::top_surface`, `PartTopSurface` in `@brr/schema/bundle`) says what a part's top presents on each 20 LDU cell of its plan. Road cells are to come from it (the cleanup plan's D3), so it reads no role, title or part id. `compile_part` reads it from the Standard-LOD triangles at every LOD, so the bundle, the library bake and the WASM compile of an import give the same record.

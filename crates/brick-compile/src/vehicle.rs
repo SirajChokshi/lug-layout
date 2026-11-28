@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use crate::affine::{Affine, Vec3};
@@ -14,6 +14,7 @@ use crate::model::ModelInstance;
 use crate::pieces::PieceNumbering;
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::trig::{atan2, planar_length};
+use crate::wheelset::wheelsets;
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -490,21 +491,6 @@ fn rides(bands: &[RollingSurface], centre: i64, rail: &RailHeadBand) -> Option<F
     deepest
 }
 
-fn mirror_centres(bands: &[RollingSurface]) -> BTreeSet<i64> {
-    let mut centres = BTreeSet::new();
-    for left in bands {
-        for right in bands {
-            let mirrored = left.to <= right.from
-                && right.to - right.from == left.to - left.from
-                && right.radii == [left.radii[1], left.radii[0]];
-            if mirrored {
-                centres.insert(i64::from(left.from) + i64::from(right.to));
-            }
-        }
-    }
-    centres
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct AxleLine {
     axis: usize,
@@ -535,36 +521,25 @@ impl AxleLine {
 }
 
 fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLine> {
-    let mut lines: BTreeMap<(usize, [i32; 2]), Vec<RollingSurface>> = BTreeMap::new();
-    for surface in surfaces {
-        lines
-            .entry((surface.axis, surface.at))
-            .or_default()
-            .push(*surface);
-    }
-    lines
+    wheelsets(surfaces)
         .into_iter()
-        .filter_map(|((axis, at), bands)| {
-            let riding: Vec<(i64, Fraction)> = mirror_centres(&bands)
-                .into_iter()
-                .filter_map(|centre| {
-                    rails
-                        .iter()
-                        .filter_map(|rail| rides(&bands, centre, rail))
-                        .reduce(Fraction::larger)
-                        .map(|reach| (centre, reach))
-                })
+        .filter_map(|profile| {
+            let bands: Vec<RollingSurface> = surfaces
+                .iter()
+                .filter(|surface| profile.holds(surface))
+                .copied()
                 .collect();
-            match riding.as_slice() {
-                [(centre, reach)] => Some(AxleLine {
-                    axis,
-                    at,
-                    centre: *centre,
-                    reach: reach.numerator as f64
-                        / (reach.denominator as f64 * f64::from(SIXTEENTHS_PER_LDU)),
-                }),
-                _ => None,
-            }
+            let reach = rails
+                .iter()
+                .filter_map(|rail| rides(&bands, profile.centre_halves, rail))
+                .reduce(Fraction::larger)?;
+            Some(AxleLine {
+                axis: profile.axis,
+                at: profile.at,
+                centre: profile.centre_halves,
+                reach: reach.numerator as f64
+                    / (reach.denominator as f64 * f64::from(SIXTEENTHS_PER_LDU)),
+            })
         })
         .collect()
 }

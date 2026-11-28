@@ -654,10 +654,54 @@ export function rollingDiagnosticsFit(
   );
 }
 
+const WheelTread = v.pipe(
+  v.strictObject({
+    from: RollingAlong,
+    to: RollingAlong,
+    radii: v.pipe(
+      v.tuple([Count, Count]),
+      v.description("the radius at `from`, then at `to`, in sixteenths of an LDU"),
+    ),
+  }),
+  v.check(({ from, to }) => from < to, "a tread runs from below `to`"),
+  v.description(
+    "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands",
+  ),
+);
+const WheelFlange = v.pipe(
+  v.strictObject({ from: RollingAlong, to: RollingAlong, radius: Count }),
+  v.check(({ from, to }) => from <= to, "a flange runs from no higher than `to`"),
+  v.description(
+    "where the wheel reaches its largest radius, inboard of the tread, in sixteenths of an LDU",
+  ),
+);
+const RollingWheel = v.strictObject({ tread: WheelTread, flange: WheelFlange });
+export const RollingWheelset = v.pipe(
+  v.strictObject({
+    axis: RollingAxis,
+    at: RollingAt,
+    centreHalves: v.pipe(
+      Integer,
+      v.description(
+        "twice the position along `axis`, in sixteenths of an LDU, of the plane the two wheels mirror each other about",
+      ),
+    ),
+    wheels: v.pipe(
+      v.tuple([RollingWheel, RollingWheel]),
+      v.description("the wheel toward the low end of `axis`, then the one toward the high end"),
+    ),
+  }),
+  v.description(
+    "two flanged wheels on one axle line of the part's measured rolling surfaces, found from those surfaces alone: mirror images about one centre, each with its flange inboard of its tread and an axle or stub inboard of its flange narrower than its tread",
+  ),
+);
+export type RollingWheelset = v.InferOutput<typeof RollingWheelset>;
+
 export const PartRolling = v.object({
   stepsPerLdu: v.literal(ROLLING_STEPS_PER_LDU),
   surfaces: v.array(RollingSurface),
   unread: v.array(UnreadBand),
+  wheelsets: v.optional(v.array(RollingWheelset)),
 });
 export type PartRolling = v.InferOutput<typeof PartRolling>;
 

@@ -1848,8 +1848,19 @@ function band(from: number, to: number, radii: readonly [number, number]) {
   };
 }
 
+function wheel(
+  tread: readonly [number, number, readonly [number, number]],
+  flange: readonly [number, number, number],
+) {
+  const steps = (ldu: number) => ldu * SIXTEENTHS_PER_LDU;
+  return {
+    tread: { from: steps(tread[0]), to: steps(tread[1]), radii: tread[2].map(steps) },
+    flange: { from: steps(flange[0]), to: steps(flange[1]), radius: steps(flange[2]) },
+  };
+}
+
 it(
-  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it",
+  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it, and finds its two flanged wheels in it",
   async () => {
     const result = await importWith(
       pinnedMirror,
@@ -1880,6 +1891,17 @@ it(
       band(53.5, 56, [2.5, 0]),
     ]);
     expect(rolling?.unread).toEqual([]);
+    expect(rolling?.wheelsets).toEqual([
+      {
+        axis: 0,
+        at: [0, 0],
+        centreHalves: 0,
+        wheels: [
+          wheel([-52, -46.5, [20.5, 21]], [-44, -42, 29]),
+          wheel([46.5, 52, [21, 20.5]], [42, 44, 29]),
+        ],
+      },
+    ]);
   },
   BAKE_TIMEOUT_MS,
 );
