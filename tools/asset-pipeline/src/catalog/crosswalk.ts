@@ -33,6 +33,10 @@ export interface LdrawComponent {
   readonly color: number;
 }
 
+export interface LdrawReference extends LdrawComponent {
+  readonly transform: ReadonlyArray<number>;
+}
+
 export interface LdrawPartFacts {
   readonly title: string;
   readonly category?: string;
@@ -40,6 +44,7 @@ export interface LdrawPartFacts {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly components: ReadonlyArray<LdrawComponent>;
+  readonly soleReference?: LdrawReference;
 }
 
 export interface CrosswalkInputs {
