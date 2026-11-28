@@ -210,17 +210,12 @@ export class PaletteSearch implements IPaletteSearch {
   private searchSources(): void {
     const query = this.currentQuery();
     this.catalogSearch.search(query.remoteText);
-    this.searchLibraries(query);
-  }
-
-  private searchLibraries(query: LibraryQuery): void {
-    const { offeredParts, offeredItems } = this.catalog.snapshot();
-    this.library.search(query, offeredParts);
-    this.omrSets.search(query, offeredItems);
+    this.library.search(query, this.catalog.snapshot().offeredParts);
+    this.omrSets.search(query);
   }
 
   private reindexed(): void {
-    this.searchLibraries(this.currentQuery());
+    this.library.search(this.currentQuery(), this.catalog.snapshot().offeredParts);
     this.update();
   }
 

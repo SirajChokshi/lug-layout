@@ -18,13 +18,12 @@ export interface OmrSetSearchView {
 export interface IOmrSetSearch {
   view(): OmrSetSearchView;
   subscribe(listener: () => void): () => void;
-  search(query: LibraryQuery, offered: ReadonlySet<string>): void;
+  search(query: LibraryQuery): void;
 }
 
 export const OMR_SET_RESULT_LIMIT = 12;
 const MIN_QUERY_LENGTH = 2;
 const SEARCH_LOD = "standard";
-const NOTHING_OFFERED: ReadonlySet<string> = new Set();
 
 @injectable()
 export class OmrSetSearch implements IOmrSetSearch {
@@ -32,7 +31,6 @@ export class OmrSetSearch implements IOmrSetSearch {
   private index: OmrSetIndex | null = null;
   private loading: Promise<void> | null = null;
   private absent = false;
-  private offered = NOTHING_OFFERED;
   private query = LibraryQuery.parse("");
   private state: OmrSetSearchView = {
     query: "",
@@ -57,9 +55,8 @@ export class OmrSetSearch implements IOmrSetSearch {
     return () => this.listeners.delete(listener);
   }
 
-  search(query: LibraryQuery, offered: ReadonlySet<string>): void {
-    if (query.text === this.state.query && offered === this.offered) return;
-    this.offered = offered;
+  search(query: LibraryQuery): void {
+    if (query.text === this.state.query) return;
     this.query = query;
     if (this.absent) {
       this.set({ ...this.state, query: query.text, status: "off", hits: [], total: 0 });
@@ -104,7 +101,7 @@ export class OmrSetSearch implements IOmrSetSearch {
     if (index === null || text.length < MIN_QUERY_LENGTH) {
       return { query: text, status: "idle", hits: [], total: 0, ...sizes, error: null };
     }
-    const { hits, total } = index.search(this.query, OMR_SET_RESULT_LIMIT, this.offered);
+    const { hits, total } = index.search(this.query, OMR_SET_RESULT_LIMIT);
     return { query: text, status: "ready", hits, total, ...sizes, error: null };
   }
 

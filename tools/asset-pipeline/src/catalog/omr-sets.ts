@@ -10,10 +10,12 @@ import {
   type PaletteModel,
 } from "@brr/schema/bundle";
 import * as v from "valibot";
+import { download, downloadUrl } from "../fetch-ldraw.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
 import { csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
 
-const MODEL_FILE = /^(\d+-\d+)(?:[_.][^/]+)?\.mpd$/u;
+const MODEL_FILE = /^(?<set>\d+-\d+)(?!\d)(?<variant>[^/]*)\.mpd$/u;
+const VARIANT_SEPARATORS = /[\s_.-]+/gu;
 const FETCH_CONCURRENCY = 16;
 
 const MirrorTree = v.object({
@@ -23,6 +25,7 @@ const MirrorTree = v.object({
 
 export interface OmrSetsInputs {
   readonly pin: OmrLibraryPin;
+  readonly palette: ReadonlyArray<PaletteModel>;
   readonly setsCsv: string;
   readonly themesCsv: string;
 }
@@ -33,11 +36,22 @@ export interface DerivedOmrSets {
     readonly sets: number;
     readonly modelledSets: number;
     readonly models: number;
+    readonly inPalette: number;
   };
 }
 
-export function omrModelSet(file: string): string | null {
-  return MODEL_FILE.exec(file)?.[1] ?? null;
+interface ModelFileName {
+  readonly set: string;
+  readonly variant: string;
+}
+
+function modelFileName(file: string): ModelFileName | null {
+  const groups = MODEL_FILE.exec(file)?.groups;
+  if (groups?.["set"] === undefined) return null;
+  return {
+    set: groups["set"],
+    variant: (groups["variant"] ?? "").replace(VARIANT_SEPARATORS, " ").trim(),
+  };
 }
 
 function sha256(bytes: Uint8Array): string {
@@ -48,10 +62,6 @@ function gitBlobSha1(bytes: Uint8Array): string {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
-function rawUrl({ repo, commit, root }: BundleSource, file: string): string {
-  return `https://raw.githubusercontent.com/${repo}/${commit}/${root}/${file}`;
-}
-
 function sameMirror(a: BundleSource, b: BundleSource): boolean {
   return a.repo === b.repo && a.commit === b.commit && a.root === b.root;
 }
@@ -60,37 +70,33 @@ function byName<T>([a]: readonly [string, T], [b]: readonly [string, T]): number
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-async function download(url: string, network: RetryingFetch): Promise<Uint8Array> {
-  const { status, bytes } = await fetchWithRetry(url, network);
-  if (bytes === null) throw new Error(`GET ${url} failed with ${status}`);
-  return bytes;
-}
-
 export async function fetchOmrLibrary(
   source: BundleSource,
   directory: string,
   network: RetryingFetch = NETWORK,
 ): Promise<OmrLibraryPin> {
   const treeUrl = `https://api.github.com/repos/${source.repo}/git/trees/${source.commit}?recursive=1`;
-  const tree = v.parse(
-    MirrorTree,
-    JSON.parse(new TextDecoder().decode(await download(treeUrl, network))),
-  );
+  const listed = await fetchWithRetry(treeUrl, network);
+  if (listed.bytes === null) throw new Error(`GET ${treeUrl} failed with ${listed.status}`);
+  const tree = v.parse(MirrorTree, JSON.parse(new TextDecoder().decode(listed.bytes)));
   if (tree.truncated) throw new Error(`${treeUrl} lists a truncated tree`);
   const prefix = `${source.root}/`;
   const pending = tree.tree.filter(
     ({ path, type }) =>
-      type === "blob" && path.startsWith(prefix) && omrModelSet(path.slice(prefix.length)) !== null,
+      type === "blob" &&
+      path.startsWith(prefix) &&
+      modelFileName(path.slice(prefix.length)) !== null,
   );
   const files: Array<[string, OmrLibraryPin["files"][string]]> = [];
   await mkdir(directory, { recursive: true });
   const worker = async (): Promise<void> => {
     for (let entry = pending.shift(); entry !== undefined; entry = pending.shift()) {
       const file = entry.path.slice(prefix.length);
-      const url = rawUrl(source, file);
-      const bytes = await download(url, network);
-      if (gitBlobSha1(bytes) !== entry.sha) {
-        throw new Error(`${url} isn't the blob ${entry.sha} that ${source.commit} names`);
+      const bytes = await download(source, file, network);
+      if (bytes === undefined || gitBlobSha1(bytes) !== entry.sha) {
+        throw new Error(
+          `${downloadUrl(source, file)} isn't the blob ${entry.sha} that ${source.commit} names`,
+        );
       }
       await writeFile(join(directory, file), bytes);
       files.push([file, { sha256: sha256(bytes), bytes: bytes.length }]);
@@ -112,8 +118,9 @@ export function omrLibraryProblems(
     );
   }
   for (const file of Object.keys(pin.files)) {
-    if (omrModelSet(file) === null)
+    if (modelFileName(file) === null) {
       problems.push(`omr-library.json lists ${file}, which names no set`);
+    }
   }
   for (const model of models) {
     if (model.origin !== "omr") continue;
@@ -127,15 +134,27 @@ export function omrLibraryProblems(
 }
 
 export function deriveOmrSets(
-  { pin, setsCsv, themesCsv }: OmrSetsInputs,
+  { pin, palette, setsCsv, themesCsv }: OmrSetsInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): DerivedOmrSets {
   const themes = themeTable(themesCsv);
-  const models = Object.entries(pin.files).toSorted(byName);
-  const modelled = new Set(models.map(([file]) => omrModelSet(file)));
-  const listed = csvRecords(setsCsv).filter(
-    (row) => Number(row["num_parts"]) > 0 || modelled.has(row["set_num"] ?? ""),
+  const inPalette = new Set(
+    palette.flatMap((model) => (model.origin === "omr" ? [model.sha256] : [])),
   );
+  const pinned = Object.entries(pin.files)
+    .toSorted(byName)
+    .map(([file, { sha256: hash, bytes }]) => {
+      const name = modelFileName(file);
+      if (name === null) throw new Error(`omr-library.json lists ${file}, which names no set`);
+      return { file, sha256: hash, bytes, ...name };
+    });
+  const offered = pinned.filter((model) => !inPalette.has(model.sha256));
+  const pinnedSets = new Set(pinned.map((model) => model.set));
+  const offeredSets = new Set(offered.map((model) => model.set));
+  const listed = csvRecords(setsCsv).filter((row) => {
+    const number = row["set_num"] ?? "";
+    return offeredSets.has(number) || (!pinnedSets.has(number) && Number(row["num_parts"]) > 0);
+  });
   const setIndex = new Map(listed.map((row, index) => [row["set_num"] ?? "", index]));
   const themeIndex = new Map<string, number>();
   const themePaths: string[][] = [];
@@ -146,17 +165,16 @@ export function deriveOmrSets(
     themePaths.push([...themePath(themes, id)]);
     return themePaths.length - 1;
   };
-  const setOf = (file: string): number => {
-    const number = omrModelSet(file) ?? "";
-    const index = setIndex.get(number);
-    if (index === undefined)
-      throw new Error(`${file} names set ${number}, which sets.csv.gz lacks`);
+  const setOf = ({ file, set }: { readonly file: string; readonly set: string }): number => {
+    const index = setIndex.get(set);
+    if (index === undefined) throw new Error(`${file} names set ${set}, which sets.csv.gz lacks`);
     return index;
   };
   return {
     file: {
       format: OMR_SETS_FORMAT,
-      mirror: pin.source,
+      source: pin.source,
+      baseUrl: `${downloadUrl(pin.source, "")}/`,
       sources: { ...sources },
       themes: themePaths,
       sets: {
@@ -167,12 +185,18 @@ export function deriveOmrSets(
         parts: listed.map((row) => Number(row["num_parts"])),
       },
       models: {
-        file: models.map(([file]) => file),
-        sha256: models.map(([, pinned]) => pinned.sha256),
-        bytes: models.map(([, pinned]) => pinned.bytes),
-        set: models.map(([file]) => setOf(file)),
+        file: offered.map((model) => model.file),
+        variant: offered.map((model) => model.variant),
+        sha256: offered.map((model) => model.sha256),
+        bytes: offered.map((model) => model.bytes),
+        set: offered.map(setOf),
       },
     },
-    report: { sets: listed.length, modelledSets: modelled.size, models: models.length },
+    report: {
+      sets: listed.length,
+      modelledSets: offeredSets.size,
+      models: offered.length,
+      inPalette: pinned.length - offered.length,
+    },
   };
 }

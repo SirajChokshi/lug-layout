@@ -189,8 +189,8 @@ export function OmrSetResults({
       {sets.hits.length > 0 && (
         <>
           <p className="palette-hint">
-            {integer.format(sets.modelled)} sets have an LDraw model in the Official Model
-            Repository, downloaded when you pick it.
+            {integer.format(sets.modelled)} more sets have an LDraw model in the Official Model
+            Repository, downloaded when you pick one.
           </p>
           <ul className="palette-results library-results" aria-label="Sets">
             {sets.hits.map((set) => (

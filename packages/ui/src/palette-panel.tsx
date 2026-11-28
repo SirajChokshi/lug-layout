@@ -975,19 +975,19 @@ export const PalettePanel = memo(function PalettePanel({
                 />
               ))
             )}
-            {searching && library !== null && (
-              <LibraryPartResults
-                library={library}
-                placer={libraryPlacer}
-                preferredColor={color}
-                readOnly={snapshot.readOnly}
-              />
-            )}
             {searching && omrSets !== null && (
               <OmrSetResults
                 sets={omrSets}
                 placer={palette.omrSetPlacer}
                 editor={editor}
+                readOnly={snapshot.readOnly}
+              />
+            )}
+            {searching && library !== null && (
+              <LibraryPartResults
+                library={library}
+                placer={libraryPlacer}
+                preferredColor={color}
                 readOnly={snapshot.readOnly}
               />
             )}

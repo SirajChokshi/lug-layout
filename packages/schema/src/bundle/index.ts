@@ -1155,7 +1155,8 @@ export const OMR_SETS_FORMAT = 1;
 export const OmrSetsFile = v.pipe(
   v.strictObject({
     format: v.literal(OMR_SETS_FORMAT),
-    mirror: BundleSource,
+    source: BundleSource,
+    baseUrl: v.pipe(v.string(), v.url()),
     sources: v.record(v.string(), CrosswalkSourcePin),
     themes: v.array(v.pipe(v.array(v.string()), v.minLength(1))),
     sets: v.strictObject({
@@ -1167,6 +1168,7 @@ export const OmrSetsFile = v.pipe(
     }),
     models: v.strictObject({
       file: v.array(v.string()),
+      variant: v.array(v.string()),
       sha256: v.array(Sha256Hex),
       bytes: v.array(v.pipe(Count, v.minValue(1))),
       set: v.array(Count),
@@ -1177,7 +1179,9 @@ export const OmrSetsFile = v.pipe(
     const modelCount = models.file.length;
     return (
       [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
-      [models.sha256, models.bytes, models.set].every((c) => c.length === modelCount) &&
+      [models.variant, models.sha256, models.bytes, models.set].every(
+        (c) => c.length === modelCount,
+      ) &&
       sets.theme.every((theme) => theme < themes.length) &&
       models.set.every((set) => set < setCount)
     );

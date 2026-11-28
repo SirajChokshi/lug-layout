@@ -794,7 +794,7 @@ const LIBRARY_PART_SOURCES: ReadonlyArray<CatalogSourceUse> = [
 
 function reportOmrSets({ report }: DerivedOmrSets): void {
   process.stdout.write(
-    `OMR sets: ${report.sets} Rebrickable sets listed, ${report.modelledSets} with an OMR model, ${report.models} model files\n`,
+    `OMR sets: ${report.sets} Rebrickable sets listed, ${report.modelledSets} with an OMR model the palette doesn't carry, in ${report.models} model files; ${report.inPalette} pinned files left out as the palette's own\n`,
   );
 }
 
@@ -880,7 +880,11 @@ async function bundleCommand(): Promise<void> {
   );
   reportLibraryParts(libraryParts);
   const omrSets = deriveOmrSets(
-    { pin: await readOmrLibrary(), ...(await readSetCatalog(catalog, catalogRoot)) },
+    {
+      pin: await readOmrLibrary(),
+      palette: palette.models,
+      ...(await readSetCatalog(catalog, catalogRoot)),
+    },
     catalogSources(catalog, ["sets"]),
   );
   reportOmrSets(omrSets);

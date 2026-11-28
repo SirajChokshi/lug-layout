@@ -29,7 +29,6 @@ export interface OmrSetMatches {
 interface Ranked {
   readonly set: number;
   readonly score: number;
-  readonly models: ReadonlyArray<OmrModelView>;
 }
 
 const EXACT_NUMBER = 8;
@@ -38,23 +37,6 @@ const EXACT_NAME_WORD = 5;
 const EXACT_TAG = 4;
 const PREFIX_NAME_WORD = 3;
 const PREFIX_TAG = 1;
-const GITHUB_RAW = "https://raw.githubusercontent.com";
-const MODEL_VARIANT = /^\d+-\d+[_.](.+)\.mpd$/u;
-const MODEL_STEM = /\.mpd$/u;
-const PALETTE_NAMESPACE = "omr:";
-
-function variantOf(file: string): string | null {
-  return MODEL_VARIANT.exec(file)?.[1]?.replaceAll("-", " ") ?? null;
-}
-
-function mirrorUrl({ repo, commit, root }: OmrSetsFile["mirror"], file: string): string {
-  return [GITHUB_RAW, repo, commit, root, encodeURIComponent(file)].join("/");
-}
-
-export function omrPaletteItem(file: string): string {
-  return `${PALETTE_NAMESPACE}${file.replace(MODEL_STEM, "")}`;
-}
-
 export class OmrSetIndex {
   private readonly sets: ReadonlyArray<OmrSetView>;
   private readonly numberText: ReadonlyArray<string>;
@@ -71,10 +53,10 @@ export class OmrSetIndex {
       models[file.models.set[index] ?? 0]?.push({
         item: importRef(sha256),
         file: modelFile,
-        variant: variantOf(modelFile),
+        variant: file.models.variant[index] || null,
         sha256,
         bytes: file.models.bytes[index] ?? 0,
-        url: mirrorUrl(file.mirror, modelFile),
+        url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
       });
     });
     const sets: OmrSetView[] = [];
@@ -115,29 +97,23 @@ export class OmrSetIndex {
     return this.sets.length;
   }
 
-  search(query: LibraryQuery, limit: number, offered: ReadonlySet<string>): OmrSetMatches {
+  search(query: LibraryQuery, limit: number): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0 };
     const ranked: Ranked[] = [];
     for (let i = 0; i < this.sets.length; i++) {
-      const set = this.sets[i];
-      if (set === undefined) continue;
-      const models = set.models.filter((model) => !offered.has(omrPaletteItem(model.file)));
-      if (set.models.length > 0 && models.length === 0) continue;
       const score = this.score(i, query.terms);
-      if (score > 0) ranked.push({ set: i, score, models });
+      if (score > 0) ranked.push({ set: i, score });
     }
+    const modelled = (set: number): number => Number((this.sets[set]?.models.length ?? 0) > 0);
     ranked.sort(
       (a, b) =>
         b.score - a.score ||
-        Number(b.models.length > 0) - Number(a.models.length > 0) ||
+        modelled(b.set) - modelled(a.set) ||
         (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
         a.set - b.set,
     );
     return {
-      hits: ranked.slice(0, limit).flatMap(({ set, models }) => {
-        const view = this.sets[set];
-        return view ? [{ ...view, models }] : [];
-      }),
+      hits: ranked.slice(0, limit).flatMap(({ set }) => this.sets[set] ?? []),
       total: ranked.length,
     };
   }
