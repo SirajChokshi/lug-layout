@@ -184,6 +184,16 @@ fn standard_geometry<L: Library>(
     })
 }
 
+pub fn standard_rolling<L: Library>(
+    library: &L,
+    path: &str,
+    stud_primitives: &[String],
+    roundness: Roundness,
+) -> Result<PartRolling, CompileError> {
+    let standard = standard_geometry(library, path, stud_primitives)?;
+    Ok(read_rolling(&standard.triangles, roundness))
+}
+
 pub const NO_STUD_RING: &str =
     "the stud primitives draw no closed round ring to measure roundness by";
 

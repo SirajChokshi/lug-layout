@@ -58,6 +58,8 @@ pub struct ReferenceSpan {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PieceSpan {
     pub piece: u16,
+    pub path: String,
+    pub matrix: Affine,
     pub triangles: Range<usize>,
 }
 
@@ -381,6 +383,8 @@ impl<'a, L: Library> Flattener<'a, L> {
                     {
                         out.pieces.push(PieceSpan {
                             piece,
+                            path: child_path.clone(),
+                            matrix: child_frame.matrix,
                             triangles: first..out.triangles.len(),
                         });
                     }
