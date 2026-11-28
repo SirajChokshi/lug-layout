@@ -6,6 +6,7 @@ pub use crate::identify::IDENTIFY_LDU;
 use crate::identify::{sixteenths, SIXTEENTHS_PER_LDU};
 
 pub const STUD_LDU: f64 = 20.0;
+const ORIGIN_ON_CELL_CORNER: [u32; 2] = [STUD_LDU as u32 / 2; 2];
 pub const RESOLVABLE_LDU: f64 = IDENTIFY_LDU / f64::EPSILON;
 const LAYER_KEY_SCALE: f64 = 1_000.0;
 
@@ -116,6 +117,7 @@ pub struct ModelLattice {
     pub phase_layer_agreeing: usize,
     pub aabb_min: Vec3,
     pub aabb_max: Vec3,
+    pub framed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +214,24 @@ fn majority(phases: &BTreeMap<[u32; 2], usize>) -> Result<LayerPhase, Vec<[u32; 
     }
 }
 
+fn has_upright_stud(instances: &[LatticeInstance]) -> bool {
+    instances.iter().any(|instance| {
+        instance
+            .studs
+            .iter()
+            .any(|pose| vertical(instance.matrix.rotate(pose.axis)))
+    })
+}
+
+fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
+    instances.iter().any(|instance| {
+        instance.receptors.iter().any(|receptor| {
+            downward(instance.matrix.rotate(receptor.axis))
+                && sixteenths(instance.matrix.apply(receptor.origin)[1]) == Some(underside)
+        })
+    })
+}
+
 fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
     let mut phases: BTreeMap<[u32; 2], usize> = BTreeMap::new();
     for instance in instances {
@@ -279,12 +299,29 @@ pub fn model_lattice(
         phase_layer_agreeing: phase.agreeing,
         aabb_min: aabb_min.map(|v| v + 0.0),
         aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: false,
     };
-    let standing = sixteenths(aabb_min[1]).and_then(|underside| stood_on(instances, underside));
+    let underside = sixteenths(aabb_min[1]);
+    let standing = underside.and_then(|underside| stood_on(instances, underside));
     let Some((&layer, phases)) = studs.iter().next() else {
         return match standing {
             Some(receptors) if !collides(receptors.phase.phase, receptors.floor_y) => {
                 Ok(lattice(receptors.floor_y, receptors.phase))
+            }
+            None if !has_upright_stud(instances)
+                && !underside.is_some_and(|underside| faces_down_at(instances, underside)) =>
+            {
+                Ok(ModelLattice {
+                    framed: true,
+                    ..lattice(
+                        0.0,
+                        LayerPhase {
+                            phase: ORIGIN_ON_CELL_CORNER,
+                            votes: 0,
+                            agreeing: 0,
+                        },
+                    )
+                })
             }
             _ => Err(LatticeError::NoIntegerPhase),
         };
@@ -536,7 +573,8 @@ mod tests {
     }
 
     #[test]
-    fn receptors_that_point_up_or_lie_above_the_underside_never_stand() {
+    fn receptors_that_point_up_or_lie_above_the_underside_never_stand_and_leave_the_part_framed_by_its_own_origin(
+    ) {
         const UPWARD: [AxisPose; 2] = [
             AxisPose {
                 origin: [-10.0, 0.0, 0.0],
@@ -559,14 +597,103 @@ mod tests {
         ];
         let tile = at(0.0, 0.0, 0.0);
         for receptors in [&UPWARD, &RAISED] {
-            let error = model_lattice(&[one_by_two(&tile, &NONE, receptors)], no_collision)
-                .expect_err("nothing stands");
-            assert_eq!(error, LatticeError::NoIntegerPhase);
+            let lattice = model_lattice(&[one_by_two(&tile, &NONE, receptors)], no_collision)
+                .expect("nothing stands, so its own origin frames it");
+            assert_eq!(
+                (lattice.framed, lattice.phase, lattice.phase_layer_votes),
+                (true, ORIGIN_ON_CELL_CORNER, 0)
+            );
+        }
+    }
+
+    const PIN_ENDS: [AxisPose; 2] = [
+        AxisPose {
+            origin: [0.0, 0.0, 0.0],
+            axis: [1.0, 0.0, 0.0],
+        },
+        AxisPose {
+            origin: [0.0, 0.0, 0.0],
+            axis: [-1.0, 0.0, 0.0],
+        },
+    ];
+
+    fn pin(matrix: &Affine) -> LatticeInstance<'_> {
+        LatticeInstance {
+            matrix,
+            studs: &NONE,
+            receptors: &NONE,
+            bounds_min: [-16.0, -6.3, -6.3],
+            bounds_max: [16.0, 6.3, 6.3],
         }
     }
 
     #[test]
-    fn a_receptor_stands_when_it_and_the_underside_identify_to_one_sixteenth_and_reports_it_exactly(
+    fn a_part_with_no_upright_stud_and_no_receptor_facing_down_is_framed_by_its_own_origin_wherever_it_lies(
+    ) {
+        for (x, y, z) in [(0.0, 0.0, 0.0), (3.0, 6.0, -10.0), (0.0625, 0.5, 7.0)] {
+            let matrix = at(x, y, z);
+            let lattice = model_lattice(&[pin(&matrix)], |_, _| true).expect("framed");
+            assert_eq!(
+                (
+                    lattice.framed,
+                    lattice.phase,
+                    lattice.phase_layer_y,
+                    lattice.phase_layer_votes
+                ),
+                (true, ORIGIN_ON_CELL_CORNER, 0.0, 0)
+            );
+            assert_eq!(lattice.aabb_min, [x - 16.0, y - 6.3, z - 6.3]);
+        }
+    }
+
+    #[test]
+    fn studs_lying_on_their_side_frame_nothing_but_a_single_upright_stud_off_every_phase_still_refuses(
+    ) {
+        let side = at(0.0, 0.0, 0.0);
+        let instance = LatticeInstance {
+            studs: &PIN_ENDS,
+            ..pin(&side)
+        };
+        assert!(
+            model_lattice(&[instance], no_collision)
+                .expect("framed")
+                .framed
+        );
+        const OFF_PHASE: [AxisPose; 1] = [AxisPose {
+            origin: [0.5, 6.3, 0.0],
+            axis: UP,
+        }];
+        let instance = LatticeInstance {
+            studs: &OFF_PHASE,
+            ..pin(&side)
+        };
+        assert_eq!(
+            model_lattice(&[instance], no_collision),
+            Err(LatticeError::NoIntegerPhase)
+        );
+    }
+
+    #[test]
+    fn receptors_facing_down_at_the_underside_that_tie_refuse_rather_than_frame() {
+        const TIED: [AxisPose; 2] = [
+            AxisPose {
+                origin: [-10.0, 0.0, 0.0],
+                axis: DOWN,
+            },
+            AxisPose {
+                origin: [5.0, 0.0, 0.0],
+                axis: DOWN,
+            },
+        ];
+        let tile = at(0.0, 0.0, 0.0);
+        assert_eq!(
+            model_lattice(&[one_by_two(&tile, &NONE, &TIED)], no_collision),
+            Err(LatticeError::NoIntegerPhase)
+        );
+    }
+
+    #[test]
+    fn a_receptor_stands_when_it_and_the_underside_identify_to_one_sixteenth_and_reports_it_exactly_and_otherwise_the_part_is_framed(
     ) {
         let identified = |box_y: f64, receptor_y: f64| {
             let receptors = [AxisPose {
@@ -581,14 +708,15 @@ mod tests {
                 bounds_min: [0.0, box_y, 0.0],
                 bounds_max: [20.0, box_y + 8.0, 20.0],
             };
-            model_lattice(&[instance], no_collision).map(|lattice| lattice.phase_layer_y)
+            model_lattice(&[instance], no_collision)
+                .map(|lattice| (!lattice.framed).then_some(lattice.phase_layer_y))
         };
-        assert_eq!(identified(0.0625, 0.0625), Ok(0.0625));
-        assert_eq!(identified(8.0625, 8.0625), Ok(8.0625));
-        assert_eq!(identified(-0.0004, 0.0004), Ok(0.0));
-        assert_eq!(identified(23.9995, 24.0), Ok(24.0));
-        assert_eq!(identified(0.0, 0.0625), Err(LatticeError::NoIntegerPhase));
-        assert_eq!(identified(0.0, 0.03), Err(LatticeError::NoIntegerPhase));
+        assert_eq!(identified(0.0625, 0.0625), Ok(Some(0.0625)));
+        assert_eq!(identified(8.0625, 8.0625), Ok(Some(8.0625)));
+        assert_eq!(identified(-0.0004, 0.0004), Ok(Some(0.0)));
+        assert_eq!(identified(23.9995, 24.0), Ok(Some(24.0)));
+        assert_eq!(identified(0.0, 0.0625), Ok(None));
+        assert_eq!(identified(0.0, 0.03), Ok(None));
     }
 
     #[test]

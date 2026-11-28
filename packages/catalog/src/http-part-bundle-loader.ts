@@ -103,7 +103,13 @@ const FAR_LOD: BundleLod = "far";
 function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
   if (lattice === null) return null;
   const [phaseX, phaseZ] = lattice.phase;
-  return { phaseX, phaseZ, aabbMin: lattice.aabb.min, aabbMax: lattice.aabb.max };
+  return {
+    phaseX,
+    phaseZ,
+    aabbMin: lattice.aabb.min,
+    aabbMax: lattice.aabb.max,
+    framed: lattice.framed === true,
+  };
 }
 
 function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCells | null {
