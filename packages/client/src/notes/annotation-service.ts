@@ -58,7 +58,7 @@ export interface IAnnotationService extends PlacementFollower {
 }
 
 const NEW_NOTE_PATH = "note";
-const READ_ONLY = "can't be edited: this world is open in another tab, so it's read-only here";
+const READ_ONLY = "read-only";
 const UNKNOWN_NOTE = "is not a note in this world";
 
 function canonicalBody(body: NoteBody): NoteBody {

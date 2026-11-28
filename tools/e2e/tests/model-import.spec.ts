@@ -117,7 +117,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  await expect(page.locator(".toast")).toHaveText(/^custom-module\.ldr is in the palette\./u);
+  await expect(page.locator(".toast")).toHaveText(/^custom-module\.ldr added/u);
   expect(await page.locator(".world-menu").getAttribute("open")).toBeNull();
   await editor.zoom(400);
   await editor.placeAt(imported.item, { x: 0, z: 0 });

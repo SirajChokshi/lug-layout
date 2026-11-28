@@ -332,7 +332,7 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=webgl2&state=1${query}`);
+    await page.goto(`/?api=webgl2&state=1&dev=1${query}`);
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -775,7 +775,7 @@ export class EditorPage {
       rows.map((row) => ({
         pieces: Number(row.getAttribute("data-pieces")),
         label: row.querySelector("button")?.textContent ?? "",
-        text: row.querySelector("p")?.textContent ?? "",
+        text: row.querySelector("button")?.getAttribute("title") ?? "",
       })),
     );
   }

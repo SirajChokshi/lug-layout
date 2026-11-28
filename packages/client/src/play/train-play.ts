@@ -78,9 +78,8 @@ export interface ITrainPlay {
   projectSwitches(out: Float64Array): void;
 }
 
-export const NO_TRACK_LAID = "Lay some track first, then set a train on it.";
-export const NO_TRAIN_PLACED =
-  "No train stands on the rails. Hold a train over laid track to set it on them.";
+export const NO_TRACK_LAID = "No track laid";
+export const NO_TRAIN_PLACED = "No train on the rails";
 
 export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string | null {
   if (!yard.rails()) return NO_TRACK_LAID;
@@ -318,9 +317,7 @@ export class TrainPlay implements ITrainPlay {
     const state = current.diverging ? STRAIGHT : DIVERGING;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
       this.update({
-        notice: accepted
-          ? null
-          : `${current.label} is locked: a train is on it or has it reserved ahead.`,
+        notice: accepted ? null : `${current.label} is locked`,
       });
     });
   }
@@ -476,7 +473,7 @@ export class TrainPlay implements ITrainPlay {
       train.targetLduPerS = 0;
       if (t !== this.state.driven) continue;
       const model = this.obstacleLabels[blockedBy - 1] ?? "a model";
-      notice = `${train.label} stopped: it would run into ${model}.`;
+      notice = `${train.label} stopped at ${model}`;
     }
     return notice;
   }

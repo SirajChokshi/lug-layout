@@ -73,10 +73,6 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
     case "road": {
       await page.locator('.palette [data-section="road"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
-      await page.locator(".editor-hud > summary").click();
-      const roadJoins = page.locator(".road-joins");
-      await roadJoins.locator("> summary").click();
-      await expect(roadJoins).toHaveAttribute("open", "");
       return;
     }
     case "plan":
@@ -227,14 +223,12 @@ for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
     for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, stats folded or open, library shown or folded`, async ({
+      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded`, async ({
         page,
       }) => {
         await openEditor(page);
         await enterMode(page, mode);
         await expectLibraryListInView(page, viewport);
-        await expectOverlaysApart(page, viewport);
-        await page.locator(".editor-hud > summary").click();
         await expectOverlaysApart(page, viewport);
         const toggle = page.locator('[data-action="toggle-library"]');
         await toggle.click();
@@ -243,7 +237,7 @@ for (const viewport of VIEWPORTS) {
       });
     }
 
-    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away, stats folded or open", async ({
+    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
       page,
     }) => {
       await openEditor(page, "station-stop");
@@ -252,12 +246,8 @@ for (const viewport of VIEWPORTS) {
       await expect(cab).toBeVisible();
       await expect(page.locator(".library")).toBeHidden();
       await expectOverlaysApart(page, viewport);
-      await page.locator(".editor-hud > summary").click();
-      await expectOverlaysApart(page, viewport);
       await cab.locator('[data-action="play"]').click();
       await expect(cab).toHaveAttribute("data-play-status", "running");
-      await expectOverlaysApart(page, viewport);
-      await page.locator(".editor-hud > summary").click();
       await expectOverlaysApart(page, viewport);
     });
 

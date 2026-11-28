@@ -509,7 +509,7 @@ describe("draw road", () => {
     editor.chooseItem(kitId(editor, completeKits[0][1]));
     const hud = toolHints(editor.snapshot());
     expect(hud.title).toBe("Drawing road");
-    expect(hud.detail).toContain(`lone tiles at ${shown * 90}°`);
+    expect(hud.detail).toContain(`· ${shown * 90}°`);
     drag(editor, [[3, 3]]);
     expect(editor.dump().roadPlacements.at(-1)?.rot).toBe(shown);
     editor.rotate(0);

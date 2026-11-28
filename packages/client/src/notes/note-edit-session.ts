@@ -35,9 +35,8 @@ export const DEFAULT_NOTE_STYLE: NoteStyle = {
   textHeightStuds: 4,
 };
 
-const NO_NOTES_LAYER =
-  "This world has no notes layer, so there's nowhere to put a note. Notes go on a notes layer.";
-const NO_OPEN_NOTES_LAYER = "Every notes layer is hidden or locked.";
+const NO_NOTES_LAYER = "No notes layer";
+const NO_OPEN_NOTES_LAYER = "Notes layers hidden or locked";
 const ATTACHED_MARK_HALF_LDU = STUD_LDU / 4;
 const QUARTER_TURNS = 4;
 

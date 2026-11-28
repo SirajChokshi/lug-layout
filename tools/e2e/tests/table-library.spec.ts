@@ -130,8 +130,8 @@ test("a club's table types from the library are placed on the canvas a quarter t
       },
     ],
     library: [
-      { type: "0", placed: "3 placed, 1 more than the 2 owned" },
-      { type: "1", placed: "2 of 4 owned placed in this plan" },
+      { type: "0", placed: "3 placed / 2 owned" },
+      { type: "1", placed: "2 placed / 4 owned" },
     ],
     rows: [],
   });

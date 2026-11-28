@@ -150,13 +150,13 @@ export function LibraryPartResults({
         <span className="palette-count">{libraryCount(library)}</span>
       </h3>
       {library.status === "unavailable" && (
-        <p className="palette-hint" data-library-error>
-          The parts library can't be loaded: {library.error}
+        <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+          Library unavailable
         </p>
       )}
       {library.status === "ready" && library.hits.length === 0 && (
         <p className="palette-hint" data-library-empty>
-          No single part matches “{library.query}”.
+          No parts
         </p>
       )}
       {library.hits.length > 0 && (

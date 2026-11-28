@@ -111,7 +111,6 @@ export interface TrackHeightView {
   readonly drawingLdu: number;
   readonly rampPlates: number;
   readonly rampRates: ReadonlyArray<number>;
-  readonly gradePercent: number;
   readonly tallestTrain: TallestTrain | null;
 }
 
@@ -842,7 +841,7 @@ export class TrackEditSession implements ITrackEditSession {
         item: TRACK_ITEM_ID,
         x: Math.round(x),
         z: Math.round(z),
-        reason: `This switch is on locked layer "${locked}", so it can't be thrown.`,
+        reason: `Switch is on locked layer "${locked}"`,
       };
     }
     const train = this.trainOn(piece);
@@ -851,7 +850,7 @@ export class TrackEditSession implements ITrackEditSession {
       item: TRACK_ITEM_ID,
       x: Math.round(x),
       z: Math.round(z),
-      reason: `${train} stands on this switch, so it can't be thrown under it.`,
+      reason: `${train} is on this switch`,
     };
   }
 
@@ -1347,7 +1346,6 @@ export class TrackEditSession implements ITrackEditSession {
         drawingLdu: track.drawingPlates * PLATE_LDU,
         rampPlates: track.rampPlates,
         rampRates: RAMP_RATES,
-        gradePercent: track.gradePercent(),
         tallestTrain: track.tallestTrain,
       },
       solve,
