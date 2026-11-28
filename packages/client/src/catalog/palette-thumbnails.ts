@@ -11,8 +11,44 @@ export interface IPaletteThumbnails {
   request(itemId: string): void;
 }
 
+const IDLE_WAIT_LIMIT_MS = 1_000;
+const POINTER_QUIET_MS = 1_000;
+
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function idle(): Promise<void> {
+  if (typeof requestIdleCallback !== "function") return nextFrame();
+  return new Promise((resolve) =>
+    requestIdleCallback(() => resolve(), { timeout: IDLE_WAIT_LIMIT_MS }),
+  );
+}
+
+function after(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class PointerQuiet {
+  private lastActiveMs = Number.NEGATIVE_INFINITY;
+  private readonly noteActive = (): void => {
+    this.lastActiveMs = performance.now();
+  };
+
+  constructor() {
+    if (typeof addEventListener !== "function") return;
+    addEventListener("pointermove", this.noteActive, { passive: true });
+    addEventListener("pointerdown", this.noteActive, { passive: true });
+  }
+
+  async settled(): Promise<void> {
+    for (let wait = this.remainingMs(); wait > 0; wait = this.remainingMs()) await after(wait);
+    await idle();
+  }
+
+  private remainingMs(): number {
+    return this.lastActiveMs + POINTER_QUIET_MS - performance.now();
+  }
 }
 
 @injectable()
@@ -23,6 +59,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly queue: Array<{ readonly itemId: string; readonly source: CatalogItemModel }> =
     [];
   private draining = false;
+  private readonly quiet = new PointerQuiet();
 
   constructor(
     @inject(PLACEABLE_CATALOG) private readonly catalog: Pick<IPlaceableCatalog, "itemModel">,
@@ -53,6 +90,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     this.draining = true;
     try {
       for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
+        await this.quiet.settled();
         const url = await this.renderer.renderThumbnail({ ...next.source, sizePx: THUMBNAIL_PX });
         this.urls = new Map(this.urls).set(next.itemId, url);
         for (const listener of this.listeners) listener();

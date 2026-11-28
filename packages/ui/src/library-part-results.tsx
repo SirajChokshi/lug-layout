@@ -5,9 +5,10 @@ import {
   type LibraryPlacementView,
   type LibrarySearchView,
 } from "@brr/client";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const SWATCHES_SHOWN = 16;
+const PREPARE_AFTER_HOVER_MS = 80;
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 type HitColor = LibraryPartHit["colors"][number];
@@ -21,6 +22,35 @@ function useLibraryPlacement(placer: ILibraryPartPlacer): LibraryPlacementView {
 
 function defaultColor(hit: LibraryPartHit, preferred: number | null): HitColor | undefined {
   return hit.colors.find((color) => color.code === preferred) ?? hit.colors[0];
+}
+
+interface PrepareHandlers {
+  readonly onPointerEnter: () => void;
+  readonly onPointerLeave: () => void;
+  readonly onFocus: () => void;
+}
+
+function usePrepareOnHover(
+  placer: ILibraryPartPlacer,
+  part: LibraryPartHit["part"],
+): (color: HitColor | undefined) => PrepareHandlers {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = (): void => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  useEffect(() => cancel, []);
+  return (color) => ({
+    onPointerEnter: () => {
+      cancel();
+      if (color) timer.current = setTimeout(() => placer.prepare(part, color), PREPARE_AFTER_HOVER_MS);
+    },
+    onPointerLeave: cancel,
+    onFocus: () => {
+      cancel();
+      if (color) placer.prepare(part, color);
+    },
+  });
 }
 
 function libraryCount({ status, total, hits, parts }: LibrarySearchView): string {
@@ -62,6 +92,7 @@ function LibraryPartRow({
   const busy = placement.pending !== null;
   const pendingHere = placement.pending?.part === part.id;
   const refused = placement.refused?.part === part.id ? placement.refused : null;
+  const prepare = usePrepareOnHover(placer, part);
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
@@ -74,6 +105,7 @@ function LibraryPartRow({
         aria-busy={pendingHere}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
+        {...(readOnly ? {} : prepare(chosen))}
       >
         <span className="palette-result-title">
           <span className="palette-number">{part.id}</span>
@@ -105,6 +137,7 @@ function LibraryPartRow({
             style={{ background: color.rgb }}
             disabled={readOnly || busy}
             onClick={() => place(color)}
+            {...(readOnly ? {} : prepare(color))}
           />
         ))}
         {hit.colors.length > shown.length && (
@@ -137,6 +170,11 @@ export function LibraryPartResults({
   readonly readOnly: boolean;
 }) {
   const placement = useLibraryPlacement(placer);
+  const top = library.status === "ready" ? library.hits[0] : undefined;
+  const topColor = top ? defaultColor(top, preferredColor) : undefined;
+  useEffect(() => {
+    if (!readOnly && top && topColor) placer.prepare(top.part, topColor);
+  }, [placer, readOnly, top, topColor]);
   if (library.status === "off" || library.status === "idle") return null;
   return (
     <section

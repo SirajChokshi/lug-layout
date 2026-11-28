@@ -163,6 +163,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
+  prepareImport(file: ImportedFile): void;
   addImported(file: ImportedFile): Promise<ImportOutcome>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
@@ -197,6 +198,12 @@ const STUDIO_LAYOUT_REFUSAL =
 const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
+const PREPARED_IMPORTS_KEPT = 8;
+
+interface StartedImport {
+  readonly placement: Promise<PlacedImport>;
+  readonly imported: Promise<ImportResult>;
+}
 
 interface AddedPlaceable {
   readonly placeable: Placeable;
@@ -379,6 +386,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly farModelIndex = new Map<string, number>();
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
+  private readonly prepared = new Map<string, StartedImport>();
+  private preparing: Promise<unknown> | null = null;
+  private nextPrepared: ImportedFile | null = null;
   private farReady = false;
 
   constructor(
@@ -677,12 +687,51 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return { item: itemId, parts: diagnosed.map((part) => diagnosedPart(part, bundle, bake)) };
   }
 
-  async addImported(file: ImportedFile): Promise<ImportOutcome> {
+  prepareImport(file: ImportedFile): void {
+    if (this.prepared.has(file.sha256) || this.itemRefId(importRef(file.sha256)) !== null) return;
+    if (this.preparing !== null) {
+      this.nextPrepared = file;
+      return;
+    }
+    const started = this.startImport(file);
+    this.prepared.set(file.sha256, started);
+    for (const sha256 of this.prepared.keys()) {
+      if (this.prepared.size <= PREPARED_IMPORTS_KEPT) break;
+      this.prepared.delete(sha256);
+    }
+    const settled = started.imported.then(
+      () => undefined,
+      () => {
+        if (this.prepared.get(file.sha256) === started) this.prepared.delete(file.sha256);
+      },
+    );
+    this.preparing = settled;
+    void settled.then(() => {
+      this.preparing = null;
+      const next = this.nextPrepared;
+      this.nextPrepared = null;
+      if (next !== null) this.prepareImport(next);
+    });
+  }
+
+  private startImport(file: ImportedFile): StartedImport {
     let announce: PlacementListener | null = null;
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    const imported = this.importedResult(file, (placed) => announce?.(placed));
+    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+  }
+
+  private takePrepared(file: ImportedFile): StartedImport {
+    const prepared = this.prepared.get(file.sha256);
+    if (prepared === undefined) return this.startImport(file);
+    this.prepared.delete(file.sha256);
+    return prepared;
+  }
+
+  async addImported(file: ImportedFile): Promise<ImportOutcome> {
+    if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
+    const { placement, imported } = this.takePrepared(file);
     const first = await Promise.race([placement, imported.then(() => null)]);
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       return this.completeImport(file, await imported);

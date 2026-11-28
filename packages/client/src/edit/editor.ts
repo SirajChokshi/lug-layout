@@ -713,6 +713,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
+  prepareModelFile(file: ModelFileInput): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
@@ -2310,6 +2311,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (added.kind === "refused") return false;
     if (!this.state.readOnly) this.chooseItem(added.item);
     return true;
+  }
+
+  prepareModelFile(file: ModelFileInput): void {
+    if (this.state.readOnly) return;
+    void this.session.prepareModelFile(file);
+  }
+
+  prepareImportedModel(file: ImportedFile): void {
+    this.catalog.prepareImport(file);
   }
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
