@@ -19,15 +19,18 @@ use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
 use brick_compile::lattice::ModelLattice;
-use brick_compile::ldraw::{normalize_reference, parse as parse_ldraw, Header};
+use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
-use brick_compile_cli::errata::{apply_omr_errata, parse_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
+use brick_compile_cli::shipped::{
+    acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
+};
 use brick_compile_cli::{read_section_vocabulary, stem, verified_patch_paths, LazyLibrary};
 use serde_json::{json, Value};
 
@@ -42,37 +45,6 @@ const PATCH_MANIFEST: &str = "manifest.json";
 const SHADOW_AUTHORS: &str = "Roland Melkert and the LDCad Shadow Library contributors";
 const PATCH_ATTRIBUTION: &str =
     "Brick Railroad shadow patches (tools/asset-pipeline/shadow-patches), CC BY-SA 4.0";
-
-struct FsLibrary {
-    files: HashMap<String, String>,
-}
-
-impl Library for FsLibrary {
-    fn source(&self, path: &str) -> Option<&str> {
-        self.files.get(path).map(String::as_str)
-    }
-}
-
-fn collect(root: &Path, dir: &Path, files: &mut HashMap<String, String>) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect(root, &path, files)?;
-            continue;
-        }
-        let relative = path
-            .strip_prefix(root)
-            .map_err(std::io::Error::other)?
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_lowercase();
-        files.insert(
-            relative,
-            String::from_utf8_lossy(&fs::read(&path)?).into_owned(),
-        );
-    }
-    Ok(())
-}
 
 struct Args {
     ldraw: PathBuf,
@@ -129,13 +101,6 @@ fn parse_args() -> Result<Args, String> {
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
     })
-}
-
-fn read_errata(path: &Path) -> Result<Vec<OmrErratum>, String> {
-    let file: Value =
-        serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_omr_errata(&file).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn errata_json(applied: &[&OmrErratum]) -> Value {
@@ -326,20 +291,6 @@ fn compile_entry(
     })
 }
 
-fn acknowledged_not_drawn(entry: &Value, file: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut acknowledged = BTreeMap::new();
-    for item in entry["notDrawn"].as_array().cloned().unwrap_or_default() {
-        let (Some(section), Some(reason)) = (item["section"].as_str(), item["reason"].as_str())
-        else {
-            return Err(format!(
-                "{file}: notDrawn entries need a section and a reason"
-            ));
-        };
-        acknowledged.insert(normalize_reference(section), reason.to_string());
-    }
-    Ok(acknowledged)
-}
-
 fn vehicle_json(vehicle: &Vehicle) -> Value {
     let coupler = |c: &Option<brick_compile::vehicle::Coupler>| {
         c.as_ref()
@@ -524,88 +475,24 @@ fn connector_records<L: Library, S: Library>(
     Ok(indexes)
 }
 
-struct ThirdPartyPart {
-    namespace: String,
-    source: String,
-    vendor: String,
-    name: String,
-}
-
-#[derive(Default)]
-struct ThirdParty {
-    parts: Vec<ThirdPartyPart>,
-    files: Vec<String>,
-}
-
-fn read_json(path: &Path) -> Result<Value, String> {
-    serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn json_str<'a>(value: &'a Value, label: &str) -> Result<&'a str, String> {
-    value.as_str().ok_or(format!("{label} must be a string"))
-}
-
-fn third_party_parts(
-    args: &Args,
-    files: &mut HashMap<String, String>,
-) -> Result<ThirdParty, String> {
-    let (Some(config), Some(root), Some(catalog)) = (
-        &args.third_party,
-        &args.third_party_root,
-        &args.track_catalog,
-    ) else {
-        return Ok(ThirdParty::default());
-    };
-    let config = read_json(config)?;
-    let catalog = read_json(catalog)?;
-    let catalog_parts: Vec<&str> = catalog["pieces"]
-        .as_array()
-        .ok_or("trackCatalog.pieces must be an array")?
-        .iter()
-        .filter_map(|piece| piece["part"].as_str())
-        .collect();
-    let mut third_party = ThirdParty::default();
-    for source in config["sources"]
-        .as_array()
-        .ok_or("third-party sources must be an array")?
-    {
-        let id = json_str(&source["id"], "a third-party source id")?;
-        let namespace = json_str(&source["namespace"], "a third-party namespace")?;
-        let vendor = json_str(&source["vendor"], "a third-party vendor")?;
-        let directory = root.join(namespace);
-        let mut source_files = HashMap::new();
-        collect(&directory, &directory, &mut source_files)
-            .map_err(|e| format!("{}: {e}", directory.display()))?;
-        for (path, text) in source_files {
-            if files.contains_key(&path) {
-                return Err(format!(
-                    "{id}: {path} would shadow the LDraw file of the same name"
-                ));
-            }
-            third_party.files.push(path.clone());
-            files.insert(path, text);
-        }
-        let prefix = format!("{namespace}:");
-        for part in &catalog_parts {
-            if let Some(name) = part.strip_prefix(&prefix) {
-                third_party.parts.push(ThirdPartyPart {
-                    namespace: namespace.to_string(),
-                    source: id.to_string(),
-                    vendor: vendor.to_string(),
-                    name: name.to_string(),
-                });
-            }
-        }
-    }
-    third_party.files.sort();
-    Ok(third_party)
-}
-
 fn run(args: &Args) -> Result<(), String> {
     let mut files = HashMap::new();
     collect(&args.ldraw, &args.ldraw, &mut files).map_err(|e| e.to_string())?;
-    let third_party = third_party_parts(args, &mut files)?;
+    let third_party = third_party_parts(
+        match (
+            &args.third_party,
+            &args.third_party_root,
+            &args.track_catalog,
+        ) {
+            (Some(config), Some(root), Some(catalog)) => Some(ThirdPartyInputs {
+                config,
+                root,
+                catalog,
+            }),
+            _ => None,
+        },
+        &mut files,
+    )?;
     let library = FsLibrary { files };
     let palette: Value = serde_json::from_slice(
         &fs::read(&args.palette).map_err(|e| format!("{}: {e}", args.palette.display()))?,

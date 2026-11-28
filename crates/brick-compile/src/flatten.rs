@@ -87,6 +87,7 @@ pub struct Flattened {
     pub exact: Vec<Option<ExactTriangle>>,
     pub hard_edges: Vec<[Vec3; 2]>,
     pub studs: Vec<StudReference>,
+    pub exact_stud_origins: Vec<Option<ExactVec3>>,
     pub files: Vec<VisitedFile>,
     pub spans: Vec<ReferenceSpan>,
     pub pieces: Vec<PieceSpan>,
@@ -134,6 +135,7 @@ pub struct Flattener<'a, L: Library> {
     records_span: Option<&'a dyn Fn(&str) -> bool>,
     pieces: Option<&'a PieceMap>,
     exact: bool,
+    exact_studs: bool,
     parsed: HashMap<String, Rc<LdrawFile>>,
     first_unresolved: Option<FlattenError>,
     root: String,
@@ -166,6 +168,7 @@ impl<'a, L: Library> Flattener<'a, L> {
             records_span: None,
             pieces: None,
             exact: false,
+            exact_studs: false,
             parsed: HashMap::new(),
             first_unresolved: None,
             root: String::new(),
@@ -187,6 +190,11 @@ impl<'a, L: Library> Flattener<'a, L> {
         self.exact = true;
         self.parsed.clear();
         self
+    }
+
+    pub fn exact_geometry_and_stud_origins(mut self) -> Self {
+        self.exact_studs = true;
+        self.exact_geometry()
     }
 
     pub fn malformed(&self) -> &[MalformedGeometry] {
@@ -348,6 +356,14 @@ impl<'a, L: Library> Flattener<'a, L> {
                             color: child_color,
                             matrix: child_matrix,
                         });
+                        if self.exact_studs {
+                            out.exact_stud_origins.push(match (&frame.exact, exact) {
+                                (Exactness::Matrix(parent), ExactNumbers::Matrix(numbers)) => Some(
+                                    parent.then(&ExactAffine::from_ldraw(numbers)).translation(),
+                                ),
+                                _ => None,
+                            });
+                        }
                         continue;
                     }
                     let Some(child_path) = self.resolve(reference) else {

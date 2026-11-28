@@ -133,6 +133,8 @@ import {
   trackCatalogReports,
   writeReports,
 } from "./verify/facts.ts";
+import { DerivedTablePlane } from "./verify/geometry-report.ts";
+import type { TrackCatalogReport } from "./track/track-catalog.ts";
 import { auditBundleStuds, summarizeStudAudit } from "./verify/stud-audit-bundle.ts";
 import {
   measuredCurveSources,
@@ -168,6 +170,7 @@ const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
 const thirdPartyTrackPath = join(repoRoot, BUNDLE_DATA_FILES.thirdPartyTrack);
 const thirdPartyRoot = join(repoRoot, THIRD_PARTY_CACHE_DIRECTORY);
+const tablePlaneRoot = join(repoRoot, ".cache", "table-plane");
 
 const InferredConnectors = v.object({
   cavityProbe: v.string(),
@@ -418,6 +421,58 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
   process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
 }
 
+async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTablePlane> {
+  await mkdir(tablePlaneRoot, { recursive: true });
+  const catalogPath = join(tablePlaneRoot, "track-catalog.json");
+  const derivedPath = join(tablePlaneRoot, "table-plane.json");
+  await writeFile(
+    catalogPath,
+    `${JSON.stringify({ pieces: catalog.pieces.map(({ part }) => ({ part })) })}\n`,
+  );
+  runCargo([
+    "run",
+    "--release",
+    "--quiet",
+    "-p",
+    "brick-compile-cli",
+    "--bin",
+    "table-plane",
+    "--",
+    "--ldraw",
+    ldrawRoot,
+    "--palette",
+    palettePath,
+    "--primitives",
+    primitiveTablePath,
+    "--inferred",
+    inferredConnectorsPath,
+    "--vocabulary",
+    join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary),
+    "--shadow",
+    bundleConnectivityRoot,
+    "--patches",
+    join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches),
+    "--omr",
+    omrRoot,
+    "--omr-errata",
+    omrErrataPath,
+    "--fixtures",
+    fixturesRoot,
+    "--third-party",
+    thirdPartyTrackPath,
+    "--third-party-root",
+    thirdPartyRoot,
+    "--track-catalog",
+    catalogPath,
+    "--out",
+    derivedPath,
+  ]);
+  return decodedOrThrow(
+    decode(DerivedTablePlane, JSON.parse(await readFile(derivedPath, "utf8"))),
+    derivedPath,
+  );
+}
+
 async function factsCommand(check: boolean): Promise<void> {
   const lock = await readLock();
   const palette = await readPalette(palettePath);
@@ -453,6 +508,7 @@ async function factsCommand(check: boolean): Promise<void> {
     measuredCurveSources(thirdParty, thirdPartyRoot),
   );
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
+  const tablePlane = await deriveTablePlane(catalog);
   const reports = [
     licenseAuditReport({
       lock,
@@ -464,7 +520,14 @@ async function factsCommand(check: boolean): Promise<void> {
       auditLibrary,
       shadowLibrary,
     }),
-    ...geometryReports(lock.source, auditLibrary, shadowLibrary, studs, paletteTrackParts(palette)),
+    ...geometryReports(
+      lock.source,
+      auditLibrary,
+      shadowLibrary,
+      studs,
+      paletteTrackParts(palette),
+      tablePlane,
+    ),
     ...singlePartSceneReports(new LdrawLibrary([ldrawRoot])),
     ...trackCatalogReports(auditLibrary, catalog),
     ...levelCrossingReports(
