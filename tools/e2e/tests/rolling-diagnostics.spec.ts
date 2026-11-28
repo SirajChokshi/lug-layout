@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
 
-const PALETTE_MODULE = "generated:mils-plain";
-const MODULE_AIM: LatticePoint = { x: 380, z: 420 };
+const PALETTE_MODEL = "omr:7936-1";
+const PALETTE_AIM: LatticePoint = { x: 380, z: 420 };
 const COMPILED_AIM: LatticePoint = { x: -320, z: 420 };
 const DIAGNOSTICS = /\/rolling-diagnostics[./]/u;
 const BUNDLE_DIAGNOSTICS = /\/rolling-diagnostics\.[0-9a-f]{16}\.json$/u;
@@ -33,7 +33,7 @@ test("the Stats drawer alone loads the selection's rolling diagnostics: a placem
   const raw = await editor.serveLdrawLibrary();
 
   await editor.zoom(400);
-  await editor.placeAt(PALETTE_MODULE, MODULE_AIM);
+  await editor.placeAt(PALETTE_MODEL, PALETTE_AIM);
   await editor.escape();
   expect(diagnosticsRequests(), "a placement session").toEqual([]);
 
@@ -62,11 +62,11 @@ test("the Stats drawer alone loads the selection's rolling diagnostics: a placem
     return diagnosticsRequests().slice(before);
   };
 
-  expect(await editor.select(MODULE_AIM)).toBe(PALETTE_MODULE);
+  expect(await editor.select(PALETTE_AIM)).toBe(PALETTE_MODEL);
   const bundleAsked = await showBands();
   expect(bundleAsked).toHaveLength(1);
   expect(bundleAsked.every((path) => BUNDLE_DIAGNOSTICS.test(path))).toBe(true);
-  await panel.screenshot({ path: test.info().outputPath("rolling-bands-module.png") });
+  await panel.screenshot({ path: test.info().outputPath("rolling-bands-palette-model.png") });
 
   expect(await editor.select(COMPILED_AIM)).toBe(imported.item);
   expect(await showBands()).toEqual([]);

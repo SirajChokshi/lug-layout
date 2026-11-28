@@ -15,7 +15,6 @@ import { measureBaseplate } from "./geometry.ts";
 import { buildGeometryReport } from "./geometry-report.ts";
 import { auditGroups, closureLicenses } from "./license-audit.ts";
 import { measureMagnetSeat, type MagnetModel } from "./magnet-seat.ts";
-import { milsModules } from "../mils/mils-modules.ts";
 import { roadBaseplateScene, singlePartScene, switchParallelScene } from "./scenes.ts";
 import { ovalPassingSidingScene, r40CircleScene, trackLoopReport } from "./track-loops.ts";
 
@@ -181,10 +180,6 @@ export function geometryReports(
       fileName: "scenes/oval-passing-siding-9v.ldr",
       render: () => ovalPassingSidingScene(library, loadTrackEndMarkers()),
     },
-    ...milsModules(library).map((module) => ({
-      fileName: `scenes/${module.name}.ldr`,
-      render: () => module.ldraw,
-    })),
   ];
 }
 

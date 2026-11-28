@@ -179,7 +179,12 @@ import { MemoryKits } from "./memory-kits.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PLACEABLE_SET = "7936-1";
-const PLAIN_MODULE_MODEL = "mils-plain";
+const PLAIN_MODULE_MODEL = "terrain-module";
+const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
+
+function isUserFileModel(name: string): boolean {
+  return USER_FILE_MODELS.includes(name);
+}
 const OPEN_TABLE_X = 2_560;
 const RAY_HEIGHT_LDU = 10_000;
 const NDC_SPAN_LDU = 4_000;
@@ -536,14 +541,15 @@ async function startEditor(
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   const realLoader = container.get(PART_BUNDLE_LOADER);
   if (models !== null) {
+    const userFiles = [...new Set([...userModels, ...models.filter(isUserFileModel)])];
     container
       .rebind(PART_BUNDLE_LOADER)
       .toConstantValue(
         new ModelSubsetLoader(
           realLoader,
           models,
-          userModels,
-          userModels.length > 0 ? fixtureBundleLoader() : null,
+          userFiles,
+          userFiles.length > 0 ? fixtureBundleLoader() : null,
         ),
       );
   }
@@ -5450,7 +5456,10 @@ async function checkingImport(
   );
   const { container, editor } = started;
   const loader = container.get(PART_BUNDLE_LOADER);
-  const record = await loader.loadModelRecord("standard", served);
+  const record = await (isUserFileModel(served) ? fixtureBundleLoader() : loader).loadModelRecord(
+    "standard",
+    served,
+  );
   const connectors = bringsRecords
     ? await Promise.all(record.parts.map((part) => loader.loadPartConnectors("standard", part.id)))
     : undefined;
@@ -5944,7 +5953,7 @@ it("shows only the world that is open: no studs or far models after New World, t
 }, 120_000);
 
 const SET = `omr:${PLACEABLE_SET}`;
-const PLAIN_MODULE = "generated:mils-plain";
+const PLAIN_MODULE = `omr:${PLAIN_MODULE_MODEL}`;
 const OVERLAP = "would overlap";
 
 function latticeKeys(poses: CandidatePoses, x: number, z: number): Set<string> {
@@ -6013,7 +6022,7 @@ it.each([
     expected: OVERLAP_REFUSED,
   },
   {
-    name: "a MILS module over a 3811",
+    name: "a custom terrain module over a 3811",
     held: PLAIN_MODULE,
     at: [320, 320],
     expected: LIFTS_THE_3811,
@@ -7639,7 +7648,7 @@ it("leaves no placement verdict on the hover once road mode replaces a held mode
   }).toEqual({ heldRefused: true, mode: "road", placement: null, refusal: null });
 }, 120_000);
 
-it("refuses to delete a MILS module while a set rests on it, names the set, and deletes it once the set is gone", async () => {
+it("refuses to delete a custom terrain module while a set rests on it, names the set, and deletes it once the set is gone", async () => {
   const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
@@ -7672,7 +7681,7 @@ it("refuses to delete a MILS module while a set rests on it, names the set, and 
 
 it.each([
   {
-    name: "a set straddling two MILS modules loses one of them",
+    name: "a set straddling two custom terrain modules loses one of them",
     lay: [
       [PLAIN_MODULE, 320, 320],
       [PLAIN_MODULE, 960, 320],
@@ -8032,7 +8041,7 @@ describe("selection groups", () => {
   }, 120_000);
 
   it("box-selects whole models, Shift toggles one, and a group drag carries a set riding a selected module but won't leave it behind", async () => {
-    const { editor, backend, catalog } = await startEditor(["mils-plain", PLACEABLE_SET]);
+    const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
     const place = placer(editor, backend);
@@ -8655,7 +8664,7 @@ describe("selection groups with laid track", () => {
   }, 120_000);
 
   it("nudges a set off the laid track its own track is joined to, moves both together with the join kept, and won't drag them into the module beside them", async () => {
-    const { editor, backend, catalog } = await startEditor(["mils-plain", PLACEABLE_SET]);
+    const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
     const place = placer(editor, backend);
@@ -11599,19 +11608,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
 }, 120_000);
 
-const SEAT_LEVEL_MODULE = "mils-plain";
-
 it("re-plans a track drag in flight against the new obstacles when a seat-level import's studs land, and shows it before the pointer moves again", async () => {
   const importer = new GatedModelImporter();
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
   );
-  const record = await container
-    .get(PART_BUNDLE_LOADER)
-    .loadModelRecord("standard", SEAT_LEVEL_MODULE);
+  const record = await fixtureBundleLoader().loadModelRecord("standard", PLAIN_MODULE_MODEL);
   importer.serve(importedRecord("module.mpd", record));
   await editor.importModelFile({
     name: "module.mpd",
