@@ -58,6 +58,7 @@ import {
   arranged,
   pieceArrangement,
   ovalBlueprint,
+  crossoverBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
@@ -571,7 +572,7 @@ function latticePose(latticeX: number, latticeZ: number, heading: number): Pose1
   );
 }
 
-export const TRACK_BLUEPRINTS = ["oval", "passing-siding", "reversing-loop"] as const;
+export const TRACK_BLUEPRINTS = ["oval", "passing-siding", "crossover", "reversing-loop"] as const;
 export type TrackBlueprint = (typeof TRACK_BLUEPRINTS)[number];
 
 function centredPlacement({ pieces }: TrackArrangement, free: Pose16): Pose16 {
@@ -2403,6 +2404,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         return ovalBlueprint(this.kit, size);
       case "passing-siding":
         return pair ? passingSidingBlueprint(this.kit, pair[0], pair[1], size, CLOSURE_BUDGET) : [];
+      case "crossover":
+        return pair ? crossoverBlueprint(this.kit, pair[0]) : [];
       case "reversing-loop":
         return pair ? reversingLoopBlueprint(this.kit, pair[0], CLOSURE_BUDGET) : [];
       default: {
@@ -2562,7 +2565,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         const blocked = this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null;
         return { insertion, blocked, distance: planeHypot(centre.x - xLdu, centre.z - zLdu) };
       })
-      .toSorted((a, b) => Number(a.blocked) - Number(b.blocked) || a.distance - b.distance);
+      .toSorted(
+        (a, b) =>
+          Number(a.blocked) - Number(b.blocked) ||
+          b.insertion.joins - a.insertion.joins ||
+          a.distance - b.distance,
+      );
     if (ranked.length === 0) return null;
     const chosen = ranked[normalizeConnector(choice, ranked.length)]?.insertion;
     if (!chosen) return null;
