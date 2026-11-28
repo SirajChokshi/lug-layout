@@ -793,22 +793,45 @@ pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], Geo
     Geometry::new(library, gear, KnownParts::default()).bounds(part)
 }
 
-fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for corner in 0..8 {
-        let p = [
+fn corners(matrix: &Affine, local: Bounds) -> impl Iterator<Item = Vec3> + '_ {
+    (0..8).map(move |corner| {
+        matrix.apply([
             local[corner & 1][0],
             local[(corner >> 1) & 1][1],
             local[(corner >> 2) & 1][2],
-        ];
-        let w = matrix.apply(p);
+        ])
+    })
+}
+
+fn enclose(points: impl Iterator<Item = Vec3>) -> Bounds {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in points {
         for axis in 0..3 {
-            min[axis] = min[axis].min(w[axis]);
-            max[axis] = max[axis].max(w[axis]);
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
         }
     }
     [min, max]
+}
+
+fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
+    enclose(corners(matrix, local))
+}
+
+fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
+    let level: Vec<Vec3> = (0..3)
+        .map(|axis| rotate(matrix, axis_unit(axis)))
+        .filter(|along| along[UP] == 0.0)
+        .collect();
+    match level.as_slice() {
+        [first, second] => Some([*first, *second]),
+        _ => None,
+    }
+}
+
+fn heading_bounds(heading: [Vec3; 2], matrix: &Affine, local: Bounds) -> Bounds {
+    enclose(corners(matrix, local).map(|p| [dot(p, heading[0]), p[UP], dot(p, heading[1])]))
 }
 
 fn in_contact(a: &Bounds, b: &Bounds) -> bool {
@@ -950,7 +973,6 @@ fn component(
 
 struct Axle {
     instance: usize,
-    along: Vec3,
     centre: Vec3,
     contact_radii: Vec<f64>,
 }
@@ -1110,7 +1132,6 @@ fn measure_axle<L: Library>(
         .collect();
     Ok(Axle {
         instance,
-        along: rotate(&placed.matrix, axis_unit(line.axis)),
         centre,
         contact_radii,
     })
@@ -1169,6 +1190,36 @@ fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
     )
 }
 
+fn bogie_group(
+    seed: usize,
+    members: &[usize],
+    instances: &[ModelInstance],
+    local: &[Bounds],
+    heading: [Vec3; 2],
+    top: f64,
+) -> Vec<usize> {
+    let framed: Vec<Bounds> = members
+        .iter()
+        .zip(local)
+        .map(|(&i, &own)| heading_bounds(heading, &instances[i].matrix, own))
+        .collect();
+    let neighbours: Vec<Vec<usize>> = (0..members.len())
+        .map(|a| {
+            (0..members.len())
+                .filter(|&b| b != a && in_contact(&framed[a], &framed[b]))
+                .collect()
+        })
+        .collect();
+    let mut seen = vec![false; members.len()];
+    let mut group: Vec<usize> =
+        component(seed, &neighbours, |b| framed[b][1][UP] <= top, &mut seen)
+            .into_iter()
+            .map(|position| members[position])
+            .collect();
+    group.sort_unstable();
+    group
+}
+
 fn plate_top<L: Library>(
     geometry: &mut Geometry<L>,
     placed: &ModelInstance,
@@ -1184,18 +1235,15 @@ fn plate_top<L: Library>(
         .fold(f64::NEG_INFINITY, f64::max))
 }
 
-fn travels(placed: &ModelInstance, face: &PartFace, axles: &[Vec3]) -> bool {
-    direction_unit(face.direction).is_some_and(|unit| {
-        let towards = rotate(&placed.matrix, unit);
-        towards[UP] == 0.0 && axles.iter().all(|&axle| dot(towards, axle) == 0.0)
-    })
+fn points_level(placed: &ModelInstance, face: &PartFace) -> bool {
+    direction_unit(face.direction).is_some_and(|unit| rotate(&placed.matrix, unit)[UP] == 0.0)
 }
 
-fn couples(placed: &ModelInstance, faces: &[PlacedFace], axles: &[Vec3]) -> bool {
+fn couples(placed: &ModelInstance, faces: &[PlacedFace]) -> bool {
     faces.iter().any(|male| {
         male.face.gender == Gender::Male
             && male.face.touches_only()
-            && travels(placed, male.face, axles)
+            && points_level(placed, male.face)
             && faces.iter().any(|female| {
                 female.face.gender == Gender::Female
                     && female.face.touches_only()
@@ -1283,8 +1331,6 @@ fn coupler_face(points: &[Vec3], front: bool) -> Vec3 {
 }
 
 struct Running {
-    bounds: Vec<Bounds>,
-    neighbours: Vec<Vec<usize>>,
     lines: Vec<Vec<AxleLine>>,
     vehicles: Vec<Vec<usize>>,
 }
@@ -1299,6 +1345,12 @@ fn running<L: Library>(
         let local = geometry.bounds(&placed.part)?;
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
+    }
+    if lines.iter().all(Vec::is_empty) {
+        return Ok(Running {
+            lines,
+            vehicles: Vec::new(),
+        });
     }
     let surfaces: Vec<Option<f64>> = instances
         .iter()
@@ -1326,25 +1378,32 @@ fn running<L: Library>(
     for members in &mut vehicles {
         members.sort_unstable();
     }
-    Ok(Running {
-        bounds,
-        neighbours,
-        lines,
-        vehicles,
-    })
+    Ok(Running { lines, vehicles })
 }
 
-pub fn running_members<L: Library>(
+pub fn measured_members<L: Library>(
     library: &L,
     instances: &[ModelInstance],
+    faces: &[&[PartFace]],
     gear: RunningGear,
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
     let running = running(&mut geometry, instances)?;
-    let mut members: Vec<usize> = running.vehicles.into_iter().flatten().collect();
-    members.sort_unstable();
-    Ok(members)
+    let mut measured = Vec::new();
+    for members in &running.vehicles {
+        for &i in members {
+            let own = placed_faces(&instances[i], faces.get(i).copied().unwrap_or_default());
+            if !running.lines[i].is_empty()
+                || pivot_of(&instances[i], &own).is_some()
+                || couples(&instances[i], &own)
+            {
+                measured.push(i);
+            }
+        }
+    }
+    measured.sort_unstable();
+    Ok(measured)
 }
 
 pub fn detect_vehicles<L: Library>(
@@ -1370,14 +1429,8 @@ fn analyse<L: Library>(
     running: &Running,
     members: &[usize],
 ) -> Result<Vehicle, VehicleError> {
-    let Running {
-        bounds,
-        neighbours,
-        lines,
-        ..
-    } = running;
+    let Running { lines, .. } = running;
     let rails = geometry.gear.rails;
-    let in_vehicle = |i: usize| members.binary_search(&i).is_ok();
     let mut axles = Vec::new();
     for &i in members {
         for line in &lines[i] {
@@ -1391,19 +1444,20 @@ fn analyse<L: Library>(
             (i, placed_faces(&instances[i], own))
         })
         .collect();
+    let local = members
+        .iter()
+        .map(|&i| geometry.bounds(&instances[i].part))
+        .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let mut bogie_members: Vec<(Vec3, Vec<usize>)> = Vec::new();
-    for &i in members {
+    for (seed, &i) in members.iter().enumerate() {
         let Some(pivot) = placed.get(&i).and_then(|own| pivot_of(&instances[i], own)) else {
             continue;
         };
+        let Some(heading) = plan_axes(&instances[i].matrix) else {
+            continue;
+        };
         let top = plate_top(geometry, &instances[i], pivot)?;
-        let mut seen = vec![false; instances.len()];
-        let group = component(
-            i,
-            neighbours,
-            |j| in_vehicle(j) && bounds[j][1][1] <= top,
-            &mut seen,
-        );
+        let group = bogie_group(seed, members, instances, &local, heading, top);
         let carried = axles
             .iter()
             .filter(|axle| group.binary_search(&axle.instance).is_ok())
@@ -1438,13 +1492,12 @@ fn analyse<L: Library>(
                 .collect(),
         })
         .collect();
-    let axle_directions: Vec<Vec3> = axles.iter().map(|axle| axle.along).collect();
     let mut front_coupler = None;
     let mut rear_coupler = None;
     for &i in members {
         let coupling = placed
             .get(&i)
-            .is_some_and(|own| couples(&instances[i], own, &axle_directions));
+            .is_some_and(|own| couples(&instances[i], own));
         if !coupling {
             continue;
         }

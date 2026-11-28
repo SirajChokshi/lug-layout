@@ -122,6 +122,45 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
 }
 
 #[test]
+fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
+    let text = format!(
+        "0 FILE turned.ldr\n\
+         1 16 0 0 0 0.866025 0 0.5 0 1 0 -0.5 0 0.866025 wagon.ldr\n\
+         0 NOFILE\n\
+         0 FILE wagon.ldr\n{FIRST_WAGON}0 NOFILE\n"
+    );
+    let vehicles = Pipeline::new()
+        .vehicles(&text)
+        .expect("the turned wagon is read");
+
+    let shape: Vec<_> = vehicles
+        .iter()
+        .map(|vehicle| {
+            (
+                vehicle.guide_kind,
+                vehicle
+                    .bogies
+                    .iter()
+                    .map(|bogie| bogie.axles.len())
+                    .collect::<Vec<_>>(),
+                vehicle.wheelsets.len(),
+                [&vehicle.front_coupler, &vehicle.rear_coupler]
+                    .map(|coupler| coupler.as_ref().map(|c| c.bogie)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![(
+            GuideKind::BogiePivot,
+            vec![2, 2],
+            4,
+            [Some(None), Some(None)]
+        )]
+    );
+}
+
+#[test]
 fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
     let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}");
     let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");

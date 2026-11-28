@@ -157,7 +157,9 @@ export interface BakeFailure {
 
 export type BakeOutcome = BakedModel | Need | BakeFailure;
 
-export type BakeNeedsRequest = Pick<BakeInputs, "source" | "drawn" | "studPrimitives" | "vehicles">;
+export type BakeNeedsRequest = Pick<BakeInputs, "source" | "drawn" | "studPrimitives" | "vehicles"> & {
+  readonly faces?: BakeFaces;
+};
 
 export type BakeNeeds = { readonly status: "complete" } | Need;
 
@@ -469,7 +471,11 @@ export class BrickCompiler {
   ): BakeNeeds {
     const { header } = this.call(
       { op: "bakeNeeds", studPrimitives: request.studPrimitives, vehicles: request.vehicles },
-      { source: utf8.encode(request.source), drawn: request.drawn },
+      {
+        source: utf8.encode(request.source),
+        drawn: request.drawn,
+        ...(request.faces === undefined ? {} : faceSegments(request.faces)),
+      },
       library,
       records,
     );

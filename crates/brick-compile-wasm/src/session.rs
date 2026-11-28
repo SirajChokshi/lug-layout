@@ -15,7 +15,7 @@ use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::BakeRecord;
 use brick_compile::studio::read_io;
-use brick_compile::vehicle::{part_bounds, running_members, RunningGear, Vehicle};
+use brick_compile::vehicle::{measured_members, part_bounds, PartFace, RunningGear, Vehicle};
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -223,10 +223,13 @@ impl Session {
                     request.segment("drawn")?,
                     BakeOptions::default(),
                 )?;
+                let faces = DrawnFaces::read(&request, drawn.len())?;
                 let closure = BakeClosure {
                     stud_primitives,
                     records: self.offered(),
-                    vehicles: vehicles.as_ref(),
+                    vehicles: vehicles
+                        .as_ref()
+                        .map(|inputs| (inputs, faces.of_instances())),
                 };
                 let paths = missing_bake_files(&self.library, &drawn, &closure)?;
                 Ok(if paths.is_empty() {
@@ -565,7 +568,7 @@ fn drawn_instances(
 struct BakeClosure<'a> {
     stud_primitives: &'a [String],
     records: &'a RecordShelf,
-    vehicles: Option<&'a VehicleInputs>,
+    vehicles: Option<(&'a VehicleInputs, Vec<&'a [PartFace]>)>,
 }
 
 fn scan_closures<'r, L: Library>(
@@ -596,25 +599,38 @@ fn missing_bake_files(
             .filter(|reference| !closure.records.contains_key(*reference))
             .chain(closure.stud_primitives.iter().map(String::as_str)),
     );
-    if let Some(vehicles) = closure.vehicles {
+    if let Some((vehicles, faces)) = &closure.vehicles {
         scan_closures(
             library,
             Lod::Low,
             closure.stud_primitives.iter().map(String::as_str),
         );
-        if !library.has_requested() {
-            let gear = RunningGear {
-                rails: &vehicles.rails()?,
-                stud_primitives: closure.stud_primitives,
-            };
-            if let Ok(members) = running_members(library, drawn, gear, known_parts(closure.records))
-            {
-                scan_closures(
-                    library,
-                    Lod::Standard,
-                    members.iter().map(|&member| drawn[member].part.as_str()),
-                );
-            }
+        let recorded: Vec<usize> = (0..drawn.len())
+            .filter(|&i| closure.records.contains_key(drawn[i].part.as_str()))
+            .collect();
+        let instances: Vec<ModelInstance> = recorded.iter().map(|&i| drawn[i].clone()).collect();
+        let recorded_faces: Vec<&[PartFace]> = recorded
+            .iter()
+            .map(|&i| faces.get(i).copied().unwrap_or_default())
+            .collect();
+        let gear = RunningGear {
+            rails: &vehicles.rails()?,
+            stud_primitives: closure.stud_primitives,
+        };
+        if let Ok(members) = measured_members(
+            library,
+            &instances,
+            &recorded_faces,
+            gear,
+            known_parts(closure.records),
+        ) {
+            scan_closures(
+                library,
+                Lod::Standard,
+                members
+                    .iter()
+                    .map(|&member| instances[member].part.as_str()),
+            );
         }
     }
     Ok(library.take_requested())

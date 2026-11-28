@@ -921,8 +921,9 @@ export class ModelImportEngine {
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
     }));
     let helpersFailed = 0;
+    const faces = await drawn.faces;
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
-      const needs = this.compiler.bakeNeeds(inputs, library, records);
+      const needs = this.compiler.bakeNeeds({ ...inputs, faces }, library, records);
       if (needs.status === "need") {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
@@ -933,7 +934,7 @@ export class ModelImportEngine {
       }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
-        faces: await drawn.faces,
+        faces,
         shard: { from: 0, to: 0, of, visibilityOnly: false },
         keepParts: true,
       };
