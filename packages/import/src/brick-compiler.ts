@@ -1,6 +1,6 @@
 import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
-import type { BakeReceptors } from "./bake-receptors.ts";
+import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
   CompilerBake,
@@ -123,12 +123,12 @@ export interface BakeInputs {
 
 export interface VisibilityBakeRequest extends BakeInputs {
   readonly shard: BakeShard & { readonly visibilityOnly: true };
-  readonly receptors?: never;
+  readonly faces?: never;
 }
 
 export interface PlacementBakeRequest extends BakeInputs {
   readonly shard?: BakeShard & { readonly visibilityOnly: false };
-  readonly receptors: BakeReceptors;
+  readonly faces: BakeFaces;
 }
 
 export type BakeRequest = VisibilityBakeRequest | PlacementBakeRequest;
@@ -174,19 +174,20 @@ function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
 }
 
-function receptorSegments(receptors: BakeReceptors): Segments {
+function faceSegments(faces: BakeFaces): Segments {
   return {
-    receptorParts: valueBytes(receptors.instanceParts),
-    receptorStarts: valueBytes(receptors.partStarts),
-    receptorSixteenths: valueBytes(receptors.sixteenths),
-    receptorDirections: receptors.directions,
-    receptorCaps: receptors.caps,
-    receptorSlides: receptors.slides,
-    receptorGroups: utf8.encode(JSON.stringify(receptors.groups)),
-    receptorSectionStarts: valueBytes(receptors.sectionStarts),
-    receptorSectionCodes: receptors.sectionCodes,
-    receptorSectionSizes: valueBytes(receptors.sectionSizes),
-    receptorSectionLengths: valueBytes(receptors.sectionLengths),
+    faceParts: valueBytes(faces.instanceParts),
+    faceStarts: valueBytes(faces.partStarts),
+    faceSixteenths: valueBytes(faces.sixteenths),
+    faceDirections: faces.directions,
+    faceGenders: faces.genders,
+    faceCaps: faces.caps,
+    faceSlides: faces.slides,
+    faceGroups: utf8.encode(JSON.stringify(faces.groups)),
+    faceSectionStarts: valueBytes(faces.sectionStarts),
+    faceSectionCodes: faces.sectionCodes,
+    faceSectionSizes: valueBytes(faces.sectionSizes),
+    faceSectionLengths: valueBytes(faces.sectionLengths),
   };
 }
 
@@ -480,13 +481,13 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, receptors, ...rest } = request;
+    const { drawn, source, faces, ...rest } = request;
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
         source: utf8.encode(source),
         drawn,
-        ...(receptors === undefined ? {} : receptorSegments(receptors)),
+        ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,
       records,

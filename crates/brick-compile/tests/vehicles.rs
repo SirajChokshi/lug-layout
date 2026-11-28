@@ -1,0 +1,178 @@
+#[path = "support/running_gear.rs"]
+mod running_gear;
+
+use brick_compile::vehicle::{GuideKind, Vehicle};
+use running_gear::Pipeline;
+
+const MY_WAGONS: &str =
+    include_str!("../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
+
+const FIRST_WAGON: &str = "0 The first of my wagons, alone
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 270 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 307 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -270 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -307 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+";
+
+const TRACK_UNDER_IT: &str = "1 71 160 16 0 1 0 0 0 1 0 0 0 1 53401.dat
+1 71 -160 16 0 1 0 0 0 1 0 0 0 1 53401.dat
+";
+
+const BRICK_HANGING_INTO_THE_TRACK: &str = "1 4 250 -71 0 1 0 0 0 1 0 0 0 1 2453b.dat
+";
+
+const PART_HEADER: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+";
+
+const AXLE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+";
+
+const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+";
+
+const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
+";
+
+const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
+1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
+";
+
+const WAGON_ON_MY_WHEELSETS: &str = "0 A wagon on my own wheelsets
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
+1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
+";
+
+const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jumper on its floor
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 150 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -150 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 4 0 -87 0 1 0 0 0 1 0 0 0 1 3794b.dat
+";
+
+fn part(name: &str, body: &str) -> String {
+    format!("0 {name}\n0 Name: {name}\n{PART_HEADER}{body}")
+}
+
+fn with_my_wheelsets(wheel: &str) -> Pipeline {
+    Pipeline::new()
+        .with_part("parts/my-wheel.dat", &part("my-wheel.dat", wheel))
+        .with_part("parts/my-axle.dat", &part("my-axle.dat", AXLE))
+        .with_part(
+            "parts/my-wheelset.dat",
+            &part("my-wheelset.dat", WHEELS_ON_AN_AXLE),
+        )
+}
+
+fn instances_of(vehicle: &Vehicle) -> Vec<usize> {
+    let mut members: Vec<usize> = vehicle
+        .body
+        .iter()
+        .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
+        .copied()
+        .collect();
+    members.sort_unstable();
+    members
+}
+
+#[test]
+fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors() {
+    let vehicles = Pipeline::new().vehicles(MY_WAGONS).expect("the wagons are read");
+
+    let summary: Vec<_> = vehicles
+        .iter()
+        .map(|vehicle| {
+            (
+                vehicle.guide_kind,
+                vehicle
+                    .bogies
+                    .iter()
+                    .map(|bogie| (bogie.pivot[0], bogie.pivot[1], bogie.axles.len()))
+                    .collect::<Vec<_>>(),
+                vehicle
+                    .wheelsets
+                    .iter()
+                    .map(|wheelset| wheelset.centre[0])
+                    .collect::<Vec<_>>(),
+                [&vehicle.front_coupler, &vehicle.rear_coupler]
+                    .map(|coupler| coupler.as_ref().map(|c| (c.face[0], c.bogie))),
+            )
+        })
+        .collect();
+    let wagon = (
+        GuideKind::BogiePivot,
+        vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
+        vec![80.0, 200.0, -200.0, -80.0],
+        [Some((315.0, None)), Some((-315.0, None))],
+    );
+    assert_eq!(summary, vec![wagon.clone(), wagon]);
+}
+
+#[test]
+fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
+    let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}");
+    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
+
+    let wagon_lines = 11;
+    assert_eq!(vehicles.len(), 1);
+    assert_eq!(instances_of(&vehicles[0]), (0..wagon_lines).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_wagon_with_a_brick_hanging_down_into_its_track_holds_the_track_and_does_not_roll() {
+    let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}{BRICK_HANGING_INTO_THE_TRACK}");
+
+    assert_eq!(Pipeline::new().vehicles(&text), Ok(Vec::new()));
+}
+
+#[test]
+fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do_not() {
+    let flanged = with_my_wheelsets(FLANGED_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the flanged wagon is read");
+    let plain = with_my_wheelsets(PLAIN_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the plain wagon is read");
+
+    let axle_height = 46.0;
+    let flange_radius = 29.0;
+    assert_eq!(
+        (
+            flanged.len(),
+            flanged[0].guide_kind,
+            flanged[0].fixed_axles.len()
+        ),
+        (1, GuideKind::FixedAxle, 2)
+    );
+    assert!(flanged[0]
+        .rail_contacts
+        .iter()
+        .all(|contact| contact.rail_top_y > axle_height - flange_radius));
+    assert_eq!(plain, Vec::new());
+}
+
+#[test]
+fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
+    let vehicles = Pipeline::new()
+        .vehicles(JUMPER_ON_A_FIXED_AXLE_WAGON)
+        .expect("the wagon is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (vehicle.guide_kind, vehicle.bogies.len(), vehicle.wheelsets.len()))
+            .collect::<Vec<_>>(),
+        vec![(GuideKind::FixedAxle, 0, 2)]
+    );
+}

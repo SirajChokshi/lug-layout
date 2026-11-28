@@ -4,18 +4,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use brick_compile::bake::{KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::cover::{CoverShard, ModelCover};
-use brick_compile::flatten::Flattener;
+use brick_compile::flatten::{Flattener, Library};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::BakeRecord;
 use brick_compile::studio::read_io;
-use brick_compile::vehicle::{part_bounds, Vehicle};
+use brick_compile::vehicle::{part_bounds, running_members, RunningGear, Vehicle};
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -31,7 +31,7 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 
 use crate::connectors::ConnectorInference;
 use crate::frame::{respond, split, Body, Request};
-use crate::receptors::DrawnReceptors;
+use crate::faces::DrawnFaces;
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, PartOutcome, Reply, Section, VehicleHeader,
@@ -79,7 +79,7 @@ struct BakeInputs<'a> {
     table_depth: f64,
     vehicles: Option<&'a VehicleInputs>,
     shard: CoverShard,
-    receptors: Option<DrawnReceptors>,
+    faces: Option<DrawnFaces>,
     glyph: bool,
 }
 
@@ -228,7 +228,7 @@ impl Session {
                     records: self.offered(),
                     vehicles: vehicles.as_ref(),
                 };
-                let paths = missing_bake_files(&self.library, &drawn, &closure);
+                let paths = missing_bake_files(&self.library, &drawn, &closure)?;
                 Ok(if paths.is_empty() {
                     Reply::Complete
                 } else {
@@ -254,10 +254,10 @@ impl Session {
                     },
                 )?;
                 let visibility_only = shard.is_some_and(|shard| shard.visibility_only);
-                let receptors = if visibility_only {
+                let faces = if visibility_only {
                     None
                 } else {
-                    Some(DrawnReceptors::read(&request, drawn.len())?)
+                    Some(DrawnFaces::read(&request, drawn.len())?)
                 };
                 let inputs = BakeInputs {
                     stud_primitives,
@@ -266,7 +266,7 @@ impl Session {
                     table_depth: *table_depth_ldu,
                     vehicles: vehicles.as_ref(),
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
-                    receptors,
+                    faces,
                     glyph: *glyph,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
@@ -568,12 +568,17 @@ struct BakeClosure<'a> {
     vehicles: Option<&'a VehicleInputs>,
 }
 
-impl BakeClosure<'_> {
-    fn reads_library(&self, reference: &str, signatures: &[&[String]]) -> bool {
-        !self.records.contains_key(reference)
-            || signatures
-                .iter()
-                .any(|names| names.iter().any(|name| name == reference))
+fn scan_closures<'r, L: Library>(
+    library: &L,
+    lod: Lod,
+    references: impl IntoIterator<Item = &'r str>,
+) {
+    let mut scan = Flattener::new(library, lod, &[]);
+    let mut scanned: HashSet<&str> = HashSet::new();
+    for reference in references {
+        if scanned.insert(reference) {
+            scan.closure(reference);
+        }
     }
 }
 
@@ -581,28 +586,38 @@ fn missing_bake_files(
     library: &TrackingLibrary,
     drawn: &[ModelInstance],
     closure: &BakeClosure,
-) -> Vec<String> {
-    let signatures = closure.vehicles.map(VehicleInputs::signatures);
-    let analysed: Vec<&[String]> = signatures.as_ref().map_or_else(Vec::new, |s| {
-        vec![
-            s.wheelsets.as_slice(),
-            s.bogie_pivots.as_slice(),
-            s.couplers.as_slice(),
-        ]
-    });
-    let mut scan = Flattener::new(library, Lod::Standard, &[]);
-    let mut scanned: HashSet<&str> = HashSet::new();
-    for reference in drawn
-        .iter()
-        .map(|instance| instance.part.as_str())
-        .filter(|reference| closure.reads_library(reference, &analysed))
-        .chain(closure.stud_primitives.iter().map(String::as_str))
-    {
-        if scanned.insert(reference) {
-            scan.closure(reference);
+) -> Result<Vec<String>, String> {
+    scan_closures(
+        library,
+        Lod::Standard,
+        drawn
+            .iter()
+            .map(|instance| instance.part.as_str())
+            .filter(|reference| !closure.records.contains_key(*reference))
+            .chain(closure.stud_primitives.iter().map(String::as_str)),
+    );
+    if let Some(vehicles) = closure.vehicles {
+        scan_closures(
+            library,
+            Lod::Low,
+            closure.stud_primitives.iter().map(String::as_str),
+        );
+        if !library.has_requested() {
+            let gear = RunningGear {
+                rails: &vehicles.rails()?,
+                stud_primitives: closure.stud_primitives,
+            };
+            if let Ok(members) = running_members(library, drawn, gear, known_parts(closure.records))
+            {
+                scan_closures(
+                    library,
+                    Lod::Standard,
+                    members.iter().map(|&member| drawn[member].part.as_str()),
+                );
+            }
         }
     }
-    library.take_requested()
+    Ok(library.take_requested())
 }
 
 fn bake(
@@ -617,9 +632,12 @@ fn bake(
     let closure = BakeClosure {
         stud_primitives: inputs.stud_primitives,
         records,
-        vehicles: inputs.vehicles,
+        vehicles: None,
     };
-    let requested = missing_bake_files(library, drawn, &closure);
+    let requested = match missing_bake_files(library, drawn, &closure) {
+        Ok(requested) => requested,
+        Err(message) => return (Reply::BakeFailed { message }, None),
+    };
     if !requested.is_empty() {
         return (Reply::Need { paths: requested }, None);
     }
@@ -662,14 +680,11 @@ fn bake_drawn(
     let mut baker = baker.with_records(records);
     let mut shapes: HashMap<&str, (Option<usize>, LatticeShape)> = HashMap::new();
     for (index, instance) in drawn.iter().enumerate() {
-        let part = inputs
-            .receptors
-            .as_ref()
-            .map(|receptors| receptors.part_of(index));
+        let part = inputs.faces.as_ref().map(|faces| faces.part_of(index));
         if let Some((first, _)) = shapes.get(instance.part.as_str()) {
             if *first != part {
                 return Err(format!(
-                    "instances of {} name different receptor parts",
+                    "instances of {} name different connector face parts",
                     instance.part
                 ));
             }
@@ -679,8 +694,8 @@ fn bake_drawn(
         let shape = baker
             .lattice_shape(&instance.part)
             .map_err(|e| format!("{}: {e}", instance.part))?;
-        let receptors = match (&inputs.receptors, part) {
-            (Some(receptors), Some(part)) => receptors.of_part(part).to_vec(),
+        let receptors = match (&inputs.faces, part) {
+            (Some(faces), Some(part)) => faces.receptors_of_part(part),
             _ => Vec::new(),
         };
         let resolved = ms(resolving.elapsed());
@@ -704,7 +719,7 @@ fn bake_drawn(
                 .map_err(|e| e.to_string())
         }),
     );
-    if inputs.receptors.is_none() {
+    let Some(faces) = &inputs.faces else {
         let covering = Instant::now();
         let cover = baker
             .cover(drawn, None, inputs.shard)
@@ -726,7 +741,7 @@ fn bake_drawn(
             blobs: body.take_blobs(),
         };
         return Ok((reply, baker.keep()));
-    }
+    };
     let latticing = Instant::now();
     let (lattice, lattice_issue) = match baker.lattice(drawn, &drawn_shapes) {
         Ok(lattice) => (lattice, None),
@@ -742,7 +757,7 @@ fn bake_drawn(
     let detecting = Instant::now();
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => match baker.vehicles(drawn, &vehicles.signatures(), &vehicles.rails()?) {
+        Some(vehicles) => match baker.vehicles(drawn, &faces.of_instances(), &vehicles.rails()?) {
             Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
             Err(error) => (None, Some(error.to_string())),
         },

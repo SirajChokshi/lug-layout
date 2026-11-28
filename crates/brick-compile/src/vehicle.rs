@@ -1475,7 +1475,11 @@ fn analyse<L: Library>(
             |j| in_vehicle(j) && bounds[j][1][1] <= top,
             &mut seen,
         );
-        if !group.iter().any(|j| axles.iter().any(|a| a.instance == *j)) {
+        let carried = axles
+            .iter()
+            .filter(|axle| group.binary_search(&axle.instance).is_ok())
+            .count();
+        if carried == 0 || carried == axles.len() {
             continue;
         }
         if !hangs_only_from(i, &group, neighbours, &placed) {

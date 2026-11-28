@@ -760,13 +760,6 @@ export const StudPrimitive = v.object({
 export type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
 export const CompilerVehicles = v.object({
-  parts: v.object({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   railHeads: v.array(
     v.object({ railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText }),
   ),
@@ -1940,13 +1933,6 @@ export const Palette = v.strictObject({
   ),
   omrSource: BundleSource,
   models: v.array(PaletteModel),
-  vehicleParts: v.strictObject({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   audit: v.array(AuditGroup),
   connectivitySource: BundleSource,
   producedColorSource: v.optional(v.string()),

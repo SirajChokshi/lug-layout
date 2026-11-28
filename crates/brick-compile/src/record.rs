@@ -452,7 +452,30 @@ mod tests {
                 [f64::INFINITY, 0.0, f64::MIN_POSITIVE / 4.0],
             ],
             tree_order: (0..triangles).rev().collect(),
+            rolling: Some(vec![
+                RollingSurface {
+                    axis: 0,
+                    at: [i32::MIN, -544],
+                    from: -832,
+                    to: -744,
+                    radii: [328, 336],
+                },
+                RollingSurface {
+                    axis: 2,
+                    at: [0, i32::MAX],
+                    from: 744,
+                    to: 832,
+                    radii: [336, 328],
+                },
+            ]),
         }
+    }
+
+    fn rolling_bytes(record: &BakeRecord) -> usize {
+        1 + record
+            .rolling
+            .as_ref()
+            .map_or(0, |surfaces| 4 + surfaces.len() * SURFACE_BYTES)
     }
 
     fn same_bits(a: &BakeRecord, b: &BakeRecord) -> bool {
@@ -471,16 +494,22 @@ mod tests {
             && a.whole_bounds.map(|c| c.map(f64::to_bits))
                 == b.whole_bounds.map(|c| c.map(f64::to_bits))
             && a.tree_order == b.tree_order
+            && a.rolling == b.rolling
     }
 
     #[test]
     fn a_record_keeps_every_bit_in_narrow_and_wide_encodings() {
         for vertices in [9, WIDE_VERTICES * 3] {
-            let original = record(vertices, 5);
-            let bytes = original.encode().expect("encode");
-            let decoded = BakeRecord::decode(&bytes).expect("decode");
-            assert!(same_bits(&original, &decoded), "{vertices} vertices");
-            assert_eq!(decoded.encode().expect("re-encode"), bytes);
+            for rolling in [true, false] {
+                let mut original = record(vertices, 5);
+                if !rolling {
+                    original.rolling = None;
+                }
+                let bytes = original.encode().expect("encode");
+                let decoded = BakeRecord::decode(&bytes).expect("decode");
+                assert!(same_bits(&original, &decoded), "{vertices} vertices");
+                assert_eq!(decoded.encode().expect("re-encode"), bytes);
+            }
         }
         let narrow = record(9, 0).encode().expect("narrow").len();
         let wide = record(WIDE_VERTICES * 3, 0).encode().expect("wide").len();
@@ -566,7 +595,16 @@ mod tests {
             }),
             "groups that sum to whole triangles but split one"
         );
-        let order_start = bytes.len() - original.tree_order.len() * 2;
+        let rolling_start = bytes.len() - rolling_bytes(&original);
+        assert_eq!(
+            BakeRecord::decode(&patched(&bytes, rolling_start, &[2])),
+            Err(RecordError::Rolling { flag: 2 })
+        );
+        assert_eq!(
+            BakeRecord::decode(&patched(&bytes, rolling_start + 1 + 4, &[3])),
+            Err(RecordError::SurfaceAxis { axis: 3 })
+        );
+        let order_start = rolling_start - original.tree_order.len() * 2;
         assert_eq!(
             BakeRecord::decode(&patched(
                 &bytes,

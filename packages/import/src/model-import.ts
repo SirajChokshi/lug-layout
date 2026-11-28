@@ -57,7 +57,7 @@ import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
 import { TimeSpent } from "./time-spent.ts";
-import { bakeReceptors, type BakeReceptors } from "./bake-receptors.ts";
+import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import type { RecordStats } from "./verified-files.ts";
 
 export interface ImportJob {
@@ -392,7 +392,7 @@ interface Assembled {
 
 interface DrawnInstances {
   readonly mask: Uint8Array;
-  readonly receptors: Promise<BakeReceptors>;
+  readonly faces: Promise<BakeFaces>;
 }
 
 interface BakeRounds {
@@ -598,10 +598,10 @@ export class ModelImportEngine {
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
       ),
     );
-    const receptors = loading.then((loads) =>
-      bakeReceptors(assembled.result.partIndex, loadedConnectors(loads)),
+    const faces = loading.then((loads) =>
+      bakeFaces(assembled.result.partIndex, loadedConnectors(loads)),
     );
-    receptors.catch(() => undefined);
+    faces.catch(() => undefined);
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
     );
@@ -620,7 +620,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, receptors },
+      { mask: assembled.drawn, faces },
       recordFiles,
       custom,
       spent,
@@ -933,7 +933,7 @@ export class ModelImportEngine {
       }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
-        receptors: await drawn.receptors,
+        faces: await drawn.faces,
         shard: { from: 0, to: 0, of, visibilityOnly: false },
         keepParts: true,
       };

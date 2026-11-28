@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use brick_compile::cover::CoverShard;
-use brick_compile::vehicle::{RailHeadBand, VehicleSignatures};
+use brick_compile::vehicle::RailHeadBand;
 use brick_compile::Lod;
 use serde::Deserialize;
 
@@ -160,18 +160,7 @@ pub struct InlineCheck {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct VehicleInputs {
-    parts: VehicleParts,
     rail_heads: Vec<RailHead>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct VehicleParts {
-    bogie_pivots: Vec<String>,
-    pivot_pins: Vec<String>,
-    wheelsets: Vec<String>,
-    wheels: Vec<String>,
-    couplers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -183,16 +172,6 @@ struct RailHead {
 }
 
 impl VehicleInputs {
-    pub fn signatures(&self) -> VehicleSignatures {
-        VehicleSignatures {
-            bogie_pivots: self.parts.bogie_pivots.clone(),
-            pivot_pins: self.parts.pivot_pins.clone(),
-            wheelsets: self.parts.wheelsets.clone(),
-            wheels: self.parts.wheels.clone(),
-            couplers: self.parts.couplers.clone(),
-        }
-    }
-
     pub fn rails(&self) -> Result<Vec<RailHeadBand>, String> {
         self.rail_heads
             .iter()

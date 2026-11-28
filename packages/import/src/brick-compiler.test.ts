@@ -22,11 +22,11 @@ import {
   type RecordFiles,
   type VisibilityBakeRequest,
 } from "./brick-compiler.ts";
-import { bakeReceptors } from "./bake-receptors.ts";
+import { bakeFaces } from "./bake-faces.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = fileURLToPath(new URL("../../../.cache/ldraw/", import.meta.url));
-const RECORD_MAGIC = "BRRBAKE1";
+const RECORD_MAGIC = "BRRBAKE2";
 const PARTS = ["3001.dat", "3040b.dat", "3626c.dat"];
 const COMPILE_TIMEOUT_MS = 60_000;
 const STACKED_BESIDE_A_SLOPE = [
@@ -217,7 +217,7 @@ it(
     };
     const request: PlacementBakeRequest = {
       ...inputs,
-      receptors: bakeReceptors(new Uint32Array(3), [null]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
     };
     const placementRequest: PlacementBakeRequest = {
       ...request,
@@ -252,7 +252,7 @@ it(
 );
 
 it(
-  "bakes a placement request that carries no receptor segments, as an app from before receptors sends it, exactly like one whose parts have no receptors",
+  "bakes a placement request that carries no connector face segments, as an app from before them sends it, exactly like one whose parts have no faces",
   async () => {
     const { manifest, compiler } = await bundleCompiler();
     const paths = await libraryPaths();
@@ -266,13 +266,13 @@ it(
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
     };
-    const fromAnEarlierApp: Omit<PlacementBakeRequest, "receptors"> = inputs;
-    const withoutReceptors: PlacementBakeRequest = {
+    const fromAnEarlierApp: Omit<PlacementBakeRequest, "faces"> = inputs;
+    const withoutFaces: PlacementBakeRequest = {
       ...inputs,
-      receptors: bakeReceptors(new Uint32Array(3), [null]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
     };
 
-    const sent = await baked(compiler, withoutReceptors, library, paths, null);
+    const sent = await baked(compiler, withoutFaces, library, paths, null);
     const unsent = await baked(
       compiler,
       fromAnEarlierApp as PlacementBakeRequest,
@@ -315,7 +315,7 @@ it(
     const request: BakeRequest = {
       source: BRICK_ON_SLOPE,
       drawn: new Uint8Array([1, 1]),
-      receptors: bakeReceptors(new Uint32Array(2), [null]),
+      faces: bakeFaces(new Uint32Array(2), [null]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
       translucentColors: [],
@@ -372,7 +372,7 @@ it(
     const request: PlacementBakeRequest = {
       source: STACKED_BESIDE_A_SLOPE,
       drawn: new Uint8Array([1, 1, 1]),
-      receptors: bakeReceptors(new Uint32Array(3), [null]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
       translucentColors: [],
