@@ -64,7 +64,7 @@ import {
 import { LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16 } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { CHUNK_LDU, ZETA16_ORDER } from "@brr/math";
@@ -83,6 +83,7 @@ import {
   type NoteRecordV2,
   type ImportedFile,
   type NoteShardV2,
+  type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
   type WorldIndexEntry,
@@ -11138,6 +11139,84 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(loop.undo).toBe(`lay ${loop.laid - siding.laid} pieces`);
   expect(oval).toEqual({ laid: loop.laid + 20, ends: loop.ends, undo: "lay 20 pieces" });
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
+}, 120_000);
+
+function laidBeside(before: ReadonlyArray<TrackRecordV2>, editor: IEditor) {
+  const partsBefore = new Set(before.map((record) => record.ref));
+  const laid = editor.dump().laidTrack;
+  const z = laid.reduce(
+    (sum, record) => sum + zeta16ToStuds(zeta16(record.position.map(BigInt))).z,
+    0,
+  );
+  return {
+    side: Math.sign(z),
+    newParts: laid
+      .filter((record) => !partsBefore.has(record.ref))
+      .map(({ ref, heading }) => ({ ref, heading })),
+    undo: editor.snapshot().history.undoLabel,
+  };
+}
+
+it("turns a passing siding or a switch held over a user's own track end for end on R and to its other hand on X, still in place of a stretch of the run", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)(
+    [runStart, 0],
+    [runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+  );
+  const over: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, 0];
+  const laidWith = (item: string, keys: ReadonlyArray<"r" | "x">) => {
+    const before = editor.dump().laidTrack;
+    editor.chooseItem(item);
+    heldDetail(editor, backend, over);
+    for (const key of keys) {
+      if (key === "r") editor.rotate(0);
+      else editor.mirrorPiece();
+    }
+    const detail = toolHints(editor.snapshot()).detail;
+    editor.click(0, 0, 0);
+    const laid = laidBeside(before, editor);
+    editor.undo(0);
+    return { detail, ...laid };
+  };
+  const siding = blueprintId("passing-siding", TRACK_SYSTEM);
+  const sidingAsHeld = laidWith(siding, []);
+  const sidingTurned = laidWith(siding, ["r"]);
+  const sidingMirrored = laidWith(siding, ["x"]);
+  const sidingTurnedBack = laidWith(siding, ["r", "r"]);
+  const switchPiece = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+  const switchAsHeld = laidWith(switchPiece, []);
+  const switchTurned = laidWith(switchPiece, ["r"]);
+  const switchMirrored = laidWith(switchPiece, ["x"]);
+  const [held] = switchAsHeld.newParts;
+  if (!held) throw new Error("the held switch laid nothing");
+
+  expect(new Set([sidingAsHeld, sidingTurned, sidingMirrored].map((laid) => laid.detail))).toEqual(
+    new Set(["goes in place of 8 pieces exactly"]),
+  );
+  expect(sidingAsHeld.side).not.toBe(0);
+  expect({
+    turned: { side: sidingTurned.side, undo: sidingTurned.undo },
+    mirrored: { side: sidingMirrored.side, undo: sidingMirrored.undo },
+    turnedBack: { side: sidingTurnedBack.side, undo: sidingTurnedBack.undo },
+  }).toEqual({
+    turned: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
+    mirrored: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
+    turnedBack: { side: sidingAsHeld.side, undo: sidingAsHeld.undo },
+  });
+  expect({ turned: switchTurned.newParts, mirrored: switchMirrored.newParts }).toEqual({
+    turned: [{ ref: held.ref, heading: (held.heading + ZETA16_ORDER / 2) % ZETA16_ORDER }],
+    mirrored: [{ ref: expect.not.stringMatching(held.ref), heading: held.heading }],
+  });
 }, 120_000);
 
 const PASSING_LOOP_SCENE = new URL(
