@@ -10,7 +10,7 @@ import {
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
 import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
-import { LIBRARY_SHELVES, SHELF_LABEL, type LibraryShelf } from "./library-shelves.ts";
+import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
 import type { IPaletteCatalog } from "./palette-catalog.ts";
 import type { IPaletteMemory } from "./palette-memory.ts";
@@ -40,7 +40,7 @@ export interface PaletteColors {
 }
 
 export interface PaletteShelf {
-  readonly shelf: LibraryShelf;
+  readonly shelf: string;
   readonly label: string;
   readonly rows: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
@@ -97,19 +97,25 @@ function browseRow(index: PaletteIndex, entry: PaletteEntry, current: number | n
 }
 
 function shelfOf(item: CatalogItemView | undefined): LibraryShelf {
-  return item?.shelf ?? "other";
+  return item?.shelf ?? OTHER_SETS;
 }
 
 function shelves(
   rows: ReadonlyArray<PaletteRow>,
   skipped: ReadonlyArray<SkippedCatalogModel>,
 ): ReadonlyArray<PaletteShelf> {
-  return LIBRARY_SHELVES.map((shelf) => ({
-    shelf,
-    label: SHELF_LABEL[shelf],
-    rows: rows.filter((row) => shelfOf(row.entry.items[0]) === shelf),
-    unplaceable: skipped.filter((model) => shelfOf(model.item) === shelf),
-  })).filter((shelf) => shelf.rows.length + shelf.unplaceable.length > 0);
+  const shown = new Map(
+    [
+      ...rows.map((row) => shelfOf(row.entry.items[0])),
+      ...skipped.map((model) => shelfOf(model.item)),
+    ].map((shelf) => [shelf.id, shelf]),
+  );
+  return [...shown.values()].toSorted(compareShelves).map((shelf) => ({
+    shelf: shelf.id,
+    label: shelf.label,
+    rows: rows.filter((row) => shelfOf(row.entry.items[0]).id === shelf.id),
+    unplaceable: skipped.filter((model) => shelfOf(model.item).id === shelf.id),
+  }));
 }
 
 function section(
