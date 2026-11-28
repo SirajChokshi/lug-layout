@@ -214,21 +214,21 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "extend-straight",
-    title: "Lay a straight on the track end",
+    title: "Lay straight",
     group: "Edit",
     keys: [{ key: "w" }],
     keywords: "append extend next piece forward rail",
   },
   {
     id: "extend-left",
-    title: "Lay a left curve on the track end",
+    title: "Lay left curve",
     group: "Edit",
     keys: [{ key: "a" }],
     keywords: "append extend next piece turn bend rail",
   },
   {
     id: "extend-right",
-    title: "Lay a right curve on the track end",
+    title: "Lay right curve",
     group: "Edit",
     keys: [{ key: "d" }],
     keywords: "append extend next piece turn bend rail",
@@ -242,7 +242,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "close-zone",
-    title: "Close the zone being drawn",
+    title: "Close zone",
     group: "Edit",
     keys: [{ key: "Enter" }],
     keywords: "finish polygon complete corners",
@@ -270,7 +270,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "raise-track",
-    title: "Draw track one plate higher",
+    title: "Raise track a plate",
     group: "Edit",
     keys: [{ key: "PageUp" }],
     keywords: "height elevation raise bridge viaduct ramp up",
@@ -278,7 +278,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "lower-track",
-    title: "Draw track one plate lower",
+    title: "Lower track a plate",
     group: "Edit",
     keys: [{ key: "PageDown" }],
     keywords: "height elevation lower ramp down",
@@ -286,7 +286,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "raise-track-brick",
-    title: "Draw track one brick higher",
+    title: "Raise track a brick",
     group: "Edit",
     keys: [{ key: "PageUp", shift: true }],
     keywords: "height elevation raise bridge viaduct",
@@ -294,7 +294,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "lower-track-brick",
-    title: "Draw track one brick lower",
+    title: "Lower track a brick",
     group: "Edit",
     keys: [{ key: "PageDown", shift: true }],
     keywords: "height elevation lower",
@@ -437,7 +437,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "centre",
-    title: "Centre on the cursor",
+    title: "Centre on cursor",
     group: "View",
     keys: [{ key: "c" }],
     keywords: "center look at",
@@ -496,7 +496,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { id: "zoom-out", title: "Zoom out", group: "View", keys: [{ key: "-" }], repeats: true },
   {
     id: "toggle-joins",
-    title: "Show road join markers",
+    title: "Show road joins",
     group: "View",
     keys: [{ key: "j" }],
     keywords: "toggle edges open mismatch",
