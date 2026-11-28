@@ -1065,7 +1065,7 @@ export class EditorPage {
     }));
   }
 
-  async showPlanIssue(rule: string, text: string): Promise<void> {
+  async showPlanIssue(rule: string, text: string | RegExp): Promise<void> {
     await this.page
       .locator(`.plan-checks > li[data-check="${rule}"] .plan-issue`)
       .filter({ hasText: text })
