@@ -158,7 +158,7 @@
           ],
           "heading": 0,
           "status": "certified",
-          "residualLdu": 7.837739514543061e-14
+          "residualLdu": 0
         }
       ],
       "routes": [
@@ -840,7 +840,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/53401s02.dat",
+          "marker": "end face in s/53401s02.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -854,7 +854,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/53401s02.dat",
+          "marker": "end face in s/53401s02.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -892,7 +892,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/53400s03.dat",
+          "marker": "end face in s/53400s02.dat",
           "derivation": "reference end",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -906,8 +906,8 @@
         },
         {
           "connector": 1,
-          "marker": "s/53400s04.dat",
-          "derivation": "arc: radius 40 studs from the file's !HELP rotation point (0/-800), turn -1 step from the end markers; not certified (no unique field candidate within the file's precision)",
+          "marker": "end face in s/53400s02.dat",
+          "derivation": "arc: radius 40 studs from the file's !HELP rotation point (0/-800), turn -1 step from the end faces; not certified (no unique field candidate within the file's precision)",
           "markerResidualLdu": 0.0014562446749266655,
           "railCentreOffsetLdu": {
             "numerator": "195108374373855055069752931943429194095978908522043596733216293738449439116332647011437328213287617530297",
@@ -944,12 +944,12 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
             "numerator": "24838788000107555",
-            "denominator": "2535301200456458802993406410752"
+            "denominator": "5070602400912917605986812821504"
           },
           "railHalfSpacingLdu": {
             "numerator": "101",
@@ -958,12 +958,12 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
-          "markerResidualLdu": 7.837739514543061e-14,
+          "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
-            "numerator": "-180081213000779783",
-            "denominator": "2535301200456458802993406410752"
+            "numerator": "24838788000107555",
+            "denominator": "10141204801825835211973625643008"
           },
           "railHalfSpacingLdu": {
             "numerator": "101",
@@ -996,7 +996,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1010,7 +1010,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 7.593188655619088e-7,
           "railCentreOffsetLdu": {
@@ -1048,7 +1048,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1062,7 +1062,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1076,7 +1076,7 @@
         },
         {
           "connector": 2,
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 8.920717675664491e-7,
           "railCentreOffsetLdu": {
@@ -1138,7 +1138,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1152,7 +1152,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1166,7 +1166,7 @@
         },
         {
           "connector": 2,
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 8.920717675664491e-7,
           "railCentreOffsetLdu": {
@@ -1228,7 +1228,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1242,7 +1242,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1256,7 +1256,7 @@
         },
         {
           "connector": 2,
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 8.920717675664491e-7,
           "railCentreOffsetLdu": {
@@ -1318,7 +1318,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1332,7 +1332,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1346,7 +1346,7 @@
         },
         {
           "connector": 2,
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 8.920717675664491e-7,
           "railCentreOffsetLdu": {
@@ -1408,7 +1408,7 @@
       "connectors": [
         {
           "connector": 0,
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1422,7 +1422,7 @@
         },
         {
           "connector": 1,
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1436,7 +1436,7 @@
         },
         {
           "connector": 2,
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {
@@ -1450,7 +1450,7 @@
         },
         {
           "connector": 3,
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
           "markerResidualLdu": 0,
           "railCentreOffsetLdu": {

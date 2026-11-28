@@ -6,12 +6,13 @@ import {
   parseExactDecimal,
   type ExactDecimal,
 } from "@brr/math";
+import { affineFromLdraw, compose, IDENTITY, type Affine, type Vec3 } from "./affine.ts";
 import type { LdrawLibrary } from "./library.ts";
-import { isStudPrimitive } from "./parse.ts";
+import { isStudPrimitive, printedUnit } from "./parse.ts";
 
 export type ExactVec3 = readonly [ExactDecimal, ExactDecimal, ExactDecimal];
 
-type ExactAffine = readonly ExactDecimal[];
+export type ExactAffine = readonly ExactDecimal[];
 
 export interface ExactPolygon {
   readonly vertices: ReadonlyArray<ExactVec3>;
@@ -19,7 +20,7 @@ export interface ExactPolygon {
 
 const SUBFILE_NUMBER_COUNT = 12;
 const ONE = exactDecimal(1n, 0);
-const EXACT_IDENTITY: ExactAffine = [
+export const EXACT_IDENTITY: ExactAffine = [
   ONE,
   EXACT_DECIMAL_ZERO,
   EXACT_DECIMAL_ZERO,
@@ -54,7 +55,7 @@ function dot3(
   );
 }
 
-function applyExactly(matrix: ExactAffine, [px, py, pz]: ExactVec3): ExactVec3 {
+export function applyExactly(matrix: ExactAffine, [px, py, pz]: ExactVec3): ExactVec3 {
   const at = (index: number) => entry(matrix, index);
   return [
     addExactDecimal(dot3(at(0), px, at(1), py, at(2), pz), at(9)),
@@ -63,7 +64,7 @@ function applyExactly(matrix: ExactAffine, [px, py, pz]: ExactVec3): ExactVec3 {
   ];
 }
 
-function composeExactly(outer: ExactAffine, inner: ExactAffine): ExactAffine {
+export function composeExactly(outer: ExactAffine, inner: ExactAffine): ExactAffine {
   const o = (index: number) => entry(outer, index);
   const i = (index: number) => entry(inner, index);
   const linear = [0, 1, 2].flatMap((row) =>
@@ -99,9 +100,93 @@ function verticesOf(tokens: ReadonlyArray<string>, count: number): ReadonlyArray
   });
 }
 
-export interface ExactPlacement {
-  readonly origin: ExactVec3;
-  readonly visitVertices: (visit: (vertex: ExactVec3) => void) => void;
+export interface PlacementNode {
+  readonly file: string;
+  readonly parent: number;
+  readonly depth: number;
+  readonly local: ExactAffine;
+  readonly localUnits: ReadonlyArray<number>;
+  readonly world: ExactAffine;
+  readonly floatWorld: Affine;
+}
+
+export interface TreePolygon {
+  readonly node: number;
+  readonly local: ReadonlyArray<ExactVec3>;
+  readonly localUnits: ReadonlyArray<Vec3>;
+  readonly vertices: ReadonlyArray<ExactVec3>;
+}
+
+export interface PlacementTree {
+  readonly nodes: ReadonlyArray<PlacementNode>;
+  readonly polygons: ReadonlyArray<TreePolygon>;
+}
+
+const NO_PARENT = -1;
+const PLACEMENT_TOKENS = SUBFILE_NUMBER_COUNT + 1;
+
+function placementUnits(tokens: ReadonlyArray<string>): ReadonlyArray<number> {
+  const units = tokens.slice(1, PLACEMENT_TOKENS).map(printedUnit);
+  return [...units.slice(3), ...units.slice(0, 3)];
+}
+
+function vertexUnits(tokens: ReadonlyArray<string>, count: number): ReadonlyArray<Vec3> {
+  return Array.from({ length: count }, (_, index): Vec3 => {
+    const [x = "0", y = "0", z = "0"] = tokens.slice(1 + index * 3, 4 + index * 3);
+    return [printedUnit(x), printedUnit(y), printedUnit(z)];
+  });
+}
+
+export function exactPlacementTree(
+  library: LdrawLibrary,
+  part: string,
+  skipStuds: boolean,
+): PlacementTree {
+  const nodes: PlacementNode[] = [];
+  const polygons: TreePolygon[] = [];
+  const visit = (index: number): void => {
+    const node = nodes[index];
+    if (node === undefined) throw new Error(`placement ${index} was not recorded`);
+    const file = library.load(node.file);
+    if (file === undefined) throw new Error(`${node.file} is not in the pinned library`);
+    for (const line of file.lines) {
+      if (line.kind === "geometry" && (line.type === 3 || line.type === 4)) {
+        const local = verticesOf(line.tokens, line.type);
+        polygons.push({
+          node: index,
+          local,
+          localUnits: vertexUnits(line.tokens, line.type),
+          vertices: local.map((vertex) => applyExactly(node.world, vertex)),
+        });
+      } else if (line.kind === "subfile" && !(skipStuds && isStudPrimitive(line.reference))) {
+        const local = placementOf(line.tokens);
+        nodes.push({
+          file: line.reference,
+          parent: index,
+          depth: node.depth + 1,
+          local,
+          localUnits: placementUnits(line.tokens),
+          world: composeExactly(node.world, local),
+          floatWorld: compose(
+            node.floatWorld,
+            affineFromLdraw(line.tokens.slice(1, PLACEMENT_TOKENS).map(Number)),
+          ),
+        });
+        visit(nodes.length - 1);
+      }
+    }
+  };
+  nodes.push({
+    file: `${part}.dat`.toLowerCase(),
+    parent: NO_PARENT,
+    depth: 0,
+    local: EXACT_IDENTITY,
+    localUnits: EXACT_IDENTITY.map(() => 0),
+    world: EXACT_IDENTITY,
+    floatWorld: IDENTITY,
+  });
+  visit(0);
+  return { nodes, polygons };
 }
 
 function visitPolygons(
@@ -140,34 +225,4 @@ export function exactPolygons(
     polygons.push(polygon),
   );
   return polygons;
-}
-
-export function exactPlacements(
-  library: LdrawLibrary,
-  part: string,
-  files: ReadonlySet<string>,
-): ReadonlyArray<ExactPlacement> {
-  const placements: ExactPlacement[] = [];
-  const visit = (name: string, world: ExactAffine): void => {
-    const file = library.load(name);
-    if (file === undefined) throw new Error(`${name} is not in the pinned library`);
-    for (const line of file.lines) {
-      if (line.kind !== "subfile" || isStudPrimitive(line.reference)) continue;
-      const placement = composeExactly(world, placementOf(line.tokens));
-      if (!files.has(line.reference)) {
-        visit(line.reference, placement);
-        continue;
-      }
-      const reference = line.reference;
-      placements.push({
-        origin: [entry(placement, 9), entry(placement, 10), entry(placement, 11)],
-        visitVertices: (visitVertex) =>
-          visitPolygons(library, reference, placement, true, (polygon) =>
-            polygon.vertices.forEach(visitVertex),
-          ),
-      });
-    }
-  };
-  visit(`${part}.dat`.toLowerCase(), EXACT_IDENTITY);
-  return placements;
 }
