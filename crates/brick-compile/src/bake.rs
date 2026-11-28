@@ -85,9 +85,7 @@ pub type RecordShelf = HashMap<String, Arc<BakeRecord>>;
 pub fn known_parts(records: &RecordShelf) -> KnownParts {
     let mut known = KnownParts::default();
     for (reference, record) in records {
-        known
-            .bounds
-            .insert(reference.clone(), record.whole_bounds);
+        known.bounds.insert(reference.clone(), record.whole_bounds);
         if let Some(surfaces) = &record.rolling {
             known.rolling.insert(reference.clone(), surfaces.clone());
         }

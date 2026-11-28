@@ -88,7 +88,9 @@ fn instances_of(vehicle: &Vehicle) -> Vec<usize> {
 
 #[test]
 fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors() {
-    let vehicles = Pipeline::new().vehicles(MY_WAGONS).expect("the wagons are read");
+    let vehicles = Pipeline::new()
+        .vehicles(MY_WAGONS)
+        .expect("the wagons are read");
 
     let summary: Vec<_> = vehicles
         .iter()
@@ -126,7 +128,10 @@ fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
 
     let wagon_lines = 11;
     assert_eq!(vehicles.len(), 1);
-    assert_eq!(instances_of(&vehicles[0]), (0..wagon_lines).collect::<Vec<_>>());
+    assert_eq!(
+        instances_of(&vehicles[0]),
+        (0..wagon_lines).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -171,7 +176,11 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
     assert_eq!(
         vehicles
             .iter()
-            .map(|vehicle| (vehicle.guide_kind, vehicle.bogies.len(), vehicle.wheelsets.len()))
+            .map(|vehicle| (
+                vehicle.guide_kind,
+                vehicle.bogies.len(),
+                vehicle.wheelsets.len()
+            ))
             .collect::<Vec<_>>(),
         vec![(GuideKind::FixedAxle, 0, 2)]
     );

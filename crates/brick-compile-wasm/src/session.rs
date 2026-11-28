@@ -30,8 +30,8 @@ fn ms(elapsed: Duration) -> f64 {
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
 
 use crate::connectors::ConnectorInference;
-use crate::frame::{respond, split, Body, Request};
 use crate::faces::DrawnFaces;
+use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, PartOutcome, Reply, Section, VehicleHeader,

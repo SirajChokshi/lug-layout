@@ -5,11 +5,10 @@ use std::rc::Rc;
 use crate::affine::{Affine, Vec3};
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 use crate::connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
-    ROUND,
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
 use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
-use crate::identify::{sixteenths, SIXTEENTHS_PER_LDU};
+use crate::identify::SIXTEENTHS_PER_LDU;
 use crate::lattice::{describe_malformed, MalformedGeometry};
 use crate::model::ModelInstance;
 use crate::pieces::PieceNumbering;
@@ -334,9 +333,17 @@ fn axis_unit(axis: usize) -> Vec3 {
     unit
 }
 
+fn direction_sign(direction: u8) -> i32 {
+    if direction.is_multiple_of(2) {
+        1
+    } else {
+        -1
+    }
+}
+
 fn direction_unit(direction: u8) -> Option<Vec3> {
     let axis = usize::from(direction / 2);
-    (axis < 3).then(|| scale(axis_unit(axis), if direction % 2 == 0 { 1.0 } else { -1.0 }))
+    (axis < 3).then(|| scale(axis_unit(axis), f64::from(direction_sign(direction))))
 }
 
 fn lattice_direction(v: Vec3) -> Option<u8> {
@@ -353,10 +360,6 @@ fn lattice_direction(v: Vec3) -> Option<u8> {
             None
         }
     })
-}
-
-fn opposite(direction: u8) -> u8 {
-    direction ^ 1
 }
 
 struct PlanFrame {
@@ -441,8 +444,7 @@ fn rides(bands: &[RollingSurface], centre: i64, rail: &RailHeadBand) -> Option<F
         places,
     } = rail.head;
     let per_place = 10i128.pow(places);
-    let position =
-        |sixteenths: i32| i128::from(sixteenths) * i128::from(HALVES) * per_place;
+    let position = |sixteenths: i32| i128::from(sixteenths) * i128::from(HALVES) * per_place;
     let lanes: Vec<Lane> = bands
         .iter()
         .filter(|band| band.from < band.to)
@@ -720,8 +722,7 @@ impl<'a, L: Library> Geometry<'a, L> {
                 }
                 let surfaces = self.rolling(&placed.part)?;
                 let lines = Rc::new(axle_lines(&surfaces, self.gear.rails));
-                self.lines
-                    .insert(placed.part.clone(), Rc::clone(&lines));
+                self.lines.insert(placed.part.clone(), Rc::clone(&lines));
                 lines
             }
         };
@@ -902,8 +903,7 @@ fn contact_graph(bounds: &[Bounds], surfaces: &[Option<f64>]) -> Vec<Vec<usize>>
     let mut neighbours = vec![Vec::new(); bounds.len()];
     for i in 0..bounds.len() {
         for j in (i + 1)..bounds.len() {
-            let resting =
-                stands_on(surfaces[i], &bounds[j]) || stands_on(surfaces[j], &bounds[i]);
+            let resting = stands_on(surfaces[i], &bounds[j]) || stands_on(surfaces[j], &bounds[i]);
             if !resting && in_contact(&bounds[i], &bounds[j]) {
                 neighbours[i].push(j);
                 neighbours[j].push(i);
@@ -1118,7 +1118,6 @@ fn measure_axle<L: Library>(
 
 struct PlacedFace<'f> {
     face: &'f PartFace,
-    origin: Vec3,
     direction: Option<u8>,
     shape: Option<SnapShape>,
 }
@@ -1134,48 +1133,11 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .iter()
         .map(|face| PlacedFace {
             face,
-            origin: placed.matrix.apply(
-                face.origin
-                    .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-            ),
             direction: direction_unit(face.direction)
                 .and_then(|unit| lattice_direction(rotate(&placed.matrix, unit))),
             shape: face.shape(),
         })
         .collect()
-}
-
-fn engaged(male: &PlacedFace, female: &PlacedFace) -> bool {
-    if male.face.gender != Gender::Male || female.face.gender != Gender::Female {
-        return false;
-    }
-    let (Some(towards), Some(facing), Some(male_shape), Some(female_shape)) =
-        (male.direction, female.direction, &male.shape, &female.shape)
-    else {
-        return false;
-    };
-    if facing != opposite(towards) {
-        return false;
-    }
-    let along = usize::from(towards / 2);
-    let [Some(x), Some(y), Some(z)] = sub(female.origin, male.origin).map(sixteenths) else {
-        return false;
-    };
-    let offset = [x, y, z];
-    if (0..3).any(|axis| axis != along && offset[axis] != 0) {
-        return false;
-    }
-    let sign = if towards % 2 == 0 { 1 } else { -1 };
-    let Ok(offset) = i32::try_from(offset[along] * sign) else {
-        return false;
-    };
-    Mate::new(male_shape, female_shape)
-        .offsets()
-        .contains(offset)
-}
-
-fn joined(a: &PlacedFace, b: &PlacedFace) -> bool {
-    engaged(a, b) || engaged(b, a)
 }
 
 fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
@@ -1190,7 +1152,7 @@ fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
     {
         return None;
     }
-    let sign = if first.face.direction % 2 == 0 { 1 } else { -1 };
+    let sign = direction_sign(first.face.direction);
     let top = upward.iter().copied().reduce(|top, face| {
         if face.face.origin[along] * sign > top.face.origin[along] * sign {
             face
@@ -1220,29 +1182,6 @@ fn plate_top<L: Library>(
         .filter(|p| planar_length(p[0] - pivot[0], p[2] - pivot[2]) > PIN_CLEARANCE_LDU)
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max))
-}
-
-fn hangs_only_from(
-    pivot: usize,
-    group: &[usize],
-    neighbours: &[Vec<usize>],
-    faces: &HashMap<usize, Vec<PlacedFace>>,
-) -> bool {
-    let in_group = |instance: usize| group.binary_search(&instance).is_ok();
-    let none: &[PlacedFace] = &[];
-    let own = |instance: usize| faces.get(&instance).map_or(none, Vec::as_slice);
-    group.iter().all(|&member| {
-        neighbours[member]
-            .iter()
-            .filter(|&&other| faces.contains_key(&other) && !in_group(other))
-            .all(|&other| {
-                own(member).iter().all(|face| {
-                    own(other).iter().all(|touching| {
-                        !joined(face, touching) || (member == pivot && face.pivots())
-                    })
-                })
-            })
-    })
 }
 
 fn travels(placed: &ModelInstance, face: &PartFace, axles: &[Vec3]) -> bool {
@@ -1375,12 +1314,8 @@ fn running<L: Library>(
             continue;
         }
         let members = component(seed, &neighbours, |_| true, &mut seen);
-        let lowest = members
-            .iter()
-            .filter_map(|&i| surfaces[i])
-            .reduce(f64::min);
-        let rolls = lowest.is_some()
-            && !members.iter().any(|&i| stands_on(lowest, &bounds[i]));
+        let lowest = members.iter().filter_map(|&i| surfaces[i]).reduce(f64::min);
+        let rolls = lowest.is_some() && !members.iter().any(|&i| stands_on(lowest, &bounds[i]));
         if rolls {
             vehicles.push(members);
         } else {
@@ -1423,13 +1358,7 @@ pub fn detect_vehicles<L: Library>(
     let running = running(&mut geometry, instances)?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     for members in &running.vehicles {
-        vehicles.push(analyse(
-            &mut geometry,
-            instances,
-            faces,
-            &running,
-            members,
-        )?);
+        vehicles.push(analyse(&mut geometry, instances, faces, &running, members)?);
     }
     Ok(vehicles)
 }
@@ -1480,9 +1409,6 @@ fn analyse<L: Library>(
             .filter(|axle| group.binary_search(&axle.instance).is_ok())
             .count();
         if carried == 0 || carried == axles.len() {
-            continue;
-        }
-        if !hangs_only_from(i, &group, neighbours, &placed) {
             continue;
         }
         bogie_members.push((pivot, group));
@@ -1677,6 +1603,63 @@ mod tests {
         vehicles[0].sort_unstable();
         assert_eq!(vehicles, vec![vec![0, 1, 2, 3, 4]]);
         assert_eq!(loose, vec![vec![5], vec![6]]);
+    }
+
+    fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
+        RollingSurface {
+            axis: 0,
+            at: [-544, 0],
+            from,
+            to,
+            radii,
+        }
+    }
+
+    fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
+        half.iter()
+            .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
+            .collect()
+    }
+
+    #[test]
+    fn a_line_is_an_axle_only_where_mirrored_treads_cover_both_rail_heads_inside_flanges() {
+        let rails = [
+            RailHeadBand::from_decimals("ldraw:53401", "46.9", "53.1").expect("rail"),
+            RailHeadBand::from_decimals("ldraw:74746", "47.375", "53.625").expect("rail"),
+        ];
+        let axle = band(-672, 672, [40, 40]);
+        let tread = band(744, 832, [336, 328]);
+        let flank = band(704, 744, [464, 336]);
+        let flange = band(672, 704, [464, 464]);
+        let wheelset = [mirrored(&[tread, flank, flange]), vec![axle]].concat();
+        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle]].concat();
+        let narrow = [
+            mirrored(&[band(440, 520, [336, 336]), band(400, 440, [464, 464])]),
+            vec![band(-400, 400, [40, 40])],
+        ]
+        .concat();
+        let flange_on_the_head = [
+            mirrored(&[band(800, 900, [336, 336]), band(760, 800, [464, 464])]),
+            vec![band(-760, 760, [40, 40])],
+        ]
+        .concat();
+        let lopsided = [
+            vec![tread, flank, flange, axle],
+            vec![band(-840, -672, [336, 336])],
+        ]
+        .concat();
+        let detected = |bands: &[RollingSurface]| {
+            axle_lines(bands, &rails)
+                .iter()
+                .map(|line| line.centre)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(detected(&wheelset), vec![0]);
+        assert_eq!(detected(&rollers), Vec::<i64>::new());
+        assert_eq!(detected(&narrow), Vec::<i64>::new());
+        assert_eq!(detected(&flange_on_the_head), Vec::<i64>::new());
+        assert_eq!(detected(&lopsided), Vec::<i64>::new());
     }
 
     #[test]

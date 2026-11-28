@@ -76,7 +76,10 @@ impl std::fmt::Display for RecordError {
                 write!(f, "bake record rolling flag is {flag}, not 0 or 1")
             }
             RecordError::SurfaceAxis { axis } => {
-                write!(f, "bake record rolling surface has axis {axis}, not 0, 1 or 2")
+                write!(
+                    f,
+                    "bake record rolling surface has axis {axis}, not 0, 1 or 2"
+                )
             }
         }
     }
@@ -120,7 +123,10 @@ impl BakeRecord {
             mesh,
             studs: part.studs.clone(),
             whole_bounds,
-            rolling: part.rolling.as_ref().map(|rolling| rolling.surfaces.clone()),
+            rolling: part
+                .rolling
+                .as_ref()
+                .map(|rolling| rolling.surfaces.clone()),
         }
     }
 

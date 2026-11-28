@@ -124,13 +124,28 @@ impl<'a> Columns<'a> {
         };
         let faces = columns.directions.len();
         let sections = columns.codes.len();
-        one_each(SIXTEENTHS, columns.sixteenths.len(), COORDINATES * faces, "face coordinates")?;
+        one_each(
+            SIXTEENTHS,
+            columns.sixteenths.len(),
+            COORDINATES * faces,
+            "face coordinates",
+        )?;
         one_each(GENDERS, columns.genders.len(), faces, "faces")?;
         one_each(CAPS, columns.caps.len(), faces, "faces")?;
         one_each(SLIDES, columns.slides.len(), faces, "faces")?;
         one_each(GROUPS, columns.groups.len(), faces, "faces")?;
-        one_each(SECTION_SIZES, columns.sizes.len(), sections, "face sections")?;
-        one_each(SECTION_LENGTHS, columns.lengths.len(), sections, "face sections")?;
+        one_each(
+            SECTION_SIZES,
+            columns.sizes.len(),
+            sections,
+            "face sections",
+        )?;
+        one_each(
+            SECTION_LENGTHS,
+            columns.lengths.len(),
+            sections,
+            "face sections",
+        )?;
         one_each(
             SECTION_STARTS,
             columns.section_starts.len(),
@@ -196,13 +211,7 @@ fn receptor(face: &PartFace) -> Option<LatticeReceptor> {
     }
     Some(LatticeReceptor {
         pose: AxisPose::of_face(face.origin, face.direction)?,
-        shape: SnapShape::new(
-            face.caps,
-            face.slide,
-            face.group.as_deref(),
-            &face.sections,
-        )
-        .ok()?,
+        shape: SnapShape::new(face.caps, face.slide, face.group.as_deref(), &face.sections).ok()?,
     })
 }
 

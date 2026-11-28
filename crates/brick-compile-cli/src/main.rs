@@ -12,8 +12,7 @@ use brick_compile::compile::{
 use brick_compile::connect::{
     lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
     InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
-    TierRecord,
-    CONNECTIVITY_LICENSE,
+    TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
