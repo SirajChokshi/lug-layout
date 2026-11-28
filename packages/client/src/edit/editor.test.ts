@@ -6734,6 +6734,67 @@ it("places library tables a quarter turn at a time with their corner on the 8-st
   expect(tables()).toEqual(relaid);
 }, 240_000);
 
+it("lays club tables whose size is off the 8-stud grid flush against the tables beside them, side by side, front to back and when moved, so a user's model across the joint stands across a seam, not off the tables", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const tables = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const added = plans.addTableType({
+    name: "Club folding table",
+    widthMm: 1800,
+    depthMm: 750,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 4,
+  });
+  if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+  const width = 4500;
+  const depth = 1875;
+
+  editor.armTableType(added.value);
+  drag([width / 2, depth / 2], [width / 2, depth / 2]);
+  drag([width + 40 + width / 2, 30 + depth / 2], [width + 40 + width / 2, 30 + depth / 2]);
+  drag([width / 2 - 50, depth + 60 + depth / 2], [width / 2 - 50, depth + 60 + depth / 2]);
+  drag([2 * width + 230 + width / 2, depth / 2], [2 * width + 230 + width / 2, depth / 2]);
+  const stamped = tables();
+  editor.cancelGesture();
+  drag([2 * width + 300 + width / 2, depth / 2], [2 * width + 50 + width / 2, depth / 2]);
+  const moved = tables();
+  editor.setTableTool(false);
+  await placer(editor, backend)(brick, 600, depth + 10);
+  const planId = plans.activePlanId() ?? "";
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const issues = plans
+    .issues(planId)
+    .map((issue) => issue.rule)
+    .filter((rule) => rule !== "bomMapping");
+
+  const rect = (minX: number, minZ: number) => ({
+    minX,
+    minZ,
+    maxX: minX + width,
+    maxZ: minZ + depth,
+  });
+  expect(stamped).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(9280, 0)]);
+  expect(moved).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(2 * width, 0)]);
+  expect(issues).toEqual(["seam"]);
+}, 240_000);
+
 it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway and without catalog ids, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
