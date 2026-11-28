@@ -311,6 +311,21 @@ function scanIntervals(
   });
 }
 
+export interface TopRailPair {
+  readonly topY: ExactDecimal;
+  readonly heads: readonly [Interval, Interval];
+}
+
+export function topRailPair(levels: ReadonlyArray<LevelScan>): TopRailPair | null {
+  for (let length = 1; length <= levels.length; length += 1) {
+    const run = levels.slice(0, length);
+    const [top] = run;
+    const heads = railPairIntervals(run.flatMap((level) => level.intervals));
+    if (top !== undefined && heads !== null) return { topY: top.y, heads };
+  }
+  return null;
+}
+
 export function crossesScan(polygon: FlatPolygon, line: ScanLine): boolean {
   return scanIntervals([polygon.outline], line).length > 0;
 }

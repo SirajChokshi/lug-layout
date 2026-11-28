@@ -32,8 +32,8 @@ import {
   crossesScan,
   levelScansFromTop,
   mergedIntervals,
-  railPairIntervals,
   scanLineAlong,
+  topRailPair,
   type ExactPlanPoint,
   type FlatPolygon,
   type Interval,
@@ -50,6 +50,7 @@ export interface TrackEndPose {
 
 export interface FaceTrackEnd extends TrackEndPose {
   readonly face: readonly [ExactPlanPoint, ExactPlanPoint];
+  readonly outwardNormal: ExactPlanPoint;
 }
 
 type Bounds = ReadonlyArray<number>;
@@ -335,14 +336,8 @@ interface RailScan {
 function railScan(index: FlatIndex, line: ScanLine): RailScan {
   const levels = levelScansFromTop(index.near(line), line);
   const topHeads = mergedIntervals(levels[0]?.intervals ?? []).length;
-  for (let length = 1; length <= levels.length; length += 1) {
-    const run = levels.slice(0, length);
-    const [top] = run;
-    const heads = railPairIntervals(run.flatMap((level) => level.intervals));
-    if (top !== undefined && heads !== null)
-      return { pair: { topY: top.y, line, heads }, topHeads };
-  }
-  return { pair: null, topHeads };
+  const pair = topRailPair(levels);
+  return { pair: pair === null ? null : { ...pair, line }, topHeads };
 }
 
 function nothingRisesAcross(index: FlatIndex, line: ScanLine, lowest: ExactDecimal): boolean {
@@ -670,6 +665,7 @@ function endOf(tree: PlacementTree, candidate: Candidate): FaceTrackEnd {
     ),
     toleranceLdu: toleranceOf(tree, holder, face),
     face: [face.least.point, face.greatest.point],
+    outwardNormal: outward,
   };
 }
 

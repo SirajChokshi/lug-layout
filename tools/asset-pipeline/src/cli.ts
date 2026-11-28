@@ -118,6 +118,7 @@ import {
   licenseAuditReport,
   magnetSeatReports,
   paletteTrackCatalog,
+  paletteTrackParts,
   readSources,
   singlePartSceneReports,
   trackCatalogReports,
@@ -427,7 +428,7 @@ async function factsCommand(check: boolean): Promise<void> {
       auditLibrary,
       shadowLibrary,
     }),
-    ...geometryReports(lock.source, auditLibrary, shadowLibrary, studs),
+    ...geometryReports(lock.source, auditLibrary, shadowLibrary, studs, paletteTrackParts(palette)),
     ...singlePartSceneReports(new LdrawLibrary([ldrawRoot])),
     ...trackCatalogReports(auditLibrary, catalog),
     ...levelCrossingReports(
