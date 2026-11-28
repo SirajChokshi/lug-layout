@@ -187,7 +187,13 @@ interface SystemKit extends TrackSystemView {
 }
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
-const END_PICK_RADIUS_LDU = 3 * STUD_LDU;
+const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
+  Math.cos(heading * HEADING_RADIANS),
+);
+const HEADING_SIN = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
+  Math.sin(heading * HEADING_RADIANS),
+);
 const GROUND_PLATES = 0;
 const RAMP_HIGH_END = 1;
 const RAMP_CONNECTORS = 2;
@@ -211,6 +217,12 @@ interface SkippedIds {
 interface HeadingOutline {
   readonly outline: Float64Array;
   readonly box: Float64Array;
+}
+
+function reachToward(heading: number, dx: number, dz: number, aheadReachLdu: number): number {
+  const steps = normalizeHeading16(heading);
+  const ahead = dx * (HEADING_COS[steps] ?? 0) + dz * (HEADING_SIN[steps] ?? 0);
+  return ahead >= 0 ? aheadReachLdu : END_PICK_FLOOR_LDU;
 }
 
 function crossingOutlineKey(catalogIndex: number, pose: Pose16): string {
@@ -758,6 +770,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private endPlates: number[] = [];
   private endOwners: number[] = [];
   private openList: TrackEnd[] = [];
+  private endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
@@ -1258,28 +1271,38 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.placeablePiece(move.piece.id);
   }
 
-  endNear(xLdu: number, zLdu: number, except: number | null): number | null {
+  setEndReach(reachLdu: number): void {
+    this.endReachLdu = Number.isFinite(reachLdu)
+      ? Math.max(END_PICK_FLOOR_LDU, reachLdu)
+      : END_PICK_FLOOR_LDU;
+  }
+
+  endNear(
+    xLdu: number,
+    zLdu: number,
+    except: number | null,
+    aheadReachLdu = this.endReachLdu,
+  ): number | null {
     const studs = this.endStuds();
     let best = NO_END;
-    let bestDistance = END_PICK_RADIUS_LDU;
+    let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
       if (index === except) continue;
-      const distance = planeHypot(
-        (studs[slot] ?? 0) * STUD_LDU - xLdu,
-        (studs[slot + 1] ?? 0) * STUD_LDU - zLdu,
-      );
-      if (distance <= bestDistance) {
-        bestDistance = distance;
-        best = index;
-      }
+      const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
+      const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
+      const distance = planeHypot(dx, dz);
+      const reach = reachToward(this.ends[index]?.heading ?? 0, dx, dz, aheadReachLdu);
+      if (distance > bestDistance || distance > reach) continue;
+      bestDistance = distance;
+      best = index;
     }
     return best === NO_END ? null : best;
   }
 
   beginDrag(hitX: number, hitZ: number, latticeX: number, latticeZ: number): void {
     const ends: DragEnds = {
-      near: (x, z, except) => this.endNear(x, z, except),
+      near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
       pose: (end) => {
         const pose = this.ends[end];
         if (!pose) throw new RangeError(`open end ${end} is out of range`);
@@ -2230,7 +2253,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const run = this.drag ? null : this.extension.chosen();
     if (!run) return false;
     const at = zeta16ToStuds(run.start.position);
-    if (planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu) <= END_PICK_RADIUS_LDU) {
+    const dx = xLdu - at.x * STUD_LDU;
+    const dz = zLdu - at.z * STUD_LDU;
+    if (planeHypot(dx, dz) <= reachToward(run.start.heading, dx, dz, this.endReachLdu)) {
       return true;
     }
     return layMoves(run.start, run.choice.moves).placed.some((piece, i) => {

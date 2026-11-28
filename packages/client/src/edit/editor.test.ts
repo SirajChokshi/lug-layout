@@ -11140,6 +11140,50 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const TABLE_VIEW_HALF_WIDTH_LDU = 4_000;
+const CLOSE_VIEW_HALF_WIDTH_LDU = 640;
+
+it("starts a drag from an open end of a user's own track file pressed ahead of it within the reach its marker has on screen, so zoomed out to a table the press extends the file's track and zoomed in the same press starts a run of its own, while a drag released there closes onto the end only within 3 studs", async () => {
+  const pressedAhead = 6 * STUD;
+  const drawnFrom = async (viewHalfWidthLdu: number) => {
+    const { editor, backend } = await startImportingEditor();
+    backend.viewHalfWidthLdu = viewHalfWidthLdu;
+    const file = await importUserFile(
+      editor,
+      "my-siding-stub.ldr",
+      userRoadFile("my-siding-stub.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    const ends = editor.dump().trackEnds;
+    const east = ends.find((end) => end.heading === 0);
+    const west = ends.find((end) => end.heading === ZETA16_ORDER / 2);
+    if (!east || !west) throw new Error("the stub has no ends facing east and west");
+    const from = east.xLdu + pressedAhead;
+    trackDrawer(editor, backend)([from, east.zLdu], [from + 3 * ONE_STRAIGHT_LDU, east.zLdu]);
+    const pressed = laidState(editor);
+    const to = west.xLdu - pressedAhead;
+    trackDrawer(editor, backend)([to - 3 * ONE_STRAIGHT_LDU, west.zLdu], [to, west.zLdu]);
+    return { pressed, released: laidState(editor) };
+  };
+
+  const zoomedOut = await drawnFrom(TABLE_VIEW_HALF_WIDTH_LDU);
+  const zoomedIn = await drawnFrom(CLOSE_VIEW_HALF_WIDTH_LDU);
+
+  expect({ zoomedOut, zoomedIn }).toEqual({
+    zoomedOut: {
+      pressed: { laid: 3, ends: 2, undo: "lay 3 pieces" },
+      released: { laid: 6, ends: 4, undo: "lay 3 pieces" },
+    },
+    zoomedIn: {
+      pressed: { laid: 3, ends: 4, undo: "lay 3 pieces" },
+      released: { laid: 6, ends: 6, undo: "lay 3 pieces" },
+    },
+  });
+}, 120_000);
+
 const PASSING_LOOP_SCENE = new URL(
   "../../../../docs/verified-facts/scenes/passing-loop.ldr",
   import.meta.url,
@@ -11753,7 +11797,7 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
 }, 300_000);
 
 const FREE_SAMPLE: Ground = [0, -160 * STUD];
-const NEAR_MISS_LAY: Ground = [3 * STUD, -158 * STUD];
+const NEAR_MISS_LAY: Ground = [-3 * STUD, -158 * STUD];
 const END_OFFSET_LDU = 5 * STUD;
 
 function heldSamples(editor: IEditor): ReadonlyArray<Ground> {

@@ -214,6 +214,8 @@ const TRACK_END_ARROW_LIFT_LDU = 44;
 const TRACK_END_ARROW_SEGMENTS = 12;
 const TRACK_END_POST_WIDTH_LDU = 8;
 const TRACK_END_POST_HEIGHT_LDU = 96;
+const TRACK_END_LEAST_ARROW_PX = 16;
+const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
@@ -245,6 +247,10 @@ function trackEndArrowGeometry(): ConeGeometry {
   cone.rotateZ(-Math.PI / 2);
   cone.translate(TRACK_END_ARROW_LENGTH_LDU / 2, TRACK_END_ARROW_LIFT_LDU, 0);
   return cone;
+}
+
+function trackEndMaterial(color: number): MeshBasicNodeMaterial {
+  return new MeshBasicNodeMaterial({ color, depthTest: false, transparent: true });
 }
 
 function trackEndPostGeometry(): BoxGeometry {
@@ -744,6 +750,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   );
   private camera: PerspectiveCamera | OrthographicCamera = this.perspective;
   private aspect = 1;
+  private viewHeightPx = 1;
   private orthoHalfHeight = 0;
   private ghost: Group | undefined;
   private ghostX = 0;
@@ -782,9 +789,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly trackEndArrow = trackEndArrowGeometry();
   private readonly trackEndPost = trackEndPostGeometry();
   private readonly trackEndMaterials: Readonly<Record<TrackEndKind, MeshBasicNodeMaterial>> = {
-    open: new MeshBasicNodeMaterial({ color: TRACK_END_COLORS.open, depthTest: false }),
-    gap: new MeshBasicNodeMaterial({ color: TRACK_END_COLORS.gap, depthTest: false }),
-    target: new MeshBasicNodeMaterial({ color: TRACK_END_COLORS.target, depthTest: false }),
+    open: trackEndMaterial(TRACK_END_COLORS.open),
+    gap: trackEndMaterial(TRACK_END_COLORS.gap),
+    target: trackEndMaterial(TRACK_END_COLORS.target),
   };
   private readonly trackEndGroup = new Group();
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
@@ -1602,9 +1609,21 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
         marker.zLdu - this.renderOriginZ,
       );
       arrow.rotation.set(0, -marker.headingRadians, 0);
+      arrow.scale.setScalar(this.trackEndScale(marker));
       arrow.updateMatrix();
     }
     this.trackEndGroup.updateMatrixWorld(true);
+  }
+
+  private trackEndScale(marker: TrackEndMarker): number {
+    const lduPerPx =
+      this.camera === this.orthographic
+        ? (2 * this.orthoHalfHeight) / this.viewHeightPx
+        : (2 *
+            HALF_FOV_TANGENT *
+            Math.hypot(marker.xLdu - this.eyeX, marker.yLdu - this.eyeY, marker.zLdu - this.eyeZ)) /
+          this.viewHeightPx;
+    return Math.max(1, (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU);
   }
 
   setGround(ground: GroundSettings | null): void {
@@ -2255,7 +2274,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.aim(this.perspective, eyeX, eyeY, eyeZ, atX, atY, atZ);
     this.aim(this.orthographic, eyeX, eyeY, eyeZ, atX, atY, atZ);
     this.aimGround();
-    if (viewChanged) this.applyTiers();
+    if (!viewChanged) return;
+    this.applyTiers();
+    this.positionTrackEnds();
   }
 
   private aim(
@@ -2448,6 +2469,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.changed = true;
     this.renderer?.setSize(width, height, false);
     this.aspect = width / Math.max(height, 1);
+    this.viewHeightPx = Math.max(height, 1);
     this.perspective.aspect = this.aspect;
     this.perspective.updateProjectionMatrix();
     this.fitOrthographic();
@@ -2458,6 +2480,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.pipeline?.resize(bufferWidth, bufferHeight, this.focalLengthPx);
     if (this.shadowNode?.camera) this.shadowNode.updateFrustums();
     this.applyTiers();
+    this.positionTrackEnds();
   }
 
   setFarModel(id: number, placement: FarModelPlacement | null): void {
