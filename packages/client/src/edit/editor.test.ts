@@ -182,8 +182,7 @@ const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "mils-plain";
 const OPEN_TABLE_X = 2_560;
 const RAY_HEIGHT_LDU = 10_000;
-const NO_LATTICE_REASON =
-  "its studs aren't at whole-LDU positions and nothing under it fits on studs, so it can't line up with the layout's stud grid";
+const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const STUDLESS_SET = "10016-1";
