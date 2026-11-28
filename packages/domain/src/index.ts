@@ -181,7 +181,8 @@ export {
   type PathSampler,
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
-export { pierCourses, type PierCourses } from "./track/pier-courses.ts";
+export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
+export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export {
   INT8_MAX,

@@ -1,14 +1,18 @@
+import type { PartAsset, PartMesh } from "@brr/catalog";
 import {
   AXIS_NEG_Y,
   AXIS_POS_Y,
   GENDER_FEMALE,
   GENDER_MALE,
   pierCourses,
+  sidesClosed,
   type ConnectorTable,
+  type SixteenthBox,
   type SnapMating,
   type SnapShapes,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { Vec3 } from "@brr/schema/bundle";
 import { cellKey } from "./track-obstacles.ts";
 
@@ -22,6 +26,15 @@ const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const STACKED = 0;
 const ONE_PLATE = 1;
 const LDRAW_PART_PREFIX = "ldraw:";
+const TRIANGLE_CORNERS = 3;
+const STUD_X_UP = 1;
+const STUD_Y_UP = 5;
+const STUD_Z_UP = 9;
+const STUD_X = 3;
+const STUD_Y = 7;
+const STUD_Z = 11;
+const VERTEX_FLOATS = 3;
+const STACKS = 1;
 const IDENTITY = "1 0 0 0 1 0 0 0 1";
 const QUARTER_TURN_ABOUT_Y = "0 0 1 0 1 0 -1 0 0";
 
@@ -50,13 +63,8 @@ export interface PierFootprint {
 
 export interface PierKit {
   readonly footprint: PierFootprint;
-  readonly tall: PierCourse;
-  readonly short: PierCourse;
-}
-
-export interface PierColors {
-  readonly tall: number;
-  readonly short: number;
+  readonly courses: ReadonlyArray<PierCourse>;
+  readonly stacking: Uint8Array;
 }
 
 export interface PierFile {
@@ -246,6 +254,10 @@ function byId(a: PierCourse, b: PierCourse): number {
   return a.part < b.part ? -1 : a.part > b.part ? 1 : 0;
 }
 
+function tallerThenById(a: PierCourse, b: PierCourse): number {
+  return b.plates - a.plates || byId(a, b);
+}
+
 export function pierKits(
   courses: ReadonlyArray<PierCourse>,
   mating: SnapMating,
@@ -257,17 +269,112 @@ export function pierKits(
   }
   const kits: PierKit[] = [];
   for (const group of byFootprint.values()) {
-    const [short] = group.filter((course) => course.plates === ONE_PLATE).toSorted(byId);
-    if (!short) continue;
-    const [tall] = group
-      .filter((course) => stacksOn(short, course, mating))
-      .toSorted((a, b) => b.plates - a.plates || byId(a, b));
-    if (tall) kits.push({ footprint: footprintOf(short), tall, short });
+    const ordered = group.toSorted(tallerThenById);
+    const [first] = ordered;
+    if (!first || !ordered.some((course) => course.plates === ONE_PLATE)) continue;
+    const stacking = new Uint8Array(ordered.length * ordered.length);
+    ordered.forEach((lower, i) => {
+      ordered.forEach((upper, j) => {
+        if (stacksOn(upper, lower, mating)) stacking[i * ordered.length + j] = STACKS;
+      });
+    });
+    kits.push({ footprint: footprintOf(first), courses: ordered, stacking });
   }
   return kits.toSorted(
     (a, b) =>
       b.footprint.narrow * b.footprint.wide - a.footprint.narrow * a.footprint.wide ||
       b.footprint.narrow - a.footprint.narrow,
+  );
+}
+
+export function pierStack(kit: PierKit, heightPlates: number): ReadonlyArray<PierCourse> | null {
+  const { courses, stacking } = kit;
+  const stack = pierCourses(
+    heightPlates,
+    courses.map((course) => course.plates),
+    (lower, upper) => stacking[lower * courses.length + upper] === STACKS,
+  );
+  return stack && stack.flatMap((index) => courses[index] ?? []);
+}
+
+function courseBox(course: PierCourse): SixteenthBox {
+  const halfWidth = (course.columns * STUD_SIXTEENTHS) / 2;
+  const halfDepth = (course.rows * STUD_SIXTEENTHS) / 2;
+  return {
+    minX: course.centreX - halfWidth,
+    maxX: course.centreX + halfWidth,
+    minY: course.bottomSixteenths,
+    maxY: course.topSixteenths,
+    minZ: course.centreZ - halfDepth,
+    maxZ: course.centreZ + halfDepth,
+  };
+}
+
+function meshTriangles(mesh: PartMesh): Float32Array {
+  const corners = mesh.groups.reduce(
+    (sum, group) => sum + group.indices.length - (group.indices.length % TRIANGLE_CORNERS),
+    0,
+  );
+  const triangles = new Float32Array(corners * VERTEX_FLOATS);
+  let written = 0;
+  for (const { indices } of mesh.groups) {
+    const whole = indices.length - (indices.length % TRIANGLE_CORNERS);
+    for (let i = 0; i < whole; i++) {
+      const vertex = (indices[i] ?? 0) * VERTEX_FLOATS;
+      triangles[written++] = mesh.positions[vertex + X] ?? 0;
+      triangles[written++] = mesh.positions[vertex + Y] ?? 0;
+      triangles[written++] = mesh.positions[vertex + Z] ?? 0;
+    }
+  }
+  return triangles;
+}
+
+function gridCells(course: PierCourse): ReadonlySet<string> {
+  const box = courseBox(course);
+  const cells = new Set<string>();
+  for (let column = 0; column < course.columns; column++) {
+    for (let row = 0; row < course.rows; row++) {
+      const x = box.minX + HALF_STUD_SIXTEENTHS + column * STUD_SIXTEENTHS;
+      const z = box.minZ + HALF_STUD_SIXTEENTHS + row * STUD_SIXTEENTHS;
+      cells.add(`${x},${z}`);
+    }
+  }
+  return cells;
+}
+
+function topStudCells(course: PierCourse, studMatrices: Float32Array): ReadonlyArray<string> {
+  const cells: string[] = [];
+  for (let n = 0; n + INSTANCE_MATRIX_FLOATS <= studMatrices.length; n += INSTANCE_MATRIX_FLOATS) {
+    const upright =
+      studMatrices[n + STUD_X_UP] === 0 &&
+      studMatrices[n + STUD_Z_UP] === 0 &&
+      (studMatrices[n + STUD_Y_UP] ?? 0) > 0;
+    const y = (studMatrices[n + STUD_Y] ?? 0) * SIXTEENTHS_PER_LDU;
+    if (!upright || y !== course.topSixteenths) continue;
+    const x = (studMatrices[n + STUD_X] ?? 0) * SIXTEENTHS_PER_LDU;
+    const z = (studMatrices[n + STUD_Z] ?? 0) * SIXTEENTHS_PER_LDU;
+    cells.push(`${x},${z}`);
+  }
+  return cells;
+}
+
+function studsFillTop(course: PierCourse, studMatrices: Float32Array): boolean {
+  const grid = gridCells(course);
+  const studs = topStudCells(course, studMatrices);
+  return (
+    studs.length === grid.size &&
+    new Set(studs).size === grid.size &&
+    studs.every((cell) => grid.has(cell))
+  );
+}
+
+export function solidCourse(
+  course: PierCourse,
+  part: Pick<PartAsset, "mesh" | "studMatrices">,
+): boolean {
+  return (
+    studsFillTop(course, part.studMatrices) &&
+    sidesClosed(meshTriangles(part.mesh), courseBox(course))
   );
 }
 
@@ -303,20 +410,18 @@ export function pierKitFor(kits: ReadonlyArray<PierKit>, antiStuds: Int32Array):
 }
 
 export function pierColors(
-  kit: PierKit,
+  stack: ReadonlyArray<PierCourse>,
   trackColor: number | null,
   produced: (part: string) => ReadonlyArray<number>,
-): PierColors | null {
-  const tall = produced(kit.tall.part);
-  const short = produced(kit.short.part);
-  if (trackColor !== null && tall.includes(trackColor) && short.includes(trackColor)) {
-    return { tall: trackColor, short: trackColor };
+): ReadonlyArray<number> | null {
+  const colors = stack.map((course) => produced(course.part));
+  if (trackColor !== null && colors.every((offered) => offered.includes(trackColor))) {
+    return stack.map(() => trackColor);
   }
-  const [tallColor] = tall;
-  const [shortColor] = short;
-  return tallColor === undefined || shortColor === undefined
-    ? null
-    : { tall: tallColor, short: shortColor };
+  const mostProduced = colors.map(([first]) => first);
+  return mostProduced.every((color) => color !== undefined)
+    ? mostProduced.flatMap((color) => color ?? [])
+    : null;
 }
 
 function lduText(sixteenths: number): string {
@@ -344,13 +449,14 @@ function pierFileName(kit: PierKit, heightPlates: number): string {
   return `track-pier-${footprintKey(kit.footprint)}-${heightPlates}-plates.ldr`;
 }
 
-export function pierFile(kit: PierKit, colors: PierColors, heightPlates: number): PierFile | null {
-  const courses = pierCourses(heightPlates, kit.tall.plates, kit.short.plates);
-  if (!courses) return null;
-  const stack = [
-    ...Array.from({ length: courses.tall }, () => [kit.tall, colors.tall] as const),
-    ...Array.from({ length: courses.short }, () => [kit.short, colors.short] as const),
-  ];
+export function pierFile(
+  kit: PierKit,
+  stack: ReadonlyArray<PierCourse>,
+  colors: ReadonlyArray<number>,
+): PierFile | null {
+  const [frame] = stack;
+  if (!frame || colors.length !== stack.length) return null;
+  const heightPlates = stack.reduce((sum, course) => sum + course.plates, 0);
   const name = pierFileName(kit, heightPlates);
   const { narrow, wide } = kit.footprint;
   const lines = [
@@ -358,15 +464,13 @@ export function pierFile(kit: PierKit, colors: PierColors, heightPlates: number)
     `0 Name: ${name}`,
     "0 Author: Brick Railroad",
   ];
-  const [first] = stack;
-  if (!first) return null;
-  const frame = first[0];
   let offset = 0;
-  let below: PierCourse | null = null;
-  for (const [course, color] of stack) {
+  for (let i = 0; i < stack.length; i++) {
+    const course = stack[i];
+    const below = stack[i - 1];
+    if (!course) continue;
     if (below) offset += below.topSixteenths - course.bottomSixteenths;
-    lines.push(courseLine(course, frame, color, offset));
-    below = course;
+    lines.push(courseLine(course, frame, colors[i] ?? 0, offset));
   }
   return { name, text: `${lines.join("\n")}\n` };
 }

@@ -12015,8 +12015,8 @@ function pierCourseShapes(catalog: IPlaceableCatalog, ref: string) {
   }).toSorted((a, b) => a.plates - b.plates);
 }
 
-function trackColor(catalog: IPlaceableCatalog): number | undefined {
-  return catalog.parts().find((part) => part.id === NINE_VOLT_STRAIGHT)?.producedColor;
+function trackColor(catalog: IPlaceableCatalog, part = NINE_VOLT_STRAIGHT): number | undefined {
+  return catalog.parts().find((shipped) => shipped.id === part)?.producedColor;
 }
 
 async function raisedEditor(models: ReadonlyArray<string>, repository = new MemoryRepository()) {
@@ -12374,6 +12374,33 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
     stack([1, 1]),
     stack([1]),
   ]);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const PLASTIC_STRAIGHT = "ldraw:53401";
+const PLASTIC_SLEEPER_PAIR_STUDS = [1, 2];
+
+it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its sleeper-end anti-studs give, stacked from the fewest courses in the track's colour", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  editor.chooseItem(PLASTIC_TRACK);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  const piers = placedImports(editor);
+  const color = trackColor(catalog, PLASTIC_STRAIGHT);
+
+  expect(laidHeights(editor)).toEqual([
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+  ]);
+  expect(piers.map((pier) => catalogLabel(editor, pier.ref))).toEqual(
+    piers.map(() => `track-pier-1x2-${PIER_PLATES}-plates.ldr`),
+  );
+  expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual(
+    piers.map(() =>
+      [1, 1, 3].map((plates) => ({ studs: PLASTIC_SLEEPER_PAIR_STUDS, plates, color })),
+    ),
+  );
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 

@@ -20,6 +20,8 @@ import {
   pierFile,
   pierKitFor,
   pierKits,
+  pierStack,
+  solidCourse,
   type PierCourse,
   type PierKit,
 } from "./pier-kit.ts";
@@ -183,8 +185,8 @@ function wholePlatesOnCells({ bounds }: ManifestPart): boolean {
   );
 }
 
-function refKey(kit: PierKit, bottomLdu: number, tall: number, short: number): string {
-  return `${kit.tall.part}:${kit.short.part}:${bottomLdu}:${tall}:${short}`;
+function refKey(stack: ReadonlyArray<PierCourse>, colors: ReadonlyArray<number>): string {
+  return stack.map((course, i) => `${course.part}@${colors[i] ?? ""}`).join("/");
 }
 
 @injectable()
@@ -209,11 +211,12 @@ export class TrackPiers implements ITrackPiers {
       const { bottomLdu } = piece;
       if (bottomLdu <= 0 || bottomLdu % PLATE_LDU !== 0) continue;
       const kit = pierKitFor(kits, piece.heldAntiStuds);
-      const colors = kit && pierColors(kit, piece.trackColor, produced);
-      if (!kit || !colors) continue;
-      const key = refKey(kit, bottomLdu, colors.tall, colors.short);
+      const stack = kit && pierStack(kit, bottomLdu / PLATE_LDU);
+      const colors = stack && pierColors(stack, piece.trackColor, produced);
+      if (!kit || !stack || !colors) continue;
+      const key = refKey(stack, colors);
       if (!refs.has(key)) {
-        const file = pierFile(kit, colors, bottomLdu / PLATE_LDU);
+        const file = pierFile(kit, stack, colors);
         refs.set(key, file && (await this.pierRef(file.name, file.text, request.studsChecked)));
       }
       const refId = refs.get(key) ?? null;
@@ -256,7 +259,16 @@ export class TrackPiers implements ITrackPiers {
     );
     const courses = await Promise.all(candidates.map((part) => this.course(part)));
     const measured = courses.filter((course): course is PierCourse => course !== null);
-    return { kits: pierKits(measured, this.mating), produced };
+    const assets = await this.loader.loadPartSet(
+      PIER_PARTS_LOD,
+      measured.map((course) => course.part),
+      [],
+    );
+    const solid = measured.filter((course, i) => {
+      const asset = assets.parts[i];
+      return asset !== undefined && asset.id === course.part && solidCourse(course, asset);
+    });
+    return { kits: pierKits(solid, this.mating), produced };
   }
 
   private async course(part: ManifestPart): Promise<PierCourse | null> {

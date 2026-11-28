@@ -12,8 +12,9 @@ import {
   pierFile,
   pierKitFor,
   pierKits,
+  pierStack,
+  solidCourse,
   type PierCourse,
-  type PierKit,
 } from "./pier-kit.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -45,10 +46,13 @@ beforeAll(async () => {
   const { parts } = await loader.loadManifest(LOD);
   measure = async (part) => {
     const loaded = await loader.readPartConnectors(LOD, part);
-    const bounds = parts.find((shipped) => shipped.id === part)?.bounds;
-    if (loaded.kind !== "loaded" || !bounds) throw new Error(`${part} has no record to measure`);
+    const shipped = parts.find((candidate) => candidate.id === part);
+    if (loaded.kind !== "loaded" || !shipped) throw new Error(`${part} has no record to measure`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part);
-    return pierCourse(part, table, bounds, mating, shapes);
+    const measured = pierCourse(part, table, shipped.bounds, mating, shapes);
+    if (!measured) return null;
+    const [asset] = (await loader.loadPartSet(LOD, [part], [])).parts;
+    return asset && solidCourse(measured, asset) ? measured : null;
   };
 });
 
@@ -79,8 +83,9 @@ describe("pier courses", () => {
     ["ldraw:3001", { plates: 3, columns: 4, rows: 2 }],
     ["ldraw:3020", { plates: 1, columns: 4, rows: 2 }],
     ["ldraw:3004", { plates: 3, columns: 2, rows: 1 }],
+    ["ldraw:3023", { plates: 1, columns: 2, rows: 1 }],
   ])(
-    "takes %s as a course: a full top stud grid over its whole plan, an anti-stud its studs fit under every one, whole plates, and only internal connectors besides",
+    "takes %s as a course: a full top stud grid over its whole plan, an anti-stud its studs fit under every one, whole plates, only internal connectors besides, and a real stud on every top cell, and closed walls on its plan bounds over its whole height",
     async (part, shape) => {
       expect(await measure(part)).toMatchObject(shape);
     },
@@ -91,6 +96,11 @@ describe("pier courses", () => {
     ["ldraw:3700", "a Technic hole through its side"],
     ["ldraw:3039", "a slope where its top has no studs"],
     ["ldraw:3794a", "one centred stud over two anti-studs"],
+    ["ldraw:2377", "a window through its front"],
+    ["ldraw:4864b", "a panel's front open above its base"],
+    ["ldraw:2580c01", "a lattice pillar's open sides"],
+    ["ldraw:35480", "round ends inside its plan bounds"],
+    ["ldraw:92593", "two studs over a flat middle, though its connector record lists four"],
   ])("refuses %s as a course: %s", async (part) => {
     expect(await measure(part)).toBeNull();
   });
@@ -121,23 +131,37 @@ describe("pier footprint", () => {
   });
 });
 
-describe("pier colours", () => {
-  const twoCourses: PierKit = {
-    footprint: { narrow: 2, wide: 4 },
-    tall: course("tall", 4, 2, 3),
-    short: course("short", 4, 2, 1),
+describe("pier stacks", () => {
+  const plain = [
+    course("brick", 2, 1, 3),
+    course("plate", 2, 1, 1),
+    course("tall-brick", 2, 1, 15),
+  ];
+  const partsAt = (plates: number) => {
+    const [kit] = pierKits(plain, mating);
+    return kit && pierStack(kit, plates)?.map(({ part }) => part);
   };
+
+  it("stacks each height from the fewest of its footprint's courses, taller ones lower", () => {
+    expect(partsAt(5)).toEqual(["brick", "plate", "plate"]);
+    expect(partsAt(18)).toEqual(["tall-brick", "brick"]);
+    expect(partsAt(2)).toEqual(["plate", "plate"]);
+  });
+});
+
+describe("pier colours", () => {
+  const stack = [course("brick", 4, 2, 3), course("plate", 4, 2, 1), course("plate", 4, 2, 1)];
   const produced = new Map([
-    ["tall", [15, 4, 72]],
-    ["short", [71, 72]],
+    ["brick", [15, 4, 72]],
+    ["plate", [71, 72]],
   ]);
   const colorsOf = (part: string) => produced.get(part) ?? [];
 
-  it("takes the held track's colour when both courses are produced in it, and each course's most-produced colour otherwise", () => {
-    expect(pierColors(twoCourses, 72, colorsOf)).toEqual({ tall: 72, short: 72 });
-    expect(pierColors(twoCourses, 4, colorsOf)).toEqual({ tall: 15, short: 71 });
-    expect(pierColors(twoCourses, null, colorsOf)).toEqual({ tall: 15, short: 71 });
-    expect(pierColors(twoCourses, 72, () => [])).toBeNull();
+  it("takes the held track's colour when every course is produced in it, and each course's most-produced colour otherwise", () => {
+    expect(pierColors(stack, 72, colorsOf)).toEqual([72, 72, 72]);
+    expect(pierColors(stack, 4, colorsOf)).toEqual([15, 71, 71]);
+    expect(pierColors(stack, null, colorsOf)).toEqual([15, 71, 71]);
+    expect(pierColors(stack, 72, () => [])).toBeNull();
   });
 });
 
@@ -160,11 +184,12 @@ describe("pier files", () => {
   it("turns and moves each course so its stud grid lies exactly on the bottom course's, whichever way and wherever its own grid runs", () => {
     const tall = { ...course("tall", 4, 2, 3), centreX: 3 * STUD, centreZ: -STUD };
     const short = { ...course("short", 2, 4, 1), centreX: STUD / 2, centreZ: -2 * STUD };
-    const file = pierFile(
-      { footprint: { narrow: 2, wide: 4 }, tall, short },
-      { tall: 72, short: 72 },
-      5,
-    );
+    const kit = {
+      footprint: { narrow: 2, wide: 4 },
+      courses: [tall, short],
+      stacking: new Uint8Array(4),
+    };
+    const file = pierFile(kit, [tall, short, short], [72, 72, 72]);
     const lines = file?.text.split("\n").filter((line) => line.startsWith("1 ")) ?? [];
 
     expect(lines.map((line) => line.split(" ").at(-1))).toEqual([
