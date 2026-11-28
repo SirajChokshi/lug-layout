@@ -61,6 +61,7 @@ import {
   MateReport,
   type LatticePose,
   type OverlapHit,
+  type SnapMating,
   type SnapShapes,
   roadwayCells,
   PartTally,
@@ -78,6 +79,7 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isRot90,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -137,6 +139,7 @@ import {
   ROAD_EDIT_SESSION,
   TALLEST_TRAIN,
   TRACK_PIERS,
+  SNAP_MATING,
   SNAP_SHAPES,
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
@@ -176,6 +179,12 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
+import {
+  FRAME_OFFSET_INTS,
+  FrameSnap,
+  addFrameOffsets,
+  frameOffsetKey,
+} from "../connect/frame-snap.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type {
   HoverRefusalHit,
@@ -743,6 +752,38 @@ const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
+const NO_FRAME_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
+const RAY_DIRECTION = 3;
+
+interface FrameFamily {
+  readonly source: string;
+  readonly offset: Int32Array;
+}
+
+function isZeroOffset(offset: Int32Array): boolean {
+  for (let d = 0; d < offset.length; d++) if (offset[d] !== 0) return false;
+  return true;
+}
+
+function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean {
+  let near = Number.NEGATIVE_INFINITY;
+  let far = Number.POSITIVE_INFINITY;
+  for (let axis = 0; axis < RAY_DIRECTION; axis++) {
+    const low = (axis === 0 ? box.minX : axis === 1 ? box.minY : box.minZ) - reachLdu;
+    const high = (axis === 0 ? box.maxX : axis === 1 ? box.maxY : box.maxZ) + reachLdu;
+    const origin = ray[axis] ?? 0;
+    const direction = ray[RAY_DIRECTION + axis] ?? 0;
+    if (direction === 0) {
+      if (origin < low || origin > high) return false;
+      continue;
+    }
+    const a = (low - origin) / direction;
+    const b = (high - origin) / direction;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+  }
+  return near <= far && far >= 0;
+}
 const ORIGIN_INTS = 3;
 
 function cellsWithin(reachLdu: number): number {
@@ -1727,6 +1768,15 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
+  private readonly frameSnap: FrameSnap;
+  private readonly frameFamilies = new Map<string, FrameFamily>();
+  private readonly frameVariants = new Map<string, string>();
+  private frameRequest: string | null = null;
+  private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameTarget = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameModels: ModelConnectors[] = [];
+  private readonly framePoses: PlacementHandle[] = [];
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -1752,7 +1802,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
+    @inject(SNAP_MATING) mating: SnapMating,
   ) {
+    this.frameSnap = new FrameSnap(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
       this.trackWorld.carriedTrackAt(placeable, handle),
@@ -3105,7 +3157,71 @@ export class Editor implements IEditor, IEditedWorld {
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
+    if (mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true) {
+      this.followFrame(placeable, connected.model);
+    }
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
+  }
+
+  private followFrame(placeable: Placeable, held: ModelConnectors): void {
+    const count = this.connectorsNearRay(this.assistLdu);
+    const rot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const { frameOffset, frameTarget, frameSeat } = this;
+    const found = this.frameSnap.nearest(
+      held,
+      rot,
+      this.frameModels,
+      this.framePoses,
+      count,
+      this.ray,
+      this.assistLdu,
+      frameOffset,
+      frameSeat,
+    );
+    this.frameModels.length = 0;
+    this.framePoses.length = 0;
+    if (!found) return;
+    if (isZeroOffset(frameOffset)) {
+      this.pick.x = frameSeat[0] ?? this.pick.x;
+      this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
+      this.pick.z = frameSeat[2] ?? this.pick.z;
+      return;
+    }
+    const family = this.frameFamilies.get(placeable.id) ?? {
+      source: placeable.id,
+      offset: NO_FRAME_OFFSET,
+    };
+    addFrameOffsets(family.offset, frameOffset, frameTarget);
+    const key = `${family.source} ${frameOffsetKey(frameTarget)}`;
+    const known = this.frameVariants.get(key);
+    if (known !== undefined) {
+      if (this.catalog.itemRefId(known) !== null) this.chooseItem(known);
+      return;
+    }
+    if (this.frameRequest === key) return;
+    this.frameRequest = key;
+    const offset = Int32Array.from(frameTarget);
+    void this.session.addFrameVariant(family.source, offset).then((outcome) => {
+      if (this.frameRequest === key) this.frameRequest = null;
+      if (outcome.kind !== "added") return;
+      this.frameFamilies.set(outcome.item, { source: family.source, offset });
+      this.frameVariants.set(key, outcome.item);
+      if (this.active?.id === placeable.id && this.hovering) this.chooseItem(outcome.item);
+    });
+  }
+
+  private connectorsNearRay(reachLdu: number): number {
+    let count = 0;
+    for (const model of this.placed.models()) {
+      if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
+      const connected = this.connected.get(model.placeable.id);
+      const handle = model.handle;
+      if (!connected || !handle.live) continue;
+      this.frameModels[count] = connected.model;
+      this.framePoses[count] = handle;
+      count++;
+    }
+    return count;
   }
 
   private readonly frameWork = (startMs: number): void => {

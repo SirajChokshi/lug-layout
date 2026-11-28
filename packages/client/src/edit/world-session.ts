@@ -24,6 +24,7 @@ import {
 } from "@brr/schema/plan";
 import {
   DEFAULT_WORLD_DOCUMENT,
+  IMPORT_REF_PREFIX,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   migrateShardV1,
@@ -89,6 +90,7 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
+import { frameVariantFile } from "./frame-variant.ts";
 import { creditsForPlan, creditsForWorld, exportFileName, planFileName } from "./world-credits.ts";
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
@@ -204,6 +206,7 @@ export interface IWorldSession extends IWorldFiles {
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
+  addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
 }
 
@@ -1236,6 +1239,19 @@ export class WorldSession implements IWorldSession {
       false,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  async addFrameVariant(
+    item: string,
+    offsetSixteenths: ArrayLike<number>,
+  ): Promise<ModelFileOutcome> {
+    const source = item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+    if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
+    const variant = frameVariantFile(source, offsetSixteenths);
+    if (!variant) return { kind: "refused", reason: `${source.name} is not an LDraw text file` };
+    return this.addModelFile(variant, "quiet");
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {
