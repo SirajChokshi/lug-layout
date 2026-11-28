@@ -3405,15 +3405,15 @@ it("never road-snaps a plate to a clean join that would mate fewer studs than wh
   expect(await settledBesideAnOverhang(false)).toEqual({ pose: [720, 640], snap: "snapped" });
 }, 120_000);
 
-it("never road-snaps a road module across laid track: a hover clear of the rails stays at the cursor where the flush join would cross them", async () => {
-  const module = "generated:mils-road-straight";
-  const { editor, backend, frame, catalog } = await startEditor(["mils-road-straight"]);
-  await loadCatalogItem(catalog, module);
-  await placer(editor, backend)(module, 320, 320);
+it("never road-snaps a modular's sidewalk across laid track: a hover clear of the rails stays at the cursor where the flush join would cross them", async () => {
+  const modular = "omr:10190-1";
+  const { editor, backend, frame, catalog } = await startEditor(["10190-1"]);
+  await loadCatalogItem(catalog, modular);
+  await placer(editor, backend)(modular, 320, 320);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [780, -320], [780, 960]);
   expect(editor.snapshot().track?.pieces).toBeGreaterThan(0);
-  await chosen(editor, module);
+  await chosen(editor, modular);
   expect(await settledAt(editor, backend, frame, 1260, 320)).toEqual({
     pose: [1260, 320],
     snap: "free",
@@ -8072,7 +8072,7 @@ describe("selection groups", () => {
       boxed: {
         kind: "box",
         inside: { kind: "box", models: 2, pieces: 0, trains: 0 },
-        selected: [PLAIN_MODULE, SET],
+        selected: [PLAIN_MODULE, SET].toSorted(),
         outlined: 2,
       },
       setOut: [PLAIN_MODULE],
@@ -8085,7 +8085,7 @@ describe("selection groups", () => {
         refusal: expect.stringMatching(/^Can't move it there\. .*rests on it/u),
         undoDepth: 3,
       },
-      setBackIn: [PLAIN_MODULE, SET],
+      setBackIn: [PLAIN_MODULE, SET].toSorted(),
       carried: {
         poses: [
           `${BASEPLATE} -1280,320 y0`,
