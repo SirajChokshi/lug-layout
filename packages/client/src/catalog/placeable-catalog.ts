@@ -163,6 +163,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
+  warmImports(): void;
   prepareImport(file: ImportedFile): void;
   addImported(file: ImportedFile): Promise<ImportOutcome>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
@@ -387,7 +388,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
   private readonly prepared = new Map<string, StartedImport>();
+  private readonly importing = new Set<string>();
   private preparing: Promise<unknown> | null = null;
+  private warmed = false;
   private nextPrepared: ImportedFile | null = null;
   private farReady = false;
 
@@ -687,8 +690,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return { item: itemId, parts: diagnosed.map((part) => diagnosedPart(part, bundle, bake)) };
   }
 
+  warmImports(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    this.importer.warmCompiler(this.lod).catch(() => {
+      this.warmed = false;
+    });
+  }
+
   prepareImport(file: ImportedFile): void {
-    if (this.prepared.has(file.sha256) || this.itemRefId(importRef(file.sha256)) !== null) return;
+    if (
+      this.prepared.has(file.sha256) ||
+      this.importing.has(file.sha256) ||
+      this.itemRefId(importRef(file.sha256)) !== null
+    ) {
+      return;
+    }
     if (this.preparing !== null) {
       this.nextPrepared = file;
       return;
@@ -732,6 +749,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async addImported(file: ImportedFile): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
+    this.importing.add(file.sha256);
+    const settled = (): void => {
+      this.importing.delete(file.sha256);
+    };
+    imported.then(settled, settled);
     const first = await Promise.race([placement, imported.then(() => null)]);
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       return this.completeImport(file, await imported);

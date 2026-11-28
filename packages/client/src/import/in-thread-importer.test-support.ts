@@ -36,6 +36,8 @@ export function pinnedOmrModel(file: string): Promise<string> {
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
 export class InThreadModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,

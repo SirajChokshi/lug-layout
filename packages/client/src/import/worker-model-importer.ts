@@ -41,6 +41,7 @@ export interface IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  warmCompiler(lod?: BundleLod): Promise<void>;
 }
 
 @injectable()
@@ -94,6 +95,10 @@ export class WorkerModelImporter implements IModelImporter {
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     const compilerUrl = this.compilerUrl(await this.loader.importContext("standard"));
     return this.workers.layoutParts({ compilerUrl, fileName, text });
+  }
+
+  async warmCompiler(lod: BundleLod = "standard"): Promise<void> {
+    this.workers.warmCompiler(this.compilerUrl(await this.loader.importContext(lod)));
   }
 
   private compilerUrl(context: ImportContext): string {

@@ -9,6 +9,7 @@ import type {
   PlacementListener,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
+  WarmCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -29,12 +30,17 @@ export interface IImportWorkerPool {
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
+  warmCompiler(compilerUrl: string): void;
 }
 
 interface Primary {
   readonly worker: Worker;
   readonly endpoint: RpcEndpoint<
-    ImportWorkerRequest | RollingDiagnosticsRequest | LayoutPartsRequest | BakeHelperHandoff,
+    | ImportWorkerRequest
+    | RollingDiagnosticsRequest
+    | LayoutPartsRequest
+    | WarmCompilerRequest
+    | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
   >;
   readonly crashed: Promise<never>;
@@ -157,6 +163,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw new Error(`unhandled import worker response ${String(unhandled)}`);
       }
     }
+  }
+
+  warmCompiler(compilerUrl: string): void {
+    const primary = this.primary ?? this.startPrimary();
+    primary.endpoint.post({ kind: "warmCompiler", compilerUrl }, []);
   }
 
   private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {

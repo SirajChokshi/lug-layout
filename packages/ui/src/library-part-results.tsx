@@ -176,11 +176,10 @@ export function LibraryPartResults({
   readonly readOnly: boolean;
 }) {
   const placement = useLibraryPlacement(placer);
-  const top = library.status === "ready" ? library.hits[0] : undefined;
-  const topColor = top ? defaultColor(top, preferredColor) : undefined;
+  const offering = library.status === "ready" && library.hits.length > 0;
   useEffect(() => {
-    if (!readOnly && top && topColor) placer.prepare(top.part, topColor);
-  }, [placer, readOnly, top, topColor]);
+    if (!readOnly && offering) placer.warm();
+  }, [placer, readOnly, offering]);
   if (library.status === "off" || library.status === "idle") return null;
   return (
     <section

@@ -714,6 +714,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
   prepareModelFile(file: ModelFileInput): void;
+  warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
@@ -2320,6 +2321,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   prepareImportedModel(file: ImportedFile): void {
     this.catalog.prepareImport(file);
+  }
+
+  warmModelImports(): void {
+    if (!this.state.readOnly) this.catalog.warmImports();
   }
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
