@@ -69,8 +69,8 @@ writePart("user-double-gauge", "User-made deck whose faces span two rail pairs",
   endFace(160, -80, 80),
 ]);
 writePart(
-  "user-siding-module",
-  "Hand-built module: two 9V straights turned a quarter and off the origin, a plastic straight, on a baseplate",
+  "user-siding-part",
+  "User-made custom part: two 9V straights turned a quarter and off the origin and a plastic straight, on a baseplate",
   [
     "1 16 300 0 -140 0 0 1 0 1 0 -1 0 0 74746.dat",
     "1 16 500 0 -140 0 0 1 0 1 0 -1 0 0 74746.dat",
@@ -104,8 +104,8 @@ describe("track ends from end faces", () => {
     ]);
   });
 
-  it("find the ends of official track a hand-built module turns, moves and sets on a baseplate", () => {
-    expect(ends("user-siding-module")).toEqual([
+  it("find the ends of a user-made part that turns official track, moves it off the origin and sets it on a baseplate", () => {
+    expect(ends("user-siding-part")).toEqual([
       { x: -660, z: 40, facing: [-1, 0] },
       { x: -340, z: 40, facing: [1, 0] },
       { x: 300, z: -300, facing: [0, -1] },
