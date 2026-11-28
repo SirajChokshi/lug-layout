@@ -127,6 +127,7 @@ export const TrackConnector = v.pipe(
     heading: Integer,
     status: PoseStatus,
     residualLdu: Finite,
+    railPart: v.optional(v.nullable(v.string())),
   }),
   v.transform((connector) => ({
     ...connector,

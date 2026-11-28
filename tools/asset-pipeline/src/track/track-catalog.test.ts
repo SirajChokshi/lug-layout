@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { buildTrackPiece } from "./track-catalog.ts";
+import { buildTrackCatalog } from "./track-catalog.ts";
 
 const root = mkdtempSync(join(tmpdir(), "track-catalog-"));
 mkdirSync(join(root, "parts"), { recursive: true });
@@ -43,9 +43,8 @@ describe("track pieces", () => {
   const library = new LdrawLibrary([root]);
 
   function halfSpacings(part: string) {
-    return buildTrackPiece(library, part).checks.connectors.map(
-      (connector) => connector.railHalfSpacingLdu,
-    );
+    const [checks] = buildTrackCatalog(library, [part]).checks;
+    return checks?.connectors.map((connector) => connector.railHalfSpacingLdu);
   }
 
   it("read a wide track's rails across its own end faces", () => {
