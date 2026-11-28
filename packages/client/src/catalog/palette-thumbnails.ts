@@ -18,15 +18,15 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
+function after(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function idle(): Promise<void> {
-  if (typeof requestIdleCallback !== "function") return nextFrame();
+  if (typeof requestIdleCallback !== "function") return after(0);
   return new Promise((resolve) =>
     requestIdleCallback(() => resolve(), { timeout: IDLE_WAIT_LIMIT_MS }),
   );
-}
-
-function after(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 class PointerQuiet {

@@ -39,11 +39,17 @@ function usePrepareOnHover(
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   };
-  useEffect(() => cancel, []);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
   return (color) => ({
     onPointerEnter: () => {
       cancel();
-      if (color) timer.current = setTimeout(() => placer.prepare(part, color), PREPARE_AFTER_HOVER_MS);
+      if (color)
+        timer.current = setTimeout(() => placer.prepare(part, color), PREPARE_AFTER_HOVER_MS);
     },
     onPointerLeave: cancel,
     onFocus: () => {
