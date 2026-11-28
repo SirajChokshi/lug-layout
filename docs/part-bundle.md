@@ -186,11 +186,11 @@ They go to `.cache/library-bake`. The import will fetch them for pinned parts in
 
 ### Record format
 
-Every record is little-endian, versioned by its magic `BRRBAKE1`, and lossless. `BakeRecord` in `crates/brick-compile/src/record.rs` encodes and decodes it, refusing a truncated, padded or inconsistent record. The fields, in order:
+Every record is little-endian, versioned by its magic `BRRBAKE2`, and lossless. `BakeRecord` in `crates/brick-compile/src/record.rs` encodes and decodes it, refusing a truncated, padded or inconsistent record. The fields, in order:
 
 | Field | Encoding |
 |---|---|
-| Magic | `BRRBAKE1`, 8 bytes |
+| Magic | `BRRBAKE2`, 8 bytes |
 | Counts | vertices V, colour groups G and stud references S, each u32 |
 | Whole-geometry bounds | min then max, 6 × f64 |
 | Positions | 3V × f32, the compiled mesh's positions bit for bit |
@@ -198,13 +198,16 @@ Every record is little-endian, versioned by its magic `BRRBAKE1`, and lossless. 
 | Indices | every group's indices in group order; u16 when V ≤ 65,536, otherwise u32 |
 | Stud references | S × (colour u32, primitive name as u16 length plus UTF-8, matrix as 12 × f64) |
 | Tree order | T = indices / 3 entries; u16 when T ≤ 65,536, otherwise u32 |
+| Rolling surfaces | a u8 flag, 0 when the compile read no rolling and 1 when it did; then R as u32 and R × (axis u8, `at` 2 × i32, `from` i32, `to` i32, radii 2 × i32), all in sixteenths |
 
 **Whole-geometry bounds** are the part's bounds with stud geometry included, in f64 from the LDraw points. Vehicle detection measures every drawn part's contact graph from exactly these (`vehicle::part_bounds`). Zeros are stored as +0.0. `f64::min` and `f64::max` leave the sign of a zero result unspecified, and native and WASM code generation pick differently: the parity gate found 1,202 parts whose bounds differed only by that sign.
+
+**Rolling surfaces** are the part's measured rolling surfaces, the `surfaces` of its GLB's `extras.rolling` (*Rolling surfaces* above). Vehicle detection reads a part's wheel profile from them, so a recorded part is ruled in or out as a wheelset without its LDraw. A record whose compile read no rolling says so, and vehicle detection then reads the part's rolling from its LDraw.
 
 **Tree order** is the permutation `TriangleTree::build` produces for the part's triangles, taken in group order. `PartSolid::from_record` rebuilds the identical tree from it, without sorting, through `TriangleTree::from_order`:
 - **Speed:** 105 ms instead of 1,160 ms over the distinct parts of 89 inputs.
 - **Size cost:** 19% of the library's compressed record bytes, and 181 KB extra for 10185-1.
-- **Builder invariants** that `BRRBAKE1` depends on:
+- **Builder invariants** that `BRRBAKE2` depends on:
   - leaves hold at most 4 triangles (`LEAF_TRIANGLES`);
   - a branch splits along the widest axis of its bounds;
   - the lower child takes the first half (`len / 2`) of its triangles, stably sorted by the sum of their corners on that axis.
@@ -252,7 +255,7 @@ It keeps verified files in the asset cache it shares with the main thread (`brr-
 - **GLB:** the standard GLB, and its header, come from the GLB's `extras` instead of the compile op. That's at the standard LOD only.
 - **Bake:** the bake takes the part's record. The solid is rebuilt from the record's tree order, and vehicle detection uses the record's bounds.
 
-**What still compiles.** The bake fetches LDraw only for the stud primitives, the wheelset, bogie-pivot and coupler parts vehicle detection analyses, and parts without a record. Parts the index doesn't list (MPD-embedded and Studio custom parts, and anything unresolvable) compile as before, and so do inline comparisons. If the store can't be read, or a file fails verification, those parts compile too.
+**What still compiles.** The bake fetches LDraw only for the stud primitives, the parts of every group of touching parts that holds a wheelset (vehicle detection reads their geometry: the wheels' pieces, the bogie plates and the couplers), and parts without a record. Which parts hold a wheelset it decides from the records' rolling surfaces, before it fetches anything. Parts the index doesn't list (MPD-embedded and Studio custom parts, and anything unresolvable) compile as before, and so do inline comparisons. If the store can't be read, or a file fails verification, those parts compile too.
 
 **The report.** `report.records` gives:
 - the pinned parts found;
