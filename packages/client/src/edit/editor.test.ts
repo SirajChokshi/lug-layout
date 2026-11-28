@@ -10799,7 +10799,7 @@ function laidStraights(count: number): ReadonlyArray<string> {
 }
 
 describe("track path select", () => {
-  it("selects a laid run up to the switch in a user's track model, takes in the model when the run reaches that switch through the model's own track, and Shift selects all the track joined to it", async () => {
+  it("selects a laid run up to the switch in a user's track model, takes in the model when the run reaches that switch through the model's own track, and Shift adds all the track joined to it to what's selected, so two networks apart can be selected together", async () => {
     const { editor, backend, carrier, counts, at } = await runsOffUsersSwitch();
 
     expect(counts).toEqual({ west: RUN_STRAIGHTS, east: RUN_STRAIGHTS, apart: expect.any(Number) });
@@ -10829,8 +10829,8 @@ describe("track path select", () => {
       },
       apart: {
         took: true,
-        tally: { models: 0, pieces: counts.apart, trains: 0 },
-        items: laidStraights(counts.apart),
+        tally: { models: 1, pieces: counts.west + counts.east + counts.apart, trains: 0 },
+        items: [carrier, ...laidStraights(counts.west + counts.east + counts.apart)],
         primary: at.apart,
       },
     });
