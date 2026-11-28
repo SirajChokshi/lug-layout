@@ -102,11 +102,7 @@ function degrees(rot: number): string {
 
 function itemLabel(snapshot: EditorSnapshot, id: string | null): string {
   if (id === null) return "none";
-  return (
-    snapshot.catalog.find((item) => item.id === id)?.label ??
-    snapshot.roadKits.find((kit) => kit.id === id)?.label ??
-    id
-  );
+  return snapshot.catalog.find((item) => item.id === id)?.label ?? id;
 }
 
 interface PanelProps {
@@ -120,7 +116,7 @@ function issueText(issue: RoadIssueView): string {
   return `${issue.item.replace(/^[a-z]+:/u, "")} ${issue.side} edge at ${axis} = ${issue.line}, ${along} ${issue.from}…${issue.to}, top ${issue.topLdu} LDU`;
 }
 
-function RoadJoins({ editor, snapshot }: PanelProps) {
+function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
   const { roads } = snapshot;
   return (
     <details className="stats-section road-joins" aria-label="Road joins">
@@ -130,23 +126,6 @@ function RoadJoins({ editor, snapshot }: PanelProps) {
           {roads.joinedCells} joined · {roads.openCells} open · {roads.mismatchedCells} mismatched
         </span>
       </summary>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={snapshot.showJoins}
-          onChange={(event) => editor.setShowJoins(event.target.checked)}
-        />
-        Show join markers (green joined, amber open, red mismatch)
-      </label>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={snapshot.snapRoads}
-          onChange={(event) => editor.setSnapRoads(event.target.checked)}
-        />
-        Snap road pieces to matching road edges and refuse clicks that would put road in placed road
-        at the same height
-      </label>
       <dl>
         <div>
           <dt>Road pieces</dt>
@@ -276,16 +255,6 @@ export function PlacementToolbar({
             aria-pressed={commandActive("draw-track", snapshot)}
             disabled={!commandEnabled("draw-track", snapshot, play)}
             onClick={(event) => onEditorAction("draw-track", event.timeStamp)}
-          />
-          <ToolButton
-            icon="road"
-            label="Draw road"
-            command="draw-road"
-            labelled
-            data-action="draw-road-tool"
-            aria-pressed={commandActive("draw-road", snapshot)}
-            disabled={!commandEnabled("draw-road", snapshot, play)}
-            onClick={(event) => onEditorAction("draw-road", event.timeStamp)}
           />
           <ToolButton
             icon="measure"
@@ -1010,7 +979,7 @@ export function EditorHud({
       </section>
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
-      <RoadJoins editor={editor} snapshot={snapshot} />
+      <RoadJoins snapshot={snapshot} />
     </details>
   );
 }

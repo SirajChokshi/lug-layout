@@ -96,18 +96,24 @@ function StatsWithKeys({
 }
 
 describe("editor keys and focused controls", () => {
-  it("lets Space toggle the Road joins checkboxes in the stats drawer while the editor canvas and keys are mounted", async () => {
+  it("leaves Space to a focused section summary in the stats drawer, where the editor canvas would otherwise take it for panning", async () => {
     const user = userEvent.setup();
     render(createElement(StatsWithKeys));
     await user.click(screen.getByText("Stats"));
-    await user.click(screen.getByText("Road joins"));
-    for (const name of [/show join markers/iu, /snap road pieces/iu]) {
-      const box = screen.getByRole<HTMLInputElement>("checkbox", { name });
-      const before = box.checked;
-      box.focus();
-      await user.keyboard(" ");
-      expect(box.checked).toBe(!before);
-    }
+    const summary = screen.getByRole("group", { name: "Road joins" }).querySelector("summary");
+    if (!summary) throw new Error("the Road joins section has no summary");
+    const canvas = document.querySelector("canvas");
+    if (!canvas) throw new Error("the editor canvas is not mounted");
+    const pressSpace = (target: Element): boolean => {
+      const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      target.dispatchEvent(space);
+      const panning = canvas.dataset["space"] !== undefined;
+      target.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+      return panning || space.defaultPrevented;
+    };
+    expect(pressSpace(document.body)).toBe(true);
+    summary.focus();
+    expect(pressSpace(summary)).toBe(false);
   });
 
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {

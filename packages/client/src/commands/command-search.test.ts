@@ -188,7 +188,7 @@ describe("palette search", () => {
       search("road")
         .filter((result) => result.kind === "command")
         .map(name),
-    ).toEqual(expect.arrayContaining(["toggle-joins", "toggle-road-snap"]));
+    ).toEqual(expect.arrayContaining(["toggle-joins"]));
   });
 
   it("lists the server's hits on parts the catalog has after every local result, in the server's order, each part once", () => {

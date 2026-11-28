@@ -14,7 +14,6 @@ export type EditorActionId =
   | "cancel"
   | "select-tool"
   | "draw-track"
-  | "draw-road"
   | "measure"
   | "draw-tables"
   | "zone-tool"
@@ -62,7 +61,6 @@ export type EditorActionId =
   | "zoom-out"
   | "toggle-joins"
   | "toggle-grid"
-  | "toggle-road-snap"
   | "toggle-placement-mode"
   | "cycle-tier"
   | "measure-frames";
@@ -134,13 +132,6 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Tools",
     keys: [{ key: "t" }],
     keywords: "rail train lay 9v",
-  },
-  {
-    id: "draw-road",
-    title: "Draw road",
-    group: "Tools",
-    keys: [{ key: "g" }],
-    keywords: "street lay plates",
   },
   {
     id: "measure",
@@ -510,13 +501,6 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
-    id: "toggle-road-snap",
-    title: "Snap road pieces to matching edges",
-    group: "Edit",
-    keys: [{ key: "s" }],
-    keywords: "toggle magnet align",
-  },
-  {
     id: "toggle-placement-mode",
     title:
       "Switch between magnetic and precise placement (at an open track end, A lays a left curve)",
@@ -577,7 +561,7 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   },
   {
     gesture: "Drag",
-    action: "Lay a run of track or road while drawing it, or fill an area with the part in hand",
+    action: "Lay a run of track while drawing it, or fill an area with the part in hand",
   },
   {
     gesture: "Drag from outside the selection",
@@ -698,7 +682,6 @@ export function isHotbarCommand(id: CommandId): id is "pick-slot" {
 export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean {
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
-  if (id === "draw-road") return snapshot.mode === "road";
   if (id === "measure") return snapshot.mode === "measure";
   if (id === "draw-tables") return snapshot.mode === "table";
   if (id === "zone-tool") return snapshot.mode === "zone";
@@ -706,7 +689,6 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-grid") return snapshot.showGrid;
-  if (id === "toggle-road-snap") return snapshot.snapRoads;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
   return false;
 }
@@ -806,7 +788,6 @@ export function commandEnabled(
       return (
         !snapshot.readOnly &&
         (snapshot.mode === "place" ||
-          snapshot.mode === "road" ||
           (snapshot.mode === "table" &&
             (snapshot.armedTable !== null || snapshot.hoveredTable !== null)) ||
           snapshot.noteTool?.selected?.note.kind === "text" ||
@@ -882,8 +863,6 @@ export function commandEnabled(
       return snapshot.hover !== null;
     case "draw-track":
       return !snapshot.readOnly && snapshot.catalog.some((item) => item.id === TRACK_ITEM_ID);
-    case "draw-road":
-      return snapshot.roadKit !== null && !snapshot.readOnly;
     case "cycle-fill-grid":
       return snapshot.mode === "place" && !snapshot.readOnly;
     case "close-zone":
@@ -917,7 +896,6 @@ export function commandEnabled(
     case "ruler-tool":
     case "toggle-joins":
     case "toggle-grid":
-    case "toggle-road-snap":
     case "cycle-tier":
     case "measure-frames":
       return true;
@@ -970,11 +948,6 @@ export function runEditorAction(
       const snapshot = editor.snapshot();
       const tool = snapshot.trackTools.find((candidate) => candidate.active)?.item;
       editor.chooseItem(snapshot.mode === "track" ? null : (tool ?? TRACK_ITEM_ID));
-      return;
-    }
-    case "draw-road": {
-      const snapshot = editor.snapshot();
-      editor.chooseItem(snapshot.mode === "road" ? null : snapshot.roadKit);
       return;
     }
     case "rotate":
@@ -1124,9 +1097,6 @@ export function runEditorAction(
       return;
     case "toggle-grid":
       editor.setShowGrid(!editor.snapshot().showGrid);
-      return;
-    case "toggle-road-snap":
-      editor.setSnapRoads(!editor.snapshot().snapRoads);
       return;
     case "toggle-placement-mode":
       togglePlacementMode(editor);

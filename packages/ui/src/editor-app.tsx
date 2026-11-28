@@ -52,7 +52,6 @@ import { PlanPanel } from "./plan-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
-import { RoadDrawPanel } from "./road-draw-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
@@ -332,7 +331,6 @@ export function EditorApp({
       <div className="side-panel">
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
-          <RoadDrawPanel editor={editor} snapshot={snapshot} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />

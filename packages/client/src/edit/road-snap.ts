@@ -711,6 +711,14 @@ function alongOpenRuns(query: SnapQuery, placed: RoadPlacement): void {
   }
 }
 
+function listed(snaps: ReadonlyArray<RoadSnap>, snap: RoadSnap): boolean {
+  for (let s = 0; s < snaps.length; s++) {
+    const other = snaps[s];
+    if (other && other.x === snap.x && other.z === snap.z && other.rot === snap.rot) return true;
+  }
+  return false;
+}
+
 function ranked(a: Ranked, b: Ranked): number {
   if (better(a, b)) return -1;
   return better(b, a) ? 1 : 0;
@@ -726,6 +734,22 @@ export function snapToRoadEdge(
   cursorZ: number,
   turns: number,
 ): RoadSnap | null {
+  return (
+    roadSnapsNear(roads, surface, preferredRot, direction, heights, cursorX, cursorZ, turns)[0] ??
+    null
+  );
+}
+
+export function roadSnapsNear(
+  roads: PlacedRoads,
+  surface: RoadSurface,
+  preferredRot: number,
+  direction: TurnDirection,
+  heights: RestingHeights,
+  cursorX: number,
+  cursorZ: number,
+  turns: number,
+): ReadonlyArray<RoadSnap> {
   const probe = snapProbe;
   probe.surface = surface;
   cleanCandidates.length = 0;
@@ -757,17 +781,17 @@ export function snapToRoadEdge(
     }
   }
   cleanCandidates.sort(ranked);
-  let chosen: RoadSnap | null = null;
-  for (let c = 0; c < cleanCandidates.length && !chosen; c++) {
+  const snaps: RoadSnap[] = [];
+  for (let c = 0; c < cleanCandidates.length; c++) {
     const candidate = cleanCandidates[c];
-    if (!candidate) continue;
+    if (!candidate || listed(snaps, candidate.snap)) continue;
     probe.x = candidate.snap.x;
     probe.z = candidate.snap.z;
     probe.rot = candidate.snap.rot;
     probe.yLdu = candidate.yLdu;
-    if (roadOverlapCells(roads, probe) === 0) chosen = candidate.snap;
+    if (roadOverlapCells(roads, probe) === 0) snaps.push(candidate.snap);
   }
   probe.surface = NO_ROAD_SURFACE;
   cleanCandidates.length = 0;
-  return chosen;
+  return snaps;
 }

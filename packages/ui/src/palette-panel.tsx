@@ -38,7 +38,6 @@ import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import { LibraryPartResults } from "./library-part-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
-import { RoadKitList } from "./road-draw-panel.tsx";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 
@@ -52,8 +51,6 @@ const PALETTE_FIELDS = [
   "trackNotDrawable",
   "trackTools",
   "readOnly",
-  "roadKits",
-  "roadKit",
   "pendingItem",
   "allowThirdParty",
   "thirdPartyVendors",
@@ -535,7 +532,6 @@ function PaintedSection({
   readonly color: number | null;
   readonly onChooseColor: (code: number | null) => void;
 }) {
-  const { editor, snapshot } = props;
   const { category, colors, rows, unmade } = section;
   const noun = category === "road" ? "road plates" : "baseplates";
   const row = (shown: PaletteRow) => (
@@ -547,9 +543,6 @@ function PaintedSection({
       title={CATEGORY_LABEL[category]}
       count={colorCount([...rows, ...unmade].map((shown) => shown.entry))}
     >
-      {category === "road" && (
-        <RoadKitList editor={editor} snapshot={snapshot} kits={snapshot.roadKits} />
-      )}
       <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
         <p className="palette-hint" data-not-offered={color}>

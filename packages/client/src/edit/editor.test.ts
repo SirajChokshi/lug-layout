@@ -152,7 +152,7 @@ import {
   pinnedOmrModel,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { TRACK_SEGMENT, WRITE_ADD, type EditKind, type PlanDelta } from "@brr/domain";
+import { TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
@@ -2008,59 +2008,6 @@ describe("layers", () => {
     });
     expect(editor.dump().laidTrack).toEqual(laid);
   }, 120_000);
-
-  it("refuses a road stroke over a user's own baseplate on a locked layer, naming it, then lays the road on the active layer, and erasing keeps a re-laid junction and gives the baseplate back on their own layers", async () => {
-    const { editor, backend, container } = await startImportingEditor();
-    const layers = container.get(LAYER_SERVICE);
-    const created = layers.create("Ground", "parts");
-    if (!created.ok) throw new Error("the layer wasn't created");
-    const ground = created.value;
-    const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
-    const item = await importUserFile(editor, "my-baseplate.ldr", baseplate);
-    await placer(editor, backend)(item, 320, 320);
-    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
-    layers.setLocked(ground, true);
-
-    const locked = roadStrokeResult(editor, backend, [320, 320], [1600, 320]);
-    const issues = editor.snapshot().lastRoadStroke?.stroke.issues;
-    const lockedLayout = itemsOnLayers(editor);
-    layers.setLocked(ground, false);
-    const laid = roadStrokeResult(editor, backend, [320, 320], [1600, 320]);
-    const branched = roadStrokeResult(editor, backend, [960, 320], [960, 1600]);
-    const roadLayers = new Set(editor.dump().placements.layer);
-    const sketch = layers.create("Sketch", "parts");
-    if (!sketch.ok) throw new Error("the layer wasn't created");
-    expect(layers.setActiveLayer(sketch.value)).toEqual([]);
-    layers.setLocked(sketch.value, true);
-    const branchErased = roadStrokeResult(editor, backend, [960, 960], [960, 1600], true);
-    const afterBranchErased = new Set(editor.dump().placements.layer);
-    layers.setLocked(sketch.value, false);
-    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
-    const erased = roadStrokeResult(editor, backend, [320, 320], [1600, 320], true);
-
-    expect({
-      locked,
-      issues,
-      lockedLayout,
-      laid,
-      branched,
-      roadLayers,
-      branchErased,
-      afterBranchErased,
-      erased,
-    }).toEqual({
-      locked: "refused",
-      issues: [{ x: 320, z: 320, problem: "locked", shape: null, blocker: "my-baseplate.ldr" }],
-      lockedLayout: [`${item} on ${ground}`],
-      laid: "laid",
-      branched: "laid",
-      roadLayers: new Set([BASE_LAYER_ID]),
-      branchErased: "laid",
-      afterBranchErased: new Set([BASE_LAYER_ID]),
-      erased: "laid",
-    });
-    expect(itemsOnLayers(editor)).toEqual([`${item} on ${ground}`]);
-  }, 120_000);
 });
 
 function groupedPoses(editor: IEditor): ReadonlyArray<string> {
@@ -3391,12 +3338,26 @@ async function settledBesideAnOverhang(onBaseplate: boolean) {
   if (onBaseplate) await placer(editor, backend)(BASEPLATE_32, 320, 320);
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 720, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
-  return settledAt(editor, backend, frame, 660, 660);
+  editor.setSnapRoads(false);
+  await settledAt(editor, backend, frame, 660, 660);
+  const assisted = editor.snapshot().hover?.placement?.joints ?? 0;
+  editor.setSnapRoads(true);
+  const snapped = await settledAt(editor, backend, frame, 660, 660);
+  const joints = editor.snapshot().hover?.placement?.joints ?? 0;
+  return { ...snapped, keepsJoints: joints >= assisted };
 }
 
-it("never road-snaps a plate to a clean join that would mate fewer studs than where the assist settled, and does on the bare table", async () => {
-  expect(await settledBesideAnOverhang(true)).toEqual({ pose: [660, 660], snap: "free" });
-  expect(await settledBesideAnOverhang(false)).toEqual({ pose: [720, 640], snap: "snapped" });
+it("road-snaps a plate only to a clean join that mates at least as many studs as where the assist settled, passing over the higher-ranked flush end that would mate fewer, and on the bare table to that end", async () => {
+  expect(await settledBesideAnOverhang(true)).toEqual({
+    pose: [560, 640],
+    snap: "snapped",
+    keepsJoints: true,
+  });
+  expect(await settledBesideAnOverhang(false)).toEqual({
+    pose: [720, 640],
+    snap: "snapped",
+    keepsJoints: true,
+  });
 }, 120_000);
 
 it("never road-snaps a road module across laid track: a hover clear of the rails stays at the cursor where the flush join would cross them", async () => {
@@ -3627,105 +3588,6 @@ it("road-snaps a plate into the empty corner of an L of road plates alike whethe
   expect(await cornerOfAnL(true)).toEqual(threePlates);
 }, 240_000);
 
-function roadStrokeResult(
-  editor: IEditor,
-  backend: AimedBackend,
-  from: Ground,
-  to: Ground,
-  erase = false,
-) {
-  const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-  if (!kit) throw new Error("no Dark Bluish Grey road kit");
-  editor.chooseItem(kit.id);
-  editor.setRoadErase(erase);
-  backend.aim(...from);
-  editor.dragStart(0, 0);
-  backend.aim(...to);
-  editor.dragMove(0, 0);
-  editor.dragEnd(0, 0, 0);
-  const { lastRoadStroke } = editor.snapshot();
-  editor.chooseItem(null);
-  return lastRoadStroke?.result ?? null;
-}
-
-const towerAt = (x: number, z: number) =>
-  [-24, -48, -72].map((y) => `1 4 ${x} ${y} ${z} 1 0 0 0 1 0 0 0 1 3005.dat`);
-
-async function strokedToBothEnds(oneFile: boolean) {
-  const { editor, backend } = await startImportingEditor();
-  const place = placer(editor, backend);
-  if (oneFile) {
-    const both = userRoadFile("road-and-tower.ldr", [
-      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336.dat",
-      ...towerAt(630, 630),
-    ]);
-    await place(await importUserFile(editor, "road-and-tower.ldr", both), 320, 320);
-  } else {
-    const road = userRoadFile("road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336.dat"]);
-    await place(await importUserFile(editor, "road.ldr", road), 320, 320);
-    const tower = userRoadFile("tower.ldr", towerAt(10, 10));
-    await place(await importUserFile(editor, "tower.ldr", tower), 940, -300);
-  }
-  const laid = {
-    strokes: [
-      roadStrokeResult(editor, backend, [1600, -320], [960, -320]),
-      roadStrokeResult(editor, backend, [320, -960], [320, -320]),
-      roadStrokeResult(editor, backend, [320, 1600], [320, 960]),
-    ],
-  };
-  const { joinedCells, mismatchedCells, overlaps } = editor.snapshot().roads;
-  return {
-    ...laid,
-    joinedCells,
-    mismatchedCells,
-    overlaps,
-    roadPlacements: editor.dump().roadPlacements.length,
-  };
-}
-
-it("lays road to a user's road end alike whether a tower beside it is in the same file or its own, since only the bricks themselves block a stroke", async () => {
-  const twoFiles = await strokedToBothEnds(false);
-  expect(twoFiles).toEqual({
-    strokes: ["refused", "laid", "laid"],
-    joinedCells: expect.any(Number),
-    mismatchedCells: 0,
-    overlaps: 0,
-    roadPlacements: 5,
-  });
-  expect(twoFiles.joinedCells).toBeGreaterThan(0);
-  expect(await strokedToBothEnds(true)).toEqual(twoFiles);
-}, 120_000);
-
-it("continues a stroke that starts on a user's own road plate as it would from the palette's, and refuses one that would have to change the user's plate", async () => {
-  const { editor, backend } = await startImportingEditor();
-  const place = placer(editor, backend);
-  const plate = userRoadFile("my-road-plate.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336.dat"]);
-  await place(await importUserFile(editor, "my-road-plate.ldr", plate), 320, 320);
-  const along = roadStrokeResult(editor, backend, [320, 320], [320, 1600]);
-  const placedAlong = editor.dump().roadPlacements.length;
-  const across = roadStrokeResult(editor, backend, [320, 320], [1600, 320]);
-  const { roads, lastRoadStroke } = editor.snapshot();
-  const { mismatchedCells, overlaps } = roads;
-
-  expect({
-    along,
-    placedAlong,
-    across,
-    acrossBlockers: lastRoadStroke?.stroke.issues.map((issue) => issue.blocker),
-    placedAcross: editor.dump().roadPlacements.length,
-    mismatchedCells,
-    overlaps,
-  }).toEqual({
-    along: "laid",
-    placedAlong: 3,
-    across: "refused",
-    acrossBlockers: ["my-road-plate.ldr"],
-    placedAcross: 3,
-    mismatchedCells: 0,
-    overlaps: 0,
-  });
-}, 120_000);
-
 const TILE_LDU = 640;
 const ROAD_ROW_XS = [-2240, -1600, -960, -320, 320, 960];
 const ROAD_ROW_Z = -320;
@@ -3790,7 +3652,7 @@ it("road-snaps a user's road plate with a brick hanging off one edge to the pose
   });
 }, 120_000);
 
-it("lays road to a user's street of a road plate, a grass baseplate and a parked car with a tile roof: the road joins, the grass edge refuses nothing and the car overlaps nothing", async () => {
+it("joins road plates to a user's street of a road plate, a grass baseplate and a parked car with a tile roof: the road joins, the grass edge refuses nothing and the car overlaps nothing", async () => {
   const { editor, backend } = await startImportingEditor();
   const street = userRoadFile("my-street-with-grass.ldr", [
     "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p01.dat",
@@ -3800,7 +3662,7 @@ it("lays road to a user's street of a road plate, a grass baseplate and a parked
   ]);
   const place = placer(editor, backend);
   await place(await importUserFile(editor, "my-street-with-grass.ldr", street), 640, 320);
-  expect(roadStrokeResult(editor, backend, [320, -1600], [320, -320])).toBe("laid");
+  for (const z of [-320, -960, -1600]) await place("ldraw:44336p04@72", 320, z);
   await place("ldraw:44336p04@72", 1600, 320);
   expect(editor.snapshot()).toMatchObject({
     placements: 5,
@@ -3808,43 +3670,6 @@ it("lays road to a user's street of a road plate, a grass baseplate and a parked
     roads: { joinedCells: 3 * 32, mismatchedCells: 0, overlaps: 0 },
   });
 }, 120_000);
-
-it("draws road across a user's own baseplate model, swapping it for road, and erasing that road gives the model back where it was", async () => {
-  const { editor, backend } = await startImportingEditor();
-  const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
-  const item = await importUserFile(editor, "my-baseplate.ldr", baseplate);
-  await placer(editor, backend)(item, 320, 320);
-  const laidOut = posesOf(editor);
-  expect(laidOut).toEqual([`${item} 320,320 y0`]);
-  expect(roadStrokeResult(editor, backend, [320, 320], [1600, 320])).toBe("laid");
-  expect({
-    overGround: editor.snapshot().lastRoadStroke?.stroke.overGround,
-    userModel: posesOf(editor).filter((pose) => pose.startsWith(item)),
-    roadTiles: editor.dump().roadPlacements.length,
-  }).toEqual({ overGround: 1, userModel: [], roadTiles: 3 });
-  expect(roadStrokeResult(editor, backend, [320, 320], [1600, 320], true)).toBe("laid");
-  expect(posesOf(editor)).toEqual(laidOut);
-}, 120_000);
-
-it.each(["320", "319.9999", "320.0001"])(
-  "lays road past a user's brick column whose box edge, at %s LDU in the file, identifies to the stroke tile's edge",
-  async (edge) => {
-    const { editor, backend } = await startImportingEditor();
-    const column = Number(edge) + 10;
-    const street = userRoadFile("my-road-and-column.ldr", [
-      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336.dat",
-      `1 4 ${column} -24 650 1 0 0 0 1 0 0 0 1 3005.dat`,
-    ]);
-    await placer(editor, backend)(
-      await importUserFile(editor, "my-road-and-column.ldr", street),
-      320,
-      320,
-    );
-    expect(roadStrokeResult(editor, backend, [320, -1600], [320, -320])).toBe("laid");
-    expect(editor.snapshot().roads).toMatchObject({ mismatchedCells: 0, overlaps: 0 });
-  },
-  120_000,
-);
 
 const PLATE_ON_BASEPLATE = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
@@ -3889,20 +3714,6 @@ it("road-snaps a plate to each road end of a user's road plate on their own base
   expect(await roadEndsOfAPlateOnABaseplate(true)).toEqual(twoFiles);
 }, 240_000);
 
-it("refuses a road stroke over a user's car with a tile roof, by the car's own part boxes", async () => {
-  const { editor, backend } = await startImportingEditor();
-  const car = userRoadFile("my-car.ldr", [
-    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 87079.dat",
-  ]);
-  await placer(editor, backend)(await importUserFile(editor, "my-car.ldr", car), 640, 300);
-  const placed = () => editor.dump().placements.x.length;
-  expect(roadStrokeResult(editor, backend, [320, 320], [1600, 320])).toBe("refused");
-  expect(placed()).toBe(1);
-  expect(roadStrokeResult(editor, backend, [320, 960], [1600, 960])).toBe("laid");
-  expect(placed()).toBe(4);
-}, 120_000);
-
 it("places a user's car with a tile roof on a road and a road under a user's car alike, in either order", async () => {
   const car = userRoadFile("my-car.ldr", [
     "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
@@ -3922,6 +3733,72 @@ it("places a user's car with a tile roof on a road and a road under a user's car
   expect(await placedInOrder(true)).toEqual(roadFirst);
 }, 120_000);
 
+const MY_ROAD_AMONG_GRASS = [
+  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+  "1 2 -640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 -640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
+];
+const GREY_ROAD = "ldraw:44336p04@72";
+const THE_GAP: Ground = [960, 320];
+const GAP_ON_THE_GRID = `${GREY_ROAD} ${THE_GAP[0]},${THE_GAP[1]} y0`;
+const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
+  [40, 40],
+  [-60, 80],
+  [140, 100],
+  [-140, 0],
+  [0, -280],
+  [300, -260],
+].map(([dx = 0, dz = 0]) => [THE_GAP[0] + dx, THE_GAP[1] + dz]);
+const ON_MY_ROAD: Ground = [960, 880];
+
+async function besideMyRoadAmongGrass() {
+  const started = await startImportingEditor();
+  const { editor, backend } = started;
+  const file = userRoadFile("my-road-among-grass.ldr", MY_ROAD_AMONG_GRASS);
+  const street = await importUserFile(editor, "my-road-among-grass.ldr", file);
+  await placer(editor, backend)(street, 960, 640);
+  await chosen(editor, GREY_ROAD);
+  return started;
+}
+
+it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, or a cursor on the user's road, leaves it refused at the cursor", async () => {
+  const { editor, backend, frame } = await besideMyRoadAmongGrass();
+  const hovered = [];
+  for (const [x, z] of OFF_THE_GRID_IN_THE_GAP) {
+    hovered.push(await settledAt(editor, backend, frame, x, z));
+  }
+  editor.click(0, 0, 0);
+  const clicked = {
+    placed: posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD)),
+    refusedClicks: editor.snapshot().refusedClicks,
+    roads: editor.snapshot().roads,
+  };
+  editor.undo(0);
+  const onMyRoad = await settledAt(editor, backend, frame, ...ON_MY_ROAD);
+  const [offX = 0, offZ = 0] = OFF_THE_GRID_IN_THE_GAP[0] ?? [];
+  editor.setSnapRoads(false);
+  const snapOff = await settledAt(editor, backend, frame, offX, offZ);
+  editor.setSnapRoads(true);
+  await placer(editor, backend)(GREY_ROAD, 3200, 320);
+  editor.chooseItem(null);
+  expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
+  dragGroup(editor, backend, [3200, 320], [offX, offZ]);
+
+  expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
+    hovered: OFF_THE_GRID_IN_THE_GAP.map(() => ({ pose: [...THE_GAP], snap: "snapped" })),
+    clicked: {
+      placed: [GAP_ON_THE_GRID],
+      refusedClicks: 0,
+      roads: expect.objectContaining({ joinedCells: 32, mismatchedCells: 0, overlaps: 0 }),
+    },
+    onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
+    snapOff: { pose: [offX, offZ], snap: null },
+  });
+  expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
+}, 240_000);
+
 async function besideTheLevelCrossing() {
   const crossing = "omr:10128-1";
   const { editor, backend, frame, catalog } = await startEditor(["10128-1"]);
@@ -3932,68 +3809,38 @@ async function besideTheLevelCrossing() {
   return { editor, backend, frame };
 }
 
-it("joins a road plate to the level-crossing set's road end: road snap brings an accepted hover clear of the set to the flush join, and the click places it (#150)", async () => {
-  const { editor, backend, frame } = await besideTheLevelCrossing();
-  expect(await settledAt(editor, backend, frame, -640, 300)).toEqual({
-    pose: [-540, 260],
-    snap: "snapped",
-  });
-  expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
-  editor.click(0, 0, 0);
-  expect(editor.snapshot()).toMatchObject({
-    placements: 2,
-    refusedClicks: 0,
-    roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
-  });
-}, 240_000);
-
-it("draws road into the level-crossing set's road end with the road tool, joining the set's own road exactly (#150)", async () => {
-  const { editor, backend, catalog } = await startEditor(["10128-1"]);
-  await loadCatalogItem(catalog, "omr:10128-1");
-  await placer(editor, backend)("omr:10128-1", 320, 160);
-  editor.chooseItem(null);
-  expect(roadStrokeResult(editor, backend, [-1600, 320], [-320, 320])).toBe("laid");
-  expect(editor.snapshot()).toMatchObject({
-    placements: 4,
-    roads: { joinedCells: 29 + 2 * 32, mismatchedCells: 0, overlaps: 0 },
-  });
-}, 240_000);
-
-const HITS_THE_SET = /would overlap Baseplate 32 x 32 Road .* in 10128-1 /u;
-
-it.each([-300, -400])(
-  "never road-snaps a road plate off a refusal: aimed at x %i into the level-crossing set, the hover and the click stay refused at the cursor, naming the set's baseplate",
+it.each([-640, -400, -300])(
+  "road-snaps a road plate aimed at x %i, clear of the level-crossing set or into it, to the flush join at the set's road end, and the click places it there (#150)",
   async (x) => {
     const { editor, backend, frame } = await besideTheLevelCrossing();
     expect(await settledAt(editor, backend, frame, x, 300)).toEqual({
-      pose: [x, 300],
-      snap: "refused",
+      pose: [-540, 260],
+      snap: "snapped",
     });
-    expect(editor.snapshot().hover?.refusal).toMatch(HITS_THE_SET);
+    expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
     editor.click(0, 0, 0);
     expect(editor.snapshot()).toMatchObject({
-      placements: 1,
-      refusedClicks: 1,
-      lastRefusal: { reason: expect.stringMatching(HITS_THE_SET) },
+      placements: 2,
+      refusedClicks: 0,
+      roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
     });
   },
   240_000,
 );
 
-it("never road-snaps a dragged road plate off a refusal: dragged into the level-crossing set, it stays where it was", async () => {
+it("road-snaps a road plate dragged into the level-crossing set out to the flush join at the set's road end", async () => {
   const { editor, backend } = await besideTheLevelCrossing();
   backend.aim(-1600, 300);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
-  const laid = posesOf(editor);
   expect(selectAt(editor, backend, -1600, 300)?.item).toBe("ldraw:44336p04@72");
   const dragged = dragGroup(editor, backend, [-1600, 300], [-400, 300]);
-  expect(dragged.gesture).toMatchObject({
-    kind: "move",
-    refusal: expect.stringMatching(HITS_THE_SET),
-  });
-  expect(posesOf(editor)).toEqual(laid);
+  expect(dragged.gesture).toMatchObject({ kind: "move", refusal: null });
+  expect(posesOf(editor).filter((pose) => pose.startsWith("ldraw:44336p04@72"))).toEqual([
+    "ldraw:44336p04@72 -540,260 y0",
+  ]);
+  expect(editor.snapshot().roads).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
 }, 240_000);
 
 it("reads a road plate held over a placed road plate of another thickness as refused, as the click is", async () => {
@@ -4250,75 +4097,6 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   expect(editor.snapshot().roads.mismatchedCells).toBeGreaterThan(0);
   expect(roadJoin.length).toBeGreaterThan(0);
   expect(roadJoin.every((issue) => issue.severity === "error")).toBe(true);
-}, 120_000);
-
-class OtherTabLocks implements IWorldLocks {
-  readonly heldElsewhere = new Set<string>();
-
-  async hold(id: string): Promise<WorldLease> {
-    return {
-      exclusive: !this.heldElsewhere.has(id),
-      whenExclusive: new Promise<void>(() => undefined),
-      release: () => undefined,
-    };
-  }
-}
-
-it("leaves road mode when the world turns read-only, and refuses road draw and erase strokes there", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const locks = new OtherTabLocks();
-  container.rebind(WORLD_LOCKS).toConstantValue(locks);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-  if (!kit) throw new Error("no Dark Bluish Grey road kit");
-  const tile = 640;
-  const stroke = (row: number) => {
-    backend.aim(tile / 2, row * tile + tile / 2);
-    editor.dragStart(0, 0);
-    for (const column of [1, 2]) {
-      backend.aim(column * tile + tile / 2, row * tile + tile / 2);
-      editor.dragMove(0, 0);
-    }
-    editor.dragEnd(0, 0, 0);
-  };
-
-  editor.chooseItem(kit.id);
-  stroke(0);
-  expect(editor.snapshot().placements).toBe(3);
-  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3));
-  const first = editor.snapshot().world?.id;
-  if (!first) throw new Error("no current world");
-  expect(await editor.newWorld("Second")).toBe(true);
-  editor.chooseItem(kit.id);
-  expect(editor.snapshot().mode).toBe("road");
-
-  locks.heldElsewhere.add(first);
-  expect(await editor.openWorld(first)).toBe(true);
-  const readOnly = editor.snapshot();
-  expect([readOnly.readOnly, readOnly.mode, readOnly.placements]).toEqual([true, "select", 3]);
-  expect(commandEnabled("draw-road", readOnly)).toBe(false);
-  editor.chooseItem(kit.id);
-  expect(editor.snapshot().mode).toBe("select");
-  stroke(1);
-  editor.setRoadErase(true);
-  stroke(0);
-  expect(editor.snapshot().placements).toBe(3);
-  expect(editor.snapshot().unsavedEdits).toBe(false);
 }, 120_000);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
@@ -7617,28 +7395,6 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   });
 }, 600_000);
 
-it("leaves no placement verdict on the hover once road mode replaces a held model that was refused", async () => {
-  const { editor, backend } = await startEditor([]);
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await chosen(editor, BASEPLATE);
-  backend.aim(160, 0);
-  editor.pointerMove(0, 0);
-  const held = editor.snapshot().hover;
-  const kit = editor.snapshot().roadKits[0];
-  if (!kit) throw new Error("no road kit");
-  editor.chooseItem(kit.id);
-  editor.pointerMove(0, 0);
-  const { mode, hover } = editor.snapshot();
-
-  expect({
-    heldRefused: held?.placement?.accepted === false && held.refusal !== null,
-    mode,
-    placement: hover?.placement ?? null,
-    refusal: hover?.refusal ?? null,
-  }).toEqual({ heldRefused: true, mode: "road", placement: null, refusal: null });
-}, 120_000);
-
 it("refuses to delete a MILS module while a set rests on it, names the set, and deletes it once the set is gone", async () => {
   const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
@@ -9554,39 +9310,6 @@ describe("frame loop in the editor's snapshot", () => {
   }, 120_000);
 });
 
-it("undoes, redoes and erases a road stroke laid from a 3811 that straddles a chunk edge, so its tiles share column chunks", async () => {
-  const { editor, backend } = await startEditor([]);
-  await placer(editor, backend)(BASEPLATE, 0, 320);
-  const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-  if (!kit) throw new Error("no Dark Bluish Grey road kit");
-  const stroke = () => {
-    backend.aim(0, 320);
-    editor.dragStart(0, 0);
-    for (const x of [640, 1280]) {
-      backend.aim(x, 320);
-      editor.dragMove(0, 0);
-    }
-    editor.dragEnd(0, 0, 0);
-  };
-  const xs = () => Array.from(editor.dump().placements.x).toSorted((a, b) => a - b);
-  editor.chooseItem(kit.id);
-  stroke();
-  const laid = xs();
-  editor.undo(0);
-  const undone = xs();
-  editor.redo(0);
-  const redone = xs();
-  editor.setRoadErase(true);
-  stroke();
-  const erased = xs();
-  expect({ laid, undone, redone, erased }).toEqual({
-    laid: [0, 640, 1280],
-    undone: [0],
-    redone: [0, 640, 1280],
-    erased: [0],
-  });
-}, 120_000);
-
 const CONNECTOR_INDEX = /\/(connectivity|connector)-index\.[0-9a-f]+\.json$/u;
 const CONNECTOR_PACK = /\/(connectivity|connectors)-pack\.[0-9a-f]+\.json$/u;
 
@@ -9767,406 +9490,6 @@ it("keeps a click made while an item loads through the pointer leaving that stud
     placed: [`${BASEPLATE} 640,640 y0`],
   });
 }, 120_000);
-
-const ROAD_TILE_LDU = 640;
-const BASEPLATE_SPAN_LDU = 640;
-const WAITING_NOTE = "is still reading its connectors";
-
-const USER_BASEPLATE_MODEL = "baseplate-3811";
-
-async function userBaseplateImport(): Promise<ImportResult> {
-  const fixtures = fixtureBundleLoader();
-  const record = await fixtures.loadModelRecord("standard", USER_BASEPLATE_MODEL);
-  const connectors = await Promise.all(
-    record.parts.map((part) => fixtures.loadPartConnectors("standard", part.id)),
-  );
-  return importedRecord(`${USER_BASEPLATE_MODEL}.ldr`, record, connectors);
-}
-
-async function roadPlatesReadingBesideUserBaseplate() {
-  const importer = new GatedModelImporter();
-  importer.serve(await userBaseplateImport());
-  importer.release();
-  const gate = heldPartConnectivity("44336p04");
-  const started = await startEditor([], gate, [], (bound) =>
-    bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
-  );
-  await started.editor.importModelFile({
-    name: `${USER_BASEPLATE_MODEL}.ldr`,
-    bytes: new TextEncoder().encode("0 a user's model of a 3811\n"),
-  });
-  const held = started.editor.snapshot().modelImport?.item ?? "";
-  return { ...started, gate, held };
-}
-
-function strokeRoad(editor: IEditor, backend: AimedBackend): void {
-  const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-  if (!kit) throw new Error("no Dark Bluish Grey road kit");
-  editor.chooseItem(kit.id);
-  backend.aim(ROAD_TILE_LDU / 2, ROAD_TILE_LDU / 2);
-  editor.dragStart(0, 0);
-  for (const column of [1, 2]) {
-    backend.aim(column * ROAD_TILE_LDU + ROAD_TILE_LDU / 2, ROAD_TILE_LDU / 2);
-    editor.dragMove(0, 0);
-  }
-  editor.dragEnd(0, 0, 0);
-}
-
-function baseplatesOnRoad(editor: IEditor, baseplate: string): number {
-  const { refs, placements } = editor.dump();
-  const at = placements.refId.map((ref, i) => ({
-    item: refs[ref] ?? "",
-    x: placements.x[i] ?? 0,
-    z: placements.z[i] ?? 0,
-    y: placements.yPlates[i] ?? 0,
-  }));
-  const roads = at.filter(({ item }) => item.startsWith("ldraw:44336"));
-  return at.filter(
-    (base) =>
-      base.item === baseplate &&
-      roads.some(
-        (road) =>
-          road.y === base.y &&
-          Math.abs(road.x - base.x) < BASEPLATE_SPAN_LDU &&
-          Math.abs(road.z - base.z) < BASEPLATE_SPAN_LDU,
-      ),
-  ).length;
-}
-
-const OVER_THE_ROAD: Ground = [ROAD_TILE_LDU + ROAD_TILE_LDU / 2, ROAD_TILE_LDU / 2];
-const LAST_ROAD_TILE: Ground = [2 * ROAD_TILE_LDU + ROAD_TILE_LDU / 2, ROAD_TILE_LDU / 2];
-const BESIDE_THE_ROAD_EDGE: Ground = [ROAD_TILE_LDU + ROAD_TILE_LDU / 2, (3 * ROAD_TILE_LDU) / 2];
-const GREY_ROAD_PLATE = "ldraw:44336p04@72";
-
-function clickHeldAt(editor: IEditor, backend: AimedBackend, [x, z]: Ground): void {
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-}
-
-function waitingView(editor: IEditor) {
-  const placement = editor.snapshot().hover?.placement;
-  const waiting = placement?.waitingOn;
-  return {
-    waitingOn: waiting
-      ? {
-          item: waiting.placed.item,
-          at: [waiting.placed.pose.x, waiting.placed.pose.z],
-          failed: waiting.failed,
-        }
-      : null,
-    accepted: placement?.accepted ?? null,
-    settled: placement?.settled ?? null,
-  };
-}
-
-it.each([
-  {
-    gesture: "a click over a plate, refused once they load",
-    act: (editor: IEditor, backend: AimedBackend) => clickHeldAt(editor, backend, OVER_THE_ROAD),
-    release: (gate: HeldText) => gate.open(),
-    decided: (editor: IEditor) => editor.snapshot().refusedClicks > 0,
-    whileReading: (held: string) => ({
-      queued: { item: held, x: OVER_THE_ROAD[0], z: OVER_THE_ROAD[1], rot: 0 },
-      hover: {
-        waitingOn: { item: GREY_ROAD_PLATE, at: OVER_THE_ROAD, failed: false },
-        accepted: false,
-        settled: false,
-      },
-    }),
-    decision: () => ({
-      placed: [],
-      refusal: expect.stringContaining("would overlap Baseplate 32 x 32 Road"),
-      hover: { waitingOn: null, accepted: false, settled: true },
-    }),
-  },
-  {
-    gesture:
-      "a click beside the plates, replayed at the clicked pose after the pointer moves over a plate and off the canvas",
-    act: (editor: IEditor, backend: AimedBackend) => {
-      clickHeldAt(editor, backend, BESIDE_THE_ROAD_EDGE);
-      backend.aim(...OVER_THE_ROAD);
-      editor.pointerMove(0, 0);
-      editor.pointerLeave();
-    },
-    release: (gate: HeldText) => gate.open(),
-    decided: (editor: IEditor) => editor.snapshot().placements > 3,
-    whileReading: (held: string) => ({
-      queued: {
-        item: held,
-        x: BESIDE_THE_ROAD_EDGE[0],
-        z: BESIDE_THE_ROAD_EDGE[1],
-        rot: 0,
-      },
-      hover: { waitingOn: null, accepted: null, settled: null },
-    }),
-    decision: (held: string) => ({
-      placed: [`${held} ${BESIDE_THE_ROAD_EDGE[0]},${BESIDE_THE_ROAD_EDGE[1]} y0`],
-      refusal: null,
-      hover: { waitingOn: null, accepted: null, settled: null },
-    }),
-  },
-  {
-    gesture: "a click over a plate, cancelled by Esc before they load",
-    act: (editor: IEditor, backend: AimedBackend, held: string) => {
-      clickHeldAt(editor, backend, OVER_THE_ROAD);
-      editor.chooseItem(null);
-      editor.chooseItem(held);
-      backend.aim(...OVER_THE_ROAD);
-      editor.pointerMove(0, 0);
-    },
-    release: (gate: HeldText) => gate.open(),
-    decided: (editor: IEditor) => editor.snapshot().hover?.placement?.waitingOn === null,
-    whileReading: () => ({
-      queued: null,
-      hover: {
-        waitingOn: { item: GREY_ROAD_PLATE, at: OVER_THE_ROAD, failed: false },
-        accepted: false,
-        settled: false,
-      },
-    }),
-    decision: () => ({
-      placed: [],
-      refusal: null,
-      hover: { waitingOn: null, accepted: false, settled: true },
-    }),
-  },
-  {
-    gesture: "a click over a plate whose tables fail to load, refused for that",
-    act: (editor: IEditor, backend: AimedBackend) => clickHeldAt(editor, backend, OVER_THE_ROAD),
-    release: (gate: HeldText) => gate.fail("503"),
-    decided: (editor: IEditor) => editor.snapshot().refusedClicks > 0,
-    whileReading: (held: string) => ({
-      queued: { item: held, x: OVER_THE_ROAD[0], z: OVER_THE_ROAD[1], rot: 0 },
-      hover: {
-        waitingOn: { item: GREY_ROAD_PLATE, at: OVER_THE_ROAD, failed: false },
-        accepted: false,
-        settled: false,
-      },
-    }),
-    decision: () => ({
-      placed: [],
-      refusal: expect.stringContaining("connector data didn't load"),
-      hover: {
-        waitingOn: { item: GREY_ROAD_PLATE, at: OVER_THE_ROAD, failed: true },
-        accepted: false,
-        settled: true,
-      },
-    }),
-  },
-  {
-    gesture:
-      "a hover over the last plate laid, naming that plate rather than the earlier one beside it",
-    act: (editor: IEditor, backend: AimedBackend) => {
-      backend.aim(...LAST_ROAD_TILE);
-      editor.pointerMove(0, 0);
-    },
-    release: (gate: HeldText) => gate.open(),
-    decided: (editor: IEditor) => editor.snapshot().hover?.placement?.waitingOn === null,
-    whileReading: () => ({
-      queued: null,
-      hover: {
-        waitingOn: { item: GREY_ROAD_PLATE, at: LAST_ROAD_TILE, failed: false },
-        accepted: false,
-        settled: false,
-      },
-    }),
-    decision: () => ({
-      placed: [],
-      refusal: null,
-      hover: { waitingOn: null, accepted: false, settled: true },
-    }),
-  },
-  {
-    gesture: "a fill across the plates",
-    act: (editor: IEditor, backend: AimedBackend) => {
-      backend.aim(...OVER_THE_ROAD);
-      editor.pointerMove(0, 0);
-      editor.dragStart(0, 0);
-      backend.aim(3 * ROAD_TILE_LDU, ROAD_TILE_LDU / 2);
-      editor.dragMove(0, 0);
-      editor.dragEnd(0, 0, 0);
-    },
-    release: (gate: HeldText) => gate.open(),
-    decided: (editor: IEditor) => (editor.snapshot().lastFill?.refused ?? 0) > 0,
-    whileReading: () => ({ queued: null, hover: expect.anything() }),
-    decision: () => ({ placed: [], refusal: null, hover: expect.anything() }),
-  },
-])(
-  "waits on $gesture while a road stroke's plates read their connector tables, never committing a user's model of a 3811 onto a plate",
-  async ({ act, release, decided, whileReading, decision }) => {
-    const { editor, backend, frame, gate, held } = await roadPlatesReadingBesideUserBaseplate();
-    strokeRoad(editor, backend);
-    const laid = posesOf(editor);
-    await chosen(editor, held);
-    act(editor, backend, held);
-    const reading = {
-      placed: posesOf(editor).filter((pose) => !laid.includes(pose)),
-      queued: editor.snapshot().queuedPlacement,
-      hover: waitingView(editor),
-    };
-    expect({ laid: laid.length, heldRecords: gate.held > 0, reading }).toEqual({
-      laid: 3,
-      heldRecords: true,
-      reading: { placed: [], ...whileReading(held) },
-    });
-    release(gate);
-    await vi.waitFor(() => expect(decided(editor)).toBe(true), { timeout: 60_000 });
-    await settledHover(editor, frame);
-
-    expect({
-      placed: posesOf(editor).filter((pose) => !laid.includes(pose)),
-      onRoad: baseplatesOnRoad(editor, held),
-      queued: editor.snapshot().queuedPlacement,
-      refusal: editor.snapshot().lastRefusal?.reason ?? null,
-      hover: waitingView(editor),
-    }).toEqual({ ...decision(held), onRoad: 0, queued: null });
-  },
-  240_000,
-);
-
-it("leaves nothing of a world it switched away from while that world's plates read their connector tables: their arrival places no ghost to collide with", async () => {
-  const gate = heldConnectivity();
-  const { editor, backend } = await streamingEditor({ models: [], tier: null, fetcher: gate });
-  strokeRoad(editor, backend);
-  expect(posesOf(editor)).toHaveLength(3);
-  await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
-  expect(await editor.newWorld("Second")).toBe(true);
-  gate.open();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-
-  const [x, z] = OVER_THE_ROAD;
-  expect((await placer(editor, backend)(BASEPLATE, x, z)).placements).toBe(1);
-  expect(posesOf(editor)).toEqual([`${BASEPLATE} ${x},${z} y0`]);
-}, 120_000);
-
-type PendingNeighbourCommit = (
-  editor: IEditor,
-  backend: AimedBackend,
-  held: string,
-) => Promise<void>;
-
-const BESIDE_THE_ROAD: Ground = [ROAD_TILE_LDU + ROAD_TILE_LDU / 2, (3 * ROAD_TILE_LDU) / 2];
-const CLEAR_OF_THE_ROAD: Ground = [ROAD_TILE_LDU + ROAD_TILE_LDU / 2, (5 * ROAD_TILE_LDU) / 2];
-const ON_THE_ROAD: Ground = [ROAD_TILE_LDU + ROAD_TILE_LDU / 2, ROAD_TILE_LDU / 2];
-
-const clickOnRoad =
-  (mode: "assist" | "precise"): PendingNeighbourCommit =>
-  async (editor, backend, held) => {
-    editor.setPlacementMode(mode);
-    await chosen(editor, held);
-    backend.aim(...ON_THE_ROAD);
-    editor.pointerMove(0, 0);
-    editor.click(0, 0, 0);
-  };
-
-const COMMITS_THAT_READ_A_VERDICT: Readonly<
-  Record<
-    EditKind,
-    | ReadonlyArray<{
-        readonly path: string;
-        readonly first: Ground | null;
-        readonly commit: PendingNeighbourCommit;
-      }>
-    | string
-  >
-> = {
-  place: [
-    { path: "an assist click", first: null, commit: clickOnRoad("assist") },
-    { path: "a precise click", first: null, commit: clickOnRoad("precise") },
-    {
-      path: "a paste",
-      first: CLEAR_OF_THE_ROAD,
-      commit: async (editor, backend) => {
-        selectAt(editor, backend, ...CLEAR_OF_THE_ROAD);
-        editor.copySelection();
-        editor.pasteClipboard();
-        backend.aim(...ON_THE_ROAD);
-        editor.pointerMove(0, 0);
-        editor.click(0, 0, 0);
-      },
-    },
-  ],
-  fill: [
-    {
-      path: "a fill",
-      first: null,
-      commit: async (editor, backend, held) => {
-        await chosen(editor, held);
-        backend.aim(...ON_THE_ROAD);
-        editor.pointerMove(0, 0);
-        editor.dragStart(0, 0);
-        backend.aim(3 * ROAD_TILE_LDU, ROAD_TILE_LDU / 2);
-        editor.dragMove(0, 0);
-        editor.dragEnd(0, 0, 0);
-      },
-    },
-  ],
-  move: [
-    {
-      path: "a move onto the road",
-      first: CLEAR_OF_THE_ROAD,
-      commit: async (editor, backend) => {
-        selectAt(editor, backend, ...CLEAR_OF_THE_ROAD);
-        editor.moveSelectionBy(0, ON_THE_ROAD[1] - CLEAR_OF_THE_ROAD[1], 0);
-      },
-    },
-  ],
-  rotate: [
-    {
-      path: "a turn beside the road",
-      first: BESIDE_THE_ROAD,
-      commit: async (editor, backend) => {
-        selectAt(editor, backend, ...BESIDE_THE_ROAD);
-        editor.turnSelectedModelTo(1, 0);
-      },
-    },
-  ],
-  remove: [
-    {
-      path: "a delete beside the road",
-      first: BESIDE_THE_ROAD,
-      commit: async (editor, backend) => {
-        selectAt(editor, backend, ...BESIDE_THE_ROAD);
-        editor.deleteSelection(0);
-      },
-    },
-  ],
-  road: "lays road plates by road joins, not by the placement search",
-  "lay-track": "lays track against the drawing's own obstacles, which wait on seats",
-  "throw-switch": "throws a switch without placing a model",
-  plan: "edits plan regions only",
-  note: "edits notes only",
-  layer: "edits the layer table only",
-  group: "retags members where they stand, placing nothing",
-  "open-plan":
-    "opens a plan file through the paste path's checks, and a neighbour still reading its connectors refuses the open as a file error",
-  event: "edits the event details only",
-};
-
-it.each(
-  Object.entries(COMMITS_THAT_READ_A_VERDICT).flatMap(([kind, paths]) =>
-    typeof paths === "string" ? [] : paths.map((row) => ({ kind, ...row })),
-  ),
-)(
-  "$kind: $path of a user's model of a 3811 beside a road plate still reading its connector tables waits and commits nothing",
-  async ({ first, commit }) => {
-    const { editor, backend, gate, held } = await roadPlatesReadingBesideUserBaseplate();
-    if (first) await placer(editor, backend)(held, ...first);
-    strokeRoad(editor, backend);
-    const before = layoutState(editor).poses;
-    await commit(editor, backend, held);
-    const { queuedPlacement, lastFill, selectionRefusal } = editor.snapshot();
-    const waits =
-      queuedPlacement !== null ||
-      (lastFill?.reason ?? "").includes(WAITING_NOTE) ||
-      (selectionRefusal ?? "").includes(WAITING_NOTE);
-    gate.open();
-
-    expect({ poses: layoutState(editor).poses, waits }).toEqual({ poses: before, waits: true });
-  },
-  240_000,
-);
 
 it("lists the held item's parts that have no connector record, and why, and still places it", async () => {
   const { editor, backend } = await startEditor(
@@ -13120,7 +12443,7 @@ function rampsByCrossing(editor: IEditor) {
   );
 }
 
-it("keeps the road report, the road placements and the level crossings after every edit of a seeded session exactly as a full rebuild over the editor's road list, and the ramps as a reopened editor seats them, through sets, road plates, a user's own street and brick, track and road strokes, deletes, moves, turns, drags, undo, redo and reloads", async () => {
+it("keeps the road report, the road placements and the level crossings after every edit of a seeded session exactly as a full rebuild over the editor's road list, and the ramps as a reopened editor seats them, through sets, road plates, a user's own street and brick, track strokes, deletes, moves, turns, drags, undo, redo and reloads", async () => {
   const repository = new MemoryRepository();
   let session = await startImportingEditor(() => repository, [PLACEABLE_SET]);
   const street = await importUserFile(
@@ -13212,7 +12535,7 @@ it("keeps the road report, the road placements and the level crossings after eve
         across ? [x + 480 + far, z] : [x + far, z + 480],
       );
     } else if (roll < 0.36 && at) {
-      roadStrokeResult(editor, backend, [at[0] - 320, at[1] + 960], [at[0] + 320, at[1] + 960]);
+      await place(ROAD_STRAIGHT, at[0], at[1] + 640);
     } else if (roll < 0.46 && at) {
       if (selectAt(editor, backend, ...at)) editor.deleteSelection(0);
     } else if (roll < 0.54 && at) {

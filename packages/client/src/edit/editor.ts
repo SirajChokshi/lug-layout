@@ -134,7 +134,6 @@ import {
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
   RAIL_YARD,
-  ROAD_EDIT_SESSION,
   TALLEST_TRAIN,
   TRACK_PIERS,
   SNAP_SHAPES,
@@ -156,8 +155,6 @@ import {
   type TrackLayRequest,
   type TrackClickRefusal,
 } from "./track-edit-session.ts";
-import { ROAD_KIT_PREFIX, type RoadNeighbourhood } from "./road-drawing.ts";
-import type { IRoadEditSession, RoadEditView } from "./road-edit-session.ts";
 import type { ITrackPiers, PierPiece } from "./track-piers.ts";
 import type { ITallestTrain } from "../trains/tallest-train.ts";
 import type { TrackSupport } from "./track-support.ts";
@@ -246,6 +243,7 @@ import {
   NO_ROAD_SURFACE,
   overlapsPlacedRoad,
   roadOverlapCells,
+  roadSnapsNear,
   snapToRoadEdge,
   type PlacedRoads,
   type ProbedRoad,
@@ -359,7 +357,7 @@ export type {
 } from "./selection.ts";
 export type EditorStatus = "loading" | "ready" | "error";
 export type EditAction = EditKind;
-export type EditorMode = "place" | "select" | "track" | "road" | "measure" | "table" | NoteToolKind;
+export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
 export interface LatencySample {
   readonly step: HistoryStep;
@@ -531,7 +529,7 @@ export interface ModelImportView {
 }
 
 export interface EditorSnapshot
-  extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, RoadEditView, NoteEditView {
+  extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
   readonly error: string | null;
   readonly loadMs: number | null;
@@ -717,7 +715,6 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
-  setRoadErase(erase: boolean): void;
   setMeasuring(on: boolean): void;
   setTableTool(on: boolean): void;
   armTableType(typeId: number | null): void;
@@ -782,6 +779,10 @@ const NO_ROAD_CELLS: RoadCellCounts = { mismatchedCells: 0, overlappingCells: 0 
 
 function sameLatticePose(a: LatticePose, b: LatticePose): boolean {
   return a.x === b.x && a.z === b.z && a.rot === b.rot && a.yPlates === b.yPlates;
+}
+
+function atSnap(pose: LatticePose, snap: RoadSnap): boolean {
+  return pose.x === snap.x && pose.z === snap.z && pose.rot === snap.rot;
 }
 
 function roadOverlapText(placeable: Placeable, overlapping: number): string {
@@ -1029,6 +1030,7 @@ const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
+const NO_JOINTS_TO_KEEP = 0;
 const TABLE_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
 class FixedHeight implements RestingHeights {
@@ -1064,7 +1066,7 @@ class RoadSnapQuery {
   cursorZ = 0;
   revision = -1;
   placedRoads: PlacedRoads | null = null;
-  snap: RoadSnap | null = null;
+  snaps: ReadonlyArray<RoadSnap> = [];
 
   answers(
     surface: RoadSurface,
@@ -1097,7 +1099,7 @@ class RoadSnapQuery {
     cursorZ: number,
     revision: number,
     placedRoads: PlacedRoads,
-    snap: RoadSnap | null,
+    snaps: ReadonlyArray<RoadSnap>,
   ): void {
     this.surface = surface;
     this.rot = rot;
@@ -1107,7 +1109,7 @@ class RoadSnapQuery {
     this.cursorZ = cursorZ;
     this.revision = revision;
     this.placedRoads = placedRoads;
-    this.snap = snap;
+    this.snaps = snaps;
   }
 }
 const WHOLE_GROUP_COMPONENT = 0;
@@ -1299,8 +1301,6 @@ function editLabel(edit: EditSummary | null): string | null {
       return "move";
     case "remove":
       return "delete";
-    case "road":
-      return `road stroke (${counted(edit.placements, "plate", "plates")})`;
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "lay-track": {
@@ -1505,11 +1505,6 @@ export class Editor implements IEditor, IEditedWorld {
     unsavedEdits: false,
     catalogError: null,
     coldStartMs: null,
-    roadKits: [],
-    roadKit: null,
-    roadStroke: null,
-    lastRoadStroke: null,
-    roadErase: false,
     modelImport: null,
     studChecks: 0,
     connectorGaps: [],
@@ -1668,7 +1663,6 @@ export class Editor implements IEditor, IEditedWorld {
     restingYLdu: (x, z) => this.restingYPlatesAt(x, z) * PLATE_LDU,
   };
   private readonly roadFit = new RoadFit();
-  private readonly nearModels: PlacedModel[] = [];
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -1743,7 +1737,6 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(RAIL_YARD) private readonly railYard: IRailYard,
     @inject(TRACK_WORLD) private readonly trackWorld: ITrackWorld,
     @inject(TRACK_EDIT_SESSION) private readonly tracks: ITrackEditSession,
-    @inject(ROAD_EDIT_SESSION) private readonly roads: IRoadEditSession,
     @inject(TALLEST_TRAIN) private readonly tallestTrains: ITallestTrain,
     @inject(TRACK_PIERS) private readonly piers: ITrackPiers,
     @inject(TRACK_PATH_SELECTION) private readonly trackPaths: ITrackPathSelection,
@@ -1799,7 +1792,7 @@ export class Editor implements IEditor, IEditedWorld {
   private sessionChanged(): void {
     this.update(this.session.view());
     if (!this.state.readOnly) return;
-    if (this.active || this.tracks.holding() || this.gesture || this.state.mode === "road") {
+    if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItem(null);
     }
     if (this.state.mode === "table") this.setTableTool(false);
@@ -1946,7 +1939,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.trackWorld.start(index, this.placed);
       this.loadTrackSupport();
       const trackItems = this.tracks.start();
-      this.roads.start(index.colors);
       this.thirdPartyItems = trackItems.filter((item) => item.thirdPartyVendor !== undefined);
       this.update({
         catalog: [
@@ -1966,7 +1958,6 @@ export class Editor implements IEditor, IEditedWorld {
         backend,
         catalogSkipped: catalog.skipped,
         ...this.tracks.view(),
-        ...this.roads.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
       this.frames.start(canvas, (error) => this.update({ status: "error", error: String(error) }));
@@ -2450,21 +2441,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (view) this.update(view);
   }
 
-  private readonly roadNeighbourhood: RoadNeighbourhood = {
-    near: (area, roadModels, otherModels) => {
-      const models = this.nearModels;
-      const count = this.placed.over(area, models);
-      roadModels.length = 0;
-      otherModels.length = 0;
-      for (let m = 0; m < count; m++) {
-        const model = models[m];
-        if (!model) continue;
-        if (model.placeable.road === null) otherModels.push(model);
-        else roadModels.push(model);
-      }
-    },
-  };
-
   dragStart(ndcX: number, ndcY: number): boolean {
     this.cancelFill();
     this.waitingFill = null;
@@ -2472,7 +2448,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteToolOf(this.state.mode) !== null) return this.noteDragStart(ndcX, ndcY);
     if (this.state.mode === "measure") return this.rulerDragStart(ndcX, ndcY);
     if (this.state.mode === "table") return this.tableDragStart(ndcX, ndcY);
-    if (this.state.mode === "road") return this.roadDragStart(ndcX, ndcY);
     if (this.state.mode === "place") return this.fillDragStart(ndcX, ndcY);
     if (this.state.mode !== "track" || this.trackWorld.drawing() === null) return false;
     if (this.state.readOnly || this.tracks.holding()) return false;
@@ -2480,31 +2455,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.tracks.beginDrag(this.hitX, this.hitZ, this.hoverX, this.hoverZ);
     this.update(this.tracks.view());
     return true;
-  }
-
-  private roadDragStart(ndcX: number, ndcY: number): boolean {
-    if (this.state.readOnly || !this.groundHit(ndcX, ndcY)) return false;
-    const layerRefusal = this.state.roadErase ? null : this.layers.activeLayerRefusal();
-    if (layerRefusal !== null) {
-      const at = { x: this.hitX, z: this.hitZ, rot: this.ghostRot };
-      this.refuse(refusedAt(this.state.roadKit ?? ROAD_KIT_PREFIX, at, layerRefusal), null);
-      return false;
-    }
-    this.roads.beginStroke(this.hitX, this.hitZ, this.roadNeighbourhood);
-    this.update(this.roads.view());
-    return true;
-  }
-
-  private roadDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    if (this.state.readOnly) {
-      this.roads.cancelStroke();
-      return;
-    }
-    if (this.groundHit(ndcX, ndcY)) this.roads.extendStroke(this.hitX, this.hitZ);
-    const requests = this.roads.endStroke(this.roadNeighbourhood);
-    if (requests === null) return;
-    if (requests.length > 0) this.show(this.history.commit("road", requests), eventTimeMs);
-    this.update(this.roads.view());
   }
 
   dragMove(ndcX: number, ndcY: number): void {
@@ -2528,13 +2478,6 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging && this.groundHit(ndcX, ndcY) && tables.move(this.hitX, this.hitZ)) {
         this.showGuides();
-      }
-      return;
-    }
-    if (this.state.mode === "road") {
-      if (this.groundHit(ndcX, ndcY)) {
-        const view = this.roads.moveStroke(this.hitX, this.hitZ, this.roadNeighbourhood);
-        if (view) this.update(view);
       }
       return;
     }
@@ -2566,10 +2509,6 @@ export class Editor implements IEditor, IEditedWorld {
         tables.end();
       }
       this.showGuides();
-      return;
-    }
-    if (this.state.mode === "road") {
-      this.roadDragEnd(ndcX, ndcY, eventTimeMs);
       return;
     }
     const hit = this.tracks.dragging() && this.groundHit(ndcX, ndcY);
@@ -2771,28 +2710,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.repaintTrackPreview();
   }
 
-  private enterRoadMode(id: string): void {
-    this.ghostRot = this.placeRot;
-    if (this.state.mode === "track") this.tracks.drop();
-    this.active = null;
-    this.backend.setGhost(null);
-    this.select([]);
-    this.update({
-      mode: "road",
-      activeItem: id,
-      pendingItem: null,
-      connectorGaps: [],
-      ghostRot: this.ghostRot,
-      ...this.roads.view(),
-      ...this.tracks.view(),
-    });
-  }
-
-  private leaveRoadMode(): void {
-    this.roads.drop();
-    this.update({ mode: "select", activeItem: null, pendingItem: null, ...this.roads.view() });
-  }
-
   chooseItem(id: string | null): void {
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
@@ -2809,11 +2726,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.thirdPartyRefusal !== null) this.update({ thirdPartyRefusal: null });
     this.queueClick(null);
     this.cancelGesture();
-    if (this.state.mode === "road" && id !== this.state.activeItem) this.leaveRoadMode();
-    if (id !== null && this.roads.pick(id, this.placeRot)) {
-      this.enterRoadMode(id);
-      return;
-    }
     if (id !== null && this.appendTrackPiece(id)) return;
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
@@ -3543,14 +3455,14 @@ export class Editor implements IEditor, IEditedWorld {
     if (shown && !shown.settled && kept && sameLatticePose(kept.pose, shown.pose)) {
       return kept.view;
     }
-    if (!shown || !shown.settled || !shown.accepted) return null;
+    if (!shown || !shown.settled) return null;
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
-    const snap = this.snapNear(surface, cursorX, cursorZ, turns);
+    const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
+    const snap = this.acceptedRoadSnap(placeable, shown, snaps);
     if (!snap) return null;
     const { pose } = shown;
-    const moved = snap.x !== pose.x || snap.z !== pose.z || snap.rot !== pose.rot;
-    if (moved && !this.roadSnapAccepted(placeable, snap, shown.joints)) return null;
+    const moved = !atSnap(pose, snap);
     const snapped = moved ? { ...this.tilePose } : { ...pose };
     if (moved) {
       this.hoverX = snap.x;
@@ -3583,12 +3495,27 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
-  private snapNear(
+  private acceptedRoadSnap(
+    placeable: Placeable,
+    shown: PlacementHover,
+    snaps: ReadonlyArray<RoadSnap>,
+  ): RoadSnap | null {
+    const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
+    for (let s = 0; s < snaps.length; s++) {
+      const snap = snaps[s];
+      if (!snap) continue;
+      if (shown.accepted && atSnap(shown.pose, snap)) return snap;
+      if (this.roadSnapAccepted(placeable, snap, joints)) return snap;
+    }
+    return null;
+  }
+
+  private snapsNear(
     surface: RoadSurface,
     cursorX: number,
     cursorZ: number,
     turns: number,
-  ): RoadSnap | null {
+  ): ReadonlyArray<RoadSnap> {
     const query = this.snapQuery;
     const revision = this.search.revision();
     const { ghostRot, turnDirection, placedRoads } = this;
@@ -3604,9 +3531,9 @@ export class Editor implements IEditor, IEditedWorld {
         placedRoads,
       )
     ) {
-      return query.snap;
+      return query.snaps;
     }
-    const snap = snapToRoadEdge(
+    const snaps = roadSnapsNear(
       placedRoads,
       surface,
       ghostRot,
@@ -3625,9 +3552,9 @@ export class Editor implements IEditor, IEditedWorld {
       cursorZ,
       revision,
       placedRoads,
-      snap,
+      snaps,
     );
-    return snap;
+    return snaps;
   }
 
   private keptSnapHolds(): KeptRoadSnap | null {
@@ -3707,10 +3634,6 @@ export class Editor implements IEditor, IEditedWorld {
     const kept = this.keptSnapHolds();
     if (!kept) this.keptRoadSnap = null;
     this.forgetPendingTurnsAway();
-    const roadView =
-      this.state.mode === "road" && this.hovering
-        ? this.roads.hover(this.hitX, this.hitZ, this.roadNeighbourhood)
-        : null;
     const tables = this.tables;
     if (this.state.mode === "table" && tables && this.hovering) {
       if (tables.hoverAt(this.hitX, this.hitZ, this.handleToleranceLdu(ndcX, ndcY))) {
@@ -3724,7 +3647,6 @@ export class Editor implements IEditor, IEditedWorld {
     const ghostRot = this.placeRot;
     const state = this.state;
     if (
-      roadView === null &&
       (trackView === null ||
         (trackView.track === state.track &&
           trackView.trackNotDrawable === state.trackNotDrawable &&
@@ -3735,7 +3657,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return;
     }
-    this.update({ ...roadView, ...trackView, hover, snap, ghostRot });
+    this.update({ ...trackView, hover, snap, ghostRot });
   }
 
   private settleGhostHere(): RoadSnapView | null {
@@ -3884,7 +3806,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
     const mode = this.state.mode;
-    if (mode === "road" || mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
+    if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
     }
     if (this.state.mode === "track") {
@@ -4526,23 +4448,14 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private replanRoadStroke(): void {
-    const view = this.roads.replanStroke(this.roadNeighbourhood);
-    if (view) this.update(view);
-  }
-
   private refreshRoads(): void {
     const started = performance.now();
     const roadModels = this.placed.models().filter((model) => model.placeable.road !== null);
-    if (sameModels(roadModels, this.liveRoads.models)) {
-      this.replanRoadStroke();
-      return;
-    }
+    if (sameModels(roadModels, this.liveRoads.models)) return;
     this.liveRoads.refresh(roadModels);
     this.trackWorld.setRoads(this.liveRoads.placements);
     this.placedRoads = this.liveRoads.placedRoads;
     this.facts.noteRoads(this.liveRoads.report, roadModels);
-    this.replanRoadStroke();
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
@@ -4588,7 +4501,7 @@ export class Editor implements IEditor, IEditedWorld {
     const joins: EdgeMarker[] = this.state.showJoins
       ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
       : [];
-    this.roads.setJoinMarkers(joins);
+    this.backend.setMarkers(joins);
   }
 
   private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
@@ -5070,11 +4983,6 @@ export class Editor implements IEditor, IEditedWorld {
     return held !== null && this.thirdPartyPiece(held) !== null;
   }
 
-  setRoadErase(erase: boolean): void {
-    this.roads.setErase(erase, this.roadNeighbourhood);
-    this.update(this.roads.view());
-  }
-
   setSnapRoads(snap: boolean): void {
     this.update({ snapRoads: snap, snap: null });
     this.rehover();
@@ -5363,13 +5271,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.state.mode === "text") {
       this.notes.turnSelected(direction);
-      return;
-    }
-    if (this.state.mode === "road") {
-      this.ghostRot = quarterTurned(this.ghostRot, direction);
-      this.placeRot = this.ghostRot;
-      this.roads.turn(this.ghostRot, this.roadNeighbourhood);
-      this.update({ ghostRot: this.ghostRot, ...this.roads.view() });
       return;
     }
     if (this.tracks.holding()) {
@@ -5955,14 +5856,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private placeGroup(edit: GroupEdit, targets: GroupTargets, snap: boolean): GroupPlacement {
     const refusal = this.groupRefusal(edit, targets);
-    if (!snap || refusal !== null) return { ...targets, refusal };
+    if (!snap) return { ...targets, refusal };
     const offset = this.roadSnapOffset(edit.models, targets.modelPoses, edit.placedRoads);
     if (offset === NO_OFFSET) return { ...targets, refusal };
     const snapped: GroupTargets = {
       modelPoses: targets.modelPoses.map((pose) => translated(pose, offset.dx, offset.dz)),
       piecePoses: targets.piecePoses.map((pose) => pieceTranslated(pose, offset.dx, offset.dz)),
     };
-    if (this.groupRefusal(edit, snapped) !== null || !this.keepsJoints(edit, targets, snapped)) {
+    if (this.groupRefusal(edit, snapped) !== null) return { ...targets, refusal };
+    if (refusal === null && !this.keepsJoints(edit, targets, snapped)) {
       return { ...targets, refusal };
     }
     return { ...snapped, refusal: null };
