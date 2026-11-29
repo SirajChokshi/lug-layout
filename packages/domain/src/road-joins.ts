@@ -70,11 +70,6 @@ export interface RoadJoinReport {
   readonly segments: ReadonlyArray<RoadEdgeSegment>;
 }
 
-export interface RoadPlacementJoin {
-  readonly mismatched: boolean;
-  readonly overlapPartner: number | null;
-}
-
 interface PlacedCell {
   readonly placement: number;
   readonly centreX: number;
@@ -811,21 +806,6 @@ export class RoadNetwork implements RoadFitSource {
     };
   }
 
-  placementJoin(id: number): RoadPlacementJoin {
-    let mismatched = false;
-    for (let rank = 0; rank < this.liveCount && !mismatched; rank++) {
-      const owner = this.live[rank] ?? 0;
-      if (this.poses[owner]?.id === id) mismatched = this.mismatchesAt(owner);
-    }
-    let first: readonly [number, number] | null = null;
-    for (const { pair } of this.overlapPairs.values()) {
-      if (pair[0] !== id && pair[1] !== id) continue;
-      if (first === null || byPair(pair, first) < 0) first = pair;
-    }
-    const overlapPartner = first === null ? null : first[0] === id ? first[1] : first[0];
-    return { mismatched, overlapPartner };
-  }
-
   private wholeReport(): RoadJoinReport {
     const tally = new EdgeTally(new Int32Array(this.liveCount * PLACEMENT_CELL_INTS));
     for (let rank = 0; rank < this.liveCount; rank++) {
@@ -895,20 +875,6 @@ export class RoadNetwork implements RoadFitSource {
     else this.idCounts.set(id, after);
     if (before < 2 && after >= 2) this.sharedIds++;
     if (before >= 2 && after < 2) this.sharedIds--;
-  }
-
-  private mismatchesAt(owner: number): boolean {
-    const pose = this.poses[owner];
-    if (!pose) return false;
-    const seams = this.seams;
-    for (let line = 0; line < pose.stamp.seamLineEnd.length; line++) {
-      this.collectLine(pose, line, false);
-      seams.classify();
-      for (let i = 0; i < seams.pairCount; i++) {
-        if (seams.statusOf(i) === MISMATCHED) return true;
-      }
-    }
-    return false;
   }
 
   fit(candidate: RoadPlacement, into: RoadFit): RoadFit {

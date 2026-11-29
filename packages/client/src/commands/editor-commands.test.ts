@@ -74,7 +74,6 @@ describe("shortcut map", () => {
       press("G", { ctrlKey: true, shiftKey: true }),
       "ungroup",
     ],
-    ["G alone", press("g"), "draw-road"],
     ["Shift+G", press("G", { shiftKey: true }), "cycle-fill-grid"],
     ["Alt+T", press("t", { altKey: true }), null],
     ["Arrow", press("ArrowLeft"), "nudge-left"],
@@ -185,7 +184,6 @@ describe("play commands", () => {
       "cancel",
       "pick-slot",
       "draw-track",
-      "draw-road",
       "measure",
       "draw-tables",
       "zone-tool",
@@ -220,7 +218,6 @@ describe("play commands", () => {
       "nudge-right",
       "nudge-forward",
       "nudge-back",
-      "toggle-road-snap",
       "toggle-placement-mode",
     ]);
   });

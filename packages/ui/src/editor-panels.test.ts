@@ -16,7 +16,7 @@ import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 
 afterEach(cleanup);
 
-const EDITING_BUTTONS = [/^Draw track/u, /^Draw road/u, /^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
+const EDITING_BUTTONS = [/^Draw track/u, /^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
 const PLAY_SAFE_BUTTONS = [/^Select/u, /^Find/u, /^Shortcuts/u];
 
 const SELECTED: ModelSelectionView = {
@@ -87,7 +87,6 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       },
     ],
     trackTools: [{ item: "track:ldraw:74746", status: "certified", active: true }],
-    roadKit: "road",
   };
 }
 
@@ -116,7 +115,7 @@ it("disables the toolbar's editing buttons while a train runs, as the keys are",
   expect(disabledStates(PLAY_SAFE_BUTTONS)).toEqual(PLAY_SAFE_BUTTONS.map(() => false));
 });
 
-it("runs the client's draw-track and draw-road commands from the toolbar's draw buttons", () => {
+it("runs the client's draw-track command from the toolbar's draw button", () => {
   const { editor, play } = services();
   const ran: EditorActionId[] = [];
   render(
@@ -131,8 +130,7 @@ it("runs the client's draw-track and draw-road commands from the toolbar's draw 
   );
 
   fireEvent.click(screen.getByRole("button", { name: /^Draw track/u }));
-  fireEvent.click(screen.getByRole("button", { name: /^Draw road/u }));
-  expect(ran).toEqual(["draw-track", "draw-road"]);
+  expect(ran).toEqual(["draw-track"]);
 });
 
 function panelOffers() {

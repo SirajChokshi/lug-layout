@@ -203,7 +203,7 @@ class Sequence {
           { placement: null, to: this.pose(taken) },
           { placement: null, to: this.pose(taken) },
         ];
-        this.show(this.history.commit("road", requests));
+        this.show(this.history.commit("fill", requests));
         return;
       }
       case 6:

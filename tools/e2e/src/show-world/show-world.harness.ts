@@ -1,4 +1,4 @@
-import { defaultTrackTool, type CatalogItemView, type RoadKitView } from "@brr/client";
+import { defaultTrackTool, type CatalogItemView } from "@brr/client";
 import { STUD_LDU } from "@brr/math";
 import { randomInt } from "node:crypto";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
@@ -38,14 +38,24 @@ function seedOf(): number {
   return seed;
 }
 
-function roadKit(kits: ReadonlyArray<RoadKitView>, spec: ShowSpec): RoadKitView {
-  const kit = kits.find(
-    (candidate) =>
-      spec.tableWidthStuds % candidate.tileStuds === 0 &&
-      spec.tableDepthStuds % candidate.tileStuds === 0,
+const STRAIGHT = /\bstraight\b/iu;
+
+function straightRoadPlate(
+  catalog: ReadonlyArray<CatalogItemView>,
+  spec: ShowSpec,
+): CatalogItemView {
+  const fits = catalog.filter(
+    (item) =>
+      item.kind === "road-plate" &&
+      STRAIGHT.test(item.label) &&
+      item.studsWide === item.studsDeep &&
+      spec.tableWidthStuds % item.studsWide === 0 &&
+      spec.tableDepthStuds % item.studsWide === 0,
   );
-  if (!kit) throw new Error("the editor offers no road kit whose tiles divide the tables");
-  return kit;
+  const chosen = fits.find((item) => item.displayColor) ?? fits[0];
+  if (!chosen)
+    throw new Error("the catalog has no straight road plate whose size divides the tables");
+  return chosen;
 }
 
 function baseplateFor(catalog: ReadonlyArray<CatalogItemView>, cellStuds: number): CatalogItemView {
@@ -121,12 +131,12 @@ it(
     );
     await editor.newWorld(`Show world ${scale} ${seed}`);
     const path = new EditorPath(editor, backend, frame, clock);
-    const { catalog, roadKits, trackTools } = editor.snapshot();
+    const { catalog, trackTools } = editor.snapshot();
     const trackTool = defaultTrackTool(trackTools);
     if (trackTool === null) throw new Error("the catalog offers no track tool");
-    const road = roadKit(roadKits, spec);
-    const baseplate = baseplateFor(catalog, road.tileStuds);
-    const cellLdu = road.tileStuds * STUD_LDU;
+    const road = straightRoadPlate(catalog, spec);
+    const baseplate = baseplateFor(catalog, road.studsWide);
+    const cellLdu = road.studsWide * STUD_LDU;
     const track = new TrackLayer(path, trackTool);
     const kit = await track.probe({ x: 0, z: -PROBE_CLEARANCE_CELLS * cellLdu });
     const layout = new ShowLayout(spec, cellLdu, kit, seed);
@@ -140,7 +150,7 @@ it(
       layout,
       track,
       kit,
-      { baseplate: baseplate.id, roadKit: road.id, track: trackTool },
+      { baseplate: baseplate.id, roadPlate: road.id, track: trackTool },
       plans,
     ).build(models);
     const stem = `show-world-${scale}-${seed}`;

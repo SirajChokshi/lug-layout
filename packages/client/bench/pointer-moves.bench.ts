@@ -29,7 +29,10 @@ const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
 const FIXTURE_STARTER = "station-stop";
 const SHELF_WAITS = 500;
 const SHELF_WAIT_MS = 10;
+const LOAD_WAIT_MS = 10;
 const TRACK_ITEM = "track:ldraw:74746";
+const ROAD_PLATE = "ldraw:44336p04@72";
+const ROAD_TILES = [2, 3, 4, 5];
 const SWITCH_PIECE = /^track-piece:ldraw:7554[12]-/u;
 const RAY_HEIGHT_LDU = 10_000;
 const TILE_LDU = 640;
@@ -269,16 +272,26 @@ function switchItem(): string {
   return item.id;
 }
 
-function roadKitId(): string {
-  const kit = editor
-    .snapshot()
-    .roadKits.find((entry) => entry.label.startsWith("Dark Bluish Grey"));
-  if (!kit) throw new Error("no Dark Bluish Grey road kit");
-  return kit.id;
+async function hold(item: string): Promise<void> {
+  editor.chooseItem(item);
+  while (editor.snapshot().pendingItem !== null) {
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  if (editor.snapshot().activeItem !== item) throw new Error(`could not hold ${item}`);
 }
 
-editor.chooseItem(roadKitId());
-stroke([2, 3, 4, 5].map((tile) => [TILE_LDU * tile + TILE_LDU / 2, TILE_LDU * 2 + TILE_LDU / 2]));
+await hold(ROAD_PLATE);
+editor.rotate(0, 1);
+for (const tile of ROAD_TILES) {
+  aimAt(TILE_LDU * tile + TILE_LDU / 2, TILE_LDU * 2 + TILE_LDU / 2);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 1);
+}
+if (editor.dump().roadPlacements.length !== ROAD_TILES.length) {
+  throw new Error(
+    `placed ${editor.dump().roadPlacements.length} of ${ROAD_TILES.length} road plates`,
+  );
+}
 editor.chooseItem(TRACK_ITEM);
 for (let run = 0; run < straightRuns; run++) {
   const z = -12_800 - run * RUN_SPACING_LDU;
@@ -336,19 +349,10 @@ function moves(): (i: number) => void {
       };
     }
     case "road-hover":
-      editor.chooseItem(roadKitId());
+      editor.chooseItem(ROAD_PLATE);
       return (i) => {
         aimAt(TILE_LDU * (1 + (i % 7)) + 320, TILE_LDU * (1 + (i % 3)) + 320);
         editor.pointerMove(0, 0);
-      };
-    case "road-stroke":
-      editor.chooseItem(roadKitId());
-      aimAt(TILE_LDU * 2 + 320, TILE_LDU * 4 + 320);
-      editor.dragStart(0, 0);
-      return (i) => {
-        const step = i % 12;
-        aimAt(TILE_LDU * (2 + (step < 6 ? step : 12 - step)) + 320, TILE_LDU * 4 + 320);
-        editor.dragMove(0, 0);
       };
     case "drag":
       dragFrom(320, 6400);

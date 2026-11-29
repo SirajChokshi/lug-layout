@@ -16,7 +16,7 @@ import type { TrackLayer } from "./track-layer.ts";
 
 export interface ShowItems {
   readonly baseplate: string;
-  readonly roadKit: string;
+  readonly roadPlate: string;
   readonly track: string;
 }
 
@@ -63,6 +63,7 @@ export interface ShowWorld {
 const MS_PER_SECOND = 1000;
 const CORNER_INSET_LDU = 1;
 const TRACK_EDIT_EXTENSIONS = 3;
+const ROAD_TURNS_TRIED = 2;
 
 function centre(rect: Rect): Point {
   return { x: (rect.minX + rect.maxX) / 2, z: (rect.minZ + rect.maxZ) / 2 };
@@ -171,17 +172,23 @@ export class ShowWorldBuilder {
 
   private async road(run: CellRun): Promise<void> {
     const { editor } = this.path;
-    await this.path.hold(this.items.roadKit);
-    const rect = this.layout.runRect(run);
-    const half = this.layout.cellLdu / 2;
-    const before = editor.snapshot().placements;
-    this.path.drag(rect.minX + half, rect.minZ + half, rect.maxX - half, rect.minZ + half);
-    const laid = editor.snapshot().placements - before;
-    if (laid !== run.columns) {
-      throw new Error(
-        `the road stroke along table row ${run.row + 1} laid ${laid} plates, not ${run.columns}: ${editor.snapshot().lastRefusal?.reason ?? "no refusal"}`,
-      );
+    await this.path.hold(this.items.roadPlate);
+    for (let turn = 0; turn < ROAD_TURNS_TRIED; turn++) {
+      const before = editor.snapshot();
+      await this.fill(run);
+      const after = editor.snapshot();
+      const laid = after.placements - before.placements;
+      const joined =
+        run.columns === 1 ||
+        (after.roads.joinedCells > before.roads.joinedCells &&
+          after.roads.mismatchedCells === before.roads.mismatchedCells);
+      if (laid === run.columns && joined) return;
+      if (laid > 0) editor.undo(0);
+      editor.rotate(0, 1);
     }
+    throw new Error(
+      `the road plates along table row ${run.row + 1} joined at neither turn: ${editor.snapshot().lastRefusal?.reason ?? "no refusal"}`,
+    );
   }
 
   private async placeModels(

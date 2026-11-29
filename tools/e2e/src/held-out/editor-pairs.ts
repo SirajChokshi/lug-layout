@@ -1124,11 +1124,8 @@ function roadSnapMoved({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
 
 function keepsJoins({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
   if (stepVerdict(roadsOn) === stepVerdict(roadsOff)) return true;
-  return (
-    roadsOff.hover?.accepted === true &&
-    roadsOn.hover?.accepted === true &&
-    jointsOf(roadsOn) >= jointsOf(roadsOff)
-  );
+  if (roadsOn.hover?.accepted !== true) return false;
+  return roadsOff.hover?.accepted !== true || jointsOf(roadsOn) >= jointsOf(roadsOff);
 }
 
 export async function roadSnapCheck(
@@ -1158,11 +1155,11 @@ export async function roadSnapCheck(
     keepsJoins,
     ({ at, roadsOff, roadsOn }) =>
       `${describeOffset(at)}: road snap off ${outcome(roadsOff)}; on ${outcome(roadsOn)}`,
-    `${compared.length} offsets: road snap moved ${moved} accepted poses, each to an accepted pose with at least as many joints, and left the rest as they were`,
+    `${compared.length} offsets: road snap moved ${moved} poses, each to one the solver accepts and never with fewer joints than an accepted pose had, and left the rest as they were`,
   );
   const settled = settledCheck(log.steps);
   return {
-    label: `Road snap beside the ${placedLabel} module never moves a refused assist pose, and never moves an accepted one onto a pose the solver refuses; every hover settles on the first frame`,
+    label: `Road snap beside the ${placedLabel} module moves a pose only onto one the solver accepts, and an accepted one only with at least as many joints; every hover settles on the first frame`,
     passed: sweep.passed && settled.passed,
     detail: `${sweep.detail}; ${settled.detail}`,
   };

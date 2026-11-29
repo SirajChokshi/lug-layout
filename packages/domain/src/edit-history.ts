@@ -21,7 +21,6 @@ export type EditKind =
   | "rotate"
   | "move"
   | "remove"
-  | "road"
   | "lay-track"
   | "throw-switch"
   | "plan"
@@ -68,7 +67,7 @@ export interface EventChange {
 export type EditSummary =
   | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
   | { readonly kind: "throw-switch"; readonly switchAt: number }
-  | { readonly kind: "road" | "fill"; readonly placements: number }
+  | { readonly kind: "fill"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
@@ -250,7 +249,6 @@ function summary(edit: Edit): EditSummary {
       return { kind: edit.kind };
     case "throw-switch":
       return { kind: edit.kind, switchAt: edit.track.lay[0]?.index ?? 0 };
-    case "road":
     case "fill":
       return { kind: edit.kind, placements: edit.changes.length };
     case "lay-track":

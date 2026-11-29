@@ -110,7 +110,6 @@ export type {
   TrackLowClearanceView,
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
-export type { RoadStrokeResult } from "./edit/road-edit-session.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export type { FillView } from "./edit/fill-tool.ts";
 export type {
@@ -119,14 +118,6 @@ export type {
   SaveState,
   WorldFileView,
 } from "./edit/world-session.ts";
-export type { RoadShape } from "@brr/domain";
-export type {
-  RoadKitView,
-  RoadStrandedTile,
-  RoadStrokeView,
-  RoadTileIssue,
-  RoadTileProblem,
-} from "./edit/road-drawing.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
   IImportWorkerPool,
