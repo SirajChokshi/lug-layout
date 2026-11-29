@@ -943,6 +943,31 @@ export class EditorPage {
     return this.importOutcome(`${part} ${partInColor}.ldr`);
   }
 
+  async searchSets(query: string): Promise<Locator> {
+    await this.page.locator(".palette-search").fill(query);
+    const sets = this.page.locator(".palette-more-sets");
+    await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
+    return sets;
+  }
+
+  async pickOmrModel(file: string): Promise<string | null> {
+    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    await model.click();
+    await expect(model).not.toHaveAttribute("aria-busy", "true", {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
+    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    return (await refused.count()) > 0 ? await refused.textContent() : null;
+  }
+
+  async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
+    await UsersOwnParts.of(this.page.context()).learn(file);
+    await this.page
+      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .setInputFiles(file);
+    return this.importOutcome(basename(file));
+  }
+
   async refs(): Promise<ReadonlyArray<string>> {
     return (await this.editState()).world.refs;
   }
