@@ -1,6 +1,6 @@
 import { COMMAND_GROUPS, COMMANDS, POINTER_GESTURES } from "@brr/client";
 import { useEffect, useRef } from "react";
-import { CommandKeys, shortcutText } from "./keys.tsx";
+import { CommandKeys } from "./keys.tsx";
 
 export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -52,10 +52,6 @@ export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
             </dl>
           </section>
         </div>
-        <p className="shortcut-footer">
-          Press <kbd>{shortcutText("show-shortcuts")}</kbd> anywhere in the editor to open this
-          sheet.
-        </p>
       </section>
     </div>
   );

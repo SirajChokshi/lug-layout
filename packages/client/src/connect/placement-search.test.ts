@@ -22,7 +22,6 @@ import {
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
-  STATUS_UNVERIFIED,
   STATUS_VERIFIED,
   type LatticePose,
   type TrackEnd,
@@ -2818,7 +2817,6 @@ function specifiedMateCounts(
       joints: Set<number>;
       partners: Map<number, PlacedModelView>;
       inferred: number;
-      unverified: number;
     }
   >();
   for (const k of rows) {
@@ -2832,7 +2830,6 @@ function specifiedMateCounts(
       joints: new Set<number>(),
       partners: new Map(),
       inferred: 0,
-      unverified: 0,
     };
     tallies.set(shape * 2 + gender, tally);
     tally.connectors++;
@@ -2848,7 +2845,6 @@ function specifiedMateCounts(
     const view = views[k] ?? null;
     if (view) tally.partners.set(report.partner[k] ?? NO_PARTNER, view);
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
-    if (report.status[k] === STATUS_UNVERIFIED) tally.unverified++;
   }
   return [...tallies.values()].map((tally) => ({
     kind: tally.kind,
@@ -2858,7 +2854,6 @@ function specifiedMateCounts(
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
     inferred: tally.inferred,
-    unverified: tally.unverified,
   }));
 }
 

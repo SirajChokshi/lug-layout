@@ -165,7 +165,7 @@ function EventForm({
       ))}
       {refused && (
         <p className="event-refused" role="alert">
-          The details weren't saved: this world is read-only here.
+          Not saved: read-only
         </p>
       )}
       <div className="event-actions">
@@ -193,19 +193,19 @@ function LayoutSizeTable({ meter }: { readonly meter: ILayoutSize }) {
     case "empty":
       return (
         <p className="event-size-note" data-size="empty">
-          Nothing placed yet.
+          Nothing placed
         </p>
       );
     case "unmeasured":
       return (
         <p className="event-size-note" data-size="unmeasured">
-          The size can't be measured: a placement has no readable box.
+          Can't measure
         </p>
       );
     case "measured":
       return (
         <table className="event-size" data-size="measured">
-          <caption>Every placed model, baseplate and track piece, width × depth</caption>
+          <caption>Width × depth</caption>
           <tbody>
             {sizeMeasures(size.widthLdu, size.depthLdu).map(({ unit, width, depth }) => (
               <tr key={unit} data-unit={unit}>
@@ -243,7 +243,7 @@ export function EventPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary title={open ? "Fold the event away" : "Event details and layout size"}>
+      <summary>
         <h2>Event</h2>
         <span className="event-glance">{glance(stored)}</span>
       </summary>

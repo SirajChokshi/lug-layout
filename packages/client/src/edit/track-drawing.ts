@@ -199,7 +199,6 @@ const RAMP_HIGH_END = 1;
 const RAMP_CONNECTORS = 2;
 const INT16_MAX = 2 ** 15 - 1;
 const DEFAULT_RAMP_PLATES = 1;
-const PERCENT = 100;
 const NO_PIECE = -1;
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
@@ -1041,11 +1040,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (plates === this.risePerPiece) return;
     this.risePerPiece = plates;
     this.endsChanged();
-  }
-
-  gradePercent(): number {
-    const runLdu = Number(this.kit.straightStuds) * STUD_LDU;
-    return (this.risePerPiece * PLATE_LDU * PERCENT) / runLdu;
   }
 
   setTallestTrain(train: TallestTrain | null): void {

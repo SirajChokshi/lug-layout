@@ -114,7 +114,7 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
   return (
     <details>
       <summary>
-        Not in {name}'s crosswalk ({integer.format(catalog.unmapped.length)} lines)
+        Unmapped in {name} ({integer.format(catalog.unmapped.length)})
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
@@ -235,7 +235,7 @@ export function BomPanel({
               <dd>{integer.format(bom.placements)}</dd>
             </div>
             <div>
-              <dt>Parts (LDraw part × colour lines)</dt>
+              <dt>Parts (lines)</dt>
               <dd>
                 {integer.format(bom.parts)} ({integer.format(bom.ldraw.length)})
               </dd>
@@ -252,17 +252,14 @@ export function BomPanel({
           <PartsListDownloads title="Whole list" files={bom.files} stem={fileStem(bom)} />
           {bom.rebrickable.custom.length > 0 && (
             <details data-kind="customParts" open>
-              <summary>
-                Custom parts, not buyable ({integer.format(bom.rebrickable.custom.length)} lines)
-              </summary>
+              <summary>Custom parts ({integer.format(bom.rebrickable.custom.length)})</summary>
               <ul>
                 {bom.rebrickable.custom.map((line) => (
                   <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
                     <span className="part-badge" data-badge="custom">
                       custom
                     </span>{" "}
-                    {line.quantity}× {line.part} colour {line.ldrawColor}: from an imported file,
-                    left out of the Rebrickable and BrickLink lists
+                    {line.quantity}× {line.part} colour {line.ldrawColor}
                   </li>
                 ))}
               </ul>
@@ -271,7 +268,7 @@ export function BomPanel({
           {bom.rebrickable.thirdParty.length > 0 && (
             <details data-kind="thirdPartyParts" open>
               <summary>
-                Third-party parts ({integer.format(bom.rebrickable.thirdParty.length)} lines)
+                Third-party parts ({integer.format(bom.rebrickable.thirdParty.length)})
               </summary>
               <ul>
                 {bom.rebrickable.thirdParty.map((line) => (
@@ -279,8 +276,7 @@ export function BomPanel({
                     <span className="part-badge" data-badge="third-party">
                       third-party
                     </span>{" "}
-                    {line.quantity}× {line.part}: from {line.vendor}, not LEGO. Left out of the
-                    Rebrickable and BrickLink lists; buy it from {line.vendor}.
+                    {line.quantity}× {line.part} · {line.vendor}
                   </li>
                 ))}
               </ul>
@@ -290,7 +286,7 @@ export function BomPanel({
           <UnmappedLines catalog={bom.bricklink} name="BrickLink" />
           {bom.uncounted.length > 0 && (
             <details>
-              <summary>Not counted ({integer.format(bom.uncounted.length)} items)</summary>
+              <summary>Not counted ({integer.format(bom.uncounted.length)})</summary>
               <ul>
                 {bom.uncounted.map((item) => (
                   <li key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}>

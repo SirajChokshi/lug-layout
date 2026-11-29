@@ -10,7 +10,6 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  STATUS_UNVERIFIED,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
@@ -74,7 +73,6 @@ interface MateTally {
   readonly joints: Set<number>;
   readonly partners: Map<number, PlacedModelView>;
   inferred: number;
-  unverified: number;
 }
 
 type PlacedView = (owner: number) => PlacedModelView | null;
@@ -291,7 +289,6 @@ export function mateCounts(
         joints: new Set(),
         partners: new Map(),
         inferred: 0,
-        unverified: 0,
       };
       tallies.set(key, tally);
     }
@@ -309,7 +306,6 @@ export function mateCounts(
     const partner = rows.views[k] ?? null;
     if (partner) tally.partners.set(report.partner[k] ?? NO_PARTNER, partner);
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
-    if (report.status[k] === STATUS_UNVERIFIED) tally.unverified++;
   }
   rows.views.fill(null, 0, report.count);
   return hoverCounts(tallies);
@@ -324,25 +320,20 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
     inferred: tally.inferred,
-    unverified: tally.unverified,
   }));
 }
 
-export const MOVE_CLEAR = "Move it clear or turn it.";
-
 export function refusalText(heldLabel: string, hit: HoverRefusalHit | null): string {
-  if (!hit) {
-    return `${heldLabel} has nothing to rest on here: none of its connectors mate, and it isn't on the table. Move it onto studs or onto the table.`;
-  }
+  if (!hit) return `${heldLabel}: nothing to rest on`;
   const part = hit.partLabel || hit.part;
   const model = hit.placed.label || hit.placed.item;
-  return `${heldLabel} would overlap ${part} in ${model} at stud ${hit.cellX}, ${hit.cellZ}. ${MOVE_CLEAR}`;
+  return `${heldLabel} overlaps ${part} in ${model}`;
 }
 
 export function blockRefusalText(label: string, block: TrackBlockView): string {
-  return `${label} would ${trackBlockText(block)}. ${MOVE_CLEAR}`;
+  return `${label} would ${trackBlockText(block)}`;
 }
 
-export function failedLoadText(subject: string, neighbour: string, place: string): string {
-  return `${subject} can't be placed ${place}: ${neighbour}'s connector data didn't load.`;
+export function failedLoadText(subject: string, neighbour: string): string {
+  return `${subject}: ${neighbour} didn't load`;
 }
