@@ -4,7 +4,7 @@ import {
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
-import { Palette } from "@brr/schema/bundle";
+import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
@@ -20,6 +20,7 @@ import {
   type ThumbnailRequest,
 } from "@brr/render";
 import { Container } from "inversify";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -113,6 +114,19 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   async text(path: string): Promise<string> {
     this.paths.push(path);
     return readFile(new URL(path, bundleRoot), "utf8");
+  }
+}
+
+class OmrIndexFetcher extends BundleDirectoryFetcher {
+  constructor(
+    private readonly indexPath: string,
+    private readonly index: OmrSetsFile,
+  ) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    return path === this.indexPath ? JSON.stringify(this.index) : super.text(path);
   }
 }
 
@@ -491,7 +505,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("shelves the sets by their Rebrickable theme and own rolling stock, and a user's own train under Your models, for browsing", async () => {
+  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -516,8 +530,8 @@ describe("palette search over the editor's catalog", () => {
         ],
       ]),
     ).toEqual([
-      ["Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
-      ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:4555-1"]],
+      ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
+      ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:4555-1", "omr:10128-1"]],
       [
         "Trains",
         [
@@ -533,7 +547,6 @@ describe("palette search over the editor's catalog", () => {
         ],
       ],
       ["Your models", [wagons]],
-      ["Other sets", ["omr:10128-1"]],
     ]);
   }, 120_000);
 
@@ -974,5 +987,54 @@ describe("on-demand sets", () => {
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);
     expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
+  }, 120_000);
+
+  it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
+    const bytes = await readFile(MY_WAGONS);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    if (manifest.omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
+    const index: OmrSetsFile = {
+      format: OMR_SETS_FORMAT,
+      source: { kind: "github-mirror", repo: "owner/mirror", commit: "c", root: "models" },
+      baseUrl: "https://mirror.test/models/",
+      sources: {},
+      themes: [["Train"]],
+      sets: { number: ["9999-1"], name: ["Wagon Pair"], year: [2026], theme: [0], parts: [1] },
+      models: {
+        file: ["9999-1.mpd"],
+        variant: [""],
+        sha256: [sha256],
+        bytes: [bytes.length],
+        set: [0],
+      },
+    };
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(ASSET_FETCHER)
+        .toConstantValue(new OmrIndexFetcher(`standard/${manifest.omrSets?.file}`, index));
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("9999-1");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    expect(search.snapshot().omrSets?.hits.map((set) => set.number)).toEqual(["9999-1"]);
+
+    expect(await editor.importModelFile({ name: "my-container-and-tank-wagons.ldr", bytes })).toBe(
+      true,
+    );
+
+    const item = editor.snapshot().catalog.find((entry) => entry.id === importRef(sha256));
+    expect(item?.label).toBe("9999-1 Wagon Pair (2026)");
+    expect(search.snapshot().omrSets?.hits).toEqual([]);
+    expect(shownItems(search)).toEqual([importRef(sha256)]);
   }, 120_000);
 });

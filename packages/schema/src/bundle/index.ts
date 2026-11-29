@@ -434,6 +434,7 @@ export const BundleModelEntry = v.object({
   instances: Count,
   lattice: v.nullable(ModelLattice),
   vehicles: Count,
+  trackPieces: Count,
   sha256: Sha256Hex,
   cover: BundleModelCover,
   notDrawn: v.optional(v.array(NotDrawnSection)),
@@ -1019,7 +1020,6 @@ export const ConnectorPacks = v.object({ connectivity: FileRef, connectors: File
 export type ConnectorPacks = v.InferOutput<typeof ConnectorPacks>;
 
 export const TablePlane = v.object({
-  part: v.string(),
   depthBelowTopLdu: v.pipe(Finite, v.gtValue(0)),
 });
 export type TablePlane = v.InferOutput<typeof TablePlane>;

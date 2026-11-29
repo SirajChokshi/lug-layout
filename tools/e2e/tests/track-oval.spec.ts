@@ -140,12 +140,12 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   await editor.clickAt(end);
 
   expect(pointed).toContain("Next piece: straight (blocked)");
-  expect(pointed).toContain("can't be joined: no exact join reaches it");
+  expect(pointed).toContain("studs ahead: no exact join");
   expect(released.lastCommit).toBe("refused-impossible");
   expect(releasedHint).toContain("Nothing laid");
-  expect(releasedHint).toContain("no exact join reaches that end");
+  expect(releasedHint).toContain("no exact join");
   expect(pressed).toContain("Nothing laid");
-  expect(pressed).toContain("the next piece would cross the track laid there");
+  expect(pressed).toContain("would cross the track laid there");
   expect(held).toContain("would cross the track laid there");
   expect(held).toContain("refused here");
   expect(await editor.laidTrack()).toHaveLength(laid);

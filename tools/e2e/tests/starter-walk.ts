@@ -92,7 +92,7 @@ async function runATrain(page: Page): Promise<PlayOffer> {
 
 export async function walkEveryStarter(page: Page): Promise<void> {
   const shipped = await shippedStarters();
-  await page.goto("/?api=webgl2&state=1");
+  await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });

@@ -167,7 +167,7 @@ it("downloads an image at the whole pixels per stud chosen as a PNG, and refuses
   expect(single.map(({ layout, format }) => ({ layout, format }))).toEqual([
     { layout: { kind: "image", pixelsPerStud: 16 }, format: "png" },
   ]);
-  expect(saved.textContent).toBe("Saved 3 pages as Main plan.png.");
+  expect(saved.textContent).toBe("Saved 3 pages as Main plan.png");
   expect(downloads).toEqual(["Main plan.png"]);
 });
 

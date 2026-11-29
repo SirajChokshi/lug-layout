@@ -105,6 +105,7 @@ interface EditorAppProps {
   readonly options: EditorOptions;
   readonly disclaimer: string;
   readonly showState: boolean;
+  readonly devReadouts: boolean;
 }
 
 function setsAsArrays(_key: string, value: unknown): unknown {
@@ -204,6 +205,7 @@ export function EditorApp({
   options,
   disclaimer,
   showState,
+  devReadouts,
 }: EditorAppProps) {
   const snapshot = useEditorSnapshot(editor);
   const playSnapshot = usePlaySnapshot(play);
@@ -387,9 +389,11 @@ export function EditorApp({
             />
           )}
         </ShellSection>
-        <ShellSection mode={mode} modes={SHELL_MODES}>
-          <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
-        </ShellSection>
+        {devReadouts && (
+          <ShellSection mode={mode} modes={SHELL_MODES}>
+            <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
+          </ShellSection>
+        )}
       </div>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
