@@ -734,6 +734,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
 
 const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
+const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
@@ -3033,6 +3034,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hitZ = this.groundScratch[1] ?? 0;
     this.hoverX = nearestStud(this.hitX);
     this.hoverZ = nearestStud(this.hitZ);
+    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
     return true;
   }
 
@@ -3220,19 +3222,22 @@ export class Editor implements IEditor, IEditedWorld {
 
   private assistReachLdu(): number {
     return farthestLatticeReachLdu(
-      Math.min(Math.max(this.toleranceLdu(), ASSIST_FLOOR_LDU), ASSIST_BASIN_LDU),
+      Math.min(
+        Math.max(this.screenReachLdu(ASSIST_TOLERANCE_PX, 0), ASSIST_FLOOR_LDU),
+        ASSIST_BASIN_LDU,
+      ),
     );
   }
 
-  private toleranceLdu(): number {
+  private screenReachLdu(px: number, planeY: number): number {
     const widthPx = this.canvas?.clientWidth ?? 0;
-    if (widthPx <= 0) return ASSIST_FLOOR_LDU;
-    const sideNdcX = this.pointerNdcX + (NDC_SPAN * ASSIST_TOLERANCE_PX) / widthPx;
+    if (widthPx <= 0) return 0;
+    const sideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
     const side = this.sideRay;
     this.backend.rayThrough(sideNdcX, this.pointerNdcY, side);
     const directionY = side[4] ?? 0;
-    if (directionY >= 0) return ASSIST_BASIN_LDU;
-    const t = -(side[1] ?? 0) / directionY;
+    if (directionY >= 0) return Number.POSITIVE_INFINITY;
+    const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
