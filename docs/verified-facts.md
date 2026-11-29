@@ -111,9 +111,37 @@ The same command writes two LDraw scenes. `docs/verified-facts/scenes/switch-the
 | Flexible track joint angle | VERIFIED (as stated and modelled) | 64022 `!HELP Max bend angle: +/- 5.625 degrees`. In 64022c01/c02 the male half 88493 is rotated ±5.62519° (matrix 0.99518 / 0.09802), and `!HELP` gives `Curve radius 814.2 LDU at middle of track` | `parts/64022.dat`, `64022c01.dat`, `64022c02.dat` | `geometry.ts` (`measureFlexBend`) | 19 | 2026-11-16 |
 | Flexible track link length | INCONCLUSIVE | The segment's geometry spans 105 LDU along the track, including the interlocking clips. The pivot-to-pivot pitch needs a connector analysis that isn't done yet | `parts/64022.dat` | `geometry.ts` | 19 | 2026-11-16 |
 
+## Track gate
+
+Which parts are track comes from their geometry, never from a role in `palette.json` (coordinator decision 2026-11-28, pending owner review). `cli.ts facts` derives it and records the derivation in `docs/verified-facts/track-gate.json`.
+
+- **Candidates:** every palette part and every part a third-party source pins.
+  - A palette part's ends are the end faces the face rule finds (*Geometry*, above).
+  - A vendor curve's ends are its measured-curve end faces.
+  - Each end's rail head bands are read on its end face along its measured heading and closed under the joint's half-turn (`track/end-rails.ts`). The bands on the +side are its heads. An end whose bands cross the centreline, or lie on one side of it, has none.
+- **Wheels:** the native `track-gate` bin (`crates/brick-compile-cli/src/bin/track-gate.rs`) compiles every part file in the bundle closure with the bake's part options and finds each part's wheelsets from its rolling surfaces (`brick_compile::wheelset`). It keeps the railway wheelsets (`brick_compile::track_gate`). On each wheel of a railway wheelset, the outer envelope of the served bands never drops below the tread's inboard radius between the flange and the tread, and nothing outboard of the tread rises above it. Today the bundle has 4: the wheelsets of 2878c01, 2878c02, 57877c01 and 70720c01.
+- **Riding:** a part is track when a railway wheelset rides at least one of its ends under the bake's own predicate (`brick_compile::vehicle::rides_heads`, through `wheelset_rides`). `track-gate.json` lists the pool and, for each end, its band count, the wheelsets that ride it, and why none does when none does.
+- **Use:**
+  - `facts` builds the track catalog and `geometry.json` `rails[]` from the derived set.
+  - `palette.json` declares no role for track parts. `facts` fails if a palette part with no role isn't ridden, or a part with a declared role is.
+  - `brick-compile-cli` gives role `track` to exactly the palette parts the catalog derives, and fails if the palette and the catalog disagree. Everything that reads a part's role (the scene's track parts, the track edit session, the records, the parts list, the catalog API sections) reads that derived role.
+- **The pool is the bundle's own wheels.** A bundle with no railway wheel would derive no track, and `facts` would then fail on the palette check.
+  - Measured once over the whole pinned library instead (24,983 parts, 59 railway wheelsets on 36 parts), the bundle closure derives the same 16 track parts. They're the 9 palette track parts plus the 7 bodies 2859, 2859c00, 2861, 2861c00, 2865, 2865a and 2867a.
+  - All six Fx Bricks curves pass with either pool.
+  - The library pool is 34 train-wheel parts plus two non-train parts whose shape qualifies: 42093, a Duplo vehicle base, and 592c06, a cable with plugs.
+- **Known limitation (coordinator decision 2026-11-28, pending owner review):**
+  - **Non-track parts the library pool would classify:** 42938, 42941, 44773, 4350, 37316c01, 44665, 54090, 54091 and 565. A real railway wheelset physically rides each one. 565 passes only through 42093. With the bundle's pool, only 37316c01 remains. None of the nine is in the bundle.
+  - **Train wheels that don't qualify:**
+    - 501ac01, 501bc01 and 501cc01 (12V motors) and 579c03 and 579p01c03 (4.5V motors): the seam between rim and tyre dips under the tread's inboard edge.
+    - u9236c02 and u9236c03 (windup motors): qualifying would need bands merged within a residual, which the rules don't allow.
+    - Leaving them out classifies nothing less: every end they ride, a railway wheelset rides too.
+  - **12V and 4.5V track:** the face rule reads a sleeper insert's own geometry. On 12V inserts that's the centre conductor rails at ±(8, 16) LDU, and on the 4.5V curves the centre slot. Their running rails are separate parts, such as 3228b with 767 and 4166a joiners. No train wheel rides those bands.
+  - **Classification at import:** track in a user's file is classified at import in a follow-up (3b), which reads ends per referenced part.
+  - **Train Track coverage:** of the library's 189 Train Track parts, 22 are classified. 88 have face-rule ends, and 101 have none.
+
 ## Track catalog
 
-`cli.ts facts` builds the track catalog from every palette part with role `track` (`tools/asset-pipeline/src/track/track-catalog.ts`) and writes it, with its checks, to `docs/verified-facts/track-catalog.json`. `cli.ts bundle` copies the pieces into each bundle manifest as `trackCatalog`, and `@brr/catalog` parses them (`parseTrackCatalog`). The catalog is in the bundle's +Y-up frame: z = −z_LDraw, converted once in the pipeline. Connector 0 is the reference (origin, outward heading 8), and every heading is outward.
+`cli.ts facts` builds the track catalog from the palette parts and vendor curves the track gate derives (*Track gate*, above; `tools/asset-pipeline/src/track/track-catalog.ts`) and writes it, with its checks, to `docs/verified-facts/track-catalog.json`. `cli.ts bundle` copies the pieces into each bundle manifest as `trackCatalog`, and `@brr/catalog` parses them (`parseTrackCatalog`). The catalog is in the bundle's +Y-up frame: z = −z_LDraw, converted once in the pipeline. Connector 0 is the reference (origin, outward heading 8), and every heading is outward.
 
 - **Connector poses** come from the end faces (Geometry, above). They're certified by the §5.3 field test or, failing that, derived and marked `unverified`. A missing end is a build error.
 - **Routes** pair ends whose outward headings differ by 7, 8 or 9 steps; the piece kind follows from that structure.

@@ -104,6 +104,13 @@ function closedUnderHalfTurn(bands: ReadonlyArray<Interval>): ReadonlyArray<Inte
   return closed;
 }
 
+export function endFaceBands(
+  flat: ReadonlyArray<FlatPolygon>,
+  face: EndFaceLine,
+): ReadonlyArray<Interval> {
+  return closedUnderHalfTurn(faceBands(flat, face));
+}
+
 function largestDeviation(bands: ReadonlyArray<Interval>, rail: MeasuredRail): ExactRational {
   return bands
     .flatMap((band) => [band.from, band.to])

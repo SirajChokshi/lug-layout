@@ -9,6 +9,14 @@ import {
   type MeasuredCurveSource,
   type TrackCatalogReport,
 } from "../track/track-catalog.ts";
+import {
+  isRidden,
+  libraryPartCandidate,
+  libraryPartId,
+  measuredCurveCandidate,
+  type GateCandidate,
+  type TrackGate,
+} from "../track/track-gate.ts";
 import { LEVEL_CROSSING_FILE, levelCrossingData } from "../crossing/level-crossing.ts";
 import { measureBaseplate } from "./geometry.ts";
 import { buildGeometryReport, type DerivedTablePlane } from "./geometry-report.ts";
@@ -188,16 +196,65 @@ export function geometryReports(
 
 export const TRACK_CATALOG_FILE = "track-catalog.json";
 
-export function paletteTrackParts(palette: Palette): ReadonlyArray<string> {
-  return palette.parts.filter((part) => part.role === "track").map((part) => part.id);
+export const TRACK_GATE_FILE = "track-gate.json";
+
+export interface DerivedTrack {
+  readonly parts: ReadonlyArray<string>;
+  readonly thirdParty: ReadonlyArray<MeasuredCurveSource>;
 }
 
-export function paletteTrackCatalog(
+export function trackGateCandidates(
   library: LdrawLibrary,
   palette: Palette,
   thirdParty: ReadonlyArray<MeasuredCurveSource>,
+): ReadonlyArray<GateCandidate> {
+  return [
+    ...palette.parts.map((part) => libraryPartCandidate(library, part.id)),
+    ...thirdParty.flatMap((source) =>
+      source.parts.map((part) => measuredCurveCandidate(source, part)),
+    ),
+  ];
+}
+
+export function derivedTrack(
+  paletteParts: Palette["parts"],
+  thirdParty: ReadonlyArray<MeasuredCurveSource>,
+  gate: TrackGate,
+): DerivedTrack {
+  const ridden = new Set(gate.parts.filter(isRidden).map(({ part }) => part));
+  const problems = paletteParts.flatMap(({ id, role }) => {
+    const track = ridden.has(libraryPartId(id));
+    if (role === undefined && !track) {
+      return [
+        `${libraryPartId(id)} has no palette role, and no railway wheelset rides any of its end faces`,
+      ];
+    }
+    if (role !== undefined && track) {
+      return [
+        `${libraryPartId(id)} has palette role ${role}, but a railway wheelset rides one of its end faces, so it is track`,
+      ];
+    }
+    return [];
+  });
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+  return {
+    parts: paletteParts.filter(({ id }) => ridden.has(libraryPartId(id))).map(({ id }) => id),
+    thirdParty: thirdParty.map((source) => ({
+      ...source,
+      parts: source.parts.filter((part) => ridden.has(`${source.namespace}:${part}`)),
+    })),
+  };
+}
+
+export function derivedTrackCatalog(
+  library: LdrawLibrary,
+  track: DerivedTrack,
 ): TrackCatalogReport {
-  return buildTrackCatalog(library, paletteTrackParts(palette), thirdParty);
+  return buildTrackCatalog(library, track.parts, track.thirdParty);
+}
+
+export function trackGateReports(gate: TrackGate): ReadonlyArray<FactReport> {
+  return [{ fileName: TRACK_GATE_FILE, render: () => asJson(gate) }];
 }
 
 export function trackCatalogReports(
