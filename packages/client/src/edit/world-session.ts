@@ -24,6 +24,7 @@ import {
 } from "@brr/schema/plan";
 import {
   DEFAULT_WORLD_DOCUMENT,
+  IMPORT_REF_PREFIX,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   migrateShardV1,
@@ -89,6 +90,7 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
+import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { creditsForPlan, creditsForWorld, exportFileName, planFileName } from "./world-credits.ts";
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
@@ -166,6 +168,8 @@ export interface IEditedWorld extends IPlanSheetSource {
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: ImportedFile, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  prepareImportedModel(file: ImportedFile): void;
+  frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<ReadonlyArray<Issue>>;
   selectionContents(): Decoded<MemberRecords>;
@@ -202,6 +206,8 @@ export interface IWorldSession extends IWorldFiles {
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  prepareModelFile(file: ModelFileInput): Promise<void>;
+  addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
 }
 
@@ -825,9 +831,10 @@ export class WorldSession implements IWorldSession {
     action: string,
     task: () => Promise<void>,
     keepsCurrentEdits = false,
+    savesFirst = true,
   ): Promise<boolean> {
     return this.inFileQueue(async () => {
-      await this.saveNow();
+      if (savesFirst) await this.saveNow();
       const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
       if (refusal !== null) {
         this.update({ fileError: refusal });
@@ -1218,12 +1225,43 @@ export class WorldSession implements IWorldSession {
         const placed = await this.editedWorld().addImportedModel(file, notice);
         if (placed.kind === "added" && !known) {
           this.importedFiles.set(sha256, file);
-          if (this.state.storageError === null) await this.repository.putImportedFile(file);
+          if (this.state.storageError === null) {
+            void this.fileAction(
+              "model import",
+              () => this.repository.putImportedFile(file),
+              true,
+              false,
+            );
+          }
         }
         outcome = placed;
       },
       true,
+      false,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  async addFrameVariant(
+    item: string,
+    offsetSixteenths: ArrayLike<number>,
+  ): Promise<ModelFileOutcome> {
+    const source = item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+    if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
+    let frame: FrameSource;
+    try {
+      frame = await this.editedWorld().frameSource(source);
+    } catch (error) {
+      return { kind: "refused", reason: errorText(error) };
+    }
+    return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
+  }
+
+  async prepareModelFile(input: ModelFileInput): Promise<void> {
+    const sha256 = await contentSha256(input.bytes);
+    if (this.importedFiles.has(sha256) || this.edited === null) return;
+    this.edited.prepareImportedModel({ sha256, name: input.name, bytes: input.bytes.slice() });
   }
 }

@@ -28,10 +28,10 @@ const GRID_TILES = 16;
 const SET_EVERY_TILES = 2;
 const ROAD_ROWS = 2;
 const ROAD_ROW = GRID_TILES;
-const RAIL_ROW = GRID_TILES + ROAD_ROWS + 1;
-const ROAD_MODULE_ROW = RAIL_ROW + 1;
-const TRACK_ROW = ROAD_MODULE_ROW + 2;
-const MODULE_COLUMNS = 12;
+const CARRIER_ROW = GRID_TILES + ROAD_ROWS + 1;
+const CARRIER_ROWS = 2;
+const TRACK_ROW = CARRIER_ROW + CARRIER_ROWS + 1;
+const CARRIER_COLUMNS = 12;
 const TRACK_ROWS = 3;
 const SPARE_ROW = TRACK_ROW + TRACK_ROWS + 1;
 const TRACK_RUNS = 5;
@@ -44,8 +44,7 @@ const CLICK_CYCLES = 60;
 const CLICK_WARMUP_CYCLES = 5;
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
-const RAIL_MODULE = "generated:mils-rail-straight";
-const ROAD_MODULE = "generated:mils-road-straight";
+const TRACK_CARRIER = "omr:7936-1";
 const TRACK_ITEM = "track:lego-9v";
 const TRACK_PIECE = "track-piece:ldraw:74746";
 const SET_ON_BASEPLATES = "omr:2150-1";
@@ -336,7 +335,7 @@ const loadStart = performance.now();
 const { editor, backend, catalog } = await startEditor();
 const loadMs = performance.now() - loadStart;
 const baseplateLayerSets = new Set<string>();
-for (const model of [...SETS, SET_ON_BASEPLATES, RAIL_MODULE, ROAD_MODULE]) {
+for (const model of [...SETS, SET_ON_BASEPLATES]) {
   const placeable = await loadCatalogItem(catalog, model);
   if (SETS.includes(model) && liesInBaseplateLayer(placeable)) baseplateLayerSets.add(model);
 }
@@ -370,9 +369,9 @@ for (let row = ROAD_ROW; row < ROAD_ROW + ROAD_ROWS; row++) {
     await place(ROAD_PLATE, tileCentre(column), tileCentre(row));
   }
 }
-for (let column = 0; column < MODULE_COLUMNS; column++) {
-  await place(RAIL_MODULE, tileCentre(column), tileCentre(RAIL_ROW));
-  await place(ROAD_MODULE, tileCentre(column), tileCentre(ROAD_MODULE_ROW));
+const carrierZ = tileCentre(CARRIER_ROW) + HALF_TILE_LDU;
+for (let column = 0; column < CARRIER_COLUMNS; column++) {
+  await place(TRACK_CARRIER, tileCentre(column), carrierZ);
 }
 for (let row = 0; row < TRACK_ROWS; row++) {
   for (let run = 0; run < TRACK_RUNS; run++) {
@@ -432,13 +431,13 @@ await timeCalls(
   HOVER_WARMUP_CALLS,
   hover(GRID_TILES * TILE_LDU + 100, tileCentre(ROAD_ROW) + 100),
 );
-await chosen(editor, RAIL_MODULE);
+await chosen(editor, TRACK_CARRIER);
 await timeCalls(
   editor,
-  "hover: rail module ghost beside the module row",
+  "hover: 7936-1 level crossing ghost beside the crossing row",
   HOVER_CALLS,
   HOVER_WARMUP_CALLS,
-  hover(tileCentre(MODULE_COLUMNS), tileCentre(RAIL_ROW)),
+  hover(tileCentre(CARRIER_COLUMNS), carrierZ),
 );
 await chosen(editor, TRACK_PIECE);
 await timeCalls(
@@ -498,10 +497,10 @@ await placeAndUndo(
   tileCentre(ROAD_ROW),
 );
 await placeAndUndo(
-  "rail module extending the module row",
-  RAIL_MODULE,
-  tileCentre(MODULE_COLUMNS),
-  tileCentre(RAIL_ROW),
+  "7936-1 level crossing extending the crossing row",
+  TRACK_CARRIER,
+  tileCentre(CARRIER_COLUMNS),
+  carrierZ,
 );
 
 await chosen(editor, null);

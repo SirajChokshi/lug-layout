@@ -145,6 +145,15 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
+interface CameraView {
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetZ: number;
+  readonly distance: number;
+  readonly yaw: number;
+  readonly pitch: number;
+}
+
 interface PlacementColumns {
   readonly refId: ReadonlyArray<number>;
   readonly x: ReadonlyArray<number>;
@@ -408,6 +417,20 @@ export class EditorPage {
     return this.page.evaluate(
       ({ sx, sy }) => document.elementFromPoint(sx, sy)?.matches("canvas.scene") ?? false,
       point,
+    );
+  }
+
+  async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    const view: CameraView = JSON.parse(
+      (await this.page.locator("#camera-state").textContent()) ?? "",
+    );
+    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
+    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
+    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
+    const toGround = eyeY / (eyeY - y);
+    return (await this.groundMap()).screenOf(
+      eyeX + (x - eyeX) * toGround,
+      eyeZ + (z - eyeZ) * toGround,
     );
   }
 

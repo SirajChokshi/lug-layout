@@ -73,7 +73,7 @@ async function tablesOf(editor: EditorPage) {
   }));
 }
 
-test("a club's table types from the library are placed on the canvas a quarter turn at a time with their corner on the 8-stud grid, numbered and counted against those owned, carry a user's own model, and are still there after a reload", async ({
+test("a club's table types from the library are placed on the canvas a quarter turn at a time with their corner on the 8-stud grid or flush against the table beside them, numbered and counted against those owned, carry a user's own model, and are still there after a reload", async ({
   page,
 }) => {
   const hutFile = test.info().outputPath(HUT_FILE);
@@ -120,7 +120,7 @@ test("a club's table types from the library are placed on the canvas a quarter t
     tables: [
       { number: 1, name: "Table 1", ...club, rect: { x: 0, z: 0, width: 1830, depth: 760 } },
       { number: 2, name: "Table 2", ...club, rect: { x: 1920, z: 0, width: 1830, depth: 760 } },
-      { number: 3, name: "Table 3", ...club, rect: { x: 0, z: 768, width: 760, depth: 1830 } },
+      { number: 3, name: "Table 3", ...club, rect: { x: 0, z: 760, width: 760, depth: 1830 } },
       { number: 4, name: "Table 4", ...folding, rect: { x: 832, z: 832, width: 1220, depth: 610 } },
       {
         number: 5,

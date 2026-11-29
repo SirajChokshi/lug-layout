@@ -36,6 +36,7 @@ import {
 } from "@brr/schema/bundle";
 import { importRef, type ImportedFile } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
+import type { FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
@@ -163,8 +164,11 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
+  warmImports(): void;
+  prepareImport(file: ImportedFile): void;
   addImported(file: ImportedFile): Promise<ImportOutcome>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
+  frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -190,13 +194,19 @@ interface SkippedModel extends SkippedCatalogModel {
 }
 
 const FAR_LOD: BundleLod = "far";
-const NO_LATTICE_REASON = "no stud lattice from the bake";
+export const NO_LATTICE_REASON = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
 const STUDIO_LAYOUT_REFUSAL =
   "a Studio .io imports as one model; export it from Studio as LDraw (.mpd) to import its submodels as a layout";
 const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
+const PREPARED_IMPORTS_KEPT = 8;
+
+interface StartedImport {
+  readonly placement: Promise<PlacedImport>;
+  readonly imported: Promise<ImportResult>;
+}
 
 interface AddedPlaceable {
   readonly placeable: Placeable;
@@ -379,6 +389,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly farModelIndex = new Map<string, number>();
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
+  private readonly prepared = new Map<string, StartedImport>();
+  private readonly importing = new Set<string>();
+  private preparing: Promise<unknown> | null = null;
+  private warmed = false;
+  private nextPrepared: ImportedFile | null = null;
   private farReady = false;
 
   constructor(
@@ -648,6 +663,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
   }
 
+  async frameSource(file: ImportedFile): Promise<FrameSource> {
+    if (!STUDIO_FILE.test(file.name)) {
+      return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
+    }
+    const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
+    return { text: studio.ldraw, customFiles: studio.customFiles };
+  }
+
   async rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null> {
     const refId = this.itemRefId(itemId);
     if (refId === null) return null;
@@ -677,12 +700,70 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return { item: itemId, parts: diagnosed.map((part) => diagnosedPart(part, bundle, bake)) };
   }
 
-  async addImported(file: ImportedFile): Promise<ImportOutcome> {
+  warmImports(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    this.importer.warmCompiler(this.lod).catch(() => {
+      this.warmed = false;
+    });
+  }
+
+  prepareImport(file: ImportedFile): void {
+    if (
+      this.prepared.has(file.sha256) ||
+      this.importing.has(file.sha256) ||
+      this.itemRefId(importRef(file.sha256)) !== null
+    ) {
+      return;
+    }
+    if (this.preparing !== null) {
+      this.nextPrepared = file;
+      return;
+    }
+    const started = this.startImport(file);
+    this.prepared.set(file.sha256, started);
+    for (const sha256 of this.prepared.keys()) {
+      if (this.prepared.size <= PREPARED_IMPORTS_KEPT) break;
+      this.prepared.delete(sha256);
+    }
+    const settled = started.imported.then(
+      () => undefined,
+      () => {
+        if (this.prepared.get(file.sha256) === started) this.prepared.delete(file.sha256);
+      },
+    );
+    this.preparing = settled;
+    void settled.then(() => {
+      this.preparing = null;
+      const next = this.nextPrepared;
+      this.nextPrepared = null;
+      if (next !== null) this.prepareImport(next);
+    });
+  }
+
+  private startImport(file: ImportedFile): StartedImport {
     let announce: PlacementListener | null = null;
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    const imported = this.importedResult(file, (placed) => announce?.(placed));
+    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+  }
+
+  private takePrepared(file: ImportedFile): StartedImport {
+    const prepared = this.prepared.get(file.sha256);
+    if (prepared === undefined) return this.startImport(file);
+    this.prepared.delete(file.sha256);
+    return prepared;
+  }
+
+  async addImported(file: ImportedFile): Promise<ImportOutcome> {
+    if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
+    const { placement, imported } = this.takePrepared(file);
+    this.importing.add(file.sha256);
+    const settled = (): void => {
+      this.importing.delete(file.sha256);
+    };
+    imported.then(settled, settled);
     const first = await Promise.race([placement, imported.then(() => null)]);
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       return this.completeImport(file, await imported);

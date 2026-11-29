@@ -88,6 +88,7 @@ export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string |
 }
 
 const MAX_SPEED_LDU_PER_S = 400;
+const START_SPEED_LDU_PER_S = 10 * STUD_LDU;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
@@ -173,7 +174,7 @@ export class TrainPlay implements ITrainPlay {
       await this.load();
       this.looping = true;
       this.sim.run(true);
-      this.update({ status: "running", targetLduPerS: 0 });
+      this.update({ status: "running", targetLduPerS: START_SPEED_LDU_PER_S });
       this.followTrain();
       requestAnimationFrame(this.step);
     } catch (error) {
@@ -251,6 +252,13 @@ export class TrainPlay implements ITrainPlay {
         await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
       }
     }
+    for (let t = 0; t < loads.length; t++) {
+      await this.sim.command({
+        kind: "drive",
+        train: t,
+        signedSpeedLduPerS: START_SPEED_LDU_PER_S,
+      });
+    }
     this.layout = loaded.layout;
     this.rails = rails;
     this.clearTrains();
@@ -269,7 +277,7 @@ export class TrainPlay implements ITrainPlay {
         }),
         firstVehicle: first,
         lengthLdu: vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
-        targetLduPerS: 0,
+        targetLduPerS: START_SPEED_LDU_PER_S,
         blockedBy: NOT_BLOCKED,
       };
     });

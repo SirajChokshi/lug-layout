@@ -41,6 +41,14 @@
       "retrieved": "2026-11-21"
     },
     {
+      "name": "terrain-module",
+      "origin": "generated",
+      "file": "../import/test-data/terrain-module.ldr",
+      "sha256": "0834301fa92197c02e6b36f359df4fee7487f2590955cfbc38ec87cc731072fa",
+      "source": "a user's own module file written for tests (packages/import/test-data): a 3811 raised four plates on a ring of bricks with Technic bricks along its sides, built from official parts and placed by hand",
+      "retrieved": "2026-11-28"
+    },
+    {
       "name": "jumper",
       "origin": "generated",
       "file": "../../docs/verified-facts/scenes/jumper.ldr",

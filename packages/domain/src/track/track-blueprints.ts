@@ -2,6 +2,7 @@ import {
   HALF_TURN_16,
   POSE16_IDENTITY,
   ZETA16_ORDER,
+  isLatticePose16,
   normalizeHeading16,
   pose16Equals,
 } from "@brr/math";
@@ -27,6 +28,7 @@ export interface Turnout {
 }
 
 const MAX_MAIN_STRAIGHTS = 16;
+const MAX_CROSSOVER_MOVES = 4;
 
 export function turnoutOf(piece: TrackPieceDef, routes: ReadonlyArray<TrackRoute>): Turnout | null {
   for (const { from } of routes) {
@@ -90,6 +92,32 @@ export function reversingLoopBlueprint(
   return result.kind === "exact"
     ? [...placed, ...layMoves(from, runMoves(kit, result.run)).placed]
     : [];
+}
+
+export function crossoverBlueprint(kit: DrawingKit, turnout: Turnout): ReadonlyArray<PlacedPiece> {
+  const { placed, end: alongFirst } = layMoves(POSE16_IDENTITY, [
+    trackMove(turnout.piece, turnout.points, turnout.straight),
+  ]);
+  const [first] = placed;
+  if (!first) return [];
+  const from = connectorPose(first, turnout.branch);
+  const into = trackMove(turnout.piece, turnout.branch, turnout.points);
+  for (let length = 0; length <= MAX_CROSSOVER_MOVES; length++) {
+    for (const between of movesOfLength(kit, length)) {
+      const { placed: rest, end } = layMoves(from, [...between, into]);
+      if (end.heading !== alongFirst.heading || !isLatticePose16(end)) continue;
+      return [first, ...rest];
+    }
+  }
+  return [];
+}
+
+function movesOfLength(kit: DrawingKit, length: number): ReadonlyArray<ReadonlyArray<TrackMove>> {
+  if (length === 0) return [[]];
+  const shorter = movesOfLength(kit, length - 1);
+  return [kit.straight, kit.left, kit.right].flatMap((move) =>
+    shorter.map((moves) => [move, ...moves]),
+  );
 }
 
 function repeated(move: TrackMove, count: number): ReadonlyArray<TrackMove> {

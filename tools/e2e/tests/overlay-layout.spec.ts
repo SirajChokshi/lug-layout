@@ -16,6 +16,7 @@ type Mode = (typeof MODES)[number];
 const READY_TIMEOUT_MS = 150_000;
 const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
+const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
 
 interface Viewport {
@@ -176,6 +177,35 @@ async function expectLibraryListInView(page: Page, viewport: Viewport): Promise<
   expect(list.height / viewport.height).toBeGreaterThan(MIN_LIBRARY_LIST_SHARE);
 }
 
+function coveredLibraryControls(stepPx: number): string[] {
+  const controls = document.querySelectorAll(
+    ".library .library-bar button, .library .palette-head button",
+  );
+  const found: string[] = [];
+  for (const control of controls) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const covers = new Set<string>();
+    for (let y = rect.top + 1; y < rect.bottom - 1; y += stepPx) {
+      for (let x = rect.left + 1; x < rect.right - 1; x += stepPx) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && hit !== control && !control.contains(hit)) {
+          const cover = hit.closest("button, input, select, a, summary") ?? hit;
+          covers.add([cover.tagName.toLowerCase(), ...cover.classList].join("."));
+        }
+      }
+    }
+    const name = [control.tagName.toLowerCase(), ...control.classList].join(".");
+    for (const cover of covers) found.push(`${cover} covers ${name}`);
+  }
+  return found;
+}
+
+async function expectLibraryHeadClickable(page: Page): Promise<void> {
+  await settle(page);
+  expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
+}
+
 async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void> {
   await settle(page);
   const boxes = await page.evaluate(measureOverlays, CLICK_SAMPLE_STEP_PX);
@@ -227,12 +257,13 @@ for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
     for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, stats folded or open, library shown or folded`, async ({
+      test(`overlays never overlap or catch each other's clicks in ${mode} mode, stats folded or open, library shown or folded, and nothing covers the library's own header controls`, async ({
         page,
       }) => {
         await openEditor(page);
         await enterMode(page, mode);
         await expectLibraryListInView(page, viewport);
+        await expectLibraryHeadClickable(page);
         await expectOverlaysApart(page, viewport);
         await page.locator(".editor-hud > summary").click();
         await expectOverlaysApart(page, viewport);

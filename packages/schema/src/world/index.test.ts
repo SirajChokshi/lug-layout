@@ -269,7 +269,7 @@ describe("world schema", () => {
     { ref: "omr:10185-1", color: 0, x: 640, z: -1280, yPlates: 0, rot: 3 },
     { ref: "ldraw:3811", color: 2, x: -5120, z: 40960, yPlates: 0, rot: 0 },
     { ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: -32768, rot: 1 },
-    { ref: "generated:mils-road-curve", color: 72, x: 5100, z: 5120, yPlates: 32767, rot: 2 },
+    { ref: "generated:road-baseplates", color: 72, x: 5100, z: 5120, yPlates: 32767, rot: 2 },
   ];
   const track: ReadonlyArray<TrackRecordV1> = Array.from(
     { length: ZETA16_ORDER },
