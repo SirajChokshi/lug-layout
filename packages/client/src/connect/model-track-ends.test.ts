@@ -50,6 +50,7 @@ const QUARTER_TURN_CURVES = CIRCLE_CURVES / 4;
 const TURNED_A_STEP = 1;
 const CURVE_PART = "ldraw:74747";
 const STRAIGHT_PART = "ldraw:74746";
+const RENUMBERED_STRAIGHT_PART = "ldraw:2865";
 const NEAREST_ELEMENT_TO_A_STUD_POINT = zeta16([-21n, -20n, 59n, -20n, -21n, 10n, 0n, -10n]);
 const STUD_POINT = zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const TWENTY_STUDS_OUT = zeta16([20n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
@@ -129,6 +130,21 @@ function chain(start: Pose16, partIds: ReadonlyArray<string>): Array<readonly [s
   return chainedPoses(bundle, start, partIds);
 }
 
+function partIndexOf(partId: string): number {
+  const index = bundle.parts.findIndex((part) => part.id === partId);
+  if (index < 0) throw new Error(`${partId} is not in the bundle`);
+  return index;
+}
+
+function underAnotherNumber(instances: TrackInstances, from: string, to: string): TrackInstances {
+  const written = partIndexOf(from);
+  const renumbered = partIndexOf(to);
+  return {
+    ...instances,
+    partIndex: Array.from(instances.partIndex, (part) => (part === written ? renumbered : part)),
+  };
+}
+
 function printed(instances: TrackInstances): TrackInstances {
   return {
     ...instances,
@@ -177,7 +193,10 @@ beforeAll(async () => {
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const catalogOnly = await loader.load("standard", () => false);
-  const trackParts = new Set(catalogOnly.trackCatalog.pieces.map((piece) => piece.part));
+  const trackParts = new Set([
+    ...catalogOnly.trackCatalog.pieces.map((piece) => piece.part),
+    RENUMBERED_STRAIGHT_PART,
+  ]);
   bundle = await loader.load("standard", (part) => trackParts.has(part.id));
 });
 
@@ -230,6 +249,25 @@ describe("modelTrackEnds", () => {
       const twin = exact.pieces[i];
       expect(twin && pose16Equals(piece.placement, twin.placement)).toBe(true);
     });
+  });
+
+  it("identifies straights a model places as 2865, which LDraw moved to 74746, exactly as 74746 joined to the curves beside them, and reports one turned off the field as an unidentified straight", () => {
+    const own = asModel(cornerRun());
+    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
+    const expected = modelTrackEnds(own, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(old, bundle.parts, bundle.trackCatalog);
+    expect(ends.uncertified).toEqual([]);
+    expect(ends.pieces).toEqual(expected.pieces);
+    expect(ends.openEnds).toEqual(expected.openEnds);
+
+    const straight = Array.from(old.partIndex).indexOf(partIndexOf(RENUMBERED_STRAIGHT_PART));
+    const matrices = Float64Array.from(old.matrices);
+    turnedAboutItsOrigin(matrices, straight, OFF_FIELD_RADIANS);
+    const turned = modelTrackEnds({ ...old, matrices }, bundle.parts, bundle.trackCatalog);
+    expect(turned.uncertified).toEqual([{ partId: RENUMBERED_STRAIGHT_PART, reason: "overLimit" }]);
+    expect(turned.unidentified).toEqual([
+      { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
+    ]);
   });
 
   it("reports a curve turned 0.1° off the field and joins nothing to it", () => {
