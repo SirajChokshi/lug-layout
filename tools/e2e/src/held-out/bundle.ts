@@ -1,4 +1,4 @@
-import { importTrackContext } from "@brr/catalog";
+import { importTrackContext } from "@brr/catalog/import-track-context";
 import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
   BundleThenLibraryConnectors,

@@ -33,8 +33,8 @@ const EndsRows = v.array(
 );
 const CatalogReport = v.object({
   pieces: v.array(v.looseObject({ part: v.string() })),
+  interlock: TrackInterlock,
 });
-const NativeCatalog = v.looseObject({ interlock: TrackInterlock });
 const GatePool = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
 const GeometryRails = v.object({
   rails: v.array(
@@ -214,7 +214,7 @@ async function answerShard(job: ShardJob): Promise<ShardResult> {
 async function importRequest(
   values: { readonly bake: string; readonly gate: string; readonly geometry: string },
   catalogParts: ReadonlyArray<string>,
-  nativeCatalog: unknown,
+  interlock: TrackInterlock,
 ): Promise<ImportRequest> {
   const pool = v
     .parse(GatePool, JSON.parse(await readFile(values.gate, "utf8")))
@@ -239,7 +239,7 @@ async function importRequest(
     catalogParts: [...catalogParts],
     rails,
     wheelsets,
-    interlock: v.parse(NativeCatalog, nativeCatalog).interlock,
+    interlock,
   };
 }
 
@@ -300,9 +300,9 @@ async function main(): Promise<void> {
   const roots = [values.ldraw];
   const paths = await libraryPaths(values.ldraw);
   const parts = libraryParts(paths);
-  const catalogParts = v
-    .parse(CatalogReport, JSON.parse(await readFile(values.catalog, "utf8")))
-    .pieces.map((piece) => piece.part)
+  const catalogReport = v.parse(CatalogReport, JSON.parse(await readFile(values.catalog, "utf8")));
+  const catalogParts = catalogReport.pieces
+    .map((piece) => piece.part)
     .filter((part) => part.startsWith(BUNDLE_PART_PREFIX))
     .map((part) => part.slice(BUNDLE_PART_PREFIX.length));
   const catalogQuery = { op: "catalog", parts: catalogParts } as const;
@@ -338,7 +338,7 @@ async function main(): Promise<void> {
     "library-survey": surveyRows,
   };
   const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
-  const request = await importRequest(values, catalogParts, nativeCatalog);
+  const request = await importRequest(values, catalogParts, catalogReport.interlock);
   const catalog = new Set(catalogParts);
   const importParts = surveyRows.map((row) => row.part).filter((part) => !catalog.has(part));
   const importBatches = batchesOf(importParts, WASM_BATCH_PARTS);
