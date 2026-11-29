@@ -26,8 +26,7 @@ import {
   findTrackEnds,
   LDU_PER_STUD,
   relativeToEntry,
-  type MarkerEnd,
-  type TrackEndMarker,
+  type TrackEndPose,
 } from "../track/track-ends.ts";
 
 const TRAIN_TRACK_SNAP = /\[group=traintrk\].*\[pos=(\S+) (\S+) (\S+)\]/;
@@ -352,9 +351,17 @@ interface ArcFromEnds {
   readonly endDistancesToHelpRotationPointLdu: ReadonlyArray<number> | null;
 }
 
+interface ReportedEnd {
+  readonly marker: string;
+  readonly x: number;
+  readonly z: number;
+  readonly outward: number;
+  readonly toleranceLdu: number;
+}
+
 export interface TrackEndReport {
   readonly part: string;
-  readonly ends: ReadonlyArray<MarkerEnd>;
+  readonly ends: ReadonlyArray<ReportedEnd>;
   readonly relative: ReadonlyArray<TrackEnd>;
   readonly outwardPointsAwayFromCentre: boolean;
   readonly arc: ArcFromEnds | null;
@@ -369,7 +376,7 @@ function helpRotationPoint(help: ReadonlyArray<string>): Vec3 | null {
 }
 
 function arcFromEnds(
-  ends: ReadonlyArray<MarkerEnd>,
+  ends: ReadonlyArray<TrackEndPose>,
   relative: ReadonlyArray<TrackEnd>,
   help: ReadonlyArray<string>,
 ): ArcFromEnds | null {
@@ -394,19 +401,21 @@ function arcFromEnds(
   };
 }
 
-export function reportTrackEnds(
-  library: LdrawLibrary,
-  part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
-): TrackEndReport {
-  const ends = findTrackEnds(library, part, markers);
+export function reportTrackEnds(library: LdrawLibrary, part: string): TrackEndReport {
+  const ends = findTrackEnds(library, part);
   const relative = relativeToEntry(ends);
   const polygons = collectPolygons(library, part, true);
   const centreX = (extent(polygons, 0).from + extent(polygons, 0).to) / 2;
   const centreZ = (extent(polygons, 2).from + extent(polygons, 2).to) / 2;
   return {
     part,
-    ends,
+    ends: ends.map(({ provenance, x, z, outward, toleranceLdu }) => ({
+      marker: provenance,
+      x,
+      z,
+      outward,
+      toleranceLdu,
+    })),
     relative,
     outwardPointsAwayFromCentre: ends.every(
       (end) =>
@@ -426,7 +435,7 @@ export function crossCheckLdcadTrackSnaps(
   library: LdrawLibrary,
   shadow: LdrawLibrary,
   part: string,
-  ends: ReadonlyArray<MarkerEnd>,
+  ends: ReadonlyArray<{ readonly x: number; readonly z: number }>,
 ): LdcadSnapCheck {
   const midpoints: Vec3[] = [];
   walkPart(library, `${part}.dat`, {

@@ -1,16 +1,16 @@
-import {
-  exactRational,
-  exactRationalEquals,
-  formatExactDecimal,
-  parseExactDecimal,
-} from "@brr/math";
+import { exactRational, exactRationalEquals, formatExactDecimal } from "@brr/math";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import type { ExactPlacement, ExactVec3 } from "../ldraw/exact-walk.ts";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { flatPolygons, onRailHead, railHeadsAtEnd, railSection, scanEndAt } from "./rail-heads.ts";
+import {
+  flatPolygons,
+  onRailHead,
+  railHeadsAtEnd,
+  railSection,
+  type ScanEnd,
+} from "./rail-heads.ts";
 
 const root = mkdtempSync(join(tmpdir(), "rail-heads-"));
 mkdirSync(join(root, "parts"), { recursive: true });
@@ -64,21 +64,14 @@ function nextFloat64Up(value: number): number {
 
 describe("rail heads", () => {
   const library = new LdrawLibrary([root]);
-  const endSleeperVertices = [
-    ["-30", "-8", "-80"],
-    ["-10", "-8", "-80"],
-    ["-10", "-8", "80"],
-    ["-30", "-8", "80"],
-  ].map(([x = "", y = "", z = ""]): ExactVec3 => [
-    parseExactDecimal(x),
-    parseExactDecimal(y),
-    parseExactDecimal(z),
-  ]);
-  const endSleeper: ExactPlacement = {
-    origin: [parseExactDecimal("-20"), parseExactDecimal("-8"), parseExactDecimal("0")],
-    visitVertices: (visit) => endSleeperVertices.forEach((vertex) => visit(vertex)),
+  const end: ScanEnd = {
+    origin: { x: -20, z: 0 },
+    heading: 0,
+    faceExtremes: [
+      { x: exactRational(-20n, 1n), z: exactRational(80n, 1n) },
+      { x: exactRational(-20n, 1n), z: exactRational(-80n, 1n) },
+    ],
   };
-  const end = scanEndAt({ x: -20, z: 0 }, 0, endSleeper);
   const heads = railHeadsAtEnd(flatPolygons(library, "custom-rail"), end);
 
   it("find the rail centres exactly where the scan line crosses the heads", () => {

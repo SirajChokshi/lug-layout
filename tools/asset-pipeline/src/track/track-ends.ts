@@ -1,35 +1,22 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { walkPart } from "../ldraw/walk.ts";
 import { encodeZeta16, type TrackEnd } from "@brr/schema/bundle";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   findZeta16Representation,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-  UNROUNDED_TOLERANCE_LDU,
   ZETA16_ORDER,
   ZETA16_STEP_RADIANS,
   type FieldRepresentation,
 } from "@brr/math";
+import { findEndFaces, type FaceTrackEnd, type TrackEndPose } from "./end-faces.ts";
 
 export const LDU_PER_STUD = 20;
 export const PART_FRAME_HEADING_GRID = ZETA16_STEP_RADIANS / 2;
 export { CERTIFIED_RESIDUAL_LIMIT_LDU };
-const MARKERS_PATH = fileURLToPath(new URL("./track-end-markers.json", import.meta.url));
+export type { FaceTrackEnd, TrackEndPose };
 
-export interface TrackEndMarker {
-  readonly file: string;
-  readonly outwardSign: 1 | -1;
-}
-
-export interface MarkerEnd {
-  readonly marker: string;
-  readonly x: number;
-  readonly z: number;
-  readonly outward: number;
-  readonly toleranceLdu: number;
-}
+const HALF_STEPS_PER_TURN = 2 * ZETA16_ORDER;
+const endsByLibrary = new WeakMap<LdrawLibrary, Map<string, ReadonlyArray<FaceTrackEnd>>>();
 
 function summarize(field: FieldRepresentation): NonNullable<TrackEnd["fieldSearch"]> {
   return {
@@ -38,58 +25,14 @@ function summarize(field: FieldRepresentation): NonNullable<TrackEnd["fieldSearc
   };
 }
 
-export function loadTrackEndMarkers(): ReadonlyArray<TrackEndMarker> {
-  const parsed: unknown = JSON.parse(readFileSync(MARKERS_PATH, "utf8"));
-  if (typeof parsed !== "object" || parsed === null || !("markers" in parsed)) {
-    throw new Error("track-end-markers.json: missing markers");
-  }
-  const { markers } = parsed;
-  if (!Array.isArray(markers)) throw new Error("track-end-markers.json: markers must be an array");
-  return markers.map((value: unknown) => {
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("file" in value) ||
-      !("outward" in value)
-    ) {
-      throw new Error("track-end-markers.json: each marker needs file and outward");
-    }
-    const { file, outward } = value;
-    if (typeof file !== "string" || (outward !== "+x" && outward !== "-x")) {
-      throw new Error(`track-end-markers.json: bad marker ${JSON.stringify(value)}`);
-    }
-    return { file, outwardSign: outward === "+x" ? 1 : -1 };
-  });
-}
-
-export function findTrackEnds(
-  library: LdrawLibrary,
-  part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
-): ReadonlyArray<MarkerEnd> {
-  const bySign = new Map(markers.map((marker) => [marker.file, marker.outwardSign]));
-  const ends: MarkerEnd[] = [];
-  walkPart(library, `${part}.dat`, {
-    reference: (placed) => {
-      const sign = bySign.get(placed.file);
-      if (sign === undefined) return "descend";
-      const [a, , , , , , g, , , x, , z] = placed.world;
-      const duplicate = ends.some(
-        (end) => Math.hypot(end.x - x, end.z - z) < UNROUNDED_TOLERANCE_LDU,
-      );
-      if (!duplicate) {
-        ends.push({
-          marker: placed.file,
-          x,
-          z,
-          outward: Math.atan2(g * sign, a * sign),
-          toleranceLdu: Math.max(placed.positionToleranceLdu, UNROUNDED_TOLERANCE_LDU),
-        });
-      }
-      return "skip";
-    },
-  });
-  return ends.toSorted((p, q) => p.x - q.x || p.z - q.z);
+export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
+  const byPart = endsByLibrary.get(library) ?? new Map<string, ReadonlyArray<FaceTrackEnd>>();
+  endsByLibrary.set(library, byPart);
+  const known = byPart.get(part);
+  if (known !== undefined) return known;
+  const ends = findEndFaces(library, part);
+  byPart.set(part, ends);
+  return ends;
 }
 
 function normalizeAngle(angle: number): number {
@@ -97,11 +40,15 @@ function normalizeAngle(angle: number): number {
   return ((angle % turn) + turn) % turn;
 }
 
-export function entryInwardAngle(entry: MarkerEnd): number {
-  return Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID) * PART_FRAME_HEADING_GRID;
+export function entryInwardAngle(entry: TrackEndPose): number {
+  const halfSteps = Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID);
+  return (
+    (((halfSteps % HALF_STEPS_PER_TURN) + HALF_STEPS_PER_TURN) % HALF_STEPS_PER_TURN) *
+    PART_FRAME_HEADING_GRID
+  );
 }
 
-export function relativeToEntry(ends: ReadonlyArray<MarkerEnd>): ReadonlyArray<TrackEnd> {
+export function relativeToEntry(ends: ReadonlyArray<TrackEndPose>): ReadonlyArray<TrackEnd> {
   const entry = ends[0];
   if (entry === undefined) return [];
   const inward = entryInwardAngle(entry);
@@ -121,7 +68,7 @@ export function relativeToEntry(ends: ReadonlyArray<MarkerEnd>): ReadonlyArray<T
       field.solutionCount === 1 &&
       field.residual * LDU_PER_STUD <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
     return {
-      marker: end.marker,
+      marker: end.provenance,
       xStuds,
       zStuds,
       headingSteps,

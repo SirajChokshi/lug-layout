@@ -10,7 +10,6 @@ import {
   type TrackCatalogReport,
 } from "../track/track-catalog.ts";
 import { LEVEL_CROSSING_FILE, levelCrossingData } from "../crossing/level-crossing.ts";
-import { loadTrackEndMarkers } from "../track/track-ends.ts";
 import { measureBaseplate } from "./geometry.ts";
 import { buildGeometryReport } from "./geometry-report.ts";
 import { auditGroups, closureLicenses } from "./license-audit.ts";
@@ -146,7 +145,7 @@ export function geometryReports(
     { fileName: "geometry.json", render: () => asJson({ source, ...geometry }) },
     {
       fileName: "scenes/switch-then-reversed-curve.ldr",
-      render: () => switchParallelScene(library, loadTrackEndMarkers()),
+      render: () => switchParallelScene(library),
     },
     {
       fileName: "scenes/road-baseplates.ldr",
@@ -170,15 +169,15 @@ export function geometryReports(
     },
     {
       fileName: "track-loops.json",
-      render: () => asJson(trackLoopReport(library, loadTrackEndMarkers())),
+      render: () => asJson(trackLoopReport(library)),
     },
     {
       fileName: "scenes/r40-circle-9v.ldr",
-      render: () => r40CircleScene(library, loadTrackEndMarkers()),
+      render: () => r40CircleScene(library),
     },
     {
       fileName: "scenes/oval-passing-siding-9v.ldr",
-      render: () => ovalPassingSidingScene(library, loadTrackEndMarkers()),
+      render: () => ovalPassingSidingScene(library),
     },
   ];
 }
@@ -191,17 +190,16 @@ export function paletteTrackCatalog(
   thirdParty: ReadonlyArray<MeasuredCurveSource>,
 ): TrackCatalogReport {
   const trackParts = palette.parts.filter((part) => part.role === "track").map((part) => part.id);
-  return buildTrackCatalog(library, trackParts, loadTrackEndMarkers(), thirdParty);
+  return buildTrackCatalog(library, trackParts, thirdParty);
 }
 
 export function trackCatalogReports(
   library: LdrawLibrary,
   catalog: TrackCatalogReport,
 ): ReadonlyArray<FactReport> {
-  const markers = loadTrackEndMarkers();
   const scenes = CATALOG_LAYOUTS.map((layout) => ({
     layout,
-    scene: catalogScene(library, markers, catalog.pieces, layout),
+    scene: catalogScene(library, catalog.pieces, layout),
   }));
   return [
     {

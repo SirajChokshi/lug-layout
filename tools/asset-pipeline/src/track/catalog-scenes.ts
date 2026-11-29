@@ -15,7 +15,7 @@ import { INHERIT_COLOR } from "../ldraw/walk.ts";
 import { decodeZeta16, type TrackPiece } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import { bundlePartId, ldrawPartOf } from "./track-catalog.ts";
-import { findTrackEnds, LDU_PER_STUD, type TrackEndMarker } from "./track-ends.ts";
+import { findTrackEnds, LDU_PER_STUD } from "./track-ends.ts";
 
 const DECIMALS = 6;
 const SCENE_AUTHOR = "Brick Railroad tools/asset-pipeline (cli.ts facts)";
@@ -167,11 +167,10 @@ function toLdraw(spec: LayoutSpec, placements: ReadonlyArray<readonly [string, A
 
 function measuredGaps(
   library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
   placements: ReadonlyArray<readonly [string, Affine]>,
 ): { gaps: ReadonlyArray<number>; headingErrors: ReadonlyArray<number> } {
   const ends = placements.flatMap(([part, transform]) =>
-    findTrackEnds(library, part, markers).map((end) => {
+    findTrackEnds(library, part).map((end) => {
       const [x, , z] = applyToPoint(transform, [end.x, 0, end.z]);
       const [a, , c, , , , g, , i] = transform;
       const dx = a * Math.cos(end.outward) + c * Math.sin(end.outward);
@@ -200,7 +199,6 @@ function measuredGaps(
 
 export function catalogScene(
   library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
   pieces: ReadonlyArray<v.InferInput<typeof TrackPiece>>,
   spec: LayoutSpec,
 ): CatalogScene {
@@ -211,7 +209,7 @@ export function catalogScene(
   const placements = placed.map(
     (item) => [ldrawPartOf(item.piece.part), roundedAffine(ldrawPlacement(item))] as const,
   );
-  const { gaps, headingErrors } = measuredGaps(library, markers, placements);
+  const { gaps, headingErrors } = measuredGaps(library, placements);
   const unverifiedPieces = [
     ...new Set(
       placed.filter((item) => item.piece.status !== "certified").map((item) => item.piece.id),

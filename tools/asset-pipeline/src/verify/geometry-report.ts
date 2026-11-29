@@ -1,7 +1,6 @@
 import type { TrackEnd } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { ZETA16_ORDER } from "@brr/math";
-import { loadTrackEndMarkers } from "../track/track-ends.ts";
 import {
   composeDivergingWithCurve,
   crossCheckLdcadTrackSnaps,
@@ -68,9 +67,8 @@ export function buildGeometryReport(
   libraries: GeometryLibraries,
   topStudPrimitives: ReadonlyArray<string>,
 ) {
-  const markers = loadTrackEndMarkers();
   const official = new Map(
-    OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part, markers)]),
+    OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part)]),
   );
   const baseplates = BASEPLATES.map((part) => measureBaseplate(libraries.official, part));
   const reference = baseplates.find((plate) => plate.part === TABLE_REFERENCE_BASEPLATE);
