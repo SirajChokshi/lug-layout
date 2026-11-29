@@ -46,7 +46,7 @@ export function readPaletteMemory(raw: string | null): StoredPaletteMemory {
 }
 
 export function withoutStaleTrackEntries(
-  memory: PaletteMemoryV1,
+  memory: StoredPaletteMemory,
   offered: ReadonlySet<string>,
 ): PaletteMemory {
   const kept = (id: string): boolean =>
@@ -60,7 +60,7 @@ export function withoutStaleTrackEntries(
 
 export interface IPaletteMemoryStore {
   load(): StoredPaletteMemory;
-  save(memory: PaletteMemory): void;
+  save(memory: StoredPaletteMemory): void;
 }
 
 const STORAGE_KEY = "brr.palette-memory";
@@ -79,7 +79,7 @@ export class LocalStoragePaletteMemoryStore implements IPaletteMemoryStore {
     return readPaletteMemory(storedPaletteMemory());
   }
 
-  save(memory: PaletteMemory): void {
+  save(memory: StoredPaletteMemory): void {
     try {
       globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(memory));
     } catch {
@@ -99,7 +99,7 @@ export interface IPaletteMemory {
 export class PaletteMemoryService implements IPaletteMemory {
   private readonly listeners = new Set<() => void>();
   private memory: PaletteMemory;
-  private legacy: PaletteMemoryV1 | null;
+  private legacyVersion: PaletteMemoryV1["version"] | null;
   private lastSeen: LatencySample | null = null;
 
   constructor(
@@ -107,7 +107,7 @@ export class PaletteMemoryService implements IPaletteMemory {
     @inject(PALETTE_MEMORY_STORE) private readonly store: IPaletteMemoryStore,
   ) {
     const stored = store.load();
-    this.legacy = stored.version === PALETTE_MEMORY_VERSION ? null : stored;
+    this.legacyVersion = stored.version === PALETTE_MEMORY_VERSION ? null : stored.version;
     this.memory =
       stored.version === PALETTE_MEMORY_VERSION
         ? stored
@@ -139,11 +139,10 @@ export class PaletteMemoryService implements IPaletteMemory {
   }
 
   private upgrade(catalog: ReadonlyArray<{ readonly id: string }>, trackOffered: boolean): void {
-    if (this.legacy === null || !trackOffered) return;
+    if (this.legacyVersion === null || !trackOffered) return;
     const offered = new Set(catalog.map((item) => item.id));
-    const legacy = this.legacy;
-    this.legacy = null;
-    this.set(withoutStaleTrackEntries(legacy, offered));
+    this.legacyVersion = null;
+    this.set(withoutStaleTrackEntries(this.memory, offered));
   }
 
   private notice(sample: LatencySample | null): void {
@@ -156,7 +155,9 @@ export class PaletteMemoryService implements IPaletteMemory {
 
   private set(memory: PaletteMemory): void {
     this.memory = memory;
-    this.store.save(memory);
+    this.store.save(
+      this.legacyVersion === null ? memory : { ...memory, version: this.legacyVersion },
+    );
     for (const listener of this.listeners) listener();
   }
 }

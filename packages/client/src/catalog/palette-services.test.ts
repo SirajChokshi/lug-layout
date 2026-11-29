@@ -591,6 +591,36 @@ describe("find palette", () => {
     expect(saved).toEqual([upgraded]);
   }, 120_000);
 
+  it("keeps a favourite toggled before track is offered when it upgrades palette memory from before named track systems, and saves the old version until the upgrade", async () => {
+    const saved: unknown[] = [];
+    let beforeTrack: { readonly trackTools: number; readonly saved: unknown[] } | null = null;
+    const { container } = await startEditor((loading) => {
+      loading.rebind(PALETTE_MEMORY_STORE).toConstantValue({
+        load: () => ({ version: 1, favorites: ["track:lego-9v"], recents: [] }),
+        save: (memory: unknown) => saved.push(memory),
+      });
+      loading.get(PALETTE_MEMORY).toggleFavorite(GREEN_BASEPLATE);
+      beforeTrack = {
+        trackTools: loading.get(EDITOR).snapshot().trackTools.length,
+        saved: [...saved],
+      };
+    });
+
+    const upgraded = { version: 2, favorites: [GREEN_BASEPLATE], recents: [] };
+    expect({
+      beforeTrack,
+      memory: container.get(PALETTE_MEMORY).snapshot(),
+      lastSaved: saved.at(-1),
+    }).toEqual({
+      beforeTrack: {
+        trackTools: 0,
+        saved: [{ version: 1, favorites: ["track:lego-9v", GREEN_BASEPLATE], recents: [] }],
+      },
+      memory: upgraded,
+      lastSaved: upgraded,
+    });
+  }, 120_000);
+
   it("asks the catalog Worker for its own query beside the library's, and lists the Worker's hits after its own matches once they arrive", async () => {
     const asked = workerAnswering([GREEN_BASEPLATE]);
     const { container } = await startEditor(withCatalogWorker);
