@@ -11305,7 +11305,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
 
   expect({ title, detail }).toEqual({
     title: "Holding Crossover, tracks 32 studs apart",
-    detail: "goes in place of 4 pieces exactly",
+    detail: "replaces 4 pieces",
   });
   expect(crossed).toEqual({
     laid: runs.laid,
