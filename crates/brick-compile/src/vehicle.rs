@@ -290,6 +290,21 @@ impl From<CompileError> for VehicleError {
 
 type Bounds = [Vec3; 2];
 
+pub struct PartSurface<'s> {
+    pub body: &'s PartSolid,
+    pub studs: Vec<(&'s PartSolid, &'s Affine)>,
+}
+
+impl PartSurface<'_> {
+    fn within(&self, matrix: &Affine, within: Bounds) -> bool {
+        self.body.has_surface_within(matrix, within)
+            || self
+                .studs
+                .iter()
+                .any(|(stud, at)| stud.has_surface_within(&matrix.then(at), within))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownParts {
     pub bounds: HashMap<String, Bounds>,
@@ -1553,24 +1568,26 @@ struct Running {
 
 #[derive(Clone, Copy)]
 enum StandingGroups<'s> {
-    SplitBySurfaces(&'s [&'s PartSolid]),
+    SplitBySurfaces(&'s [&'s PartSurface<'s>]),
     ListMembers,
 }
 
 fn rolls(members: &[usize], surfaces: &[Option<f64>], bounds: &[Bounds]) -> Option<bool> {
-    let lowest = members.iter().filter_map(|&i| surfaces[i]).reduce(f64::min);
-    lowest.map(|_| !members.iter().any(|&i| stands_on(lowest, &bounds[i])))
+    let lowest = members
+        .iter()
+        .filter_map(|&i| surfaces[i])
+        .reduce(f64::min)?;
+    Some(!members.iter().any(|&i| stands_on(Some(lowest), &bounds[i])))
 }
 
 fn touching_groups(
-    solids: &[&PartSolid],
+    parts: &[&PartSurface],
     instances: &[ModelInstance],
     bounds: &[Bounds],
     neighbours: &[Vec<usize>],
     members: &[usize],
 ) -> Vec<Vec<usize>> {
-    let surface_within =
-        |i: usize, within: [Vec3; 2]| solids[i].has_surface_within(&instances[i].matrix, within);
+    let surface_within = |i: usize, within: Bounds| parts[i].within(&instances[i].matrix, within);
     let mut touching = vec![Vec::new(); instances.len()];
     for &i in members {
         for &j in neighbours[i].iter().filter(|&&j| j > i) {
@@ -1640,8 +1657,8 @@ fn running<L: Library>(
                 standing.extend_from_slice(&members);
                 loose.push(members);
             }
-            (Some(false), StandingGroups::SplitBySurfaces(solids)) => {
-                for group in touching_groups(solids, instances, &bounds, &neighbours, &members) {
+            (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
+                for group in touching_groups(parts, instances, &bounds, &neighbours, &members) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
                         vehicles.push(group);
                     } else {
@@ -1694,7 +1711,7 @@ pub fn detect_vehicles<L: Library>(
     library: &L,
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
-    solids: &[&PartSolid],
+    surfaces: &[&PartSurface],
     gear: RunningGear,
     known: KnownParts,
 ) -> Result<Vec<Vehicle>, VehicleError> {
@@ -1702,7 +1719,7 @@ pub fn detect_vehicles<L: Library>(
     let running = running(
         &mut geometry,
         instances,
-        StandingGroups::SplitBySurfaces(solids),
+        StandingGroups::SplitBySurfaces(surfaces),
     )?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     for members in &running.vehicles {
