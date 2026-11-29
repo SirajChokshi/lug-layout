@@ -247,7 +247,10 @@ function trackPartText(part: TrackPart): string {
 function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
   return (
     <>
-      <h3>Track read from the parts' own geometry: {parts.length} parts</h3>
+      <h3>
+        Track read from the parts' own geometry: {parts.length}{" "}
+        {parts.length === 1 ? "part" : "parts"}
+      </h3>
       <ul className="track-parts">
         {parts.map((part) => (
           <li
