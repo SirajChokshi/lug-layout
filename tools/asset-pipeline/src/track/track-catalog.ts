@@ -38,9 +38,18 @@ import {
   flatPolygons,
   railHeadsAtEnd,
   railSection,
+  type RailSection,
   type PlanPoint,
   type ScanEnd,
 } from "./rail-heads.ts";
+import {
+  identifyEndRail,
+  measuredRails,
+  midpointOf,
+  type EndRail,
+  type MeasuredRail,
+} from "./end-rails.ts";
+import { measureRailProfile } from "./rail-profile.ts";
 import {
   entryInwardAngle,
   findTrackEnds,
@@ -81,6 +90,9 @@ export interface ConnectorCheck {
   readonly markerResidualLdu: number;
   readonly railCentreOffsetLdu: ExactRationalText | null;
   readonly railHalfSpacingLdu: ExactRationalText | null;
+  readonly railPart: string | null;
+  readonly railResidualLdu: number | null;
+  readonly rail: string;
 }
 
 export interface RouteCheck {
@@ -330,9 +342,25 @@ function exactRationalText(value: ExactRational | undefined): ExactRationalText 
   return value === undefined ? null : formatExactRational(value);
 }
 
+function railPartId(rail: EndRail): string | null {
+  return rail.railPart === null ? null : bundlePartId(rail.railPart);
+}
+
+function railChecks(rail: EndRail | undefined, section: RailSection | null | undefined) {
+  const identified = rail !== undefined && rail.railPart !== null;
+  return {
+    railCentreOffsetLdu: identified ? exactRationalText(section?.railCentreOffsetLdu) : null,
+    railHalfSpacingLdu: identified ? exactRationalText(section?.railHalfSpacingLdu) : null,
+    railPart: rail === undefined ? null : railPartId(rail),
+    railResidualLdu: rail?.residualLdu ?? null,
+    rail: rail?.reason ?? "no rail identified",
+  };
+}
+
 export function buildTrackPiece(
   library: LdrawLibrary,
   part: string,
+  rails: ReadonlyArray<MeasuredRail>,
 ): { readonly piece: v.InferInput<typeof TrackPiece>; readonly checks: PieceChecks } {
   const ends = findTrackEnds(library, part);
   const relative = relativeToEntry(ends);
@@ -356,7 +384,17 @@ export function buildTrackPiece(
   });
   const [referenceScan] = scanEnds;
   if (referenceScan === undefined) throw new Error(`${part}: no reference end`);
-  const heads = railHeadsAtEnd(flatPolygons(library, part), referenceScan);
+  const flat = flatPolygons(library, part);
+  const endRails = order.map((index) => {
+    const found = ends[index];
+    if (found === undefined) throw new Error(`${part}: lost track end ${index}`);
+    return identifyEndRail(
+      flat,
+      { centre: midpointOf(found.face), outward: found.outward, extremes: found.face },
+      rails,
+    );
+  });
+  const heads = railHeadsAtEnd(flat, referenceScan);
   if (heads === null) throw new Error(`${part}: no rail pair at the reference end`);
   const sections = scanEnds.map((scan) => railSection(heads, scan));
   const referenceSection = sections[0];
@@ -393,12 +431,16 @@ export function buildTrackPiece(
     system: systemOf(part, title),
     joinClass: "lego-train",
     status,
-    connectors: ordered.map((end, index) => ({
-      coefficients: encodeZeta16(conjugateZeta16(end.position)),
-      heading: normalizeHeading16(-end.heading),
-      status: index === 0 ? status : end.status,
-      residualLdu: end.residualLdu,
-    })),
+    connectors: ordered.map((end, index) => {
+      const rail = endRails[index];
+      return {
+        coefficients: encodeZeta16(conjugateZeta16(end.position)),
+        heading: normalizeHeading16(-end.heading),
+        status: index === 0 ? status : end.status,
+        residualLdu: end.residualLdu,
+        railPart: rail === undefined ? null : railPartId(rail),
+      };
+    }),
     routes: fitted.map(({ from, to, path }) => ({
       from,
       to,
@@ -415,8 +457,7 @@ export function buildTrackPiece(
       marker: relative[index]?.marker ?? "",
       derivation: ordered[connector]?.derivation ?? "",
       markerResidualLdu: ordered[connector]?.residualLdu ?? Number.NaN,
-      railCentreOffsetLdu: exactRationalText(sections[connector]?.railCentreOffsetLdu),
-      railHalfSpacingLdu: exactRationalText(sections[connector]?.railHalfSpacingLdu),
+      ...railChecks(endRails[connector], sections[connector]),
     })),
     routes: fitted.map(({ from, to, path }) => ({
       from,
@@ -541,7 +582,11 @@ function skip(report: MeasuredCurveReport): MeasuredPiece {
   return { piece: null, checks: null, report };
 }
 
-export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): MeasuredPiece {
+export function buildMeasuredCurve(
+  source: MeasuredCurveSource,
+  part: string,
+  rails: ReadonlyArray<MeasuredRail>,
+): MeasuredPiece {
   const curve = measureCurve(source.library, part);
   if (curve === null) {
     return skip(measuredReport(part, null, null, null, false, "no centre of curvature measured"));
@@ -622,7 +667,19 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
     };
   };
   const scans = [scanAt(reference, entryEnd), scanAt(exit, exitEnd)] as const;
-  const heads = railHeadsAtEnd(flatPolygons(source.library, part), scans[0]);
+  const flat = flatPolygons(source.library, part);
+  const endRails = ([entryEnd, exitEnd] as const).map((measured, at) =>
+    identifyEndRail(
+      flat,
+      {
+        centre: exactPlanPointOf(faceCentre(curve, measured, radiusLdu)),
+        outward: measured.outward,
+        extremes: scans[at]?.faceExtremes ?? scans[0].faceExtremes,
+      },
+      rails,
+    ),
+  );
+  const heads = railHeadsAtEnd(flat, scans[0]);
   if (heads === null) {
     return skip(
       measuredReport(part, curve, radiusStuds, turn, false, "no rail pair at its entry end"),
@@ -654,12 +711,16 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
     joinClass: "lego-train",
     status: "unverified",
     thirdParty: { source: source.id, vendor: source.vendor },
-    connectors: ends.map((end) => ({
-      coefficients: encodeZeta16(conjugateZeta16(end.position)),
-      heading: normalizeHeading16(-end.heading),
-      status: end.status,
-      residualLdu: end.residualLdu,
-    })),
+    connectors: ends.map((end, index) => {
+      const rail = endRails[index];
+      return {
+        coefficients: encodeZeta16(conjugateZeta16(end.position)),
+        heading: normalizeHeading16(-end.heading),
+        status: end.status,
+        residualLdu: end.residualLdu,
+        railPart: rail === undefined ? null : railPartId(rail),
+      };
+    }),
     routes: [
       { from: 0, to: 1, lengthLdu: path.lengthLdu, segments: path.segments.map(mirrorSegment) },
     ],
@@ -673,8 +734,7 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
       marker: "radial joint plane",
       derivation: end.derivation,
       markerResidualLdu: end.residualLdu,
-      railCentreOffsetLdu: exactRationalText(sections[connector]?.railCentreOffsetLdu),
-      railHalfSpacingLdu: exactRationalText(sections[connector]?.railHalfSpacingLdu),
+      ...railChecks(endRails[connector], sections[connector]),
     })),
     routes: [
       {
@@ -698,10 +758,11 @@ export function buildTrackCatalog(
   parts: ReadonlyArray<string>,
   thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
 ): TrackCatalogReport {
-  const built = parts.map((part) => buildTrackPiece(library, part));
+  const rails = measuredRails(parts.flatMap((part) => measureRailProfile(library, part) ?? []));
+  const built = parts.map((part) => buildTrackPiece(library, part, rails));
   const measured = thirdParty.map((source) => ({
     source: source.id,
-    built: source.parts.map((part) => buildMeasuredCurve(source, part)),
+    built: source.parts.map((part) => buildMeasuredCurve(source, part, rails)),
   }));
   const offered = measured.flatMap(({ built: pieces }) =>
     pieces.flatMap(({ piece, checks }) => (piece && checks ? [{ piece, checks }] : [])),

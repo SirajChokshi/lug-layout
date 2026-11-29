@@ -119,6 +119,11 @@ The same command writes two LDraw scenes. `docs/verified-facts/scenes/switch-the
 - **Routes** pair ends whose outward headings differ by 7, 8 or 9 steps; the piece kind follows from that structure.
 - **Route paths** are fitted to the rail heads. The catalog takes the flat polygons at the rail-top level found at the reference end. It then picks the path family (straight; arc; arc then straight; straight then arc; two reversed equal-radius arcs) that reproduces the exact end poses and keeps the most of both rails, at ± the measured half rail spacing, on rail-head polygons, sampled every 2 LDU.
 - **Independent check:** at 20 LDU inside every end, a lateral scan of the rail heads finds two rails, and the catalog records the end's offset from their midpoint.
+- **Rails per connector:** every end's rail head bands on its end face, measured along the end's measured heading and closed under the joint's half-turn, are identified within 0.0005 LDU per coordinate to the unique measured profile in `geometry.json` `rails[]`. The result is recorded as the connector's `railPart` (`track/end-rails.ts`). Uncertified ends are identified too, but they still don't join (coordinator decision 2026-11-28, pending owner review). Every official end identifies:
+  - 53400, uncertified, to 53401's profile at 1.8e-5 and 2.8e-4 LDU;
+  - 74747 and the switches' entries and diverging ends to 74746's, within 2.9e-4 LDU;
+  - 32087 to its own 7 LDU heads.
+  The Fx Bricks R56 and R72 identify to none. On each end face their rail tops (y −23.25) carry half-heads with a gap of about 1.4 LDU between the halves (R56: [−49.324, −47.499] and [50.677, 52.501]), so the half-turn closure gives four bands, not two. Their full heads, about 5 LDU wide, match no measured profile either. An end without a rail records `railPart: null` with the reason in `checks`, and its rail-section check is left out (`null`).
 
 | Claim | Verdict | Value | Source | Script | §11 item | Date |
 |---|---|---|---|---|---|---|
