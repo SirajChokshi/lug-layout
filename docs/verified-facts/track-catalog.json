@@ -3,134 +3,11 @@
   "n": 16,
   "pieces": [
     {
-      "id": "ldraw:53401",
-      "part": "ldraw:53401",
-      "title": "Train Track 6 Studs Wide Straight",
-      "kind": "straight",
-      "system": "lego-plastic",
-      "joinClass": "lego-train",
-      "status": "certified",
-      "connectors": [
-        {
-          "coefficients": [
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0"
-          ],
-          "heading": 8,
-          "status": "certified",
-          "residualLdu": 0,
-          "railPart": "ldraw:53401"
-        },
-        {
-          "coefficients": [
-            "16",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0"
-          ],
-          "heading": 0,
-          "status": "certified",
-          "residualLdu": 0,
-          "railPart": "ldraw:53401"
-        }
-      ],
-      "routes": [
-        {
-          "from": 0,
-          "to": 1,
-          "lengthLdu": 320,
-          "segments": [
-            {
-              "kind": "straight",
-              "lengthLdu": 320
-            }
-          ]
-        }
-      ],
-      "partFrame": {
-        "xLdu": 160,
-        "zLdu": 0,
-        "headingHalfSteps": 0
-      }
-    },
-    {
-      "id": "ldraw:53400",
-      "part": "ldraw:53400",
-      "title": "Train Track 6 Studs Wide Curved",
-      "kind": "curve",
-      "system": "lego-plastic",
-      "joinClass": "lego-train",
-      "status": "unverified",
-      "connectors": [
-        {
-          "coefficients": [
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0"
-          ],
-          "heading": 8,
-          "status": "unverified",
-          "residualLdu": 0,
-          "railPart": "ldraw:53401"
-        },
-        {
-          "coefficients": [
-            "0",
-            "0",
-            "0",
-            "0",
-            "40",
-            "-40",
-            "0",
-            "0"
-          ],
-          "heading": 1,
-          "status": "unverified",
-          "residualLdu": 0.0014562446749266655,
-          "railPart": "ldraw:53401"
-        }
-      ],
-      "routes": [
-        {
-          "from": 0,
-          "to": 1,
-          "lengthLdu": 314.1592653589794,
-          "segments": [
-            {
-              "kind": "arc",
-              "radiusLdu": 799.9999999999993,
-              "sweepRadians": 0.3926990816987246
-            }
-          ]
-        }
-      ],
-      "partFrame": {
-        "xLdu": 156.0730294984053,
-        "zLdu": 15.371700497664731,
-        "headingHalfSteps": 1
-      }
-    },
-    {
       "id": "ldraw:74746",
       "part": "ldraw:74746",
       "title": "Train Track 9V Straight",
       "kind": "straight",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -191,7 +68,7 @@
       "part": "ldraw:74747",
       "title": "Train Track 9V Curved",
       "kind": "curve",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -253,7 +130,7 @@
       "part": "ldraw:75541-f1",
       "title": "Train Track 9V Switch Right Straight",
       "kind": "switch",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -347,7 +224,7 @@
       "part": "ldraw:75541-f2",
       "title": "Train Track 9V Switch Right Branching",
       "kind": "switch",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -441,7 +318,7 @@
       "part": "ldraw:75542-f1",
       "title": "Train Track 9V Switch Left Straight",
       "kind": "switch",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -535,7 +412,7 @@
       "part": "ldraw:75542-f2",
       "title": "Train Track 9V Switch Left Branching",
       "kind": "switch",
-      "system": "lego-9v",
+      "system": "ldraw:74746",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -625,11 +502,134 @@
       }
     },
     {
+      "id": "ldraw:53401",
+      "part": "ldraw:53401",
+      "title": "Train Track 6 Studs Wide Straight",
+      "kind": "straight",
+      "system": "ldraw:53401",
+      "joinClass": "lego-train",
+      "status": "certified",
+      "connectors": [
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 8,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:53401"
+        },
+        {
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 0,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:53401"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "lengthLdu": 320,
+          "segments": [
+            {
+              "kind": "straight",
+              "lengthLdu": 320
+            }
+          ]
+        }
+      ],
+      "partFrame": {
+        "xLdu": 160,
+        "zLdu": 0,
+        "headingHalfSteps": 0
+      }
+    },
+    {
+      "id": "ldraw:53400",
+      "part": "ldraw:53400",
+      "title": "Train Track 6 Studs Wide Curved",
+      "kind": "curve",
+      "system": "ldraw:53401",
+      "joinClass": "lego-train",
+      "status": "unverified",
+      "connectors": [
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 8,
+          "status": "unverified",
+          "residualLdu": 0,
+          "railPart": "ldraw:53401"
+        },
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "40",
+            "-40",
+            "0",
+            "0"
+          ],
+          "heading": 1,
+          "status": "unverified",
+          "residualLdu": 0.0014562446749266655,
+          "railPart": "ldraw:53401"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "lengthLdu": 314.1592653589794,
+          "segments": [
+            {
+              "kind": "arc",
+              "radiusLdu": 799.9999999999993,
+              "sweepRadians": 0.3926990816987246
+            }
+          ]
+        }
+      ],
+      "partFrame": {
+        "xLdu": 156.0730294984053,
+        "zLdu": 15.371700497664731,
+        "headingHalfSteps": 1
+      }
+    },
+    {
       "id": "ldraw:32087",
       "part": "ldraw:32087",
       "title": "Train Track 9V Crossing",
       "kind": "crossing",
-      "system": "lego-9v",
+      "system": "ldraw:32087",
       "joinClass": "lego-train",
       "status": "certified",
       "connectors": [
@@ -862,122 +862,6 @@
     }
   ],
   "checks": [
-    {
-      "id": "ldraw:53401",
-      "railTopY": "-16",
-      "connectors": [
-        {
-          "connector": 0,
-          "marker": "end face in s/53401s02.dat",
-          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
-          "markerResidualLdu": 0,
-          "railCentreOffsetLdu": {
-            "numerator": "24838788000107555",
-            "denominator": "5070602400912917605986812821504"
-          },
-          "railHalfSpacingLdu": {
-            "numerator": "50",
-            "denominator": "1"
-          },
-          "railPart": "ldraw:53401",
-          "railResidualLdu": 0,
-          "rail": "identified to the rail measured on 53401, 0.00 LDU per coordinate at most"
-        },
-        {
-          "connector": 1,
-          "marker": "end face in s/53401s02.dat",
-          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
-          "markerResidualLdu": 0,
-          "railCentreOffsetLdu": {
-            "numerator": "24838788000107555",
-            "denominator": "10141204801825835211973625643008"
-          },
-          "railHalfSpacingLdu": {
-            "numerator": "50",
-            "denominator": "1"
-          },
-          "railPart": "ldraw:53401",
-          "railResidualLdu": 0,
-          "rail": "identified to the rail measured on 53401, 0.00 LDU per coordinate at most"
-        }
-      ],
-      "routes": [
-        {
-          "from": 0,
-          "to": 1,
-          "family": "straight",
-          "railCoverage": [
-            {
-              "numerator": "1",
-              "denominator": "1"
-            },
-            {
-              "numerator": "1",
-              "denominator": "1"
-            }
-          ],
-          "rejected": []
-        }
-      ]
-    },
-    {
-      "id": "ldraw:53400",
-      "railTopY": "-16",
-      "connectors": [
-        {
-          "connector": 0,
-          "marker": "end face in s/53400s02.dat",
-          "derivation": "reference end",
-          "markerResidualLdu": 0,
-          "railCentreOffsetLdu": {
-            "numerator": "-4908544424184279286956867421106657928460650991919263533950723138514480451710116402564449755743791825199",
-            "denominator": "19555529962249300580877143229194616490203538534053333603494823498023620501377922839457236128448044531250"
-          },
-          "railHalfSpacingLdu": {
-            "numerator": "978089064954974048342397181909762276408763402434640228906668123406257180633993547811047091452083407150799",
-            "denominator": "19555529962249300580877143229194616490203538534053333603494823498023620501377922839457236128448044531250"
-          },
-          "railPart": "ldraw:53401",
-          "railResidualLdu": 0.000017939174278777003,
-          "rail": "identified to the rail measured on 53401, 0.0000179 LDU per coordinate at most"
-        },
-        {
-          "connector": 1,
-          "marker": "end face in s/53400s02.dat",
-          "derivation": "arc: radius 40 studs from the file's !HELP rotation point (0/-800), turn -1 step from the end faces; not certified (no unique field candidate within the file's precision)",
-          "markerResidualLdu": 0.0014562446749266655,
-          "railCentreOffsetLdu": {
-            "numerator": "195108374373855055069752931943429194095978908522043596733216293738449439116332647011437328213287617530297",
-            "denominator": "778091011899912099278784263411654594430741616310655213141797119560727095068033605172765135444089804687500"
-          },
-          "railHalfSpacingLdu": {
-            "numerator": "38916795959753277517202639584540660454488261208813010758965078382194016604182770788808063234592779563648047",
-            "denominator": "778091011899912099278784263411654594430741616310655213141797119560727095068033605172765135444089804687500"
-          },
-          "railPart": "ldraw:53401",
-          "railResidualLdu": 0.00027833765449238274,
-          "rail": "identified to the rail measured on 53401, 0.000278 LDU per coordinate at most"
-        }
-      ],
-      "routes": [
-        {
-          "from": 0,
-          "to": 1,
-          "family": "arc",
-          "railCoverage": [
-            {
-              "numerator": "51",
-              "denominator": "53"
-            },
-            {
-              "numerator": "154",
-              "denominator": "159"
-            }
-          ],
-          "rejected": []
-        }
-      ]
-    },
     {
       "id": "ldraw:74746",
       "railTopY": "-16",
@@ -1491,6 +1375,122 @@
       ]
     },
     {
+      "id": "ldraw:53401",
+      "railTopY": "-16",
+      "connectors": [
+        {
+          "connector": 0,
+          "marker": "end face in s/53401s02.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "5070602400912917605986812821504"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:53401",
+          "railResidualLdu": 0,
+          "rail": "identified to the rail measured on 53401, 0.00 LDU per coordinate at most"
+        },
+        {
+          "connector": 1,
+          "marker": "end face in s/53401s02.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "10141204801825835211973625643008"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:53401",
+          "railResidualLdu": 0,
+          "rail": "identified to the rail measured on 53401, 0.00 LDU per coordinate at most"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "family": "straight",
+          "railCoverage": [
+            {
+              "numerator": "1",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          "rejected": []
+        }
+      ]
+    },
+    {
+      "id": "ldraw:53400",
+      "railTopY": "-16",
+      "connectors": [
+        {
+          "connector": 0,
+          "marker": "end face in s/53400s02.dat",
+          "derivation": "reference end",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "-4908544424184279286956867421106657928460650991919263533950723138514480451710116402564449755743791825199",
+            "denominator": "19555529962249300580877143229194616490203538534053333603494823498023620501377922839457236128448044531250"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "978089064954974048342397181909762276408763402434640228906668123406257180633993547811047091452083407150799",
+            "denominator": "19555529962249300580877143229194616490203538534053333603494823498023620501377922839457236128448044531250"
+          },
+          "railPart": "ldraw:53401",
+          "railResidualLdu": 0.000017939174278777003,
+          "rail": "identified to the rail measured on 53401, 0.0000179 LDU per coordinate at most"
+        },
+        {
+          "connector": 1,
+          "marker": "end face in s/53400s02.dat",
+          "derivation": "arc: radius 40 studs from the file's !HELP rotation point (0/-800), turn -1 step from the end faces; not certified (no unique field candidate within the file's precision)",
+          "markerResidualLdu": 0.0014562446749266655,
+          "railCentreOffsetLdu": {
+            "numerator": "195108374373855055069752931943429194095978908522043596733216293738449439116332647011437328213287617530297",
+            "denominator": "778091011899912099278784263411654594430741616310655213141797119560727095068033605172765135444089804687500"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "38916795959753277517202639584540660454488261208813010758965078382194016604182770788808063234592779563648047",
+            "denominator": "778091011899912099278784263411654594430741616310655213141797119560727095068033605172765135444089804687500"
+          },
+          "railPart": "ldraw:53401",
+          "railResidualLdu": 0.00027833765449238274,
+          "rail": "identified to the rail measured on 53401, 0.000278 LDU per coordinate at most"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "family": "arc",
+          "railCoverage": [
+            {
+              "numerator": "51",
+              "denominator": "53"
+            },
+            {
+              "numerator": "154",
+              "denominator": "159"
+            }
+          ],
+          "rejected": []
+        }
+      ]
+    },
+    {
       "id": "ldraw:32087",
       "railTopY": "-16.05",
       "connectors": [
@@ -1691,6 +1691,116 @@
       ]
     }
   ],
+  "systems": {
+    "rule": "two ends interlock when their end faces are the same exact region, each read across its own end looking outward in the frame of the sub-file that holds it, and their rail bands identify within 0.0005 LDU per coordinate; a system is a class of pieces joined by interlocking ends, named after its first straight in palette order, or its first piece when it has none (coordinator decision 2026-11-28, pending owner review)",
+    "classes": [
+      {
+        "system": "ldraw:74746",
+        "namedAfter": "its first straight",
+        "pieces": [
+          "ldraw:74746",
+          "ldraw:74747",
+          "ldraw:75541-f1",
+          "ldraw:75541-f2",
+          "ldraw:75542-f1",
+          "ldraw:75542-f2"
+        ]
+      },
+      {
+        "system": "ldraw:53401",
+        "namedAfter": "its first straight",
+        "pieces": [
+          "ldraw:53401",
+          "ldraw:53400"
+        ]
+      },
+      {
+        "system": "ldraw:32087",
+        "namedAfter": "its first piece, having no straight",
+        "pieces": [
+          "ldraw:32087"
+        ]
+      }
+    ],
+    "faces": [
+      {
+        "holders": [
+          "s/2867as05.dat"
+        ],
+        "areaLdu2": 752,
+        "mirrorDifferenceLdu2": 12,
+        "ends": [
+          "ldraw:74746 end 0",
+          "ldraw:74746 end 1",
+          "ldraw:74747 end 0",
+          "ldraw:74747 end 1",
+          "ldraw:75541-f1 end 0",
+          "ldraw:75541-f1 end 1",
+          "ldraw:75541-f1 end 2",
+          "ldraw:75541-f2 end 0",
+          "ldraw:75541-f2 end 1",
+          "ldraw:75541-f2 end 2",
+          "ldraw:75542-f1 end 0",
+          "ldraw:75542-f1 end 1",
+          "ldraw:75542-f1 end 2",
+          "ldraw:75542-f2 end 0",
+          "ldraw:75542-f2 end 1",
+          "ldraw:75542-f2 end 2"
+        ]
+      },
+      {
+        "holders": [
+          "s/53401s02.dat",
+          "s/53400s02.dat"
+        ],
+        "areaLdu2": 736.6345,
+        "mirrorDifferenceLdu2": 48.769,
+        "ends": [
+          "ldraw:53401 end 0",
+          "ldraw:53401 end 1",
+          "ldraw:53400 end 0",
+          "ldraw:53400 end 1"
+        ]
+      },
+      {
+        "holders": [
+          "s/2865s04.dat"
+        ],
+        "areaLdu2": 777.96,
+        "mirrorDifferenceLdu2": 16,
+        "ends": [
+          "ldraw:32087 end 0",
+          "ldraw:32087 end 1",
+          "ldraw:32087 end 2",
+          "ldraw:32087 end 3"
+        ]
+      }
+    ],
+    "faceDifferences": [
+      {
+        "faces": [
+          0,
+          1
+        ],
+        "ldu2": 40.38184042553191
+      },
+      {
+        "faces": [
+          0,
+          2
+        ],
+        "ldu2": 25.96
+      },
+      {
+        "faces": [
+          1,
+          2
+        ],
+        "ldu2": 44.3255
+      }
+    ],
+    "unreadFaces": []
+  },
   "thirdParty": [
     {
       "source": "thirdparty-fxbricks",
@@ -1710,7 +1820,8 @@
             0.249401687437512
           ],
           "offered": true,
-          "reason": "arc: radius 56 studs (centreline 1119.9999765911582 LDU, the radius 29 pairs of its 521 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2494 and 0.2494 LDU inside the radial joint planes"
+          "reason": "arc: radius 56 studs (centreline 1119.9999765911582 LDU, the radius 29 pairs of its 521 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2494 and 0.2494 LDU inside the radial joint planes",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         },
         {
           "part": "FxTrackR64P",
@@ -1727,7 +1838,8 @@
             0.25171271362384573
           ],
           "offered": false,
-          "reason": "it turns 22.6200°, which is no 22.5° or 11.25° step"
+          "reason": "it turns 22.6200°, which is no 22.5° or 11.25° step",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         },
         {
           "part": "FxTrackR72",
@@ -1744,7 +1856,8 @@
             0.2492445581337961
           ],
           "offered": true,
-          "reason": "arc: radius 72 studs (centreline 1439.99998559785 LDU, the radius 35 pairs of its 547 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2492 and 0.2492 LDU inside the radial joint planes"
+          "reason": "arc: radius 72 studs (centreline 1439.99998559785 LDU, the radius 35 pairs of its 547 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2492 and 0.2492 LDU inside the radial joint planes",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         },
         {
           "part": "FxTrackR88",
@@ -1761,7 +1874,8 @@
             0.2503866899676268
           ],
           "offered": false,
-          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic"
+          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         },
         {
           "part": "FxTrackR104",
@@ -1778,7 +1892,8 @@
             0.2514285443197082
           ],
           "offered": false,
-          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic"
+          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         },
         {
           "part": "FxTrackR120",
@@ -1795,7 +1910,8 @@
             0.2516880943471733
           ],
           "offered": false,
-          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic"
+          "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
+          "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
         }
       ]
     }

@@ -16,7 +16,7 @@ import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
-import { TRACK_ITEM_ID } from "../src/edit/track-edit-session.ts";
+import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 
@@ -645,7 +645,7 @@ await sampledFill({
   mustRun: ["roadUnder"],
   atZero: true,
 });
-editor.chooseItem(TRACK_ITEM_ID);
+editor.chooseItem(defaultTrackTool(editor.snapshot().trackTools));
 const trackZ = minZ - 12 * TILE;
 backend.aim(minX, trackZ);
 editor.pointerMove(0, 0);

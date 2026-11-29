@@ -4,7 +4,6 @@ import type {
   TrackCatalog,
   TrackPathSegment,
   TrackPiece,
-  TrackSystem,
 } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import {
@@ -66,6 +65,7 @@ export interface MeasuredCurveReport {
   readonly endFaceOffsetsLdu: readonly [number, number] | null;
   readonly offered: boolean;
   readonly reason: string;
+  readonly system: string;
 }
 
 export interface ThirdPartyTrackReport {
@@ -73,11 +73,32 @@ export interface ThirdPartyTrackReport {
   readonly curves: ReadonlyArray<MeasuredCurveReport>;
 }
 
+export interface TrackSystemsReport {
+  readonly rule: string;
+  readonly classes: ReadonlyArray<{
+    readonly system: string;
+    readonly namedAfter: string;
+    readonly pieces: ReadonlyArray<string>;
+  }>;
+  readonly faces: ReadonlyArray<{
+    readonly holders: ReadonlyArray<string>;
+    readonly areaLdu2: number;
+    readonly mirrorDifferenceLdu2: number;
+    readonly ends: ReadonlyArray<string>;
+  }>;
+  readonly faceDifferences: ReadonlyArray<{
+    readonly faces: readonly [number, number];
+    readonly ldu2: number;
+  }>;
+  readonly unreadFaces: ReadonlyArray<{ readonly end: string; readonly reason: string }>;
+}
+
 export interface TrackCatalogReport {
   readonly frame: string;
   readonly n: v.InferInput<typeof TrackCatalog>["n"];
   readonly pieces: v.InferInput<typeof TrackCatalog>["pieces"];
   readonly checks: ReadonlyArray<PieceChecks>;
+  readonly systems: TrackSystemsReport;
   readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
 }
 
@@ -135,7 +156,7 @@ interface NativePiece {
   readonly part: string;
   readonly title: string;
   readonly kind: PieceKind;
-  readonly system: TrackSystem;
+  readonly system: string;
   readonly certified: boolean;
   readonly connectors: ReadonlyArray<{
     readonly coefficients: ReadonlyArray<string>;
@@ -190,6 +211,35 @@ interface NativeOutcome {
   } | null;
 }
 
+interface NativeInterlock {
+  readonly face: string;
+  readonly bandsIdentify: boolean;
+}
+
+interface NativeEndName {
+  readonly part: string;
+  readonly end: number;
+}
+
+interface NativeSystems {
+  readonly classes: ReadonlyArray<{
+    readonly system: string;
+    readonly namedAfter: string;
+    readonly pieces: ReadonlyArray<string>;
+  }>;
+  readonly faces: ReadonlyArray<{
+    readonly holders: ReadonlyArray<string>;
+    readonly areaLdu2: number;
+    readonly mirrorDifferenceLdu2: number;
+    readonly ends: ReadonlyArray<NativeEndName>;
+  }>;
+  readonly faceDifferences: ReadonlyArray<{
+    readonly faces: readonly [number, number];
+    readonly ldu2: number;
+  }>;
+  readonly unreadFaces: ReadonlyArray<NativeEndName & { readonly reason: string }>;
+}
+
 interface NativeCatalog {
   readonly rails: ReadonlyArray<RailProfile>;
   readonly pieces: ReadonlyArray<NativePiece>;
@@ -199,8 +249,49 @@ interface NativeCatalog {
       readonly part: string;
       readonly curve: NativeCurve | null;
       readonly outcome: NativeOutcome;
+      readonly interlock: NativeInterlock;
     }>;
   }>;
+  readonly systems: NativeSystems;
+}
+
+const SYSTEM_RULE =
+  "two ends interlock when their end faces are the same exact region, each read across its own end looking outward in the frame of the sub-file that holds it, and their rail bands identify within 0.0005 LDU per coordinate; a system is a class of pieces joined by interlocking ends, named after its first straight in palette order, or its first piece when it has none (coordinator decision 2026-11-28, pending owner review)";
+
+function endName({ part, end }: NativeEndName): string {
+  return `${bundlePartId(part)} end ${end}`;
+}
+
+function systemsReport(native: NativeSystems): TrackSystemsReport {
+  return {
+    rule: SYSTEM_RULE,
+    classes: native.classes.map((entry) => ({
+      system: bundlePartId(entry.system),
+      namedAfter: entry.namedAfter,
+      pieces: entry.pieces.map(bundlePartId),
+    })),
+    faces: native.faces.map((face) => ({
+      holders: [...face.holders],
+      areaLdu2: face.areaLdu2,
+      mirrorDifferenceLdu2: face.mirrorDifferenceLdu2,
+      ends: face.ends.map(endName),
+    })),
+    faceDifferences: native.faceDifferences.map((difference) => ({
+      faces: [difference.faces[0], difference.faces[1]],
+      ldu2: difference.ldu2,
+    })),
+    unreadFaces: native.unreadFaces.map((unread) => ({
+      end: endName(unread),
+      reason: unread.reason,
+    })),
+  };
+}
+
+function vendorSystem(source: MeasuredCurveSource, interlock: NativeInterlock): string {
+  const bands = interlock.bandsIdentify
+    ? ""
+    : ", and its rail bands identify with no official end's";
+  return `${source.id}: it keeps its source's profile, because ${interlock.face}${bands}`;
 }
 
 const BUNDLE_PART_PREFIX = "ldraw:";
@@ -212,7 +303,7 @@ const MEASURED_REFERENCE =
 const RADIAL_JOINT = "radial joint plane";
 const BANDS_PER_PAIR = 2;
 
-export function bundlePartId(part: string): string {
+export function bundlePartId(part: string): `${typeof BUNDLE_PART_PREFIX}${string}` {
   return `${BUNDLE_PART_PREFIX}${part}`;
 }
 
@@ -322,7 +413,7 @@ function officialPiece(native: NativePiece): {
     part: id,
     title: native.title,
     kind: native.kind,
-    system: native.system,
+    system: bundlePartId(native.system),
     joinClass: "lego-train",
     status: native.certified ? "certified" : "unverified",
     connectors: native.connectors.map((connector) => ({
@@ -384,9 +475,11 @@ function measuredDerivation(curve: NativeCurve | null, outcome: NativeOutcome): 
 }
 
 function measuredReport(
+  source: MeasuredCurveSource,
   part: string,
   curve: NativeCurve | null,
   outcome: NativeOutcome,
+  interlock: NativeInterlock,
 ): MeasuredCurveReport {
   return {
     part,
@@ -399,6 +492,7 @@ function measuredReport(
       curve === null ? null : [curve.endFaceOffsetsLdu[0], curve.endFaceOffsetsLdu[1]],
     offered: outcome.piece !== null,
     reason: measuredReason(curve, outcome),
+    system: vendorSystem(source, interlock),
   };
 }
 
@@ -475,7 +569,9 @@ export function buildTrackCatalog(
     const curves = native.curves[index]?.parts ?? [];
     return {
       source: source.id,
-      reports: curves.map(({ part, curve, outcome }) => measuredReport(part, curve, outcome)),
+      reports: curves.map(({ part, curve, outcome, interlock }) =>
+        measuredReport(source, part, curve, outcome, interlock),
+      ),
       offered: curves.flatMap(
         ({ part, curve, outcome }) => measuredPiece(source, part, curve, outcome) ?? [],
       ),
@@ -487,6 +583,7 @@ export function buildTrackCatalog(
     n: ZETA16_ORDER,
     pieces: [...built, ...offered].map(({ piece }) => piece),
     checks: [...built, ...offered].map(({ checks }) => checks),
+    systems: systemsReport(native.systems),
     thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

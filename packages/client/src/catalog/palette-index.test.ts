@@ -79,9 +79,9 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     shelf: null,
   },
   {
-    id: "track:lego-9v",
+    id: "track:ldraw:74746",
     label: "Track: 9V straights and R40 curves",
-    group: "track:lego-9v",
+    group: "track:ldraw:74746",
     shortLabel: "Track",
     groupLabel: "Track: 9V straights and R40 curves",
     color: null,
@@ -124,7 +124,7 @@ const trackSiding: CatalogItemView = {
 };
 
 const index = new PaletteIndex(catalog, [
-  { entryKey: "track:lego-9v", terms: ["2865", "Train Track 9V Straight", "2867"] },
+  { entryKey: "track:ldraw:74746", terms: ["2865", "Train Track 9V Straight", "2867"] },
 ]);
 
 function keys(query: string, filter: Parameters<PaletteIndex["search"]>[1] = "all") {
@@ -141,7 +141,7 @@ function colorsOf(query: string, key: string) {
 it("ranks an exact part number above parts that only contain it", () => {
   expect(keys("3811")[0]).toBe("ldraw:3811");
   expect(keys("44336")).toEqual(["ldraw:44336p03"]);
-  expect(keys("2865")).toEqual(["track:lego-9v"]);
+  expect(keys("2865")).toEqual(["track:ldraw:74746"]);
 });
 
 it("finds a part by its Rebrickable number and a colour by its LEGO element id, codes exactly", () => {
@@ -259,7 +259,7 @@ function trackPiece(number: string, title: string): CatalogItemView {
     displayColor: false,
     draggable: false,
     toggleable: true,
-    listedUnder: "track:lego-9v",
+    listedUnder: "track:ldraw:74746",
     customParts: 0,
     shelf: null,
   };
@@ -279,6 +279,6 @@ it("keeps colourless parts that share a group as separate parts", () => {
 it("ranks a part named by the word above parts that only mention it", () => {
   const withSiding = new PaletteIndex([trackSiding, ...catalog]);
   expect(withSiding.search(LibraryQuery.parse("track"), "all").map((hit) => hit.entry.key)).toEqual(
-    ["track:lego-9v", "generated:station-track-siding"],
+    ["track:ldraw:74746", "generated:station-track-siding"],
   );
 });

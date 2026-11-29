@@ -32,6 +32,8 @@ pub struct FaceEnd {
     pub tolerance_ldu: f64,
     pub face: [PlanPoint; 2],
     pub outward_normal: PlanPoint,
+    pub holder: usize,
+    pub polygons: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -776,6 +778,12 @@ fn end_of(tree: &PlacementTree, planes: &[Plane], candidate: &Candidate) -> Face
         tolerance_ldu: tolerance_of(tree, holder, face),
         face: [face.least.point.clone(), face.greatest.point.clone()],
         outward_normal: outward,
+        holder,
+        polygons: face
+            .polygons
+            .iter()
+            .map(|polygon| polygon.polygon)
+            .collect(),
     }
 }
 

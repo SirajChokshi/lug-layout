@@ -109,9 +109,6 @@ export type PoseStatus = v.InferOutput<typeof PoseStatus>;
 export const PieceKind = v.picklist(["straight", "curve", "switch", "crossing"]);
 export type PieceKind = v.InferOutput<typeof PieceKind>;
 
-export const LegoTrackSystem = v.picklist(["lego-9v", "lego-plastic"]);
-export type LegoTrackSystem = v.InferOutput<typeof LegoTrackSystem>;
-
 const THIRD_PARTY_SOURCE = /^thirdparty-[a-z0-9-]+$/u;
 
 export const ThirdPartySourceId = v.custom<`thirdparty-${string}`>(
@@ -120,7 +117,20 @@ export const ThirdPartySourceId = v.custom<`thirdparty-${string}`>(
 );
 export type ThirdPartySourceId = v.InferOutput<typeof ThirdPartySourceId>;
 
-export const TrackSystem = v.union([LegoTrackSystem, ThirdPartySourceId]);
+const NAMED_TRACK_SYSTEM = /^ldraw:[^\s:]+$/u;
+
+export const NamedTrackSystem = v.pipe(
+  v.custom<`ldraw:${string}`>(
+    (input) => typeof input === "string" && NAMED_TRACK_SYSTEM.test(input),
+    'must be the id of the LDraw piece the system is named after, "ldraw:" and a part',
+  ),
+  v.description(
+    "the class of catalog pieces whose ends interlock, named after its first straight in palette order, or its first piece when it has none",
+  ),
+);
+export type NamedTrackSystem = v.InferOutput<typeof NamedTrackSystem>;
+
+export const TrackSystem = v.union([NamedTrackSystem, ThirdPartySourceId]);
 export type TrackSystem = v.InferOutput<typeof TrackSystem>;
 
 export const ThirdPartyProvenance = v.object({
@@ -188,10 +198,23 @@ export const TrackPiece = v.pipe(
 );
 export type TrackPiece = v.InferOutput<typeof TrackPiece>;
 
-export const TrackCatalog = v.object({
-  n: v.literal(ZETA16_ORDER),
-  pieces: v.array(TrackPiece),
-});
+export const TrackCatalog = v.pipe(
+  v.object({
+    n: v.literal(ZETA16_ORDER),
+    pieces: v.array(TrackPiece),
+  }),
+  v.check(
+    (catalog) =>
+      catalog.pieces.every(
+        (piece) =>
+          piece.thirdParty !== undefined ||
+          catalog.pieces.some(
+            (named) => named.id === piece.system && named.system === piece.system,
+          ),
+      ),
+    "every LDraw track system must be named after one of its own pieces",
+  ),
+);
 export type TrackCatalog = v.InferOutput<typeof TrackCatalog>;
 
 export const BundleSource = v.object({

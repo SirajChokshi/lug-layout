@@ -1,7 +1,7 @@
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
-import { TRACK_ITEM_ID } from "../edit/track-edit-session.ts";
+import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
@@ -884,7 +884,7 @@ export function commandEnabled(
     case "centre":
       return snapshot.hover !== null;
     case "draw-track":
-      return !snapshot.readOnly && snapshot.catalog.some((item) => item.id === TRACK_ITEM_ID);
+      return !snapshot.readOnly && defaultTrackTool(snapshot.trackTools) !== null;
     case "draw-road":
       return snapshot.roadKit !== null && !snapshot.readOnly;
     case "cycle-fill-grid":
@@ -965,14 +965,19 @@ export function runEditorAction(
     case "cancel":
       editor.cancelGesture();
       return;
-    case "select-tool":
+    case "select-tool": {
       if (editor.dropTrackEnd()) return;
-      editor.chooseItem(editor.snapshot().track?.held ? TRACK_ITEM_ID : null);
+      const snapshot = editor.snapshot();
+      const active = snapshot.trackTools.find((candidate) => candidate.active)?.item ?? null;
+      editor.chooseItem(snapshot.track?.held ? active : null);
       return;
+    }
     case "draw-track": {
       const snapshot = editor.snapshot();
       const tool = snapshot.trackTools.find((candidate) => candidate.active)?.item;
-      editor.chooseItem(snapshot.mode === "track" ? null : (tool ?? TRACK_ITEM_ID));
+      editor.chooseItem(
+        snapshot.mode === "track" ? null : (tool ?? defaultTrackTool(snapshot.trackTools)),
+      );
       return;
     }
     case "draw-road": {

@@ -163,7 +163,7 @@ interface PartRecord {
 
 type Connector =
   | { kind: "stud" | "antiStud"; pos: Vec3i; grid: 20 }
-  | { kind: "trackEnd"; pose: TrackPose; system: string /* "lego-9v-plastic" */; gauge: string }
+  | { kind: "trackEnd"; pose: TrackPose; system: string /* "ldraw:74746" */; gauge: string }
   | { kind: "roadEdge"; pos: Vec3i; heading: Rot90; lanePattern: string }
   | { kind: "moduleEdge"; profile: string; edge: "N" | "E" | "S" | "W"; slots: Vec3i[] }
   | { kind: "technicHole" | "technicPin"; pos: Vec3i; axis: Vec3i };
@@ -435,7 +435,7 @@ Failing a badge never blocks placement. Users fix their bricks in their own CAD 
 8. **Modules** (when a profile is active): modules are on the 32-stud grid, edge connectors are present and aligned, and the surface height matches the profile.
 9. **BOM flags.** Third-party parts, mixed 9V and plastic track in a powered loop, and any use of the optional "real-world play" tolerance mode (off by default and never counted as Valid).
 
-**Track systems.** The track tool offers one drawing kit per track system in the catalog that has a straight and a curve (today 9V and 6-wide plastic), each its own palette tool named from its parts' titles and curve radius. Every catalog piece of every system can be held and laid on its own, and laid pieces of different systems join wherever their ends meet exactly, as the physical clips do. Play stands trains on the rail of the system most of the laid track belongs to.
+**Track systems.** A track system is a class of catalog pieces whose ends interlock: the same exact end-face region in each end's own frame, and rail bands that identify within the 0.0005 LDU identification residual (`docs/verified-facts.md`, *Track systems*). Each is named after its first straight in palette order, and the track tool's default is the system of the first straight in palette order. The track tool offers one drawing kit per system that has a straight and a curve (today 9V and 6-wide plastic), each its own palette tool named from its parts' titles and curve radius. A system without a kit, such as the 9V crossing 32087 alone, lists its pieces in the plain "Track pieces" group. Every catalog piece of every system can be held and laid on its own, and laid pieces of different systems join wherever their ends meet exactly, as the physical clips do. Play stands trains on the rail of the system most of the laid track belongs to.
 
 **Raised track.** The track tool draws at a height in whole plates (Page Up and Page Down, Shift for a brick, or the *Track height* panel). The cursor follows that plane.
 - **Runs.** A new run starts at the drawing height. A run from an open end starts at the end's height and ramps toward the drawing height on its straights first, then its curves, at the chosen rise per piece (1 or 2 plates), and runs level once there. A run that joins an open end must reach that end's height exactly, or it's refused as too steep. Ends join only at equal heights, so a ramp's high end joins only track at that height.

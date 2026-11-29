@@ -1,7 +1,6 @@
 import {
   EDITOR,
   mainThreadModules,
-  TRACK_ITEM_ID,
   TRAIN_PLAY,
   type EditorActionId,
   type EditorSnapshot,
@@ -66,7 +65,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
     },
     catalog: [
       {
-        id: TRACK_ITEM_ID,
+        id: "track:ldraw:74746",
         label: "Track",
         group: "track",
         shortLabel: "Track",
@@ -87,6 +86,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
         shelf: null,
       },
     ],
+    trackTools: [{ item: "track:ldraw:74746", status: "certified", active: true }],
     roadKit: "road",
   };
 }

@@ -1,4 +1,4 @@
-import { TRACK_ITEM_ID, type CatalogItemView, type RoadKitView } from "@brr/client";
+import { defaultTrackTool, type CatalogItemView, type RoadKitView } from "@brr/client";
 import { STUD_LDU } from "@brr/math";
 import { randomInt } from "node:crypto";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
@@ -121,11 +121,13 @@ it(
     );
     await editor.newWorld(`Show world ${scale} ${seed}`);
     const path = new EditorPath(editor, backend, frame, clock);
-    const { catalog, roadKits } = editor.snapshot();
+    const { catalog, roadKits, trackTools } = editor.snapshot();
+    const trackTool = defaultTrackTool(trackTools);
+    if (trackTool === null) throw new Error("the catalog offers no track tool");
     const road = roadKit(roadKits, spec);
     const baseplate = baseplateFor(catalog, road.tileStuds);
     const cellLdu = road.tileStuds * STUD_LDU;
-    const track = new TrackLayer(path, TRACK_ITEM_ID);
+    const track = new TrackLayer(path, trackTool);
     const kit = await track.probe({ x: 0, z: -PROBE_CLEARANCE_CELLS * cellLdu });
     const layout = new ShowLayout(spec, cellLdu, kit, seed);
     const random = new SeededRandom(seed);
@@ -138,7 +140,7 @@ it(
       layout,
       track,
       kit,
-      { baseplate: baseplate.id, roadKit: road.id, track: TRACK_ITEM_ID },
+      { baseplate: baseplate.id, roadKit: road.id, track: trackTool },
       plans,
     ).build(models);
     const stem = `show-world-${scale}-${seed}`;
