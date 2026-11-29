@@ -15,6 +15,7 @@ import { rulerGuides, type Ruler } from "./measure-tool.ts";
 import { lengthText, type LabelView } from "./size-labels.ts";
 
 export const GUIDE_GRID_LDU = GUIDE_GRID_STUDS * STUD_LDU;
+const NEIGHBOUR_EDGE_REACH_LDU = GUIDE_GRID_LDU / 2;
 const DIMENSION_OFFSET_LDU = 3 * STUD_LDU;
 const DRAFT_TABLE_ID = "draft-table";
 const STAMP_TABLE_ID = "stamp-table";
@@ -50,6 +51,63 @@ const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
 
 function snapToGuideGrid(ldu: number): number {
   return Math.round(ldu / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0;
+}
+
+type Axis = "x" | "z";
+
+function spanOn(rect: LduRect, axis: Axis): readonly [number, number] {
+  return axis === "x" ? [rect.minX, rect.maxX] : [rect.minZ, rect.maxZ];
+}
+
+function neighbourEdges(rect: LduRect, axis: Axis, others: ReadonlyArray<LduRect>): number[] {
+  const across: Axis = axis === "x" ? "z" : "x";
+  const [from, to] = spanOn(rect, across);
+  const edges: number[] = [];
+  for (const other of others) {
+    const [otherFrom, otherTo] = spanOn(other, across);
+    if (otherFrom > to + NEIGHBOUR_EDGE_REACH_LDU || otherTo < from - NEIGHBOUR_EDGE_REACH_LDU) {
+      continue;
+    }
+    edges.push(...spanOn(other, axis));
+  }
+  return edges;
+}
+
+function nearestEdge(at: number, edges: ReadonlyArray<number>): number | null {
+  let nearest: number | null = null;
+  for (const edge of edges) {
+    const distance = Math.abs(edge - at);
+    if (distance > NEIGHBOUR_EDGE_REACH_LDU) continue;
+    if (nearest === null || distance < Math.abs(nearest - at)) nearest = edge;
+  }
+  return nearest;
+}
+
+function snappedEdge(at: number, edges: ReadonlyArray<number>): number {
+  return nearestEdge(at, edges) ?? snapToGuideGrid(at);
+}
+
+function snappedStart(
+  at: number,
+  length: number,
+  edges: ReadonlyArray<number>,
+  onGrid: number,
+): number {
+  const starts = edges.flatMap((edge) => [edge, edge - length]);
+  return nearestEdge(at, starts) ?? onGrid;
+}
+
+function snappedRect(
+  raw: LduRect,
+  others: ReadonlyArray<LduRect>,
+  onGridX: number,
+  onGridZ: number,
+): LduRect {
+  const width = raw.maxX - raw.minX;
+  const depth = raw.maxZ - raw.minZ;
+  const minX = snappedStart(raw.minX, width, neighbourEdges(raw, "x", others), onGridX);
+  const minZ = snappedStart(raw.minZ, depth, neighbourEdges(raw, "z", others), onGridZ);
+  return { minX, minZ, maxX: minX + width, maxZ: minZ + depth };
 }
 
 export function guideGridAround(rect: LduRect): LduRect {
@@ -97,37 +155,60 @@ function nearEdges(
   return [toMin <= tolerance && toMin <= toMax, toMax <= tolerance && toMax < toMin];
 }
 
-function drawnRect(ax: number, az: number, bx: number, bz: number): LduRect | null {
-  const minX = snapToGuideGrid(Math.min(ax, bx));
-  const maxX = snapToGuideGrid(Math.max(ax, bx));
-  const minZ = snapToGuideGrid(Math.min(az, bz));
-  const maxZ = snapToGuideGrid(Math.max(az, bz));
+function drawnRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  others: ReadonlyArray<LduRect>,
+): LduRect | null {
+  const raw = {
+    minX: Math.min(ax, bx),
+    minZ: Math.min(az, bz),
+    maxX: Math.max(ax, bx),
+    maxZ: Math.max(az, bz),
+  };
+  const edgesX = neighbourEdges(raw, "x", others);
+  const edgesZ = neighbourEdges(raw, "z", others);
+  const minX = snappedEdge(raw.minX, edgesX);
+  const maxX = snappedEdge(raw.maxX, edgesX);
+  const minZ = snappedEdge(raw.minZ, edgesZ);
+  const maxZ = snappedEdge(raw.maxZ, edgesZ);
   return maxX > minX && maxZ > minZ ? { minX, minZ, maxX, maxZ } : null;
 }
 
-function movedRect(rect: LduRect, edges: TableEdges, dx: number, dz: number): LduRect {
+function movedRect(
+  rect: LduRect,
+  edges: TableEdges,
+  dx: number,
+  dz: number,
+  others: ReadonlyArray<LduRect>,
+): LduRect {
   if (isMove(edges)) {
-    const sx = snapToGuideGrid(dx);
-    const sz = snapToGuideGrid(dz);
-    return {
-      minX: rect.minX + sx,
-      maxX: rect.maxX + sx,
-      minZ: rect.minZ + sz,
-      maxZ: rect.maxZ + sz,
+    const raw = {
+      minX: rect.minX + dx,
+      maxX: rect.maxX + dx,
+      minZ: rect.minZ + dz,
+      maxZ: rect.maxZ + dz,
     };
+    const onGridX = rect.minX + snapToGuideGrid(dx);
+    const onGridZ = rect.minZ + snapToGuideGrid(dz);
+    return snappedRect(raw, others, onGridX, onGridZ);
   }
+  const edgesX = neighbourEdges(rect, "x", others);
+  const edgesZ = neighbourEdges(rect, "z", others);
   return {
     minX: edges.minX
-      ? Math.min(snapToGuideGrid(rect.minX + dx), rect.maxX - GUIDE_GRID_LDU)
+      ? Math.min(snappedEdge(rect.minX + dx, edgesX), rect.maxX - GUIDE_GRID_LDU)
       : rect.minX,
     maxX: edges.maxX
-      ? Math.max(snapToGuideGrid(rect.maxX + dx), rect.minX + GUIDE_GRID_LDU)
+      ? Math.max(snappedEdge(rect.maxX + dx, edgesX), rect.minX + GUIDE_GRID_LDU)
       : rect.maxX,
     minZ: edges.minZ
-      ? Math.min(snapToGuideGrid(rect.minZ + dz), rect.maxZ - GUIDE_GRID_LDU)
+      ? Math.min(snappedEdge(rect.minZ + dz, edgesZ), rect.maxZ - GUIDE_GRID_LDU)
       : rect.minZ,
     maxZ: edges.maxZ
-      ? Math.max(snapToGuideGrid(rect.maxZ + dz), rect.minZ + GUIDE_GRID_LDU)
+      ? Math.max(snappedEdge(rect.maxZ + dz, edgesZ), rect.minZ + GUIDE_GRID_LDU)
       : rect.maxZ,
   };
 }
@@ -315,9 +396,10 @@ export class TableTool {
     if (this.armed) return this.hoverAt(x, z, 0);
     const drag = this.drag;
     if (!drag) return false;
+    const others = this.otherSurfaces(drag.handle?.tableId ?? null);
     const rect = drag.handle
-      ? movedRect(drag.handle.rect, drag.handle.edges, x - drag.startX, z - drag.startZ)
-      : drawnRect(drag.startX, drag.startZ, x, z);
+      ? movedRect(drag.handle.rect, drag.handle.edges, x - drag.startX, z - drag.startZ, others)
+      : drawnRect(drag.startX, drag.startZ, x, z, others);
     if (rect === drag.rect || (rect && drag.rect && sameRect(rect, drag.rect))) return false;
     drag.rect = rect;
     return true;
@@ -385,9 +467,25 @@ export class TableTool {
     const type = this.plans.tableTypes().find((t) => t.id === armed?.typeId);
     if (!armed || !type) return null;
     const size = tableTypeSize(type, armed.turn);
-    const cornerX = snapToGuideGrid(x - lduFromMm(size.widthMm) / 2);
-    const cornerZ = snapToGuideGrid(z - lduFromMm(size.depthMm) / 2);
-    return tableTypeRect(type, armed.turn, cornerX, cornerZ);
+    const raw = tableTypeRect(
+      type,
+      armed.turn,
+      x - lduFromMm(size.widthMm) / 2,
+      z - lduFromMm(size.depthMm) / 2,
+    );
+    const corner = snappedRect(
+      raw,
+      this.otherSurfaces(null),
+      snapToGuideGrid(raw.minX),
+      snapToGuideGrid(raw.minZ),
+    );
+    return tableTypeRect(type, armed.turn, corner.minX, corner.minZ);
+  }
+
+  private otherSurfaces(tableId: string | null): ReadonlyArray<LduRect> {
+    return this.tables()
+      .filter((table) => table.tableId !== tableId)
+      .map((table) => table.rect);
   }
 
   private shown(): ReadonlyArray<{ readonly id: string; readonly rect: LduRect }> {

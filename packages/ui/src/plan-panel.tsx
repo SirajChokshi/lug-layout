@@ -433,8 +433,8 @@ function TablesEditor({
       <h3>Tables</h3>
       <p className="plan-meta">
         Draw a table on the canvas, or drag its edges and corners to resize it. Drawn edges land on
-        the 8-stud grid; type any size in studs or cm below. Library tables keep their type&apos;s
-        size.
+        the 8-stud grid, or flush with the edge of a table beside them; type any size in studs or cm
+        below. Library tables keep their type&apos;s size.
       </p>
       <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables (B)" />
       <FillTablesButton
@@ -554,7 +554,8 @@ function TableLibrary({
       <h3>Table library</h3>
       <p className="plan-meta">
         The tables your club owns. A placed table keeps its type&apos;s size and height, lands with
-        its back-left corner on the 8-stud grid and turns in quarter turns (R).
+        its back-left corner on the 8-stud grid or flush against a table beside it, and turns in
+        quarter turns (R).
       </p>
       {plans.tableTypes().map((type) => {
         const placed = counts ? (counts.get(type.id) ?? 0) : null;

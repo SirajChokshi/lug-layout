@@ -61,6 +61,7 @@ import {
   MateReport,
   type LatticePose,
   type OverlapHit,
+  type SnapMating,
   type SnapShapes,
   roadwayCells,
   PartTally,
@@ -78,6 +79,7 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isRot90,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -137,6 +139,7 @@ import {
   ROAD_EDIT_SESSION,
   TALLEST_TRAIN,
   TRACK_PIERS,
+  SNAP_MATING,
   SNAP_SHAPES,
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
@@ -176,6 +179,9 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
+import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
+import { FrameVariants } from "./frame-variants.ts";
+import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type {
   HoverRefusalHit,
@@ -569,6 +575,7 @@ export interface EditorSnapshot
   readonly lastRefusal: RefusedClick | null;
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
+  readonly frameRefusal: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -713,6 +720,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
+  prepareModelFile(file: ModelFileInput): void;
+  warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
@@ -734,6 +743,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
 
 const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
+const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
@@ -741,6 +751,37 @@ const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
+const RAY_DIRECTION = 3;
+
+function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
+  const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
+  return `${label} can't seat where its connectors meet that partner: it would sit ${offset.join(" ")} LDU off its own frame, and that copy couldn't be made (${reason}). It still places where its own frame fits.`;
+}
+
+function isZeroOffset(offset: Int32Array): boolean {
+  for (let d = 0; d < offset.length; d++) if (offset[d] !== 0) return false;
+  return true;
+}
+
+function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean {
+  let near = Number.NEGATIVE_INFINITY;
+  let far = Number.POSITIVE_INFINITY;
+  for (let axis = 0; axis < RAY_DIRECTION; axis++) {
+    const low = (axis === 0 ? box.minX : axis === 1 ? box.minY : box.minZ) - reachLdu;
+    const high = (axis === 0 ? box.maxX : axis === 1 ? box.maxY : box.maxZ) + reachLdu;
+    const origin = ray[axis] ?? 0;
+    const direction = ray[RAY_DIRECTION + axis] ?? 0;
+    if (direction === 0) {
+      if (origin < low || origin > high) return false;
+      continue;
+    }
+    const a = (low - origin) / direction;
+    const b = (high - origin) / direction;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+  }
+  return near <= far && far >= 0;
+}
 const ORIGIN_INTS = 3;
 
 function cellsWithin(reachLdu: number): number {
@@ -1113,6 +1154,7 @@ class RoadSnapQuery {
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
+const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
@@ -1504,6 +1546,7 @@ export class Editor implements IEditor, IEditedWorld {
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
+    frameRefusal: null,
     coldStartMs: null,
     roadKits: [],
     roadKit: null,
@@ -1725,6 +1768,19 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
+  private readonly frameSnap: FrameSnap;
+  private readonly frameVariants = new FrameVariants({
+    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    built: (variant, held) => {
+      if (this.active?.id === held && this.hovering) this.chooseItem(variant);
+    },
+    refused: (source, offset, reason) =>
+      this.update({ frameRefusal: frameRefusalText(this.labelOf(source), offset, reason) }),
+  });
+  private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameModels: ModelConnectors[] = [];
+  private readonly framePoses: PlacementHandle[] = [];
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -1750,7 +1806,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
+    @inject(SNAP_MATING) mating: SnapMating,
   ) {
+    this.frameSnap = new FrameSnap(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
       this.trackWorld.carriedTrackAt(placeable, handle),
@@ -1942,7 +2000,7 @@ export class Editor implements IEditor, IEditedWorld {
       const catalog = await this.catalog.start(index);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
-      this.plans.setTableTopY(this.baseplateBottomY());
+      this.plans.setTableTopY(-index.tablePlane.depthBelowTopLdu);
       this.trackWorld.start(index, this.placed);
       this.loadTrackSupport();
       const trackItems = this.tracks.start();
@@ -2312,6 +2370,23 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  prepareModelFile(file: ModelFileInput): void {
+    if (this.state.readOnly) return;
+    void this.session.prepareModelFile(file);
+  }
+
+  prepareImportedModel(file: ImportedFile): void {
+    this.catalog.prepareImport(file);
+  }
+
+  frameSource(file: ImportedFile): Promise<FrameSource> {
+    return this.catalog.frameSource(file);
+  }
+
+  warmModelImports(): void {
+    if (!this.state.readOnly) this.catalog.warmImports();
+  }
+
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
     if (this.state.readOnly) return false;
     const layout = { file: file.name, item: null, report: null, studio: null } as const;
@@ -2385,12 +2460,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
-  }
-
-  private baseplateBottomY(): number {
-    const baseplate = this.loadedPlaceables().find((p) => p.kind === "baseplate");
-    if (!baseplate) throw new Error("the bundle has no baseplate");
-    return baseplate.box.min[1];
   }
 
   cycleTier(): void {
@@ -3033,6 +3102,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hitZ = this.groundScratch[1] ?? 0;
     this.hoverX = nearestStud(this.hitX);
     this.hoverZ = nearestStud(this.hitZ);
+    drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
     return true;
   }
 
@@ -3090,7 +3160,52 @@ export class Editor implements IEditor, IEditedWorld {
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
+    if (mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true) {
+      this.followFrame(placeable, connected.model);
+    }
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
+  }
+
+  private followFrame(placeable: Placeable, held: ModelConnectors): void {
+    const count = this.connectorsNearRay(this.assistLdu);
+    const rot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const { frameOffset, frameSeat } = this;
+    const found = this.frameSnap.nearest(
+      held,
+      rot,
+      this.frameModels,
+      this.framePoses,
+      count,
+      this.ray,
+      this.assistLdu,
+      frameOffset,
+      frameSeat,
+    );
+    this.frameModels.length = 0;
+    this.framePoses.length = 0;
+    if (!found) return;
+    if (isZeroOffset(frameOffset)) {
+      this.pick.x = frameSeat[0] ?? this.pick.x;
+      this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
+      this.pick.z = frameSeat[2] ?? this.pick.z;
+      return;
+    }
+    const variant = this.frameVariants.variantFor(placeable.id, frameOffset);
+    if (variant !== null && this.catalog.itemRefId(variant) !== null) this.chooseItem(variant);
+  }
+
+  private connectorsNearRay(reachLdu: number): number {
+    let count = 0;
+    for (const model of this.placed.models()) {
+      if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
+      const connected = this.connected.get(model.placeable.id);
+      const handle = model.handle;
+      if (!connected || !handle.live) continue;
+      this.frameModels[count] = connected.model;
+      this.framePoses[count] = handle;
+      count++;
+    }
+    return count;
   }
 
   private readonly frameWork = (startMs: number): void => {
@@ -3220,19 +3335,22 @@ export class Editor implements IEditor, IEditedWorld {
 
   private assistReachLdu(): number {
     return farthestLatticeReachLdu(
-      Math.min(Math.max(this.toleranceLdu(), ASSIST_FLOOR_LDU), ASSIST_BASIN_LDU),
+      Math.min(
+        Math.max(this.screenReachLdu(ASSIST_TOLERANCE_PX, 0), ASSIST_FLOOR_LDU),
+        ASSIST_BASIN_LDU,
+      ),
     );
   }
 
-  private toleranceLdu(): number {
+  private screenReachLdu(px: number, planeY: number): number {
     const widthPx = this.canvas?.clientWidth ?? 0;
-    if (widthPx <= 0) return ASSIST_FLOOR_LDU;
-    const sideNdcX = this.pointerNdcX + (NDC_SPAN * ASSIST_TOLERANCE_PX) / widthPx;
+    if (widthPx <= 0) return 0;
+    const sideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
     const side = this.sideRay;
     this.backend.rayThrough(sideNdcX, this.pointerNdcY, side);
     const directionY = side[4] ?? 0;
-    if (directionY >= 0) return ASSIST_BASIN_LDU;
-    const t = -(side[1] ?? 0) / directionY;
+    if (directionY >= 0) return Number.POSITIVE_INFINITY;
+    const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
@@ -3972,7 +4090,11 @@ export class Editor implements IEditor, IEditedWorld {
       return true;
     }
     const members = this.trackPaths.members(picked.placement, scope);
-    this.select(members);
+    const kept =
+      scope === "network"
+        ? this.selection.members.filter((member) => member.kind !== "train")
+        : NO_MEMBERS;
+    this.select([...kept, ...members]);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
     return true;
   }

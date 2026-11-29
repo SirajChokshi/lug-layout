@@ -9,6 +9,7 @@ import {
   type LayoutPart,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
+  type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readFile } from "node:fs/promises";
@@ -36,6 +37,8 @@ export function pinnedOmrModel(file: string): Promise<string> {
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
 export class InThreadModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
@@ -76,6 +79,10 @@ export class InThreadModelImporter implements IModelImporter {
 
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: Studio files are not imported in this test`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: Studio files are not read in this test`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {

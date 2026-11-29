@@ -1,4 +1,5 @@
 import { inject, injectable } from "inversify";
+import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import { EDITOR } from "../tokens.ts";
 import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
 
@@ -10,7 +11,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "catalog" | "file";
+type NoticeSource = "model-import" | "catalog" | "file" | "frame";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -33,7 +34,7 @@ export function modelImportText(view: ModelImportView): string {
     case "check-failed":
       return `${view.file} is in the palette, but its ${view.reason ?? "stud check failed"}. Its studs stay unchecked.`;
     case "refused":
-      return `${view.file} can't be placed: ${view.reason ?? "no stud lattice from the bake"}.`;
+      return `${view.file} can't be placed: ${view.reason ?? NO_LATTICE_REASON}.`;
     case "held":
       return `${view.file} is held as laid out, one placement per submodel: click the layout to place it, R turns it, Esc lets go. Its submodels stay in the palette.${view.reason === null ? "" : ` ${view.reason}`}`;
     default: {
@@ -64,6 +65,7 @@ export class NoticeService implements INotices {
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
   private fileError: string | null = null;
+  private frameRefusal: string | null = null;
 
   constructor(@inject(EDITOR) editor: IEditor) {
     editor.subscribe(() => this.notice(editor.snapshot()));
@@ -84,7 +86,7 @@ export class NoticeService implements INotices {
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, fileError }: EditorSnapshot): void {
+  private notice({ modelImport, catalogError, fileError, frameRefusal }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
@@ -100,6 +102,10 @@ export class NoticeService implements INotices {
     if (fileError !== this.fileError) {
       this.fileError = fileError;
       this.show("file", fileError === null ? null : { tone: "error", text: fileError });
+    }
+    if (frameRefusal !== this.frameRefusal) {
+      this.frameRefusal = frameRefusal;
+      this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     if (this.shown !== before) this.changed();
   }

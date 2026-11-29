@@ -70,13 +70,19 @@ export function trackInsertions(
             continue;
           }
           if (!pose16Equals(composePose16(placement, far), target)) continue;
-          const replaces = replacedBy(links, first, last);
-          if (replaces.size === 1 && !second && layout.piece(through) === only?.piece) continue;
+          const along = replacedBy(links, first, last);
+          if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
+          const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
+            held,
+            other,
+          ]);
+          if (others === null) continue;
+          if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
           found.push({
             placement,
             yPlates,
-            replaces,
-            joins: joined(graph, entry) + joined(graph, exit),
+            replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
+            joins: joined(graph, entry) + joined(graph, exit) + others.joins,
             ends: [held, other],
           });
         }
@@ -84,6 +90,72 @@ export function trackInsertions(
     }
   }
   return found;
+}
+
+interface OtherRuns {
+  readonly replaces: ReadonlySet<number>;
+  readonly joins: number;
+}
+
+const NO_OTHER_RUNS: OtherRuns = { replaces: new Set(), joins: 0 };
+
+function otherRunsReplaced(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  placement: Pose16,
+  connectors: ReadonlyArray<Pose16>,
+  matched: ReadonlyArray<number>,
+): OtherRuns | null {
+  const unmatched: number[] = [];
+  for (let c = 0; c < connectors.length; c++) {
+    if (matched.includes(c)) continue;
+    const local = connectors[c];
+    if (!local) return null;
+    const end = laidEndAt(graph, layout, liftable, composePose16(placement, local));
+    if (end !== NO_END) unmatched.push(end);
+  }
+  if (unmatched.length === 0) return NO_OTHER_RUNS;
+  const replaces = new Set<number>();
+  let joins = 0;
+  while (unmatched.length > 0) {
+    const start = unmatched.shift() ?? NO_END;
+    const stretch = stretchFrom(graph, layout, liftable, start, unmatched);
+    if (stretch === null) return null;
+    unmatched.splice(unmatched.indexOf(stretch.end), 1);
+    for (const piece of stretch.pieces) replaces.add(piece);
+    joins += joined(graph, start) + joined(graph, stretch.end);
+  }
+  return { replaces, joins };
+}
+
+function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
+  for (let end = 0; end < graph.endPlacement.length; end++) {
+    const placement = graph.endPlacement[end] ?? 0;
+    if (placement >= liftable) continue;
+    if (pose16Equals(endPose(graph, layout, end), pose)) return end;
+  }
+  return NO_END;
+}
+
+function stretchFrom(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  start: number,
+  candidates: ReadonlyArray<number>,
+): { readonly end: number; readonly pieces: ReadonlyArray<number> } | null {
+  const links = runThrough(graph, layout, liftable, graph.endPlacement[start] ?? 0);
+  const from = links.findIndex((link) => link.entry === start || link.exit === start);
+  if (from < 0) return null;
+  const forward = links[from]?.entry === start;
+  for (const end of candidates) {
+    const to = links.findIndex((link) => (forward ? link.exit : link.entry) === end);
+    if (to < 0 || (forward ? to < from : to > from)) continue;
+    const [low, high] = forward ? [from, to] : [to, from];
+    return { end, pieces: links.slice(low, high + 1).map((link) => link.placement) };
+  }
+  return null;
 }
 
 function runThrough(

@@ -466,7 +466,6 @@ function bundleModel(
     file: `model-${name}.0123456789abcdef.json`,
     origin,
     set: set === null ? null : { ...set, source: "Rebrickable database export sets.csv.gz" },
-    ...(name.startsWith("mils-") ? { role: "mils-module" } : {}),
     source: "fixture",
     authors: [],
     licenses: [],
@@ -528,8 +527,6 @@ const bundleIndex = {
     bundleModel("10264-1", "omr", "main", { name: "Corner Garage", year: 2019 }),
     bundleModel("10016-1", "omr", "main", null),
     bundleModel("garden-shed", "generated", "Garden Shed", null),
-    bundleModel("mils-plain", "generated", "MILS Basic Terrain Module", null),
-    bundleModel("mils-road-straight", "generated", "MILS Paved Road Straight", null),
   ],
   trackCatalog: {
     n: 16,
@@ -574,7 +571,7 @@ async function hitIds(q: string): Promise<ReadonlyArray<string>> {
 }
 
 describe("part search over a published bundle manifest", () => {
-  it("answers with the editor's item ids for numbers, element ids, sets, modules, track and colours", async () => {
+  it("answers with the editor's item ids for numbers, element ids, sets, models, track and colours", async () => {
     expect(
       Object.fromEntries(
         await Promise.all(
@@ -584,7 +581,6 @@ describe("part search over a published bundle manifest", () => {
             "10264",
             "corner gar",
             "tan",
-            "mils road",
             "9v cur",
             "garden shed",
             "crossroads gree",
@@ -600,7 +596,6 @@ describe("part search over a published bundle manifest", () => {
       "10264": ["omr:10264-1"],
       "corner gar": ["omr:10264-1"],
       tan: ["ldraw:3811@19"],
-      "mils road": ["generated:mils-road-straight"],
       "9v cur": ["track:lego-9v"],
       "garden shed": ["generated:garden-shed"],
       "crossroads gree": ["ldraw:44343p01@2"],
