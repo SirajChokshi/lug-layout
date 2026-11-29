@@ -604,7 +604,10 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
     gesture: "Double-click a track piece",
     action: "Select its run, up to the next switch or open end",
   },
-  { gesture: "Shift-double-click a track piece", action: "Select all the track joined to it" },
+  {
+    gesture: "Shift-double-click a track piece",
+    action: "Add all the track joined to it to the selection",
+  },
   { gesture: "Double-click a model or train", action: "Frame it" },
   { gesture: "Click a switch", action: "Throw it while a train runs" },
 ];

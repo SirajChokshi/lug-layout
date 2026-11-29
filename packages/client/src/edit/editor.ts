@@ -1154,6 +1154,7 @@ class RoadSnapQuery {
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
+const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
@@ -4089,7 +4090,11 @@ export class Editor implements IEditor, IEditedWorld {
       return true;
     }
     const members = this.trackPaths.members(picked.placement, scope);
-    this.select(members);
+    const kept =
+      scope === "network"
+        ? this.selection.members.filter((member) => member.kind !== "train")
+        : NO_MEMBERS;
+    this.select([...kept, ...members]);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
     return true;
   }
