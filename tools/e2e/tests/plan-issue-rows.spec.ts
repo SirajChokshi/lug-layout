@@ -79,7 +79,7 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   const shedRow = await shown(editor, SHED_AT);
   await page.screenshot({ path: test.info().outputPath("own-model-off-the-table.png") });
   await editor.goTo(BEHIND_THE_VIEW);
-  await editor.showPlanIssue("trackOpenEnd", `#${RUN_STRAIGHTS}:`);
+  await editor.showPlanIssue("trackOpenEnd", new RegExp(`#${RUN_STRAIGHTS}$`, "u"));
   const openEndRow = await shown(editor, LAST_PIECE_CENTRE);
   await page.screenshot({ path: test.info().outputPath("open-end.png") });
 

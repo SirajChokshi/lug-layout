@@ -45,8 +45,6 @@ const CHUNK_LDU = 640;
 const PLACED_AT = { x: 0, z: 0 } as const;
 const TABLE_FROM = { x: -2080, z: -1280 } as const;
 const TABLE_TO = { x: 2080, z: 1280 } as const;
-const SHORTS =
-  "so each rail runs round into the other. That shorts two-rail powered track such as 9V or 12V.";
 
 const pieces = (
   JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
@@ -142,7 +140,7 @@ function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<PlanRo
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-unchecked").scrollIntoViewIfNeeded();
+  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
   await page
     .locator(".plan-panel")
     .screenshot({ path: test.info().outputPath(`${name}-rows.png`) });
@@ -179,7 +177,7 @@ test("a user's own balloon loop of 9V track is one reversing-loop warning naming
   const warning = {
     rule: "trackReversing",
     severity: "warning",
-    message: `Reversing loop or wye through my-balloon.ldr at stud ${pose.x / STUD_LDU}, ${pose.z / STUD_LDU}: a train can run through it and come back past ${entry} the other way, ${SHORTS}`,
+    message: `Reversing loop through my-balloon.ldr at stud ${pose.x / STUD_LDU}, ${pose.z / STUD_LDU}, ${entry}`,
   };
   expect({ x: pose.x, z: pose.z }).toEqual(PLACED_AT);
   expect(openEnds).toHaveLength(1);

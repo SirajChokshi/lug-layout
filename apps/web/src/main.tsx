@@ -177,6 +177,7 @@ function root(): ReactNode {
         }}
         disclaimer={TRADEMARK_DISCLAIMER}
         showState={params.showEditState}
+        devReadouts={params.devReadouts}
       />
     );
   }

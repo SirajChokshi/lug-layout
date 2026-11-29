@@ -415,8 +415,6 @@ export class AssistSession {
   ): string | null {
     if (this.choice.accepted) return blocked;
     if (!waitingOn) return refusalText(placeable.label, hit);
-    return waitingOn.failed
-      ? failedLoadText(placeable.label, waitingOn.placed.label, "here")
-      : null;
+    return waitingOn.failed ? failedLoadText(placeable.label, waitingOn.placed.label) : null;
   }
 }

@@ -27,7 +27,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           type="button"
           data-action="view-orbit"
           aria-pressed={!plan}
-          title={`Perspective 3D view (${shortcutText("toggle-plan-view")} toggles)`}
+          title={`3D view (${shortcutText("toggle-plan-view")})`}
           onClick={() => camera.setMode("orbit")}
         >
           <Icon name="view-3d" />
@@ -37,7 +37,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           type="button"
           data-action="view-plan"
           aria-pressed={plan}
-          title={`Top-down 2D plan, true to scale (${shortcutText("toggle-plan-view")} toggles)`}
+          title={`2D plan (${shortcutText("toggle-plan-view")})`}
           onClick={() => camera.setMode("plan")}
         >
           <Icon name="view-plan" />
@@ -47,7 +47,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
       <button
         type="button"
         data-action="fit-all"
-        title={`Zoom to fit everything (${shortcutText("fit-all")})`}
+        title={`Fit all (${shortcutText("fit-all")})`}
         onClick={() => camera.fitAll()}
       >
         <Icon name="fit" />
@@ -57,7 +57,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
         type="button"
         data-action="focus-selection"
         disabled={selection === null}
-        title={`Frame the selection (${shortcutText("focus")})`}
+        title={`Focus selection (${shortcutText("focus")})`}
         onClick={() => {
           if (selection) camera.focus(selection.box);
         }}
@@ -83,17 +83,14 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           <Icon name="zoom-in" />
         </button>
       </div>
-      <label
-        className="view-scroll"
-        title="What two-finger scroll or the mouse wheel does: zooms suits a mouse, pans suits a trackpad. Pinch and Ctrl+wheel always zoom."
-      >
+      <label className="view-scroll" title="Wheel and two-finger scroll">
         <span className={compact ? "visually-hidden" : undefined}>Scroll</span>
         <select
           value={view.scroll}
           onChange={(event) => camera.setScroll(event.target.value === "pan" ? "pan" : "zoom")}
         >
-          <option value="zoom">{compact ? "zooms" : "zooms (mouse)"}</option>
-          <option value="pan">{compact ? "pans" : "pans (trackpad)"}</option>
+          <option value="zoom">Zoom</option>
+          <option value="pan">Pan</option>
         </select>
       </label>
     </div>

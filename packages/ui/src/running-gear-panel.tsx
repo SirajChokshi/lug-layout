@@ -247,7 +247,6 @@ function Editor({
           ["Effective", specText(view.spec)],
         ]}
       />
-      <p>Click a part in the plan view to move it between the body and the bogies.</p>
       <PlanView gear={gear} view={view} />
       <SideView view={view} />
       {view.pivots.map((pivot, b) => (
@@ -283,13 +282,9 @@ function Editor({
           />
         </div>
       ))}
-      {obsolete.length > 0 && (
-        <p>The coupling magnets come from parts LDraw marks obsolete: {obsolete.join(", ")}.</p>
-      )}
+      {obsolete.length > 0 && <p>Obsolete magnets: {obsolete.join(", ")}</p>}
       {view.savedOverrideRefused && (
-        <p className="error">
-          The saved override for this vehicle cannot run, so play uses the detected gear instead.
-        </p>
+        <p className="error">Saved override can't run; using detected</p>
       )}
       {view.issues.map((issue) => (
         <p key={issue} className="error">
@@ -313,10 +308,9 @@ function Editor({
           }
           onClick={() => void gear.reset()}
         >
-          Reset this vehicle to detected
+          Reset to detected
         </button>
       </div>
-      <p>A saved override takes effect the next time play starts.</p>
     </>
   );
 }
@@ -324,7 +318,7 @@ function Editor({
 const SOURCE_LABELS: Readonly<Record<RunningGearSource, string>> = {
   detected: "",
   override: " (override)",
-  "override refused": " (override refused, running detected gear)",
+  "override refused": " (override refused)",
 };
 
 export const RunningGearPanel = memo(function RunningGearPanel({

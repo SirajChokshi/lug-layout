@@ -341,7 +341,10 @@ function fileKind(facts: LdrawPartFacts | undefined): LdrawFileKind {
   return FILE_KIND_PREFIXES.find(([prefix]) => title.startsWith(prefix))?.[1] ?? "canonical";
 }
 
-function canonicalTarget(id: string, ldrawParts: ReadonlyMap<string, LdrawPartFacts>): string {
+export function canonicalTarget(
+  id: string,
+  ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
+): string {
   const seen = new Set([id]);
   let current = id;
   for (
