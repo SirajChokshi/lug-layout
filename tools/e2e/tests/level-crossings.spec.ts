@@ -59,7 +59,7 @@ test("9V track drawn across a road plate is a level crossing, reported unsupport
   const run = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
   expect(run.lastCommit).toBe("laid");
   expect(await editor.unsupportedTrack()).toBeGreaterThan(0);
-  expect(await editor.toolHint()).toMatch(/44336p04 .*where it has no studs/u);
+  expect(await editor.toolHint()).toMatch(/unsupported on 44336p04 /u);
 
   const crossings = await editor.crossings();
   expect(crossings).toHaveLength(1);
@@ -143,7 +143,7 @@ test("a run stops short at a raised road plate, and the plate can't be dropped o
   const before = await editor.counter("refused");
   await editor.placeAt(RAISED_ROAD, { x: 0, z: 0 });
   expect(await editor.counter("refused")).toBe(before + 1);
-  expect(await editor.hud("Last refusal")).toMatch(/69958 .*would cross the track laid there\./u);
+  expect(await editor.hud("Last refusal")).toMatch(/69958 .*would cross the track laid there$/u);
   expect(await editor.poses()).toEqual([]);
 });
 
@@ -170,14 +170,12 @@ test("a run stops short at a user's building or at track it doesn't join, and a 
   await editor.placeAt(STRAIGHT, { x: 0, z: 0 });
   expect(await editor.counter("refused")).toBe(before + 1);
   expect(await editor.hud("Last refusal")).toBe(
-    "Train Track 9V Straight would run into my-cottage.ldr. Move it clear or turn it.",
+    "Train Track 9V Straight would run into my-cottage.ldr",
   );
   await editor.escape();
   await editor.placeAt(cottage, { x: 0, z: 400 });
   expect(await editor.counter("refused")).toBe(before + 2);
-  expect(await editor.hud("Last refusal")).toBe(
-    "my-cottage.ldr would cross the track laid there. Move it clear or turn it.",
-  );
+  expect(await editor.hud("Last refusal")).toBe("my-cottage.ldr would cross the track laid there");
 });
 
 test("a fill of a user's own my-crossing-run.ldr across a road plate lays the tiles, reports the one on the roadway unsupported, and skips the tiles whose track would cross laid track", async ({
@@ -203,6 +201,6 @@ test("a fill of a user's own my-crossing-run.ldr across a road plate lays the ti
   await editor.choose(run);
   await editor.dragFrom({ x: -1440, z: 1800 }, { x: 1440, z: 1820 });
   expect(await editor.toolHint()).toMatch(
-    /skipped \d+ refused: my-crossing-run\.ldr would cross the track laid there\./u,
+    /\d+ skipped: my-crossing-run\.ldr would cross the track laid there/u,
   );
 });

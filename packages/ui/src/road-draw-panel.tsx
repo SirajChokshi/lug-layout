@@ -31,22 +31,18 @@ export function shapeName(shape: RoadShape): string {
 }
 
 function issueText(issue: RoadTileIssue): string {
-  const where = `at ${issue.x}, ${issue.z}`;
+  const where = `${issue.x}, ${issue.z}`;
   switch (issue.problem) {
     case "no-piece":
-      return `${where}: needs a ${issue.shape ? shapeName(issue.shape) : "piece"}, and this kit has none`;
-    case "other-family": {
-      const piece = issue.shape ? shapeName(issue.shape) : "different piece";
-      return issue.blocker
-        ? `${where}: ${issue.blocker} is there and isn't part of this kit, so it can't become a ${piece}`
-        : `${where}: a plate from another road family is there, so it can't become a ${piece}`;
-    }
+      return `${where}: no ${issue.shape ? shapeName(issue.shape) : "piece"} in kit`;
+    case "other-family":
+      return `${where}: ${issue.blocker ?? "other road"} not in kit`;
     case "mismatch":
-      return `${where}: its edges wouldn't line up with ${issue.blocker ?? "the road"} beside it`;
+      return `${where}: edges don't match`;
     case "overlap":
-      return `${where}: overlaps ${issue.blocker ?? "another plate"}`;
+      return `${where}: overlaps ${issue.blocker ?? "a plate"}`;
     case "locked":
-      return `${where}: ${issue.blocker ?? "a plate"} is on a locked layer, so the stroke can't change it`;
+      return `${where}: locked layer`;
     default: {
       const unhandled: never = issue.problem;
       throw new Error(`unhandled road problem ${String(unhandled)}`);
@@ -55,30 +51,22 @@ function issueText(issue: RoadTileIssue): string {
 }
 
 function strandedText(tile: RoadStrandedTile): string {
-  const where = `at ${tile.x}, ${tile.z}: the ${shapeName(tile.junction)} stays`;
-  return tile.remaining
-    ? `${where}, because this kit has no smaller piece with its remaining arms`
-    : `${where}, though every road it joined was erased`;
+  const kept = `${tile.x}, ${tile.z}: ${shapeName(tile.junction)} kept`;
+  return tile.remaining ? `${kept} (no smaller piece)` : kept;
 }
 
 function strokeText(stroke: RoadStrokeView): string {
   const parts: string[] = [];
   if (stroke.removed > 0) parts.push(`${stroke.removed} erased`);
-  if (stroke.refilled > 0) {
-    parts.push(`${stroke.refilled} back to the ground the road replaced`);
-  }
-  if (stroke.stranded.length > 0) {
-    parts.push(
-      `${stroke.stranded.length} ${stroke.stranded.length === 1 ? "junction" : "junctions"} kept`,
-    );
-  }
+  if (stroke.refilled > 0) parts.push(`${stroke.refilled} restored`);
+  if (stroke.stranded.length > 0) parts.push(`${stroke.stranded.length} kept`);
   if (stroke.laid > 0) parts.push(`${stroke.laid} new`);
   if (stroke.replaced > 0) {
     parts.push(`${stroke.replaced} ${stroke.erasing ? "downgraded" : "upgraded"}`);
   }
-  if (stroke.overGround > 0) parts.push(`${stroke.overGround} swapped for ground under them`);
-  if (stroke.kept > 0) parts.push(`${stroke.kept} already right`);
-  const changes = parts.length > 0 ? parts.join(", ") : "nothing to change";
+  if (stroke.overGround > 0) parts.push(`${stroke.overGround} over ground`);
+  if (stroke.kept > 0) parts.push(`${stroke.kept} unchanged`);
+  const changes = parts.length > 0 ? parts.join(", ") : "no change";
   return `${stroke.tiles} ${stroke.tiles === 1 ? "tile" : "tiles"}: ${changes}`;
 }
 
@@ -88,7 +76,10 @@ function itemShortName(item: string): string {
 
 interface KitsProps {
   readonly editor: IEditor;
-  readonly snapshot: Pick<EditorSnapshot, "mode" | "roadKit" | "readOnly">;
+  readonly snapshot: Pick<
+    EditorSnapshot,
+    "mode" | "roadKit" | "readOnly" | "snapRoads" | "showJoins"
+  >;
   readonly kits: ReadonlyArray<RoadKitView>;
 }
 
@@ -106,10 +97,22 @@ export function RoadKitList({ editor, snapshot, kits }: KitsProps) {
       >
         {drawing ? "Drawing road" : "Draw road"} <FirstChord id="draw-road" />
       </button>
-      <p className="palette-hint">
-        Drag across the ground: each tile gets the straight, curve, T-junction or crossroads its
-        neighbours need, and a plain baseplate under a tile becomes road.
-      </p>
+      <label className="palette-toggle">
+        <input
+          type="checkbox"
+          checked={snapshot.snapRoads}
+          onChange={(event) => editor.setSnapRoads(event.target.checked)}
+        />
+        Snap road pieces
+      </label>
+      <label className="palette-toggle">
+        <input
+          type="checkbox"
+          checked={snapshot.showJoins}
+          onChange={(event) => editor.setShowJoins(event.target.checked)}
+        />
+        Show road joins
+      </label>
       <ul className="road-kit-list">
         {kits.map((kit) => (
           <li key={kit.id}>
@@ -122,9 +125,11 @@ export function RoadKitList({ editor, snapshot, kits }: KitsProps) {
               onClick={() => editor.chooseItem(kit.id)}
             >
               <span className="road-kit-name">{kit.label}</span>
-              <span className="road-kit-meta">
-                {kit.tileStuds}×{kit.tileStuds} tiles, edge {kit.edge} studs ·{" "}
-                {kit.pieces.map((piece) => itemShortName(piece.item)).join(", ")}
+              <span
+                className="road-kit-meta"
+                title={kit.pieces.map((piece) => itemShortName(piece.item)).join(", ")}
+              >
+                {kit.tileStuds}×{kit.tileStuds}
               </span>
               <span className="road-kit-shapes">
                 {SHAPES.map((shape) => (
@@ -146,11 +151,11 @@ export function RoadKitList({ editor, snapshot, kits }: KitsProps) {
 
 function releaseText(snapshot: EditorSnapshot): string {
   const last = snapshot.lastRoadStroke;
-  if (!last) return "none yet";
+  if (!last) return "–";
   const red = last.stroke.issues.length;
   return last.result === "laid"
-    ? `${last.stroke.erasing ? "" : "laid "}${strokeText(last.stroke)}`
-    : `refused, ${red} red ${red === 1 ? "tile" : "tiles"}; nothing laid`;
+    ? strokeText(last.stroke)
+    : `refused: ${red} red ${red === 1 ? "tile" : "tiles"}`;
 }
 
 export function RoadDrawPanel({
@@ -199,22 +204,14 @@ export function RoadDrawPanel({
           Erase
         </button>
       </div>
-      <p className="toolbar-hint">
-        {snapshot.roadErase
-          ? "Drag over this kit's road to lift it. Road drawn over ground gives back exactly the ground it replaced, and a junction left behind becomes the smallest piece that still has its remaining arms."
-          : "Drag to lay road. Release lays every tile as one undoable step."}
-      </p>
       <dl>
         <div>
           <dt>Kit</dt>
-          <dd>{kit ? `${kit.label}, edge ${kit.edge} studs` : "none"}</dd>
+          <dd>{kit ? kit.label : "none"}</dd>
         </div>
         <div>
           <dt>Preview</dt>
-          <dd>
-            {stroke ? strokeText(stroke) : "move over the ground"}
-            {stroke && stroke.issues.length > 0 ? ", release lays nothing" : ""}
-          </dd>
+          <dd>{stroke ? strokeText(stroke) : "–"}</dd>
         </div>
         <div>
           <dt>Last release</dt>

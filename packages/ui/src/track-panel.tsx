@@ -5,7 +5,6 @@ import {
   lowClearanceText,
   studsText,
   trackBlockText,
-  unjoinedText,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
@@ -13,10 +12,8 @@ import {
   type TrackBlockView,
   type TrackChoiceView,
   type TrackDragView,
-  type TrackEndView,
   type TrackExtendView,
   type TrackGapView,
-  type TrackHeightView,
   type TrackLoopsView,
   type TrackPieceView,
   type TrackView,
@@ -27,7 +24,6 @@ const LISTED_GAPS = 8;
 const LISTED_LOOPS = 6;
 
 const studs = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const tenths = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 function offsetText(gap: TrackGapView): string {
   if (gap.gapStuds === 0) return "on the same spot";
@@ -327,10 +323,6 @@ function choiceLabel(choice: TrackChoiceView): string {
   }
 }
 
-function sentence(text: string): string {
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
-}
-
 function choiceDetail(choice: TrackChoiceView): string {
   const run =
     choice.kind === "piece"
@@ -357,7 +349,6 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
       data-choice-blocked={current?.blocked ? "true" : "false"}
       data-unjoined={extend.unjoined?.refusal ?? ""}
     >
-      <p>{extend.continuing ? "From the last end laid" : "On the open end pointed at"}</p>
       <ol aria-label="Choices for the next piece">
         {extend.choices.map((choice, index) => (
           <li key={`${choice.kind}-${index}`}>
@@ -373,17 +364,8 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
           </li>
         ))}
       </ol>
-      {current && <p>{sentence(choiceDetail(current))}</p>}
-      {extend.unjoined && <p>{sentence(unjoinedText(extend.unjoined))}</p>}
     </div>
   );
-}
-
-function clearanceText(height: TrackHeightView): string {
-  const train = height.tallestTrain;
-  if (!train)
-    return "Bridges over track are checked once the bundled and imported trains are measured.";
-  return `Track over other track should leave ${heightText(train.heightLdu)} above the lower rails, the height of the tallest train, ${train.model}. A lower bridge is laid and reported.`;
 }
 
 export function TrackHeightPanel({
@@ -438,24 +420,7 @@ export function TrackHeightPanel({
           </button>
         ))}
       </div>
-      <p>
-        {`Ramps climb ${rampPlates} ${rampPlates === 1 ? "plate" : "plates"} per straight (${tenths.format(height.gradePercent)} % grade) `}
-        <span
-          className="part-badge"
-          data-badge="unverified"
-          title="No source gives a maximum grade for LEGO trains; 1 plate per 16 studs is one club's convention."
-        >
-          unverified
-        </span>
-      </p>
-      <p>{clearanceText(height)}</p>
-      {snapshot.track?.placingPiers && <p role="status">Building the run's piers…</p>}
-      <p className="toolbar-hint">
-        Page Up and Page Down change the height (Shift for a brick). New runs start at this height;
-        runs from an open end ramp toward it. Raised pieces get brick piers where their anti-studs
-        meet studs, and a ramp piece is supported when each end rests on a pier at that end's height
-        or joins supported level track.
-      </p>
+      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
     </section>
   );
 }
@@ -464,20 +429,14 @@ function piecesText(count: number): string {
   return `${integer.format(count)} ${count === 1 ? "piece" : "pieces"}`;
 }
 
-function endAt(end: TrackEndView): string {
-  return `${studsText(end.xLdu)}, ${studsText(end.zLdu)}`;
-}
-
 function loopText(closure: LoopClosureView): string {
-  const parts = closure.parts
+  return closure.parts
     .map((line) => `${integer.format(line.count)} × ${line.part} ${line.title}`)
     .join(", ");
-  return `${sentence(parts)} It joins the open ends at studs ${endAt(closure.from)} and ${endAt(closure.to)}, ${studsText(closure.gapLdu)} studs apart.`;
 }
 
 function checkingText(loops: TrackLoopsView): string {
-  const progress = loops.pairs === null ? "" : `: ${loops.checked} of ${loops.pairs}`;
-  return `Checking pairs of open ends${progress}…`;
+  return loops.pairs === null ? "Checking…" : `Checking ${loops.checked} of ${loops.pairs}…`;
 }
 
 export function TrackLoopsPanel({
@@ -519,31 +478,20 @@ export function TrackLoopsPanel({
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
+                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
               >
                 {`Close with ${piecesText(closure.pieces)}`}
               </button>
-              <p>{loopText(closure)}</p>
             </li>
           ))}
         </ol>
       )}
-      {unlisted > 0 && (
-        <p>{`${integer.format(unlisted)} more ${unlisted === 1 ? "gap closes" : "gaps close"} farther apart.`}</p>
-      )}
+      {unlisted > 0 && <p>{`${integer.format(unlisted)} more`}</p>}
       {scanning && <p role="status">{checkingText(loops)}</p>}
       {!scanning && loops.waiting > 0 && (
-        <p role="status">{`${integer.format(loops.waiting)} ${loops.waiting === 1 ? "pair waits" : "pairs wait"} for a model's studs to be checked, and ${loops.waiting === 1 ? "is" : "are"} checked again once they are.`}</p>
+        <p role="status">{`${integer.format(loops.waiting)} waiting on studs`}</p>
       )}
-      {!scanning && loops.waiting === 0 && loops.closures.length === 0 && (
-        <p>
-          No pair of open ends facing each other nearby closes exactly with this kit's straights and
-          curves without crossing track, a model or itself.
-        </p>
-      )}
-      <p className="toolbar-hint">
-        Point at a Close button to preview its run. O closes the nearest gap. Each close is one undo
-        step.
-      </p>
+      {!scanning && loops.waiting === 0 && loops.closures.length === 0 && <p>No exact closes</p>}
     </section>
   );
 }
@@ -561,13 +509,6 @@ export function TrackExtendPanel({
     <section className="inspector track-extend-panel" aria-label="Next piece">
       <h2>Next piece</h2>
       <ExtendStrip editor={editor} extend={extend} />
-      <p className="toolbar-hint">
-        Click the preview or press Enter to lay it, and keep going from its far end. W, A and D lay
-        a straight, a left curve or a right curve. Click a track piece in the library to lay it on
-        the last end laid; it stays previewed on its far end, Enter lays another, and Q turns it to
-        attach by its next end. Pick another choice here, or step through them with , and . (exact
-        joins to nearby ends are among them).
-      </p>
     </section>
   );
 }

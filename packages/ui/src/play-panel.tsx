@@ -38,7 +38,7 @@ interface PlayPanelProps {
 }
 
 function playButtonText(busy: boolean, checkingStuds: boolean, onRails: number): string {
-  if (busy) return "Starting the trains…";
+  if (busy) return "Starting…";
   if (checkingStuds) return "Checking studs";
   return `Run ${onRails > 1 ? `${onRails} trains` : "the train"} (${shortcutText("play")})`;
 }
@@ -103,10 +103,7 @@ export function PlayPanel({
               ))}
             </ul>
           ) : (
-            <p className="toolbar-hint">
-              In Build, hold a train over laid track: it sets itself on the rails there. R turns it
-              round.
-            </p>
+            <p className="toolbar-hint">No trains on the rails</p>
           )}
           <button
             type="button"
@@ -123,10 +120,6 @@ export function PlayPanel({
             </p>
           )}
           {snapshot.error && <p className="play-error">{snapshot.error}</p>}
-          <p className="toolbar-hint">
-            Every train starts where it stands on the rails. Open ends are live: run off one and the
-            train derails.
-          </p>
         </div>
       )}
       {running && (
@@ -152,10 +145,7 @@ export function PlayPanel({
           </p>
           {snapshot.derailSpeedLduPerS > 0 && (
             <div className="play-derailed" role="alert">
-              <span>
-                Derailed: ran off an open end at {studsPerSecond(snapshot.derailSpeedLduPerS)}{" "}
-                studs/s.
-              </span>
+              <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
               <button type="button" data-action="rerail" onClick={() => play.rerail()}>
                 Rerail ({shortcutText("rerail")})
               </button>
@@ -198,14 +188,9 @@ export function PlayPanel({
               checked={snapshot.following}
               onChange={(event) => followWith(camera, play, event.target.checked)}
             />
-            Follow the train
+            Follow
           </label>
           {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
-          <p className="toolbar-hint">
-            {shortcutText("throttle-up")}/{shortcutText("throttle-down")} throttle,{" "}
-            {shortcutText("stop-train")} stops, {shortcutText("rerail")} rerails. Going the other
-            way brakes, stops and reverses. Click a lever on the layout to throw its switch.
-          </p>
           <RunningGearPanel gear={runningGear} />
         </div>
       )}

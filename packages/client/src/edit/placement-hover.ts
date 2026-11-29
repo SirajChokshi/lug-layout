@@ -31,7 +31,6 @@ export interface HoverMateCount {
   readonly jointIds: ReadonlySet<number>;
   readonly partners: ReadonlyArray<PlacedModelView>;
   readonly inferred: number;
-  readonly unverified: number;
 }
 
 export interface HoverWait {

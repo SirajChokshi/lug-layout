@@ -50,11 +50,12 @@ const PALETTE_FIELDS = [
   "activeItem",
   "mode",
   "status",
-  "trackNotDrawable",
   "trackTools",
   "readOnly",
   "roadKits",
   "roadKit",
+  "snapRoads",
+  "showJoins",
   "pendingItem",
   "allowThirdParty",
   "thirdPartyVendors",
@@ -265,8 +266,8 @@ function ColorPicker({
       </div>
       <p className="palette-color-name" data-color-name={current ? current.color.code : ""}>
         {current
-          ? `${colorDisplayName(current.color.name)}: made in ${current.parts} of these ${noun}`
-          : `${choices.length} colours, each one Rebrickable lists as produced`}
+          ? `${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`
+          : `${choices.length} colours`}
       </p>
     </div>
   );
@@ -286,7 +287,7 @@ function CustomBadge({ item }: { readonly item: CatalogItemView }) {
     <span
       className="part-badge"
       data-badge="custom"
-      title={`${item.customParts} custom ${item.customParts === 1 ? "part" : "parts"} from the file: drawn on this device only, connectors read at import and flagged unverified, never counted as buyable`}
+      title={`${item.customParts} custom ${item.customParts === 1 ? "part" : "parts"} from your file`}
     >
       custom
     </span>
@@ -334,11 +335,7 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
         <span className="catalog-name">{item.label}</span>
       </button>
       <span className="palette-item-side">
-        <span
-          className="part-badge"
-          data-badge="not-placeable"
-          title={`Can't be placed yet: ${reason}`}
-        >
+        <span className="part-badge" data-badge="not-placeable" title={reason}>
           not placeable
         </span>
         <FavoriteStar entryKey={item.group} title={item.label} />
@@ -365,7 +362,7 @@ function TrackSection({
     (item) => item.listedUnder !== null && item.group !== TRACK_BLUEPRINT_GROUP,
   );
   return (
-    <Section id="track" title="Track" count={`${pieces.length} real pieces`}>
+    <Section id="track" title="Track" count={`${pieces.length} pieces`}>
       {tools.map((tool) => {
         const drawing = snapshot.activeItem === tool.id;
         const state = snapshot.trackTools.find((candidate) => candidate.item === tool.id);
@@ -381,22 +378,9 @@ function TrackSection({
             onClick={() => choosePaletteItem(editor, snapshot, tool)}
           >
             {tool.shortLabel} {state?.active === true && <FirstChord id="draw-track" />}
-            {state?.status === "unverified" && (
-              <span
-                className="part-badge"
-                data-badge="unverified"
-                title="Its curves' connector poses come from the part file but aren't certified, so its joins are only as exact as those poses."
-              >
-                unverified
-              </span>
-            )}
           </button>
         );
       })}
-      <p className="palette-hint">
-        Drag on the ground to lay a run. Start or release on an open end (amber arrow) to join it
-        exactly; red arrows mark ends that nearly meet but don't join.
-      </p>
       <ThirdPartyToggle editor={editor} snapshot={snapshot} />
       <ul className="palette-pieces" aria-label="Single track pieces">
         {pieces.map((item) => (
@@ -409,7 +393,7 @@ function TrackSection({
               onClick={() => choosePaletteItem(editor, snapshot, item)}
             >
               <span className="catalog-name">
-                {item.label} <PieceBadges item={item} />
+                {item.label} <ThirdPartyBadge item={item} />
               </span>
               <span className="catalog-meta">
                 {item.studsWide}×{item.studsDeep} studs
@@ -439,35 +423,7 @@ function TrackSection({
               </li>
             ))}
           </ul>
-          <p className="palette-hint">
-            A blueprint lays a whole piece of layout from real pieces as one step. Hold a passing
-            siding over a straight run and it drops in place of the straights it covers;{" "}
-            <FirstChord id="next-track-choice" /> and <FirstChord id="previous-track-choice" /> make
-            it longer or shorter.
-          </p>
         </>
-      )}
-      <p className="palette-hint">
-        While you draw from an end, clicking a piece lays it there exactly and Enter lays another.
-        Otherwise pick one piece and click to lay it: near an open end it attaches exactly. Click a
-        laid switch to throw it.
-      </p>
-      <ul className="palette-keys" aria-label="Keys while holding a piece">
-        <li>
-          <FirstChord id="next-connector" /> next end
-        </li>
-        <li>
-          <FirstChord id="rotate" /> quarter turn
-        </li>
-        <li>
-          <FirstChord id="flip-switch" /> swap a switch
-        </li>
-      </ul>
-      {snapshot.trackNotDrawable.length > 0 && (
-        <p className="palette-note" data-not-drawable={snapshot.trackNotDrawable.length}>
-          In the bundle but not drawable yet:{" "}
-          {snapshot.trackNotDrawable.map((part) => `${part.id} ${part.title}`).join("; ")}.
-        </p>
       )}
     </Section>
   );
@@ -478,7 +434,7 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
   const vendors = snapshot.thirdPartyVendors.join(", ");
   return (
     <div className="palette-third-party">
-      <label className="palette-toggle">
+      <label className="palette-toggle" title="Not LEGO parts">
         <input
           type="checkbox"
           data-third-party-toggle=""
@@ -488,11 +444,6 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
         />
         Third-party track ({vendors})
       </label>
-      <p className="palette-hint">
-        {snapshot.allowThirdParty
-          ? `Wide curves drawn from ${vendors}' own LDraw files. They join any track exactly, and the parts list marks them third-party.`
-          : `Turn on to lay wide curves from ${vendors}. They're not LEGO parts.`}
-      </p>
       {snapshot.thirdPartyRefusal !== null && (
         <p className="palette-note" role="status" data-third-party-refusal="">
           {snapshot.thirdPartyRefusal}
@@ -502,28 +453,16 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
   );
 }
 
-function PieceBadges({ item }: { readonly item: CatalogItemView }) {
+function ThirdPartyBadge({ item }: { readonly item: CatalogItemView }) {
+  if (item.thirdPartyVendor === undefined) return null;
   return (
-    <>
-      {item.thirdPartyVendor !== undefined && (
-        <span
-          className="part-badge"
-          data-badge="third-party"
-          title={`A ${item.thirdPartyVendor} part, not LEGO: drawn from the vendor's own LDraw file`}
-        >
-          third-party
-        </span>
-      )}{" "}
-      {item.unverified === true && (
-        <span
-          className="part-badge"
-          data-badge="unverified"
-          title="Its connector poses are derived from the part file but aren't certified, so its joins are only as exact as those poses."
-        >
-          unverified
-        </span>
-      )}
-    </>
+    <span
+      className="part-badge"
+      data-badge="third-party"
+      title={`${item.thirdPartyVendor}, not LEGO`}
+    >
+      third-party
+    </span>
   );
 }
 
@@ -555,7 +494,7 @@ function PaintedSection({
       <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
         <p className="palette-hint" data-not-offered={color}>
-          No {noun.replace(/s$/u, "")} is made in the current colour, so these show every colour.
+          Not made in this colour
         </p>
       )}
       <ul className="palette-rows">{rows.map((shown) => row(shown))}</ul>
@@ -715,9 +654,8 @@ function tabName(tab: PaletteTab): string {
   return CATEGORY_LABEL[tab];
 }
 
-const SHARED_PLACEHOLDER = "Search: 3811, tan 16x16, crossroads";
-const SEARCH_SYNTAX =
-  'Words must all match. "Quote a phrase", -word excludes, #3811 matches numbers only, and a colour name narrows the colours.';
+const SHARED_PLACEHOLDER = "Search parts and sets";
+const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
 
 function searchPlaceholder(scope: LibraryFilterScope, tab: PaletteTab): string {
   return scope === "per-tab" ? `Search ${tabName(tab)}` : SHARED_PLACEHOLDER;
@@ -737,11 +675,7 @@ function ScopeToggle({
       className="palette-scope"
       data-action="search-per-tab"
       aria-pressed={perTab}
-      title={
-        perTab
-          ? "Each tab keeps its own search and colour, remembered across visits. Click to use one search for every tab."
-          : "One search for every tab. Click to give each tab its own search and colour, remembered across visits."
-      }
+      title="Keep a separate search on each tab"
       onClick={() => search.setScope(perTab ? "shared" : "per-tab")}
     >
       Search per tab
@@ -935,9 +869,6 @@ export const PalettePanel = memo(function PalettePanel({
             />
           </div>
           <div className="palette-list" ref={listRef}>
-            <p className="palette-hint palette-how">
-              Click a part, then the ground to place copies, or drag it straight onto the layout.
-            </p>
             {listing ? (
               <>
                 <ul
@@ -994,7 +925,7 @@ export const PalettePanel = memo(function PalettePanel({
             )}
             {searching && status === "offline" && (
               <p className="palette-hint" data-search-offline>
-                Search offline: showing palette matches only.
+                Search offline
               </p>
             )}
             {searching &&
@@ -1002,13 +933,12 @@ export const PalettePanel = memo(function PalettePanel({
               (library?.hits.length ?? 0) === 0 &&
               (omrSets?.hits.length ?? 0) === 0 && (
                 <p className="palette-empty" data-no-results>
-                  Nothing matches “{query}”{tab === "all" ? "" : ` in ${tabName(tab)}`}. Try a part
-                  number like 3811, a size like 16x16, or a colour like tan.
+                  No matches
                 </p>
               )}
             {!searching && tab === "favorites" && nothingListed && (
               <p className="palette-empty" data-no-favorites>
-                No favourites yet. Star a part with ☆ to keep it here.
+                No favourites
               </p>
             )}
           </div>

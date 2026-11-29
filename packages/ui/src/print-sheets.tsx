@@ -161,9 +161,9 @@ function requestOf(set: SheetSet): SheetRequest {
 }
 
 function savedLines(file: SheetFile, format: SheetFormat): ReadonlyArray<string> {
-  const print = format === "png" ? "" : " Print at 100% (actual size).";
+  const print = format === "png" ? "" : " · print at 100%";
   return [
-    `Saved ${file.pages === 1 ? "1 page" : `${file.pages} pages`} as ${file.fileName}.${print}`,
+    `Saved ${file.pages === 1 ? "1 page" : `${file.pages} pages`} as ${file.fileName}${print}`,
     ...file.notes,
   ];
 }
@@ -401,7 +401,7 @@ export function PrintSheets({
           type="button"
           data-action="download-sheets"
           disabled={problems.length > 0}
-          title="Download this sheet with its title block, legend and key"
+          title="With title block, legend and key"
           onClick={() =>
             void sheets
               .download(editor, plan.id, requestOf(chosen))
@@ -414,7 +414,7 @@ export function PrintSheets({
           type="button"
           data-action="download-all-sheets"
           disabled={!allValid}
-          title="Download every sheet of this plan in one file, in the format chosen above"
+          title="Every sheet in one file"
           onClick={() =>
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
