@@ -246,10 +246,6 @@
   --tone: var(--tool-place);
 }
 
-.tool-hud[data-tone="erase"] {
-  --tone: var(--tool-erase);
-}
-
 .tool-hud[data-tone="track"] {
   --tone: var(--tool-track);
 }

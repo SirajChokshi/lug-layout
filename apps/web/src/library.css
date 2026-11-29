@@ -912,20 +912,6 @@
   cursor: grabbing;
 }
 
-.road-kits {
-  margin: 0 0 var(--space-4);
-}
-
-.road-kits .palette-toggle {
-  margin-top: var(--space-3);
-  font-weight: var(--weight-medium);
-}
-
-.road-kit-list {
-  margin-top: var(--space-4);
-}
-
-.road-kit,
 .palette-kit {
   width: 100%;
   display: flex;
@@ -941,24 +927,16 @@
   cursor: pointer;
 }
 
-.road-kit:hover,
 .palette-kit:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
 
-.road-kit[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.road-kit-name,
 .palette-kit-name {
   font-size: var(--text-body);
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
 
-.road-kit-meta,
 .palette-kit-meta {
   color: var(--text-muted);
   font-size: var(--text-caption);
@@ -1019,29 +997,6 @@
 .kit-add:disabled {
   cursor: default;
   opacity: 0.45;
-}
-
-.road-kit-shapes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.road-shape {
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  font-size: var(--text-caption);
-}
-
-.road-shape.has {
-  background: var(--status-ok-soft);
-  color: var(--status-ok);
-}
-
-.road-shape.missing {
-  background: var(--surface-sunken);
-  color: var(--text-muted);
-  text-decoration: line-through;
 }
 
 .palette-shelf + .palette-shelf {

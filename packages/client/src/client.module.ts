@@ -49,7 +49,6 @@ import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
 import { EditorFrameLoop } from "./edit/editor-frame-loop.ts";
-import { RoadEditSession } from "./edit/road-edit-session.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
@@ -162,7 +161,6 @@ import {
   TRADEMARK_DISCLAIMER,
   PLACEABLE_CATALOG,
   EDITOR_FRAME_LOOP,
-  ROAD_EDIT_SESSION,
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
   TRACK_WORLD,
@@ -192,7 +190,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TRACK_WORLD).to(TrackWorld).inSingletonScope();
   bind(TRACK_EDIT_SESSION).to(TrackEditSession).inSingletonScope();
   bind(TRACK_PATH_SELECTION).to(TrackPathSelection).inSingletonScope();
-  bind(ROAD_EDIT_SESSION).to(RoadEditSession).inSingletonScope();
   bind(EDITOR_CAMERA).to(EditorCamera).inSingletonScope();
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();

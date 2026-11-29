@@ -40,7 +40,6 @@ import { FirstChord } from "./keys.tsx";
 import { LibraryPartResults } from "./library-part-results.tsx";
 import { OmrSetResults } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
-import { RoadKitList } from "./road-draw-panel.tsx";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 
@@ -53,10 +52,6 @@ const PALETTE_FIELDS = [
   "status",
   "trackTools",
   "readOnly",
-  "roadKits",
-  "roadKit",
-  "snapRoads",
-  "showJoins",
   "pendingItem",
   "allowThirdParty",
   "thirdPartyVendors",
@@ -336,12 +331,12 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
         <span className="catalog-name">{item.label}</span>
       </button>
       <span className="palette-item-side">
-        <span className="part-badge" data-badge="not-placeable" title={reason}>
+        <span className="part-badge" data-badge="not-placeable">
           not placeable
         </span>
         <FavoriteStar entryKey={item.group} title={item.label} />
       </span>
-      <p className="palette-unplaceable-reason">Can't be placed: {reason}</p>
+      <p className="palette-unplaceable-reason">{reason}</p>
     </li>
   );
 }
@@ -477,7 +472,6 @@ function PaintedSection({
   readonly color: number | null;
   readonly onChooseColor: (code: number | null) => void;
 }) {
-  const { editor, snapshot } = props;
   const { category, colors, rows, unmade } = section;
   const noun = category === "road" ? "road plates" : "baseplates";
   const row = (shown: PaletteRow) => (
@@ -489,9 +483,6 @@ function PaintedSection({
       title={CATEGORY_LABEL[category]}
       count={colorCount([...rows, ...unmade].map((shown) => shown.entry))}
     >
-      {category === "road" && (
-        <RoadKitList editor={editor} snapshot={snapshot} kits={snapshot.roadKits} />
-      )}
       <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
         <p className="palette-hint" data-not-offered={color}>
