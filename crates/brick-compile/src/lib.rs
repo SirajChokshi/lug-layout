@@ -29,6 +29,7 @@ pub mod rolling;
 pub mod stud_fit;
 pub mod studio;
 pub mod surface;
+pub mod table;
 pub mod technic;
 pub mod top_surface;
 pub mod trig;

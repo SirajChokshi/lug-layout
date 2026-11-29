@@ -9,6 +9,7 @@ use brick_compile::flatten::Library;
 
 pub mod errata;
 pub mod rails;
+pub mod shipped;
 
 const COMMENTED_SNAP: &str = "0 //!LDCAD SNAP_";
 const LIVE_SNAP: &str = "0 !LDCAD SNAP_";

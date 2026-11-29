@@ -287,6 +287,28 @@ impl Exact {
         }
     }
 
+    pub fn rem_euclid(&self, modulus: u32) -> Exact {
+        let divisor = BigInt::from(modulus) * power_of_ten(self.places);
+        let remainder = self.coefficient.big() % &divisor;
+        let remainder = if remainder.sign() == num_bigint::Sign::Minus {
+            remainder + divisor
+        } else {
+            remainder
+        };
+        Exact {
+            coefficient: Coefficient::from_big(remainder),
+            places: self.places,
+        }
+    }
+
+    pub fn abs(&self) -> Exact {
+        if self.sign() == Ordering::Less {
+            self.neg()
+        } else {
+            self.clone()
+        }
+    }
+
     pub fn sign(&self) -> Ordering {
         self.coefficient.sign()
     }

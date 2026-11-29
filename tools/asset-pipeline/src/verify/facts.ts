@@ -11,7 +11,7 @@ import {
 } from "../track/track-catalog.ts";
 import { LEVEL_CROSSING_FILE, levelCrossingData } from "../crossing/level-crossing.ts";
 import { measureBaseplate } from "./geometry.ts";
-import { buildGeometryReport } from "./geometry-report.ts";
+import { buildGeometryReport, type DerivedTablePlane } from "./geometry-report.ts";
 import { auditGroups, closureLicenses } from "./license-audit.ts";
 import { measureMagnetSeat, type MagnetModel } from "./magnet-seat.ts";
 import { roadBaseplateScene, singlePartScene, switchParallelScene } from "./scenes.ts";
@@ -132,11 +132,13 @@ export function geometryReports(
   shadowLibrary: LdrawLibrary,
   topStudPrimitives: ReadonlyArray<string>,
   trackParts: ReadonlyArray<string>,
+  tablePlane: DerivedTablePlane,
 ): ReadonlyArray<FactReport> {
   const geometry = buildGeometryReport(
     { official: library, shadow: shadowLibrary },
     topStudPrimitives,
     trackParts,
+    tablePlane,
   );
   const roadPlates = ROAD_SCENE_PLATES.map((part) => {
     const plate = geometry.baseplates.find((measured) => measured.part === part);
