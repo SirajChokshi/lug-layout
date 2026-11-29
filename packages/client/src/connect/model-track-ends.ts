@@ -33,7 +33,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import type { PlacedCatalogTrack, PoseStatus, TrackCatalog } from "@brr/schema/bundle";
+import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
 
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
@@ -646,16 +646,17 @@ function composeAffineInto(
   }
 }
 
-export function placedCatalogSubParts(
-  table: ReadonlyArray<PlacedCatalogTrack>,
-): ReadonlyArray<PlacedTrackSubPart> {
-  return table.flatMap(({ part, pieces }) =>
-    pieces.map((piece) => ({
-      partId: part,
-      catalogPart: piece.part,
-      matrix: Float64Array.from(piece.matrix, Number),
-    })),
-  );
+export function placedCatalogSubParts(catalog: TrackCatalog): ReadonlyArray<PlacedTrackSubPart> {
+  const pieceParts = new Set(catalog.pieces.flatMap(partsOfPiece));
+  return (catalog.placedBy ?? [])
+    .filter(({ part }) => !pieceParts.has(part))
+    .flatMap(({ part, pieces }) =>
+      pieces.map((piece) => ({
+        partId: part,
+        catalogPart: piece.part,
+        matrix: Float64Array.from(piece.matrix, Number),
+      })),
+    );
 }
 
 function placedByPartIndex(

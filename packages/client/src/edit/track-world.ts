@@ -214,7 +214,7 @@ export class TrackWorld implements ITrackWorld {
     this.modelBands.clear();
     this.bundle = bundle;
     this.trackCatalog = bundle.trackCatalog;
-    this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog.placedBy ?? []);
+    this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
     this.catalog.parts().forEach((part, index) => {
