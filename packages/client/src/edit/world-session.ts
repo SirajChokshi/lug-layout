@@ -90,7 +90,7 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
-import { frameVariantFile } from "./frame-variant.ts";
+import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { creditsForPlan, creditsForWorld, exportFileName, planFileName } from "./world-credits.ts";
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
@@ -169,6 +169,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: ImportedFile, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
+  frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<ReadonlyArray<Issue>>;
   selectionContents(): Decoded<MemberRecords>;
@@ -1249,9 +1250,13 @@ export class WorldSession implements IWorldSession {
       ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
       : undefined;
     if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
-    const variant = frameVariantFile(source, offsetSixteenths);
-    if (!variant) return { kind: "refused", reason: `${source.name} is not an LDraw text file` };
-    return this.addModelFile(variant, "quiet");
+    let frame: FrameSource;
+    try {
+      frame = await this.editedWorld().frameSource(source);
+    } catch (error) {
+      return { kind: "refused", reason: errorText(error) };
+    }
+    return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {

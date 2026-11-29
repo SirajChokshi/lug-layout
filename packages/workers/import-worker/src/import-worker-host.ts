@@ -6,6 +6,7 @@ import {
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
+  type StudioSourceRequest,
   type WarmCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
@@ -32,6 +33,7 @@ export class ImportWorkerHost {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | StudioSourceRequest
     | WarmCompilerRequest
     | BakeHelperHandoff
   >;
@@ -76,6 +78,13 @@ export class ImportWorkerHost {
               (error: unknown) =>
                 this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
             );
+          return;
+        case "studioSource":
+          this.service.studioSource(message).then(
+            (source) => this.endpoint.reply(id, { kind: "studioSource", source }),
+            (error: unknown) =>
+              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+          );
           return;
         case "warmCompiler":
           this.compilers.load(message.compilerUrl).catch(() => undefined);

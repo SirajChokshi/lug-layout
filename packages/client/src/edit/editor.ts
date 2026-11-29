@@ -179,12 +179,9 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
-import {
-  FRAME_OFFSET_INTS,
-  FrameSnap,
-  addFrameOffsets,
-  frameOffsetKey,
-} from "../connect/frame-snap.ts";
+import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
+import { FrameVariants } from "./frame-variants.ts";
+import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type {
   HoverRefusalHit,
@@ -578,6 +575,7 @@ export interface EditorSnapshot
   readonly lastRefusal: RefusedClick | null;
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
+  readonly frameRefusal: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -752,12 +750,11 @@ const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
-const NO_FRAME_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
 const RAY_DIRECTION = 3;
 
-interface FrameFamily {
-  readonly source: string;
-  readonly offset: Int32Array;
+function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
+  const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
+  return `${label} can't seat where its connectors meet that partner: it would sit ${offset.join(" ")} LDU off its own frame, and that copy couldn't be made (${reason}). It still places where its own frame fits.`;
 }
 
 function isZeroOffset(offset: Int32Array): boolean {
@@ -1547,6 +1544,7 @@ export class Editor implements IEditor, IEditedWorld {
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
+    frameRefusal: null,
     coldStartMs: null,
     roadKits: [],
     roadKit: null,
@@ -1769,11 +1767,15 @@ export class Editor implements IEditor, IEditedWorld {
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
-  private readonly frameFamilies = new Map<string, FrameFamily>();
-  private readonly frameVariants = new Map<string, string>();
-  private frameRequest: string | null = null;
+  private readonly frameVariants = new FrameVariants({
+    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    built: (variant, held) => {
+      if (this.active?.id === held && this.hovering) this.chooseItem(variant);
+    },
+    refused: (source, offset, reason) =>
+      this.update({ frameRefusal: frameRefusalText(this.labelOf(source), offset, reason) }),
+  });
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
-  private readonly frameTarget = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
@@ -2373,6 +2375,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   prepareImportedModel(file: ImportedFile): void {
     this.catalog.prepareImport(file);
+  }
+
+  frameSource(file: ImportedFile): Promise<FrameSource> {
+    return this.catalog.frameSource(file);
   }
 
   warmModelImports(): void {
@@ -3166,7 +3172,7 @@ export class Editor implements IEditor, IEditedWorld {
   private followFrame(placeable: Placeable, held: ModelConnectors): void {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
-    const { frameOffset, frameTarget, frameSeat } = this;
+    const { frameOffset, frameSeat } = this;
     const found = this.frameSnap.nearest(
       held,
       rot,
@@ -3187,27 +3193,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.pick.z = frameSeat[2] ?? this.pick.z;
       return;
     }
-    const family = this.frameFamilies.get(placeable.id) ?? {
-      source: placeable.id,
-      offset: NO_FRAME_OFFSET,
-    };
-    addFrameOffsets(family.offset, frameOffset, frameTarget);
-    const key = `${family.source} ${frameOffsetKey(frameTarget)}`;
-    const known = this.frameVariants.get(key);
-    if (known !== undefined) {
-      if (this.catalog.itemRefId(known) !== null) this.chooseItem(known);
-      return;
-    }
-    if (this.frameRequest === key) return;
-    this.frameRequest = key;
-    const offset = Int32Array.from(frameTarget);
-    void this.session.addFrameVariant(family.source, offset).then((outcome) => {
-      if (this.frameRequest === key) this.frameRequest = null;
-      if (outcome.kind !== "added") return;
-      this.frameFamilies.set(outcome.item, { source: family.source, offset });
-      this.frameVariants.set(key, outcome.item);
-      if (this.active?.id === placeable.id && this.hovering) this.chooseItem(outcome.item);
-    });
+    const variant = this.frameVariants.variantFor(placeable.id, frameOffset);
+    if (variant !== null && this.catalog.itemRefId(variant) !== null) this.chooseItem(variant);
   }
 
   private connectorsNearRay(reachLdu: number): number {
