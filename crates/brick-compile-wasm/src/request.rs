@@ -79,6 +79,10 @@ pub enum Operation {
         #[serde(default)]
         vehicles: Option<VehicleInputs>,
     },
+    WheelsetRides {
+        surfaces: Vec<serde_json::Value>,
+        heads: Vec<serde_json::Value>,
+    },
     Bake {
         stud_primitives: Vec<String>,
         unofficial_allowlist: Vec<String>,

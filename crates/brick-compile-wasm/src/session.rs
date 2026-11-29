@@ -15,7 +15,9 @@ use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::BakeRecord;
 use brick_compile::studio::read_io;
-use brick_compile::vehicle::{measured_members, part_bounds, PartFace, RunningGear, Vehicle};
+use brick_compile::vehicle::{
+    measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
+};
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -151,6 +153,16 @@ impl Session {
                 Ok(map) => Reply::BlueBrickRead { map },
                 Err(error) => Reply::from(error),
             }),
+            Operation::WheelsetRides { surfaces, heads } => Ok(
+                match wheelset_rides_json(
+                    serde_json::json!({ "surfaces": surfaces, "heads": heads }),
+                ) {
+                    Ok(mut reply) => Reply::WheelsetRides {
+                        wheelsets: reply["wheelsets"].take(),
+                    },
+                    Err(message) => Reply::Error { message },
+                },
+            ),
             Operation::Compile {
                 lod,
                 stud_primitives,

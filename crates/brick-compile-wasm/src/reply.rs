@@ -167,6 +167,8 @@ pub enum Reply {
     },
     #[serde(rename = "failed")]
     BakeFailed { message: String },
+    #[serde(rename = "rides")]
+    WheelsetRides { wheelsets: serde_json::Value },
     #[serde(rename = "error")]
     Error { message: String },
 }

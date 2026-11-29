@@ -2,11 +2,16 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use num_bigint::BigInt;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
 use crate::affine::{Affine, Vec3};
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 use crate::connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
+use crate::exact::ExactRational;
 use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
 use crate::identify::SIXTEENTHS_PER_LDU;
 use crate::lattice::{describe_malformed, MalformedGeometry};
@@ -14,7 +19,7 @@ use crate::model::ModelInstance;
 use crate::pieces::PieceNumbering;
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::trig::{atan2, planar_length};
-use crate::wheelset::wheelsets;
+use crate::wheelset::{wheelsets, WheelsetProfile};
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -23,6 +28,7 @@ const MAX_RAIL_DECIMAL_PLACES: u32 = 9;
 const HALVES: i32 = 2;
 const HALF_SIXTEENTHS_PER_LDU: i32 = HALVES * SIXTEENTHS_PER_LDU;
 const UPWARD: u8 = 2;
+const LATTICE_AXES: usize = 3;
 const SEATED_SIXTEENTHS: i32 = 0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,22 +74,15 @@ impl PartFace {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExactHead {
-    inner: i128,
-    outer: i128,
-    places: u32,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct RailHeadBand {
     pub rail_part: String,
     pub inner: f64,
     pub outer: f64,
-    head: ExactHead,
+    head: (ExactRational, ExactRational),
 }
 
-fn plain_decimal(text: &str) -> Option<(i128, u32)> {
+fn plain_decimal(text: &str) -> Option<ExactRational> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
     if whole.is_empty() || !digits(whole) || !digits(fraction) {
@@ -92,8 +91,8 @@ fn plain_decimal(text: &str) -> Option<(i128, u32)> {
     let places = u32::try_from(fraction.len())
         .ok()
         .filter(|&places| places <= MAX_RAIL_DECIMAL_PLACES)?;
-    let units = format!("{whole}{fraction}").parse::<i128>().ok()?;
-    Some((units, places))
+    let units = format!("{whole}{fraction}").parse::<BigInt>().ok()?;
+    ExactRational::new(units, BigInt::from(10u32).pow(places))
 }
 
 impl RailHeadBand {
@@ -109,16 +108,8 @@ impl RailHeadBand {
                 format!("rail {rail_part}: {text:?} is not a plain non-negative decimal LDU value")
             })
         };
-        let (inner_units, inner_places) = exact(inner)?;
-        let (outer_units, outer_places) = exact(outer)?;
-        let places = inner_places.max(outer_places);
-        let scaled = |units: i128, from: u32| units * 10i128.pow(places - from);
-        let head = ExactHead {
-            inner: scaled(inner_units, inner_places),
-            outer: scaled(outer_units, outer_places),
-            places,
-        };
-        if head.inner >= head.outer {
+        let head = (exact(inner)?, exact(outer)?);
+        if head.0.compare(&head.1) != Ordering::Less {
             return Err(format!(
                 "rail {rail_part}: its head band {inner}..{outer} is empty"
             ));
@@ -128,6 +119,24 @@ impl RailHeadBand {
             inner: ldu(inner)?,
             outer: ldu(outer)?,
             head,
+        })
+    }
+
+    pub fn from_rationals(
+        rail_part: &str,
+        inner: ExactRational,
+        outer: ExactRational,
+    ) -> Result<Self, String> {
+        if inner.sign() == Ordering::Less || inner.compare(&outer) != Ordering::Less {
+            return Err(format!(
+                "rail {rail_part}: a head band must run outward from the centre side"
+            ));
+        }
+        Ok(RailHeadBand {
+            rail_part: rail_part.to_string(),
+            inner: inner.to_f64(),
+            outer: outer.to_f64(),
+            head: (inner, outer),
         })
     }
 }
@@ -381,112 +390,144 @@ impl PlanFrame {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Fraction {
-    numerator: i128,
-    denominator: i128,
-}
-
-impl Fraction {
-    fn compare(self, other: Fraction) -> Ordering {
-        (self.numerator * other.denominator).cmp(&(other.numerator * self.denominator))
-    }
-
-    fn larger(self, other: Fraction) -> Fraction {
-        if other.compare(self) == Ordering::Greater {
-            other
-        } else {
-            self
-        }
+fn larger(a: ExactRational, b: ExactRational) -> ExactRational {
+    if b.compare(&a) == Ordering::Greater {
+        b
+    } else {
+        a
     }
 }
 
 struct Lane {
-    from: i128,
-    to: i128,
-    radii: [i128; 2],
+    from: ExactRational,
+    to: ExactRational,
+    radii: [ExactRational; 2],
 }
 
 impl Lane {
-    fn radius_at(&self, at: i128) -> Fraction {
-        Fraction {
-            numerator: self.radii[0] * (self.to - at) + self.radii[1] * (at - self.from),
-            denominator: self.to - self.from,
+    fn of(band: &RollingSurface) -> Lane {
+        let steps = |value: i32| ExactRational::integer(i64::from(value));
+        Lane {
+            from: steps(band.from),
+            to: steps(band.to),
+            radii: band.radii.map(steps),
         }
     }
 
-    fn widest_within(&self, lo: i128, hi: i128) -> Option<Fraction> {
-        let (from, to) = (self.from.max(lo), self.to.min(hi));
-        (from < to).then(|| self.radius_at(from).larger(self.radius_at(to)))
+    fn radius_at(&self, at: &ExactRational) -> ExactRational {
+        self.radii[0]
+            .mul(&self.to.sub(at))
+            .add(&self.radii[1].mul(&at.sub(&self.from)))
+            .div(&self.to.sub(&self.from))
+            .expect("a lane runs from below its end")
+    }
+
+    fn widest_within(&self, lo: &ExactRational, hi: &ExactRational) -> Option<ExactRational> {
+        let from = larger(self.from.clone(), lo.clone());
+        let to = if hi.compare(&self.to) == Ordering::Less {
+            hi.clone()
+        } else {
+            self.to.clone()
+        };
+        (from.compare(&to) == Ordering::Less)
+            .then(|| larger(self.radius_at(&from), self.radius_at(&to)))
     }
 }
 
-fn runs(lanes: &[Lane]) -> Vec<[i128; 2]> {
-    let mut spans: Vec<[i128; 2]> = lanes.iter().map(|lane| [lane.from, lane.to]).collect();
-    spans.sort_unstable();
-    let mut merged: Vec<[i128; 2]> = Vec::with_capacity(spans.len());
+fn runs(lanes: &[Lane]) -> Vec<[ExactRational; 2]> {
+    let mut spans: Vec<[ExactRational; 2]> = lanes
+        .iter()
+        .map(|lane| [lane.from.clone(), lane.to.clone()])
+        .collect();
+    spans.sort_by(|a, b| a[0].compare(&b[0]).then(a[1].compare(&b[1])));
+    let mut merged: Vec<[ExactRational; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match merged.last_mut() {
-            Some(last) if from <= last[1] => last[1] = last[1].max(to),
+            Some(last) if from.compare(&last[1]) != Ordering::Greater => {
+                last[1] = larger(last[1].clone(), to);
+            }
             _ => merged.push([from, to]),
         }
     }
     merged
 }
 
-fn run_of(runs: &[[i128; 2]], at: i128) -> Option<usize> {
-    runs.iter().position(|run| run[0] <= at && at <= run[1])
+fn run_of(runs: &[[ExactRational; 2]], at: &ExactRational) -> Option<usize> {
+    runs.iter().position(|run| {
+        run[0].compare(at) != Ordering::Greater && at.compare(&run[1]) != Ordering::Greater
+    })
 }
 
-fn rides(bands: &[RollingSurface], centre: i64, rail: &RailHeadBand) -> Option<Fraction> {
-    let ExactHead {
-        inner,
-        outer,
-        places,
-    } = rail.head;
-    let per_place = 10i128.pow(places);
-    let position = |sixteenths: i32| i128::from(sixteenths) * i128::from(HALVES) * per_place;
+pub fn rides_heads(
+    bands: &[RollingSurface],
+    centre_halves: i64,
+    heads: &[(ExactRational, ExactRational)],
+) -> Option<ExactRational> {
+    let innermost = heads
+        .iter()
+        .map(|(inner, _)| inner)
+        .min_by(|a, b| a.compare(b))?;
+    let per_ldu = ExactRational::integer(i64::from(SIXTEENTHS_PER_LDU));
     let lanes: Vec<Lane> = bands
         .iter()
         .filter(|band| band.from < band.to)
-        .map(|band| Lane {
-            from: position(band.from),
-            to: position(band.to),
-            radii: band.radii.map(i128::from),
-        })
+        .map(Lane::of)
         .collect();
     let runs = runs(&lanes);
-    let centre = i128::from(centre) * per_place;
-    let per_ldu = i128::from(HALF_SIXTEENTHS_PER_LDU);
-    let (inner, outer) = (inner * per_ldu, outer * per_ldu);
-    let mut deepest: Option<Fraction> = None;
+    let centre = ExactRational::ratio(centre_halves, i64::from(HALVES))?;
+    let mut deepest: Option<ExactRational> = None;
     for outward in [true, false] {
-        let (head, gauge) = if outward {
-            ([centre + inner, centre + outer], [centre, centre + inner])
-        } else {
-            ([centre - outer, centre - inner], [centre - inner, centre])
+        let place = |distance: &ExactRational| {
+            let steps = distance.mul(&per_ldu);
+            if outward {
+                centre.add(&steps)
+            } else {
+                centre.sub(&steps)
+            }
         };
-        let mut contact: Option<(Fraction, usize)> = None;
+        let span = |near: ExactRational, far: ExactRational| {
+            if outward {
+                [near, far]
+            } else {
+                [far, near]
+            }
+        };
+        let head_spans: Vec<[ExactRational; 2]> = heads
+            .iter()
+            .map(|(inner, outer)| span(place(inner), place(outer)))
+            .collect();
+        let gauge = span(centre.clone(), place(innermost));
+        let mut contact: Option<(ExactRational, usize)> = None;
         for (index, lane) in lanes.iter().enumerate() {
-            let Some(radius) = lane.widest_within(head[0], head[1]) else {
+            let Some(radius) = head_spans
+                .iter()
+                .filter_map(|[lo, hi]| lane.widest_within(lo, hi))
+                .reduce(larger)
+            else {
                 continue;
             };
-            if contact.is_none_or(|(widest, _)| radius.compare(widest) == Ordering::Greater) {
+            if contact
+                .as_ref()
+                .is_none_or(|(widest, _)| radius.compare(widest) == Ordering::Greater)
+            {
                 contact = Some((radius, index));
             }
         }
         let (contact, tread) = contact?;
-        let run = run_of(&runs, lanes[tread].from);
+        let run = run_of(&runs, &lanes[tread].from);
         let flanged = lanes.iter().any(|lane| {
-            run_of(&runs, lane.from) == run
+            run_of(&runs, &lane.from) == run
                 && lane
-                    .widest_within(gauge[0], gauge[1])
-                    .is_some_and(|radius| radius.compare(contact) == Ordering::Greater)
+                    .widest_within(&gauge[0], &gauge[1])
+                    .is_some_and(|radius| radius.compare(&contact) == Ordering::Greater)
         });
-        if contact.numerator <= 0 || !flanged {
+        if contact.sign() != Ordering::Greater || !flanged {
             return None;
         }
-        deepest = Some(deepest.map_or(contact, |deepest| deepest.larger(contact)));
+        deepest = Some(match deepest {
+            Some(deepest) => larger(deepest, contact),
+            None => contact,
+        });
     }
     deepest
 }
@@ -520,25 +561,152 @@ impl AxleLine {
     }
 }
 
-fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLine> {
+pub struct WheelsetRides {
+    pub profile: WheelsetProfile,
+    pub contacts: Vec<Option<ExactRational>>,
+}
+
+pub fn wheelset_rides(
+    surfaces: &[RollingSurface],
+    heads: &[Vec<(ExactRational, ExactRational)>],
+) -> Vec<WheelsetRides> {
     wheelsets(surfaces)
         .into_iter()
-        .filter_map(|profile| {
+        .map(|profile| {
             let bands: Vec<RollingSurface> = surfaces
                 .iter()
                 .filter(|surface| profile.holds(surface))
                 .copied()
                 .collect();
-            let reach = rails
+            let contacts = heads
                 .iter()
-                .filter_map(|rail| rides(&bands, profile.centre_halves, rail))
-                .reduce(Fraction::larger)?;
+                .map(|head| rides_heads(&bands, profile.centre_halves, head))
+                .collect();
+            WheelsetRides { profile, contacts }
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct SurfaceText {
+    axis: usize,
+    at: [i32; 2],
+    from: i32,
+    to: i32,
+    radii: [i32; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RationalText {
+    numerator: String,
+    denominator: String,
+}
+
+impl RationalText {
+    fn read(&self) -> Result<ExactRational, String> {
+        ExactRational::parse(&self.numerator, &self.denominator).ok_or_else(|| {
+            format!(
+                "{}/{} is not an exact rational with a non-zero denominator",
+                self.numerator, self.denominator
+            )
+        })
+    }
+}
+
+fn rational_text(value: &ExactRational) -> Value {
+    json!({
+        "numerator": value.numerator().to_string(),
+        "denominator": value.denominator().to_string(),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadBandText {
+    inner: RationalText,
+    outer: RationalText,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadText {
+    bands: Vec<HeadBandText>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RidesRequest {
+    surfaces: Vec<SurfaceText>,
+    heads: Vec<HeadText>,
+}
+
+pub fn wheelset_rides_json(request: Value) -> Result<Value, String> {
+    let request: RidesRequest =
+        serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))?;
+    let mut surfaces = Vec::with_capacity(request.surfaces.len());
+    for surface in &request.surfaces {
+        if surface.axis >= LATTICE_AXES {
+            return Err(format!(
+                "a rolling surface's axis {} isn't 0, 1 or 2",
+                surface.axis
+            ));
+        }
+        surfaces.push(RollingSurface {
+            axis: surface.axis,
+            at: surface.at,
+            from: surface.from,
+            to: surface.to,
+            radii: surface.radii,
+        });
+    }
+    let mut heads = Vec::with_capacity(request.heads.len());
+    for (index, head) in request.heads.iter().enumerate() {
+        if head.bands.is_empty() {
+            return Err(format!("head {index} has no bands"));
+        }
+        let mut bands = Vec::with_capacity(head.bands.len());
+        for band in &head.bands {
+            let checked = RailHeadBand::from_rationals(
+                &format!("head {index}"),
+                band.inner.read()?,
+                band.outer.read()?,
+            )?;
+            bands.push(checked.head);
+        }
+        heads.push(bands);
+    }
+    let wheelsets: Vec<Value> = wheelset_rides(&surfaces, &heads)
+        .iter()
+        .map(|riding| {
+            let contacts: Vec<Value> = riding
+                .contacts
+                .iter()
+                .map(|contact| contact.as_ref().map_or(Value::Null, rational_text))
+                .collect();
+            json!({ "wheelset": riding.profile.to_json(), "contacts": contacts })
+        })
+        .collect();
+    Ok(json!({ "wheelsets": wheelsets }))
+}
+
+fn sixteenths_to_ldu(contact: &ExactRational) -> f64 {
+    let [numerator, denominator] = contact.parts_f64();
+    numerator / (denominator * f64::from(SIXTEENTHS_PER_LDU))
+}
+
+fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLine> {
+    let heads: Vec<Vec<(ExactRational, ExactRational)>> =
+        rails.iter().map(|rail| vec![rail.head.clone()]).collect();
+    wheelset_rides(surfaces, &heads)
+        .into_iter()
+        .filter_map(|riding| {
+            let reach = riding.contacts.into_iter().flatten().reduce(larger)?;
             Some(AxleLine {
-                axis: profile.axis,
-                at: profile.at,
-                centre: profile.centre_halves,
-                reach: reach.numerator as f64
-                    / (reach.denominator as f64 * f64::from(SIXTEENTHS_PER_LDU)),
+                axis: riding.profile.axis,
+                at: riding.profile.at,
+                centre: riding.profile.centre_halves,
+                reach: sixteenths_to_ldu(&reach),
             })
         })
         .collect()
@@ -1647,6 +1815,78 @@ mod tests {
         half.iter()
             .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
             .collect()
+    }
+
+    fn rational(numerator: &str, denominator: &str) -> ExactRational {
+        ExactRational::parse(numerator, denominator).expect("a rational")
+    }
+
+    fn decimal(ldu: &str) -> ExactRational {
+        plain_decimal(ldu).expect("a decimal")
+    }
+
+    #[test]
+    fn a_head_whose_edges_are_rationals_no_decimal_reaches_rides_at_their_exact_contact() {
+        let wheelset = [
+            mirrored(&[
+                band(744, 832, [336, 328]),
+                band(704, 744, [464, 336]),
+                band(672, 704, [464, 464]),
+            ]),
+            vec![band(-672, 672, [40, 40])],
+        ]
+        .concat();
+        let curve_end = (
+            rational("182362273440230033498750367", "3849315274119504034253125"),
+            rational("202092250080675151239940352", "3849315274119504034253125"),
+        );
+
+        assert_eq!(
+            rides_heads(&wheelset, 0, &[curve_end]),
+            Some(rational(
+                "14173163442046917376103869128",
+                "42342468015314544376784375"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_ridge_in_a_grooved_head_carries_no_load_and_the_gauge_ends_at_the_innermost_band() {
+        let ridged = [
+            mirrored(&[
+                band(672, 704, [464, 464]),
+                band(704, 744, [464, 336]),
+                band(744, 768, [336, 336]),
+                band(768, 800, [400, 400]),
+                band(800, 832, [336, 336]),
+            ]),
+            vec![band(-672, 672, [40, 40])],
+        ]
+        .concat();
+        let whole = (decimal("46.9"), decimal("53.1"));
+        let groove_sides = [
+            (decimal("50"), decimal("53.1")),
+            (decimal("46.9"), decimal("48")),
+        ];
+        let flange_in_the_groove = [
+            mirrored(&[
+                band(768, 800, [464, 464]),
+                band(744, 768, [336, 336]),
+                band(800, 832, [336, 336]),
+            ]),
+            vec![band(-744, 744, [40, 40])],
+        ]
+        .concat();
+
+        assert_eq!(
+            rides_heads(&ridged, 0, &[whole]),
+            Some(ExactRational::integer(400))
+        );
+        assert_eq!(
+            rides_heads(&ridged, 0, &groove_sides),
+            Some(ExactRational::integer(336))
+        );
+        assert_eq!(rides_heads(&flange_in_the_groove, 0, &groove_sides), None);
     }
 
     #[test]
