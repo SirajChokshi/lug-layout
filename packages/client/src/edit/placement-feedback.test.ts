@@ -457,7 +457,7 @@ function holdingGroup(refusal: string | null): PlacementView {
 
 it.each([
   "brick-2x4 would overlap Plate 2 x 8 in 10014-1 Caboose (2001) at stud 3, -2. Move it clear or turn it.",
-  "MILS Basic Terrain Module would overlap Technic Brick 1 x 4 with Holes in MILS Basic Terrain Module at stud -11, 64. Move it clear or turn it.",
+  "terrain-module would overlap Technic Brick 1 x 4 with Holes in terrain-module at stud -11, 64. Move it clear or turn it.",
   "brick-2x4 has nothing to rest on here: none of its connectors mate, and it isn't on the table. Move it onto studs or onto the table.",
 ])("presents a held group's refusal as it reads, %s, and never a snap or a mate", (refusal) => {
   expect(read(holdingGroup(refusal))).toEqual({

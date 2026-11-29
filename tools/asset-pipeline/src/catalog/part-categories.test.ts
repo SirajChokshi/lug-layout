@@ -166,7 +166,7 @@ describe("palette categories", () => {
         set: { name: "Locomotive", year: 2004, theme: ["Train", "9V"], source: "S13" },
       },
       { name: "10205-1", origin: "omr", set: { name: "Locomotive", year: 2002, source: "S13" } },
-      { name: "mils-plain", origin: "generated" },
+      { name: "baseplate-row", origin: "generated" },
     ] as unknown as Palette["models"];
     expect(paletteCategoryProblems(palette([], models), library, categories)).toEqual([
       "10014-1 is an OMR set with no Rebrickable set name, so the palette would list it by file name",

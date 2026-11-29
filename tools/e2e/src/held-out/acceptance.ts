@@ -25,8 +25,8 @@ export interface AcceptanceInputs {
   readonly bundle: Bundle;
   readonly fetchUrl: FetchFunction;
   readonly pair: ModulePair;
-  readonly templateName: string;
-  readonly templateText: string;
+  readonly customModuleName: string;
+  readonly customModuleText: string;
   readonly bareBaseplate: string;
   readonly repoRoot: string;
 }
@@ -139,7 +139,7 @@ export async function runAcceptance(inputs: AcceptanceInputs): Promise<Acceptanc
   );
   const neighbours = [
     ["generated partner", await importLdraw(pair.partner.names.file, pair.partner.text)],
-    ["palette template content", await importLdraw(inputs.templateName, inputs.templateText)],
+    ["custom terrain module", await importLdraw(inputs.customModuleName, inputs.customModuleText)],
     ["bare baseplate", await importLdraw("baseplate.ldr", inputs.bareBaseplate)],
   ] as const;
   const neighboursImported = neighbours

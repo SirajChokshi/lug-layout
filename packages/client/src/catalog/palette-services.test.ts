@@ -489,23 +489,6 @@ describe("palette search over the editor's catalog", () => {
           "omr:10016-1 (not placeable)",
         ],
       ],
-      [
-        "Modules",
-        [
-          "generated:mils-plain",
-          "generated:mils-road-straight",
-          "generated:mils-road-curve",
-          "generated:mils-road-t-junction",
-          "generated:mils-road-crossroads",
-          "generated:mils-track-straight",
-          "generated:mils-track-curve",
-          "generated:mils-path-straight",
-          "generated:mils-path-curve",
-          "generated:mils-river-straight",
-          "generated:mils-river-curve",
-          "generated:mils-rail-straight",
-        ],
-      ],
       ["Your models", [wagons]],
       ["Other sets", ["omr:10128-1"]],
     ]);
