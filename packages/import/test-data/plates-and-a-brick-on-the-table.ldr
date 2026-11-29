@@ -1,0 +1,10 @@
+0 Custom baseplates, road baseplates and a brick on the bare table
+0 Name: plates-and-a-brick-on-the-table.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 2 480 0 480 1 0 0 0 1 0 0 0 1 3867.dat
+1 72 640 0 0 1 0 0 0 1 0 0 0 1 44336p01.dat
+1 72 0 0 640 0 0 1 0 1 0 -1 0 0 30225b.dat
+1 4 1020 -20 0 1 0 0 0 1 0 0 0 1 3001.dat
