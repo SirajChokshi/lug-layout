@@ -930,7 +930,7 @@ export class Pair {
     this.view([model], [replacement]);
   }
 
-  road(): void {
+  batch(): void {
     const removed: TestModel[] = [];
     for (let k = this.int(3); k > 0 && this.models.length > 0; k--) {
       const [model] = this.models.splice(this.int(this.models.length), 1);
@@ -1171,7 +1171,7 @@ export class Pair {
     if (roll < 0.26 && this.models.length < MAX_MODELS) return this.place();
     if (roll < 0.38) return this.models.length > 0 ? this.remove() : this.place();
     if (roll < 0.46) return this.models.length > 0 ? this.rotate() : this.place();
-    if (roll < 0.51) return this.road();
+    if (roll < 0.51) return this.batch();
     if (roll < 0.55) return this.undo();
     if (roll < 0.57) return this.models.length > 0 ? this.redo() : this.place();
     if (roll < 0.62 && this.track.pieces.length < MAX_PIECES) return this.trackLay();
@@ -1327,7 +1327,7 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       p.rotate(0);
     },
   },
-  { name: "road stroke", run: (p) => p.road() },
+  { name: "a batch edit", run: (p) => p.batch() },
   {
     name: "undo and redo",
     run: (p) => {
@@ -1533,7 +1533,7 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
         q.place();
         q.remove(0);
         q.rotate(q.models.length - 1);
-        q.road();
+        q.batch();
         q.undo();
         q.redo();
         q.trackLay(1);

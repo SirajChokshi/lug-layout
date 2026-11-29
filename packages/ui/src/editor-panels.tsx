@@ -112,11 +112,7 @@ function degrees(rot: number): string {
 
 function itemLabel(snapshot: EditorSnapshot, id: string | null): string {
   if (id === null) return "none";
-  return (
-    snapshot.catalog.find((item) => item.id === id)?.label ??
-    snapshot.roadKits.find((kit) => kit.id === id)?.label ??
-    id
-  );
+  return snapshot.catalog.find((item) => item.id === id)?.label ?? id;
 }
 
 interface PanelProps {
@@ -130,7 +126,7 @@ function issueText(issue: RoadIssueView): string {
   return `${issue.item.replace(/^[a-z]+:/u, "")} ${issue.side} edge at ${axis} = ${issue.line}, ${along} ${issue.from}…${issue.to}, top ${issue.topLdu} LDU`;
 }
 
-function RoadJoins({ snapshot }: { readonly snapshot: EditorSnapshot }) {
+function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
   const { roads } = snapshot;
   return (
     <details className="stats-section road-joins" aria-label="Road joins">
@@ -269,16 +265,6 @@ export function PlacementToolbar({
             aria-pressed={commandActive("draw-track", snapshot)}
             disabled={!commandEnabled("draw-track", snapshot, play)}
             onClick={(event) => onEditorAction("draw-track", event.timeStamp)}
-          />
-          <ToolButton
-            icon="road"
-            label="Draw road"
-            command="draw-road"
-            labelled
-            data-action="draw-road-tool"
-            aria-pressed={commandActive("draw-road", snapshot)}
-            disabled={!commandEnabled("draw-road", snapshot, play)}
-            onClick={(event) => onEditorAction("draw-road", event.timeStamp)}
           />
           <ToolButton
             icon="measure"

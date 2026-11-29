@@ -12,33 +12,11 @@ export {
   type RoadEdgeSegment,
   type RoadFitSource,
   type RoadJoinReport,
-  type RoadPlacementJoin,
   type RoadPlacement,
   type RoadSide,
   type RoadSurface,
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
-export {
-  ARM_BITS,
-  armToward,
-  extendRoadPath,
-  planRoadErase,
-  planRoadTiles,
-  roadKits,
-  roadPieceChoices,
-  roadShape,
-  rotateArms,
-  type ExistingRoadTile,
-  type PlannedRoadTile,
-  type RoadEdgeRun,
-  type RoadKit,
-  type RoadKitCandidate,
-  type RoadKitPiece,
-  type RoadPieceChoice,
-  type RoadShape,
-  type RoadTile,
-  type RoadTileRefusal,
-} from "./road-tiles.ts";
 export {
   SLOT_LIVE,
   World,

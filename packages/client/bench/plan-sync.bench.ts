@@ -55,7 +55,7 @@ const BRICK_PITCH_X = 80;
 const BRICK_PITCH_Z = 40;
 const BRICK_HEIGHT = 24;
 const ROAD_LDU = 640;
-const ROAD_STROKES: ReadonlyArray<number> = [8, 64];
+const ROAD_FILLS: ReadonlyArray<number> = [8, 64];
 const ROOM_MM = 2100;
 const COVERING_REACH_MM = 1100;
 const DEFAULT_REACH_MM = 700;
@@ -484,21 +484,21 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
       },
       inverse: () => applyView(built, unplaceView),
     },
-    ...ROAD_STROKES.map((length): Scenario => {
+    ...ROAD_FILLS.map((length): Scenario => {
       const plates: BenchModel[] = [];
       for (let k = 0; k < length; k++) plates.push(road(k, ids.fresh()));
-      const stroke = { added: plates, removed: NONE };
-      const unstroke = { added: NONE, removed: plates };
+      const fill = { added: plates, removed: NONE };
+      const unfill = { added: NONE, removed: plates };
       return {
-        name: `road stroke of ${length} plates`,
+        name: `fill of ${length} road plates`,
         edit: () => {
           for (let k = 0; k < plates.length; k++) {
             const plate = plates[k];
             if (plate) plate.id = ids.fresh();
           }
-          applyView(built, stroke);
+          applyView(built, fill);
         },
-        inverse: () => applyView(built, unstroke),
+        inverse: () => applyView(built, unfill),
       };
     }),
   ];
