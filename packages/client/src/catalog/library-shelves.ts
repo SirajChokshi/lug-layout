@@ -5,18 +5,16 @@ export interface LibraryShelf {
   readonly label: string;
 }
 
-type ShelvedModel = Pick<BundleModelEntry, "role" | "set" | "vehicles" | "trackPieces">;
+type ShelvedModel = Pick<BundleModelEntry, "set" | "vehicles" | "trackPieces">;
 
 const THEME_SHELF = "theme:";
 const STATIONS: LibraryShelf = { id: "stations", label: "Stations" };
 const TRAINS: LibraryShelf = { id: "trains", label: "Trains" };
-const MODULES: LibraryShelf = { id: "modules", label: "Modules" };
 export const YOUR_MODELS: LibraryShelf = { id: "yours", label: "Your models" };
 export const OTHER_SETS: LibraryShelf = { id: "other", label: "Other sets" };
 const SHELVES_AFTER_THEMES: ReadonlyArray<LibraryShelf> = [
   STATIONS,
   TRAINS,
-  MODULES,
   YOUR_MODELS,
   OTHER_SETS,
 ];
@@ -30,7 +28,6 @@ function carriesRailway(model: ShelvedModel): boolean {
 }
 
 function shelfOf(model: ShelvedModel, railwayThemes: ReadonlySet<string>): LibraryShelf {
-  if (model.role === "mils-module") return MODULES;
   if (model.vehicles > 0) return TRAINS;
   const theme = model.set?.theme;
   if (model.trackPieces > 0 || (theme !== undefined && railwayThemes.has(themeKey(theme)))) {

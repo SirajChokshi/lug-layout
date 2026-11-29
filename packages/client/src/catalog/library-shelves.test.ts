@@ -2,7 +2,7 @@ import type { BundleModelEntry } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import { bundleShelving, compareShelves } from "./library-shelves.ts";
 
-type Model = Pick<BundleModelEntry, "role" | "set" | "vehicles" | "trackPieces">;
+type Model = Pick<BundleModelEntry, "set" | "vehicles" | "trackPieces">;
 
 function set(...theme: string[]): Model["set"] {
   return { name: "a set", year: 2001, theme, source: "synthetic" };
@@ -14,7 +14,7 @@ const models: ReadonlyArray<readonly [string, Model]> = [
   ["moon base", { set: set("Space", "Base"), vehicles: 0, trackPieces: 0 }],
   ["drawbridge crossing", { set: set("Castle", "Kingdom"), vehicles: 0, trackPieces: 3 }],
   ["village inn", { set: set("Castle", "Village"), vehicles: 0, trackPieces: 0 }],
-  ["module with track", { set: null, role: "mils-module", vehicles: 0, trackPieces: 4 }],
+  ["track with no set", { set: null, vehicles: 0, trackPieces: 4 }],
   ["loose model", { set: null, vehicles: 0, trackPieces: 0 }],
 ];
 
@@ -28,7 +28,7 @@ it("shelves models by their own rolling stock and track, then by the Rebrickable
     ["moon base", "Space"],
     ["drawbridge crossing", "Stations"],
     ["village inn", "Castle"],
-    ["module with track", "Modules"],
+    ["track with no set", "Stations"],
     ["loose model", "Other sets"],
   ]);
   const shelves = new Map(shelved.map(([, shelf]) => [shelf.id, shelf]));
@@ -37,7 +37,6 @@ it("shelves models by their own rolling stock and track, then by the Rebrickable
     "Space",
     "Stations",
     "Trains",
-    "Modules",
     "Other sets",
   ]);
 });

@@ -207,6 +207,7 @@ export {
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
+  crossoverBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
