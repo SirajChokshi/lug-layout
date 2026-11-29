@@ -4,11 +4,9 @@ import type { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type { PartBoxes } from "../connect/part-boxes.ts";
 import type { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import {
-  NOT_WAITING,
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
-  type PlacementChoice,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
@@ -16,13 +14,12 @@ import type {
   AssistNeighbourhood,
   HoverMateCount,
   HoverRefusalHit,
-  HoverWait,
   MagnetOffset,
   PlacedModelView,
   PlacementHover,
   PlacementMode,
 } from "./placement-hover.ts";
-import { failedLoadText, refusalText } from "./placement-hover-view.ts";
+import { refusalText } from "./placement-hover-view.ts";
 
 export interface Connected {
   readonly model: ModelConnectors;
@@ -50,7 +47,6 @@ export interface AssistHost {
   ): ReadonlyArray<PlacedModelView>;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
-  hoverWait(choice: PlacementChoice): HoverWait | null;
 }
 
 export type AssistPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
@@ -269,12 +265,6 @@ export class AssistSession {
         this.cell.forget();
         return false;
       }
-      if (this.choice.waitingOn !== NOT_WAITING) {
-        const failed = this.choice.waitFailed;
-        this.drop();
-        this.publish(target, failed ? "final" : "provisional");
-        return true;
-      }
       if (this.choice.accepted && this.choice.votes > 0) {
         this.drop();
         this.publish(target, "final");
@@ -373,9 +363,7 @@ export class AssistSession {
     this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const waitingOn = this.host.hoverWait(choice);
-    const waiting = waitingOn !== null && !waitingOn.failed;
-    const hit = choice.accepted || waitingOn ? null : this.host.refusalHit(choice.overlap);
+    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
     const lifts =
       hit && stage !== "provisional" ? this.host.lifts(placeable, connected, pose) : NO_LIFTS;
     const lifting = lifts.length > 0;
@@ -398,11 +386,10 @@ export class AssistSession {
       magnetised: magnet.distanceLdu > 0,
       magnet,
       assistNeighbourhood: this.host.neighbourhood(),
-      settled: stage !== "provisional" && !waiting && !shapesWait,
-      turnSettled: stage === "final" && !waiting && !shapesWait,
-      waitingOn,
+      settled: stage !== "provisional" && !shapesWait,
+      turnSettled: stage === "final" && !shapesWait,
     };
-    this.shownRefusal = lifting ? null : this.refusalOf(placeable, blocked, waitingOn, hit);
+    this.shownRefusal = lifting ? null : this.refusalOf(placeable, blocked, hit);
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
@@ -410,11 +397,8 @@ export class AssistSession {
   private refusalOf(
     placeable: Placeable,
     blocked: string | null,
-    waitingOn: HoverWait | null,
     hit: HoverRefusalHit | null,
   ): string | null {
-    if (this.choice.accepted) return blocked;
-    if (!waitingOn) return refusalText(placeable.label, hit);
-    return waitingOn.failed ? failedLoadText(placeable.label, waitingOn.placed.label) : null;
+    return this.choice.accepted ? blocked : refusalText(placeable.label, hit);
   }
 }

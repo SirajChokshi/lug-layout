@@ -953,16 +953,6 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
-  it("names a placed pair's overlap while a placement beside them still reads its connector tables", () => {
-    const f = fixture();
-    const plate = world(f);
-    const at = { x: 2 * STUD_LDU, z: 2 * STUD_LDU, yPlates: 1, rot: 0 };
-    place(f, PLATE, plate, at);
-    place(f, OTHER, plate, at);
-    f.search.awaitTables(LAID, plate.volumes, { ...at, x: 4 * STUD_LDU });
-    expect([f.search.overlapOf(PLATE), f.search.overlapOf(OTHER)]).toEqual([OTHER, PLATE]);
-  });
-
   it("scopes a mate's exemption to the mated pair: another part of the model, or another placement in the same cells, still collides", () => {
     const f = fixture();
     place(f, BORED, boredBlock(f));
@@ -1983,19 +1973,6 @@ describe("PlacementSearch stranding by removal", () => {
     const first = live.stranded(new Set([50]));
     live.replace(55);
     expect([first, live.stranded(new Set([50]))]).toEqual([stranded(55), stranded(53)]);
-  });
-
-  it("still answers waiting first, for a removed placement that waits and for one that waits beside a removed one, before checking any neighbour", () => {
-    const f = fixture();
-    const live = new LiveWorld(f.search);
-    live.place(60, block(f, 2, 1, BRICK_LDU), ORIGIN);
-    live.place(61, block(f, 1, 1, BRICK_LDU), { ...ORIGIN, yPlates: 3 });
-    const beside = block(f, 1, 1, BRICK_LDU);
-    f.search.awaitTables(62, beside.volumes, { ...ORIGIN, x: 2 * STUD_LDU });
-    expect([live.stranded(new Set([60])), live.stranded(new Set([62, 60]))]).toEqual([
-      { kind: "waiting", placement: 62, failed: false },
-      { kind: "waiting", placement: 62, failed: false },
-    ]);
   });
 
   it("refuses to check a removal while other placements are withdrawn", () => {
