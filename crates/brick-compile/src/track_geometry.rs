@@ -5,10 +5,14 @@ use crate::end_rails::{
     end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
 use crate::exact::ExactRational;
-use crate::exact_tree::{flat_polygons_of, rational_to_f64, PlanPoint, TreeLibrary};
+use crate::exact_tree::{
+    flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
+    TreeLibrary,
+};
 use crate::flatten::Library;
 use crate::interlock::{
-    bands_identify, end_shape, interlock_classes, EndShape, FaceRefusal, InterlockClasses,
+    bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
+    FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
@@ -16,9 +20,12 @@ use crate::measured_piece::{
 };
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
+use crate::rolling::RollingSurface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
+use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
+use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use crate::zeta16::{conjugate, encode, normalize_heading};
 
 fn rational(value: &ExactRational) -> Value {
@@ -528,13 +535,395 @@ pub fn track_geometry<L: Library, V: Library>(
                 }
                 curves.push(json!({ "id": source["id"], "parts": built }));
             }
+            let names: Vec<String> = systems.iter().map(|(name, _)| name.clone()).collect();
             Ok(json!({
                 "rails": profiles.iter().map(rail_profile).collect::<Vec<_>>(),
                 "pieces": pieces,
                 "curves": curves,
                 "systems": systems_json(&built_pieces, &shapes, &classes, &systems),
+                "interlock": interlock_json(&classes.faces, &published_ends(&shapes, &classes, &names)),
             }))
         }
+        "import-pieces" => import_pieces(request, &mut geometry),
+        "library-survey" => Ok(library_survey(request, &mut geometry)),
         other => Err(format!("unknown op {other}")),
     }
+}
+
+fn triangle_json(triangle: &FaceTriangle) -> Value {
+    json!(triangle
+        .iter()
+        .map(|(across, height)| json!([rational(across), rational(height)]))
+        .collect::<Vec<_>>())
+}
+
+fn band_json(band: &Interval) -> Value {
+    json!({ "from": rational(&band.from), "to": rational(&band.to) })
+}
+
+fn interlock_json(faces: &[Vec<FaceTriangle>], ends: &[PublishedEnd]) -> Value {
+    json!({
+        "faces": faces
+            .iter()
+            .map(|face| face.iter().map(triangle_json).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        "ends": ends.iter().map(|end| json!({
+            "system": end.system,
+            "face": end.face,
+            "bands": end.bands.iter().map(band_json).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn rational_from(value: &Value) -> Result<ExactRational, String> {
+    let numerator = value["numerator"]
+        .as_str()
+        .ok_or("a rational needs a numerator")?;
+    let denominator = value["denominator"]
+        .as_str()
+        .ok_or("a rational needs a denominator")?;
+    ExactRational::parse(numerator, denominator)
+        .ok_or_else(|| format!("{numerator}/{denominator} is not an exact rational"))
+}
+
+fn band_from(value: &Value) -> Result<Interval, String> {
+    Ok(Interval {
+        from: rational_from(&value["from"])?,
+        to: rational_from(&value["to"])?,
+    })
+}
+
+fn triangle_from(value: &Value) -> Result<FaceTriangle, String> {
+    let points: Vec<(ExactRational, ExactRational)> = value
+        .as_array()
+        .ok_or("a face triangle is a list of points")?
+        .iter()
+        .map(|point| Ok((rational_from(&point[0])?, rational_from(&point[1])?)))
+        .collect::<Result<_, String>>()?;
+    let [a, b, c]: [(ExactRational, ExactRational); 3] = points
+        .try_into()
+        .map_err(|_| "a face triangle has three points".to_string())?;
+    Ok([a, b, c])
+}
+
+fn listed<T>(value: &Value, read: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
+    value
+        .as_array()
+        .map(|items| items.iter().map(&read).collect())
+        .unwrap_or_else(|| Ok(Vec::new()))
+}
+
+fn index_from(value: &Value, what: &str) -> Result<usize, String> {
+    value
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| format!("{what} is not an index"))
+}
+
+struct ImportInputs {
+    rails: Vec<MeasuredRail>,
+    wheelsets: Vec<(Vec<RollingSurface>, usize)>,
+    faces: Vec<Vec<FaceTriangle>>,
+    published: Vec<PublishedEnd>,
+    catalog_files: Vec<String>,
+}
+
+fn rail_from(rail: &Value) -> Result<(String, Vec<(String, String)>), String> {
+    let part = rail["part"]
+        .as_str()
+        .ok_or("a rail needs its part")?
+        .to_string();
+    let heads = listed(&rail["heads"], |head| {
+        let text = |at: usize| {
+            head[at]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "a rail head is two decimals".to_string())
+        };
+        Ok((text(0)?, text(1)?))
+    })?;
+    Ok((part, heads))
+}
+
+fn published_end_from(end: &Value) -> Result<PublishedEnd, String> {
+    Ok(PublishedEnd {
+        system: end["system"]
+            .as_str()
+            .ok_or("an end needs its system")?
+            .to_string(),
+        face: index_from(&end["face"], "an end's face")?,
+        bands: listed(&end["bands"], band_from)?,
+    })
+}
+
+fn catalog_files(request: &Value) -> Vec<String> {
+    strings(request, "catalogParts")
+        .iter()
+        .map(|part| format!("{part}.dat").to_lowercase())
+        .collect()
+}
+
+fn library_survey<L: Library>(request: &Value, geometry: &mut Geometry<L>) -> Value {
+    let catalog = catalog_files(request);
+    let rows: Vec<Value> = strings(request, "parts")
+        .iter()
+        .filter_map(|part| match geometry.trees.placement_tree(part, true) {
+            Err(error) => Some(json!({ "part": part, "error": error.to_string() })),
+            Ok(tree) => {
+                let face_ends = end_faces_of(&tree).len();
+                let placed = placed_catalog_parts(&tree, &catalog);
+                (face_ends > 0 || !placed.is_empty())
+                    .then(|| json!({ "part": part, "faceEnds": face_ends, "placed": placed }))
+            }
+        })
+        .collect();
+    json!(rows)
+}
+
+fn import_inputs(request: &Value) -> Result<ImportInputs, String> {
+    let rails = listed(&request["rails"], rail_from)?;
+    let wheelsets = listed(&request["wheelsets"], |pool| {
+        Ok((
+            surfaces_from_json(&pool["surfaces"])?,
+            index_from(&pool["wheelset"], "a pool wheelset")?,
+        ))
+    })?;
+    let interlock = &request["interlock"];
+    Ok(ImportInputs {
+        rails: measured_rails(&rails),
+        wheelsets,
+        faces: listed(&interlock["faces"], |face| listed(face, triangle_from))?,
+        published: listed(&interlock["ends"], published_end_from)?,
+        catalog_files: catalog_files(request),
+    })
+}
+
+fn riders_of(heads: &[HeadBand], inputs: &ImportInputs) -> Vec<usize> {
+    let heads = [heads.to_vec()];
+    inputs
+        .wheelsets
+        .iter()
+        .enumerate()
+        .filter(|(_, (surfaces, wheelset))| {
+            wheelset_rides(surfaces, &heads)
+                .get(*wheelset)
+                .is_some_and(|ride| ride.contacts.first().is_some_and(Option::is_some))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn gate_json(flat: &[FlatPolygon], ends: &[FaceEnd], inputs: &ImportInputs) -> Vec<Value> {
+    ends.iter()
+        .map(|end| {
+            let bands: Vec<HeadBand> = end_face_bands(flat, &face_line(end))
+                .into_iter()
+                .map(|band| (band.from, band.to))
+                .collect();
+            match outward_heads(&bands) {
+                Err(refusal) => json!({ "riders": [], "reason": refusal.reason() }),
+                Ok(heads) => {
+                    let riders = riders_of(&heads, inputs);
+                    let reason = riders
+                        .is_empty()
+                        .then_some("no railway wheelset of the pool rides its rail heads");
+                    json!({ "riders": riders, "reason": reason })
+                }
+            }
+        })
+        .collect()
+}
+
+fn placed_catalog_parts(tree: &PlacementTree, catalog_files: &[String]) -> Vec<Value> {
+    let catalog = |node: usize| catalog_files.contains(&tree.nodes[node].file);
+    let below_catalog = |mut node: usize| {
+        while let Some(parent) = tree.nodes[node].parent {
+            if catalog(parent) {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    };
+    (1..tree.nodes.len())
+        .filter(|&node| catalog(node) && !below_catalog(node))
+        .map(|node| {
+            let file = &tree.nodes[node].file;
+            json!({
+                "part": file.strip_suffix(".dat").unwrap_or(file),
+                "matrix": y_up_rows(&tree.nodes[node].world),
+            })
+        })
+        .collect()
+}
+
+const Y_UP_ROWS: [(usize, bool); 12] = [
+    (0, false),
+    (1, true),
+    (2, true),
+    (9, false),
+    (3, true),
+    (4, false),
+    (5, false),
+    (10, true),
+    (6, true),
+    (7, false),
+    (8, false),
+    (11, true),
+];
+
+fn y_up_rows(world: &ExactMatrix) -> Vec<String> {
+    Y_UP_ROWS
+        .iter()
+        .map(|&(at, flipped)| {
+            let entry = if flipped {
+                world[at].neg()
+            } else {
+                world[at].clone()
+            };
+            entry.canonical()
+        })
+        .collect()
+}
+
+fn wire_piece(piece: &BuiltPiece) -> Value {
+    json!({
+        "title": piece.title,
+        "kind": piece.kind.name(),
+        "status": "unverified",
+        "connectors": piece.connectors.iter().map(|connector| json!({
+            "coefficients": encode(&connector.coefficients),
+            "heading": connector.heading,
+            "status": "unverified",
+            "residualLdu": connector.residual_ldu,
+            "railPart": connector.rail_part,
+        })).collect::<Vec<_>>(),
+        "routes": piece.routes.iter().map(|route| json!({
+            "from": route.from,
+            "to": route.to,
+            "lengthLdu": route.path.length_ldu,
+            "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "partFrame": {
+            "xLdu": piece.part_frame.x_ldu,
+            "zLdu": piece.part_frame.z_ldu,
+            "headingHalfSteps": piece.part_frame.heading_half_steps,
+        },
+    })
+}
+
+struct ImportedPart {
+    row: Value,
+    offered: Option<(BuiltPiece, Vec<EndShape>)>,
+}
+
+fn ridden(gate: &[Value]) -> bool {
+    gate.iter().any(|end| {
+        end["riders"]
+            .as_array()
+            .is_some_and(|riders| !riders.is_empty())
+    })
+}
+
+fn import_part<L: Library>(
+    part: &str,
+    geometry: &mut Geometry<L>,
+    inputs: &ImportInputs,
+) -> ImportedPart {
+    let tree = match geometry.trees.placement_tree(part, true) {
+        Ok(tree) => tree,
+        Err(error) => {
+            return ImportedPart {
+                row: json!({ "part": part, "unreadable": error.to_string() }),
+                offered: None,
+            }
+        }
+    };
+    let ends = end_faces_of(&tree);
+    let placed = placed_catalog_parts(&tree, &inputs.catalog_files);
+    if ends.is_empty() || !placed.is_empty() {
+        return ImportedPart {
+            row: json!({ "part": part, "faceEnds": ends.len(), "gate": [], "placed": placed }),
+            offered: None,
+        };
+    }
+    let flat = flat_polygons_of(&tree);
+    let gate = gate_json(&flat, &ends, inputs);
+    let source = part_source(geometry.library, part).unwrap_or("");
+    let built = build_track_piece(part, source, &title_of(source), &ends, &flat, &inputs.rails);
+    let mut row = json!({ "part": part, "faceEnds": ends.len(), "gate": gate, "placed": placed });
+    let offered = match built {
+        Err(refusal) => {
+            row["refusal"] = json!(refusal);
+            None
+        }
+        Ok(piece) => {
+            row["piece"] = wire_piece(&piece);
+            ridden(&gate).then(|| {
+                let shapes = ends
+                    .iter()
+                    .map(|end| end_shape(&tree, &flat, end))
+                    .collect();
+                (piece, shapes)
+            })
+        }
+    };
+    ImportedPart { row, offered }
+}
+
+fn own_system(members: &[usize], pieces: &[&BuiltPiece]) -> Value {
+    let named = members
+        .iter()
+        .find(|&&i| pieces[i].kind == PieceKind::Straight)
+        .or(members.first())
+        .map(|&i| pieces[i].part.clone());
+    json!({ "own": named })
+}
+
+fn import_pieces<L: Library>(request: &Value, geometry: &mut Geometry<L>) -> Result<Value, String> {
+    let inputs = import_inputs(request)?;
+    let imported: Vec<ImportedPart> = strings(request, "parts")
+        .iter()
+        .map(|part| import_part(part, geometry, &inputs))
+        .collect();
+    let offered: Vec<(usize, &BuiltPiece, &Vec<EndShape>)> = imported
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            part.offered
+                .as_ref()
+                .map(|(piece, shapes)| (index, piece, shapes))
+        })
+        .collect();
+    let shapes: Vec<Vec<EndShape>> = offered
+        .iter()
+        .map(|(_, _, shapes)| (*shapes).clone())
+        .collect();
+    let pieces: Vec<&BuiltPiece> = offered.iter().map(|(_, piece, _)| *piece).collect();
+    let classes = interlock_classes(&shapes);
+    let count = classes.class_of.iter().max().map_or(0, |last| last + 1);
+    let systems: Vec<Value> = (0..count)
+        .map(|class| {
+            let members: Vec<usize> = (0..offered.len())
+                .filter(|&i| classes.class_of[i] == class)
+                .collect();
+            members
+                .iter()
+                .find_map(|&i| interlocking_system(&shapes[i], &inputs.faces, &inputs.published))
+                .map_or_else(
+                    || own_system(&members, &pieces),
+                    |system| json!({ "catalog": system }),
+                )
+        })
+        .collect();
+    let assignments: Vec<(usize, Value)> = offered
+        .iter()
+        .enumerate()
+        .map(|(i, (index, _, _))| (*index, systems[classes.class_of[i]].clone()))
+        .collect();
+    let mut rows: Vec<Value> = imported.into_iter().map(|part| part.row).collect();
+    for (index, system) in assignments {
+        rows[index]["system"] = system;
+    }
+    Ok(json!(rows))
 }

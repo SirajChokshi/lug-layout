@@ -289,7 +289,7 @@ jobs:
         run: pnpm --filter @brr/e2e wheelset-rides-parity
       - name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
-      - name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, and the track catalog, with the shipped WASM compiler
+      - name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
       - id: bundle-cache
         uses: actions/cache/restore@v4

@@ -93,6 +93,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: null,
     });
   };
 }

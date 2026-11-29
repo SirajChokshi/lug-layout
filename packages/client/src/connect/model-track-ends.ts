@@ -33,7 +33,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
+import type { PlacedCatalogTrack, PoseStatus, TrackCatalog } from "@brr/schema/bundle";
 
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
@@ -48,6 +48,13 @@ export interface TrackInstances {
   readonly count: number;
   readonly partIndex: ArrayLike<number>;
   readonly matrices: Float64Array;
+  readonly owner?: ArrayLike<number>;
+}
+
+export interface PlacedTrackSubPart {
+  readonly partId: string;
+  readonly catalogPart: string;
+  readonly matrix: Float64Array;
 }
 
 export interface HeldTrackPiece {
@@ -85,6 +92,7 @@ export interface ModelTrackEnds {
   readonly uncertified: ReadonlyArray<UncertifiedPiece>;
   readonly unverified: ReadonlyArray<TrackPartCount>;
   readonly unidentified: ReadonlyArray<TrackPartCount>;
+  readonly derived: number;
 }
 
 interface Placements {
@@ -610,10 +618,99 @@ function pointKey(end: TrackEnd): string {
   return `${end.yPlates}:${end.pose.position.join(",")}`;
 }
 
+const AFFINE_ROWS = 3;
+const AFFINE_COLUMNS = 4;
+
+function composeAffineInto(
+  out: Float64Array,
+  at: number,
+  outer: Float64Array,
+  o: number,
+  inner: Float64Array,
+): void {
+  for (let row = 0; row < AFFINE_ROWS; row++) {
+    for (let column = 0; column < AFFINE_COLUMNS; column++) {
+      let sum = column === AFFINE_COLUMNS - 1 ? (outer[o + row * AFFINE_COLUMNS + column] ?? 0) : 0;
+      for (let k = 0; k < AFFINE_ROWS; k++) {
+        sum +=
+          (outer[o + row * AFFINE_COLUMNS + k] ?? 0) * (inner[k * AFFINE_COLUMNS + column] ?? 0);
+      }
+      out[at + row * AFFINE_COLUMNS + column] = sum;
+    }
+  }
+}
+
+export function placedCatalogSubParts(
+  table: ReadonlyArray<PlacedCatalogTrack>,
+): ReadonlyArray<PlacedTrackSubPart> {
+  return table.flatMap(({ part, pieces }) =>
+    pieces.map((piece) => ({
+      partId: part,
+      catalogPart: piece.part,
+      matrix: Float64Array.from(piece.matrix, Number),
+    })),
+  );
+}
+
+function placedByPartIndex(
+  parts: ReadonlyArray<PartShapeAsset>,
+  placed: ReadonlyArray<PlacedTrackSubPart>,
+): ReadonlyMap<number, ReadonlyArray<readonly [number, Float64Array]>> {
+  const indexOf = new Map(parts.map((part, index) => [part.id, index]));
+  const byPart = new Map<number, Array<readonly [number, Float64Array]>>();
+  for (const sub of placed) {
+    const owner = indexOf.get(sub.partId);
+    const catalogPart = indexOf.get(sub.catalogPart);
+    if (owner === undefined || catalogPart === undefined) continue;
+    const subs = byPart.get(owner) ?? [];
+    subs.push([catalogPart, sub.matrix]);
+    byPart.set(owner, subs);
+  }
+  return byPart;
+}
+
+export function withPlacedTrackParts(
+  instances: TrackInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  placed: ReadonlyArray<PlacedTrackSubPart>,
+): TrackInstances {
+  const byPart = placedByPartIndex(parts, placed);
+  let added = 0;
+  for (let i = 0; i < instances.count; i++) {
+    added += byPart.get(instances.partIndex[i] ?? -1)?.length ?? 0;
+  }
+  if (added === 0) return instances;
+  const count = instances.count + added;
+  const partIndex = new Int32Array(count);
+  const owner = new Int32Array(count);
+  const matrices = new Float64Array(count * INSTANCE_MATRIX_FLOATS);
+  let at = 0;
+  for (let i = 0; i < instances.count; i++) {
+    const own = instances.owner?.[i] ?? i;
+    const part = instances.partIndex[i] ?? -1;
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    partIndex[at] = part;
+    owner[at] = own;
+    matrices.set(
+      instances.matrices.subarray(o, o + INSTANCE_MATRIX_FLOATS),
+      at * INSTANCE_MATRIX_FLOATS,
+    );
+    at++;
+    for (const [catalogPart, matrix] of byPart.get(part) ?? []) {
+      partIndex[at] = catalogPart;
+      owner[at] = own;
+      composeAffineInto(matrices, at * INSTANCE_MATRIX_FLOATS, instances.matrices, o, matrix);
+      at++;
+    }
+  }
+  return { count, partIndex, owner, matrices };
+}
+
 export function modelTrackEnds(
   instances: TrackInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   catalog: TrackCatalog,
+  derivedFrom = catalog.pieces.length,
 ): ModelTrackEnds {
   const byPart = piecesByPart(catalog);
   const candidates: Candidate[] = [];
@@ -626,7 +723,13 @@ export function modelTrackEnds(
       uncertified.push({ partId: part.id, reason: "contradiction" });
       continue;
     }
-    const candidate = candidateOf(instances.matrices, i * INSTANCE_MATRIX_FLOATS, part, piece, i);
+    const candidate = candidateOf(
+      instances.matrices,
+      i * INSTANCE_MATRIX_FLOATS,
+      part,
+      piece,
+      instances.owner?.[i] ?? i,
+    );
     if (typeof candidate === "string") uncertified.push({ partId: part.id, reason: candidate });
     else candidates.push(candidate);
   }
@@ -697,6 +800,10 @@ export function modelTrackEnds(
       uncertified.map((piece) => piece.partId),
       firstPieceOfPart(catalog, ANY_STATUS),
     ),
+    derived: [
+      ...pieces.map((piece) => piece.catalogIndex),
+      ...trackRuns.flatMap((run) => run.pieces.map((piece) => piece.catalogIndex)),
+    ].filter((catalogIndex) => catalogIndex >= derivedFrom).length,
   };
 }
 

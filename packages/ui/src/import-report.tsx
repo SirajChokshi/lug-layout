@@ -207,6 +207,63 @@ function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
   );
 }
 
+type TrackPart = ImportReport["track"][number];
+
+function placedText(placed: TrackPart["placed"]): string {
+  const counts = new Map<string, number>();
+  for (const part of placed) counts.set(part, (counts.get(part) ?? 0) + 1);
+  return [...counts].map(([part, count]) => `${count} × ${part}`).join(", ");
+}
+
+function gateText(gate: TrackPart["gate"]): string {
+  const ridden = gate.filter((reason) => reason === null).length;
+  const refused = gate.flatMap((reason, end) =>
+    reason === null ? [] : [`end ${end + 1}: ${reason}`],
+  );
+  return [
+    `a railway wheelset of the bundle's pool rides ${ridden} of its ${gate.length} end faces`,
+    ...refused,
+  ].join("; ");
+}
+
+function trackPartText(part: TrackPart): string {
+  if (part.unreadable !== null) return `its own geometry can't be read: ${part.unreadable}.`;
+  switch (part.outcome) {
+    case "derived":
+      return `a ${part.kind ?? "track"} piece derived at import from its own geometry, system ${part.system ?? "none"}, connectors unverified.`;
+    case "placed":
+      return `read as the catalog track its own file places, ${placedText(part.placed)}, each identified like a piece placed directly${part.refusal === null ? "" : `; not built as one piece: ${part.refusal}`}.`;
+    case "none":
+      return `not track: ${[part.refusal, part.gate.length > 0 ? gateText(part.gate) : null]
+        .filter((text): text is string => text !== null)
+        .join("; ")}.`;
+    default: {
+      const unknown: never = part.outcome;
+      return unknown;
+    }
+  }
+}
+
+function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
+  return (
+    <>
+      <h3>Track read from the parts' own geometry: {parts.length} parts</h3>
+      <ul className="track-parts">
+        {parts.map((part) => (
+          <li
+            key={part.partId}
+            data-kind="track"
+            data-part={part.partId}
+            data-outcome={part.outcome}
+          >
+            <code>{part.partId}</code>: {trackPartText(part)}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function uniqueText(values: ReadonlyArray<string | null>): string {
   return [...new Set(values.filter((v): v is string => v !== null && v !== ""))].join("; ");
 }
@@ -298,6 +355,7 @@ export function ImportReportDetails({
         </div>
       </dl>
       {custom.length > 0 && <CustomParts parts={custom} />}
+      {report.track.length > 0 && <TrackParts parts={report.track} />}
       {(notDrawn.length > 0 || report.unknownColors.length > 0 || hasLooseGeometry) && (
         <>
           <h3>

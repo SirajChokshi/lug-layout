@@ -19,18 +19,26 @@ import { readFile } from "node:fs/promises";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
+const pinnedLibraries = [
+  new URL("../../../../.cache/ldraw/", import.meta.url),
+  new URL("../../../../.cache/ldraw-audit/", import.meta.url),
+];
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
 
+async function pinnedText(path: string): Promise<string | null> {
+  for (const root of pinnedLibraries) {
+    const text = await readFile(new URL(path, root), "utf8").catch(() => null);
+    if (text !== null) return text;
+  }
+  return null;
+}
+
 const pinnedMirror: FetchFunction = async (url) => {
   const path = LDRAW_PATH.exec(url)?.groups?.["path"];
-  if (path === undefined) return new Response(null, { status: HTTP_NOT_FOUND });
-  return readFile(new URL(path, pinnedLibrary), "utf8").then(
-    (text) => new Response(text),
-    () => new Response(null, { status: HTTP_NOT_FOUND }),
-  );
+  const text = path === undefined ? null : await pinnedText(path);
+  return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
 };
 
 export function pinnedOmrModel(file: string): Promise<string> {
@@ -115,6 +123,7 @@ export class InThreadModelImporter implements IModelImporter {
       translucentColors: context.translucentCodes,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
+      track: context.track,
     });
   }
 

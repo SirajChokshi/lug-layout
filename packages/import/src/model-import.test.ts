@@ -1,5 +1,6 @@
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
+import { importTrackContext } from "@brr/catalog/import-track-context";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import {
   BundleIndex,
@@ -237,6 +238,7 @@ interface ImportOptions {
   readonly customFiles?: ReadonlyArray<CustomSource>;
   readonly withoutPrimitiveTable?: boolean;
   readonly glyphs?: PlanGlyphCache;
+  readonly track?: boolean;
 }
 
 async function importWith(
@@ -252,6 +254,7 @@ async function importWith(
     customFiles = [],
     withoutPrimitiveTable = false,
     glyphs,
+    track = false,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -286,6 +289,9 @@ async function importWith(
       .map((color) => color.code),
     tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
     vehicles: manifest.compiler.vehicles ?? null,
+    track: track
+      ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
+      : null,
   };
   return engine.importText(job, undefined, customFiles);
 }
@@ -464,13 +470,14 @@ async function importOutsideTheBundle(
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: null,
     },
     onPlaced,
   );
 }
 
 it(
-  "announces placement once, before the result, with every field the result has but the stud cover and the plan glyph, and listening changes nothing in the result",
+  "announces placement once, before the result, with every field the result has but the stud cover, the plan glyph and the track read after the bake, and listening changes nothing in the result",
   async () => {
     const text = [
       "0 two stacked bricks beside a plate",
@@ -488,7 +495,7 @@ it(
       return result;
     });
     const quiet = await importOutsideTheBundle("stacked.ldr", text, null);
-    const { bake, report, studio: _studio, ...shape } = listened;
+    const { bake, report, studio: _studio, track: _track, ...shape } = listened;
     if (!bake) throw new Error("the stacked bricks did not bake");
     const { studCover, glyph, glyphIssue, ...placement } = bake;
 
@@ -899,7 +906,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
         pinnedMirror,
         model.file,
         withBakedErrata(await readFile(new URL(model.file, root), "utf8"), entry?.errata ?? []),
-        { compiler },
+        { compiler, track: true },
       );
       const record = JSON.parse(
         await readFile(new URL(entry?.file ?? "", bundleRoot), "utf8"),
@@ -921,7 +928,8 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
           (_, at) => shipped[Math.floor(at / MATRIX_FLOATS)],
         ),
       };
-      return { imported, record, added, custom: drawnCustomParts(result), entry };
+      const derived = result.track.pieces.map((piece) => piece.part);
+      return { imported, record, added, custom: drawnCustomParts(result), entry, derived };
     }
 
     function expectOnlyTheFilesCustomPartsAdded({
@@ -962,7 +970,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
     }
 
     it.each(paletteModels.filter((model) => model.origin === "omr"))(
-      "$name imports with its bake's sub-model tree and rotations, and positions within the OMR identification's reach of its identified record",
+      "$name imports with its bake's sub-model tree and rotations, positions within the OMR identification's reach of its identified record, and no track piece derived at import, which the bake doesn't carry",
       async (model) => {
         const imports = await importedAndRecorded(model);
         const { imported, record } = imports;
@@ -970,6 +978,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
           submodel === MODEL_ROOT ? 0 : 1 + depth(record.submodels.parent[submodel] ?? MODEL_ROOT);
 
         expectOnlyTheFilesCustomPartsAdded(imports);
+        expect(imports.derived).toEqual([]);
         expect(record.authoredIdentification).toBeDefined();
         expect({ parent: imported.parent, ofPart: imported.ofPart }).toEqual({
           parent: record.submodels.parent,

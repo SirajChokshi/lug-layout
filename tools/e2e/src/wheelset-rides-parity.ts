@@ -5,26 +5,17 @@ import {
   parseExactDecimal,
   type ExactRationalText,
 } from "@brr/math";
-import {
-  CompilerWheelsetRides,
-  LibraryBakeBucket,
-  LibraryBakeIndex,
-  PartRolling,
-  type RidesHead,
-} from "@brr/schema/bundle";
+import { CompilerWheelsetRides, type RidesHead } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawnSync } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import * as v from "valibot";
+import { libraryBakeBucket, libraryBakeIndex, servedRolling } from "./library-bake-rolling.ts";
 
-const INDEX_FILE = "library-bake.json";
-const GLB_PREFIX_BYTES = 20;
-const GLB_JSON_LENGTH_OFFSET = 12;
 const MISMATCHES_SHOWN = 20;
 
-const GlbExtras = v.object({ extras: v.optional(v.object({ rolling: v.optional(PartRolling) })) });
 const NativeReply = v.object({ wheelsets: CompilerWheelsetRides.entries.wheelsets });
 const GeometryRails = v.object({
   rails: v.array(
@@ -83,24 +74,6 @@ const RATIONAL_AND_GROOVED_HEADS: ReadonlyArray<RidesHead> = [
   },
 ];
 
-async function servedRolling(path: string): Promise<PartRolling | undefined> {
-  const file = await open(path);
-  try {
-    const prefix = new Uint8Array(GLB_PREFIX_BYTES);
-    await file.read(prefix, 0, GLB_PREFIX_BYTES, 0);
-    const length = new DataView(prefix.buffer).getUint32(GLB_JSON_LENGTH_OFFSET, true);
-    const json = new Uint8Array(length);
-    await file.read(json, 0, length, GLB_PREFIX_BYTES);
-    const document = decodedOrThrow(
-      decode(GlbExtras, JSON.parse(new TextDecoder().decode(json))),
-      path,
-    );
-    return document.extras?.rolling;
-  } finally {
-    await file.close();
-  }
-}
-
 function native(request: unknown, rails: boolean): unknown {
   const args = rails ? ["--rails", values.geometry] : [];
   const run = spawnSync(values.native, args, {
@@ -113,10 +86,7 @@ function native(request: unknown, rails: boolean): unknown {
 }
 
 async function main(): Promise<void> {
-  const index = decodedOrThrow(
-    decode(LibraryBakeIndex, JSON.parse(await readFile(join(values.bake, INDEX_FILE), "utf8"))),
-    INDEX_FILE,
-  );
+  const index = await libraryBakeIndex(values.bake);
   const rails = await railHeads();
   const heads = [...rails, ...RATIONAL_AND_GROOVED_HEADS];
   const compiler = new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm)));
@@ -125,10 +95,7 @@ async function main(): Promise<void> {
   let wheelsets = 0;
   let riding = 0;
   for (const bucketFile of index.buckets) {
-    const bucket = decodedOrThrow(
-      decode(LibraryBakeBucket, JSON.parse(await readFile(join(values.bake, bucketFile), "utf8"))),
-      bucketFile,
-    );
+    const bucket = await libraryBakeBucket(values.bake, bucketFile);
     for (const [id, part] of Object.entries(bucket.parts)) {
       const rolling = await servedRolling(join(values.bake, part.glb));
       const published = rolling?.wheelsets ?? [];

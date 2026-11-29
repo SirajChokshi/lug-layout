@@ -53,7 +53,15 @@ pub struct FaceShape {
 pub struct InterlockClasses {
     pub class_of: Vec<usize>,
     pub shapes: Vec<FaceShape>,
+    pub faces: Vec<Vec<FaceTriangle>>,
     pub differences: Vec<(usize, usize, ExactRational)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PublishedEnd {
+    pub system: String,
+    pub face: usize,
+    pub bands: Vec<Interval>,
 }
 
 fn rational(value: &Exact) -> ExactRational {
@@ -462,6 +470,52 @@ pub fn interlock_classes(pieces: &[Vec<EndShape>]) -> InterlockClasses {
     InterlockClasses {
         class_of,
         shapes,
+        faces: representatives.iter().map(|face| face.to_vec()).collect(),
         differences,
     }
+}
+
+pub fn published_ends(
+    pieces: &[Vec<EndShape>],
+    classes: &InterlockClasses,
+    systems: &[String],
+) -> Vec<PublishedEnd> {
+    let mut published: Vec<PublishedEnd> = Vec::new();
+    for (index, shape) in classes.shapes.iter().enumerate() {
+        for &(piece, end) in &shape.ends {
+            let system = systems[classes.class_of[piece]].clone();
+            let bands = pieces[piece][end].bands.clone();
+            let known = published
+                .iter()
+                .any(|other| other.system == system && other.face == index && other.bands == bands);
+            if !known {
+                published.push(PublishedEnd {
+                    system,
+                    face: index,
+                    bands,
+                });
+            }
+        }
+    }
+    published
+}
+
+pub fn interlocking_system(
+    ends: &[EndShape],
+    faces: &[Vec<FaceTriangle>],
+    published: &[PublishedEnd],
+) -> Option<String> {
+    ends.iter().find_map(|shape| {
+        let face = shape.face.as_ref().ok()?;
+        faces
+            .iter()
+            .enumerate()
+            .filter(|(_, published_face)| region_difference(face, published_face) == zero())
+            .find_map(|(index, _)| {
+                published
+                    .iter()
+                    .find(|end| end.face == index && bands_identify(&shape.bands, &end.bands))
+                    .map(|end| end.system.clone())
+            })
+    })
 }

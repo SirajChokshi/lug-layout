@@ -5152,6 +5152,7 @@ function importReport(
     fetched: { requests: 0, found: 0, notFound: 0, bytes: 0 },
     records: null,
     shadowLibrary: null,
+    track: [],
     timings: {
       readMs: 0,
       resolveMs: 0,
@@ -5162,6 +5163,7 @@ function importReport(
       compileMs: 0,
       ldrawFetchMs: 0,
       shadowFetchMs: 0,
+      trackMs: 0,
       bakePhases: null,
       coverPhases: null,
     },
@@ -5186,6 +5188,7 @@ function refusedBake(fileName: string): ImportResult {
     compiled: [],
     connectors: [],
     bake: null,
+    track: { parts: [], pieces: [], placed: [] },
   };
 }
 
@@ -5857,6 +5860,7 @@ class BakedRecordImporter implements IModelImporter {
       submodels: model.submodels,
       compiled: [],
       connectors: [],
+      track: { parts: [], pieces: [], placed: [] },
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
@@ -14090,3 +14094,229 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
   }
   for (const [kind, count] of Object.entries(seen)) expect(count, `${kind}`).toBeGreaterThan(0);
 }, 900_000);
+
+const AUDITED_PARTS = new URL("../../../../.cache/ldraw-audit/parts/", import.meta.url);
+const PLACEMENT_LINE = /^1 /u;
+const NINE_VOLT_SYSTEM = "ldraw:74746";
+const MODEL_AT: readonly [number, number] = [640, 640];
+const DRAWN_RUN_STUDS = 64;
+const NOT_RIDDEN = "no railway wheelset of the pool rides its rail heads";
+const LEAD_IN_STRAIGHT = "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat";
+
+async function placementLines(part: string): Promise<ReadonlyArray<string>> {
+  const text = await readFile(new URL(`${part}.dat`, AUDITED_PARTS), "utf8");
+  return text.split(/\r?\n/u).filter((line) => PLACEMENT_LINE.test(line));
+}
+
+function userPartFile(
+  name: string,
+  placements: ReadonlyArray<string>,
+  parts: ReadonlyArray<{ readonly name: string; readonly lines: ReadonlyArray<string> }>,
+): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${name}`,
+      `0 ${name}, a user's own model`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      ...placements,
+      "0 NOFILE",
+      ...parts.flatMap((part) => [
+        `0 FILE ${part.name}`,
+        `0 ${part.name}, the user's own part`,
+        `0 Name: ${part.name}`,
+        "0 Author: lug-layout test",
+        "0 !LDRAW_ORG Unofficial_Part",
+        `0 !LICENSE ${CC_BY_4}`,
+        ...part.lines,
+        "0 NOFILE",
+      ]),
+      "",
+    ].join("\n"),
+  );
+}
+
+function byEndPose(
+  a: { readonly xLdu: number; readonly zLdu: number; readonly heading: number },
+  b: { readonly xLdu: number; readonly zLdu: number; readonly heading: number },
+): number {
+  return a.xLdu - b.xLdu || a.zLdu - b.zLdu || a.heading - b.heading;
+}
+
+function modelTrackState(editor: IEditor) {
+  editor.chooseItem(TRACK_ITEM_ID);
+  const track = editor.snapshot().track;
+  return {
+    ends: editor
+      .dump()
+      .trackEnds.map(({ xLdu, yPlates, zLdu, heading }) => ({ xLdu, yPlates, zLdu, heading }))
+      .toSorted(byEndPose),
+    pieces: track?.modelPieces,
+    derived: track?.derivedPieces,
+    runFrame: track?.runFramePieces,
+    offField: track?.offField,
+    unanchored: track?.unanchored,
+    openEnds: track?.openEnds,
+    joins: track?.joins,
+  };
+}
+
+async function importedModelTrack(name: string, bytes: Uint8Array) {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, name, bytes);
+  const report = editor.snapshot().modelImport?.report?.track ?? [];
+  await placer(editor, backend)(item, ...MODEL_AT);
+  return { editor, backend, report, state: modelTrackState(editor) };
+}
+
+function nineVoltStraightBody(): ReadonlyArray<string> {
+  return [
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat",
+    "1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+    "1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+  ];
+}
+
+function twoStraights(secondAt: string): ReadonlyArray<string> {
+  return [
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    `1 16 ${secondAt} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+  ];
+}
+
+function mySiding(secondAt: string) {
+  return importedModelTrack(
+    "my-siding.mpd",
+    userPartFile(
+      "my-siding.mpd",
+      ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-double-straight.dat"],
+      [{ name: "my-double-straight.dat", lines: twoStraights(secondAt) }],
+    ),
+  );
+}
+
+describe("track read from a part's own geometry at import", () => {
+  it("reads a user's file placing the 74747c04 shortcut as the four 74747 its own file places, with exactly the ends, joins and poses of those four placed directly at its decimals: its second curve is printed 0.00056 LDU per coordinate off the first's exact exit, so past the lead-in straight and the first curve they join only in a run frame, and the last stays unanchored", async () => {
+    const curves = await placementLines("74747c04");
+    const shortcut = await importedModelTrack(
+      "my-curve-shortcut.ldr",
+      userRoadFile("my-curve-shortcut.ldr", [
+        LEAD_IN_STRAIGHT,
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74747c04.dat",
+      ]),
+    );
+    const direct = await importedModelTrack(
+      "my-four-curves.ldr",
+      userRoadFile("my-four-curves.ldr", [LEAD_IN_STRAIGHT, ...curves]),
+    );
+
+    expect(curves).toHaveLength(4);
+    expect(shortcut.state).toEqual(direct.state);
+    expect(direct.state).toMatchObject({
+      pieces: 2,
+      runFrame: 2,
+      unanchored: 1,
+      derived: 0,
+      offField: 0,
+      openEnds: 4,
+      joins: 2,
+    });
+    expect(shortcut.report).toEqual([
+      expect.objectContaining({
+        partId: "ldraw:74747c04",
+        outcome: "placed",
+        placed: Array.from({ length: 4 }, () => "ldraw:74747"),
+      }),
+    ]);
+  }, 240_000);
+
+  it("reads a user's own part placing two 74746 as those two pieces, and when the second sits 0.001 LDU off the first's end it identifies nowhere and gives no ends, while the first keeps its own", async () => {
+    const exact = await mySiding("320");
+    const off = await mySiding("320.001");
+
+    expect(exact.state).toMatchObject({ pieces: 2, offField: 0, openEnds: 2, joins: 1 });
+    expect(off.state).toMatchObject({ pieces: 1, offField: 1, openEnds: 2, joins: 0 });
+    expect(off.state.ends.map((end) => end.xLdu)).toEqual([
+      exact.state.ends[0]?.xLdu,
+      (exact.state.ends[0]?.xLdu ?? 0) + 320,
+    ]);
+    for (const { report } of [exact, off]) {
+      expect(report).toEqual([
+        expect.objectContaining({
+          partId: expect.stringMatching(/^custom:/u),
+          outcome: "placed",
+          placed: [NINE_VOLT_STRAIGHT, NINE_VOLT_STRAIGHT],
+        }),
+      ]);
+    }
+  }, 240_000);
+
+  it("derives the library switch 2859c00 and a user's own 9V straight at import, both in system 74746 with unverified connectors, and drawn 9V track joins each exactly", async () => {
+    const { editor, backend, report, state } = await importedModelTrack(
+      "my-junction.mpd",
+      userPartFile(
+        "my-junction.mpd",
+        [
+          "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2859c00.dat",
+          "1 16 0 0 1600 1 0 0 0 1 0 0 0 1 my-straight.dat",
+        ],
+        [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
+      ),
+    );
+    const east = state.ends.filter((end) => end.heading === 0);
+    for (const end of east) {
+      const from = [onLattice(end.xLdu), onLattice(end.zLdu)] as const;
+      dragTrack(editor, backend, from, [from[0] + DRAWN_RUN_STUDS * STUD, from[1]]);
+    }
+    const drawn = modelTrackState(editor);
+
+    expect(
+      report.map(({ partId, outcome, kind, system }) => [partId, outcome, kind, system]),
+    ).toEqual([
+      ["ldraw:2859c00", "derived", "switch", NINE_VOLT_SYSTEM],
+      [expect.stringMatching(/^custom:/u), "derived", "straight", NINE_VOLT_SYSTEM],
+    ]);
+    expect(state).toMatchObject({ pieces: 2, derived: 2, offField: 0, openEnds: 5 });
+    expect(east).toHaveLength(2);
+    expect(east.filter((end) => drawn.ends.some((open) => byEndPose(open, end) === 0))).toEqual([]);
+    expect(drawn.openEnds).toBe(state.openEnds);
+  }, 240_000);
+
+  it("derives 2865a, the 9V straight's sleeper body without its metal rails, as a straight whose ends interlock with no published end, so it names its own system", async () => {
+    const { report, state } = await importedModelTrack(
+      "my-sleepers.ldr",
+      userRoadFile("my-sleepers.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat"]),
+    );
+
+    expect(report).toEqual([
+      expect.objectContaining({
+        partId: "ldraw:2865a",
+        outcome: "derived",
+        kind: "straight",
+        system: "ldraw:2865a",
+      }),
+    ]);
+    expect(state).toMatchObject({ pieces: 1, derived: 1, openEnds: 2 });
+  }, 240_000);
+
+  it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {
+    const { editor, backend, catalog } = await startImportingEditor(undefined, ["4555-1"]);
+    await loadCatalogItem(catalog, "omr:4555-1");
+    await placer(editor, backend)("omr:4555-1", ...MODEL_AT);
+    const palette = modelTrackState(editor);
+    const imported = await importedModelTrack(
+      "4555-1.mpd",
+      new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
+    );
+
+    expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
+    expect(imported.state).toEqual(palette);
+    expect(
+      imported.report.map(({ partId, outcome, placed, gate }) => [partId, outcome, placed, gate]),
+    ).toEqual([
+      ["ldraw:2865", "placed", [NINE_VOLT_STRAIGHT], []],
+      ["ldraw:2878c02", "none", [], [NOT_RIDDEN, NOT_RIDDEN]],
+    ]);
+  }, 240_000);
+});

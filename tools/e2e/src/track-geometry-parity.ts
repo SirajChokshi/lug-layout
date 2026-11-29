@@ -1,5 +1,5 @@
 import { BrickCompiler } from "@brr/import";
-import type { TrackGeometryQuery } from "@brr/schema/bundle";
+import { TrackInterlock, type TrackGeometryQuery } from "@brr/schema/bundle";
 import { spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import * as v from "valibot";
+import { bakedRolling } from "./library-bake-rolling.ts";
 
 const LIBRARY_KEY = "track-geometry-parity";
 const PART_FOLDER = "parts/";
@@ -16,9 +17,12 @@ const BUNDLE_PART_PREFIX = "ldraw:";
 const NATIVE_BATCH_PARTS = 100;
 const WASM_BATCH_PARTS = 16;
 const MISMATCHES_SHOWN = 20;
-const PER_PART_OPS = ["ends", "gate-candidates", "rail-profiles"] as const;
+const PER_PART_OPS = ["ends", "gate-candidates", "rail-profiles", "library-survey"] as const;
+const WHEELSET_MARK = "#";
 
 type PerPartOp = (typeof PER_PART_OPS)[number];
+type ImportPiecesQuery = Extract<TrackGeometryQuery, { readonly op: "import-pieces" }>;
+type ImportRequest = Omit<ImportPiecesQuery, "op" | "parts">;
 
 const PartRows = v.array(v.looseObject({ part: v.string() }));
 const EndsRows = v.array(
@@ -30,17 +34,40 @@ const EndsRows = v.array(
 const CatalogReport = v.object({
   pieces: v.array(v.looseObject({ part: v.string() })),
 });
+const NativeCatalog = v.looseObject({ interlock: TrackInterlock });
+const GatePool = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
+const GeometryRails = v.object({
+  rails: v.array(
+    v.object({
+      part: v.string(),
+      railHeads: v.array(v.object({ from: v.string(), to: v.string() })),
+    }),
+  ),
+});
+const SurveyRows = v.array(
+  v.looseObject({
+    part: v.string(),
+    faceEnds: v.optional(v.number()),
+    error: v.optional(v.string()),
+  }),
+);
 
 type PartRow = v.InferOutput<typeof PartRows>[number];
 
 interface ShardJob {
   readonly wasm: string;
   readonly ldraw: string;
+  readonly catalogParts: ReadonlyArray<string>;
   readonly ops: ReadonlyArray<{ readonly op: PerPartOp; readonly parts: ReadonlyArray<string> }>;
+  readonly imports: {
+    readonly request: ImportRequest;
+    readonly batches: ReadonlyArray<ReadonlyArray<string>>;
+  };
 }
 
 interface ShardResult {
   readonly rows: Readonly<Record<PerPartOp, ReadonlyArray<PartRow>>>;
+  readonly imports: ReadonlyArray<PartRow>;
 }
 
 async function libraryPaths(root: string): Promise<Map<string, string>> {
@@ -82,15 +109,30 @@ function native(binary: string, request: object): Promise<unknown> {
   });
 }
 
+function batchesOf(
+  parts: ReadonlyArray<string>,
+  size: number,
+): ReadonlyArray<ReadonlyArray<string>> {
+  const batches: string[][] = [];
+  for (let start = 0; start < parts.length; start += size)
+    batches.push(parts.slice(start, start + size));
+  return batches;
+}
+
 async function inBatches<T>(
   parts: ReadonlyArray<string>,
   size: number,
   concurrency: number,
   run: (batch: ReadonlyArray<string>) => Promise<ReadonlyArray<T>>,
 ): Promise<ReadonlyArray<T>> {
-  const batches: string[][] = [];
-  for (let start = 0; start < parts.length; start += size)
-    batches.push(parts.slice(start, start + size));
+  return eachBatch(batchesOf(parts, size), concurrency, run);
+}
+
+async function eachBatch<T>(
+  batches: ReadonlyArray<ReadonlyArray<string>>,
+  concurrency: number,
+  run: (batch: ReadonlyArray<string>) => Promise<ReadonlyArray<T>>,
+): Promise<ReadonlyArray<T>> {
   const results = Array.from({ length: batches.length }, (): ReadonlyArray<T> => []);
   let next = 0;
   const worker = async (): Promise<void> => {
@@ -128,6 +170,20 @@ class WasmTrackGeometry {
   }
 }
 
+function perPartQuery(
+  op: PerPartOp,
+  parts: ReadonlyArray<string>,
+  catalogParts: ReadonlyArray<string>,
+): TrackGeometryQuery {
+  return op === "library-survey"
+    ? { op, parts: [...parts], catalogParts: [...catalogParts] }
+    : { op, parts: [...parts] };
+}
+
+function importQuery(request: ImportRequest, parts: ReadonlyArray<string>): ImportPiecesQuery {
+  return { ...request, op: "import-pieces", parts: [...parts] };
+}
+
 async function answerShard(job: ShardJob): Promise<ShardResult> {
   const compiler = new BrickCompiler(new WebAssembly.Module(await readFile(job.wasm)));
   const geometry = new WasmTrackGeometry(compiler, await libraryPaths(job.ldraw));
@@ -135,14 +191,56 @@ async function answerShard(job: ShardJob): Promise<ShardResult> {
     ends: [],
     "gate-candidates": [],
     "rail-profiles": [],
+    "library-survey": [],
   };
   for (const { op, parts } of job.ops) {
     for (let start = 0; start < parts.length; start += WASM_BATCH_PARTS) {
-      const query = { op, parts: parts.slice(start, start + WASM_BATCH_PARTS) };
+      const query = perPartQuery(
+        op,
+        parts.slice(start, start + WASM_BATCH_PARTS),
+        job.catalogParts,
+      );
       rows[op].push(...decodedRows(await geometry.answer(query), `WASM ${op}`));
     }
   }
-  return { rows };
+  const imports: PartRow[] = [];
+  for (const batch of job.imports.batches) {
+    const query = importQuery(job.imports.request, batch);
+    imports.push(...decodedRows(await geometry.answer(query), "WASM import-pieces"));
+  }
+  return { rows, imports };
+}
+
+async function importRequest(
+  values: { readonly bake: string; readonly gate: string; readonly geometry: string },
+  catalogParts: ReadonlyArray<string>,
+  nativeCatalog: unknown,
+): Promise<ImportRequest> {
+  const pool = v
+    .parse(GatePool, JSON.parse(await readFile(values.gate, "utf8")))
+    .pool.railway.map((entry) => {
+      const at = entry.lastIndexOf(WHEELSET_MARK);
+      return { part: entry.slice(0, at), wheelset: Number(entry.slice(at + 1)) };
+    });
+  const rolling = await bakedRolling(values.bake, new Set(pool.map(({ part }) => part)));
+  const wheelsets = pool.map(({ part, wheelset }) => {
+    const found = rolling.get(part);
+    if (found === undefined)
+      throw new Error(`the library bake has no rolling surfaces for ${part}`);
+    return { surfaces: [...found.surfaces], wheelset };
+  });
+  const rails = v
+    .parse(GeometryRails, JSON.parse(await readFile(values.geometry, "utf8")))
+    .rails.map((rail) => ({
+      part: rail.part,
+      heads: rail.railHeads.map(({ from, to }): [string, string] => [from, to]),
+    }));
+  return {
+    catalogParts: [...catalogParts],
+    rails,
+    wheelsets,
+    interlock: v.parse(NativeCatalog, nativeCatalog).interlock,
+  };
 }
 
 function decodedRows(value: unknown, what: string): ReadonlyArray<PartRow> {
@@ -192,6 +290,9 @@ async function main(): Promise<void> {
       native: { type: "string", default: "../../target/release/track-geometry" },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       catalog: { type: "string", default: "../../docs/verified-facts/track-catalog.json" },
+      bake: { type: "string", default: "../../.cache/library-bake" },
+      gate: { type: "string", default: "../../docs/verified-facts/track-gate.json" },
+      geometry: { type: "string", default: "../../docs/verified-facts/geometry.json" },
       workers: { type: "string", default: String(availableParallelism()) },
     },
   });
@@ -199,6 +300,12 @@ async function main(): Promise<void> {
   const roots = [values.ldraw];
   const paths = await libraryPaths(values.ldraw);
   const parts = libraryParts(paths);
+  const catalogParts = v
+    .parse(CatalogReport, JSON.parse(await readFile(values.catalog, "utf8")))
+    .pieces.map((piece) => piece.part)
+    .filter((part) => part.startsWith(BUNDLE_PART_PREFIX))
+    .map((part) => part.slice(BUNDLE_PART_PREFIX.length));
+  const catalogQuery = { op: "catalog", parts: catalogParts } as const;
 
   const nativeStarted = performance.now();
   const endsRows = await inBatches(parts, NATIVE_BATCH_PARTS, workers, async (batch) =>
@@ -208,6 +315,12 @@ async function main(): Promise<void> {
   const unreadableRows = endsRows.filter((row) => "error" in row);
   const faceEndParts = faceEndRows.map((row) => row.part);
   if (faceEndParts.length === 0) throw new Error("the face rule found no ends in the library");
+  const surveyRows = await inBatches(parts, NATIVE_BATCH_PARTS, workers, async (batch) =>
+    v.parse(
+      SurveyRows,
+      await native(values.native, { op: "library-survey", roots, parts: batch, catalogParts }),
+    ),
+  );
   const expected: Record<PerPartOp, ReadonlyArray<PartRow>> = {
     ends: [...faceEndRows, ...unreadableRows],
     "gate-candidates": await inBatches(faceEndParts, WASM_BATCH_PARTS, workers, async (batch) =>
@@ -222,7 +335,19 @@ async function main(): Promise<void> {
         "native rail-profiles",
       ),
     ),
+    "library-survey": surveyRows,
   };
+  const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
+  const request = await importRequest(values, catalogParts, nativeCatalog);
+  const catalog = new Set(catalogParts);
+  const importParts = surveyRows.map((row) => row.part).filter((part) => !catalog.has(part));
+  const importBatches = batchesOf(importParts, WASM_BATCH_PARTS);
+  const nativeImports = await eachBatch(importBatches, workers, async (batch) =>
+    decodedRows(
+      await native(values.native, { ...importQuery(request, batch), roots }),
+      "native import-pieces",
+    ),
+  );
   const nativeSeconds = (performance.now() - nativeStarted) / 1000;
 
   const wasmStarted = performance.now();
@@ -232,18 +357,21 @@ async function main(): Promise<void> {
   for (const [o, op] of PER_PART_OPS.entries()) {
     for (const [i, row] of expected[op].entries()) shards[i % workers]?.[o]?.parts.push(row.part);
   }
+  const shardBatches = Array.from({ length: workers }, (): Array<ReadonlyArray<string>> => []);
+  for (const [i, batch] of importBatches.entries()) shardBatches[i % workers]?.push(batch);
   const results = await Promise.all(
-    shards.map((ops) => runWorker({ wasm: values.wasm, ldraw: values.ldraw, ops })),
+    shards.map((ops, shard) =>
+      runWorker({
+        wasm: values.wasm,
+        ldraw: values.ldraw,
+        catalogParts,
+        ops,
+        imports: { request, batches: shardBatches[shard] ?? [] },
+      }),
+    ),
   );
   const wasmSeconds = (performance.now() - wasmStarted) / 1000;
 
-  const catalogParts = v
-    .parse(CatalogReport, JSON.parse(await readFile(values.catalog, "utf8")))
-    .pieces.map((piece) => piece.part)
-    .filter((part) => part.startsWith(BUNDLE_PART_PREFIX))
-    .map((part) => part.slice(BUNDLE_PART_PREFIX.length));
-  const catalogQuery = { op: "catalog", parts: catalogParts } as const;
-  const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
   const wasmCatalog = await new WasmTrackGeometry(
     new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm))),
     paths,
@@ -259,17 +387,23 @@ async function main(): Promise<void> {
     mismatches.push(...result.mismatches);
     return `${result.identical} of ${expected[op].length} ${op}`;
   });
+  const imports = compared(
+    "import-pieces",
+    nativeImports,
+    results.flatMap((shard) => shard.imports),
+  );
+  mismatches.push(...imports.mismatches);
   const catalogIdentical = isDeepStrictEqual(nativeCatalog, wasmCatalog);
   if (!catalogIdentical) mismatches.push(`catalog of ${catalogParts.join(", ")}: differs`);
 
   process.stdout.write(
-    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
+    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
   );
   for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
     process.stdout.write(`  ${mismatch}\n`);
   if (mismatches.length > MISMATCHES_SHOWN)
     process.stdout.write(`  and ${mismatches.length - MISMATCHES_SHOWN} more\n`);
-  if (mismatches.length > 0) process.exitCode = 1;
+  if (mismatches.length > 0 || imports.identical === 0) process.exitCode = 1;
 }
 
 if (isMainThread) {

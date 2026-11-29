@@ -1,3 +1,4 @@
+import { importTrackContext } from "@brr/catalog";
 import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
   BundleThenLibraryConnectors,
@@ -152,6 +153,7 @@ export async function openBundle(
         .map((color) => color.code),
       tableDepthLdu: index.tablePlane.depthBelowTopLdu,
       vehicles: index.compiler.vehicles ?? null,
+      track: importTrackContext(index),
     },
   };
 }
