@@ -4,6 +4,8 @@ import {
   HOTBAR,
   mainThreadModules,
   PALETTE,
+  PANEL_LAYOUT,
+  PLAN_SERVICE,
   TRAIN_PLAY,
   type EditorOptions,
 } from "@brr/client";
@@ -14,7 +16,7 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ShellCommandId } from "@brr/client";
 import { EditorCanvas } from "./editor-canvas.tsx";
-import { RoadKitList } from "./road-draw-panel.tsx";
+import { EditorHud } from "./editor-panels.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { controlTakesKey, useEditorKeys } from "./use-editor-keys.ts";
 
@@ -42,6 +44,8 @@ function services() {
     play: container.get(TRAIN_PLAY),
     hotbar: container.get(HOTBAR),
     paletteDrag: container.get(PALETTE).drag,
+    panels: container.get(PANEL_LAYOUT),
+    plans: container.get(PLAN_SERVICE),
   };
 }
 
@@ -66,12 +70,12 @@ function element(html: string): Element {
   return first;
 }
 
-function RoadTogglesWithKeys({
+function StatsWithKeys({
   onShellCommand = () => {},
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
 }) {
-  const { editor, camera, play, hotbar, paletteDrag } = services();
+  const { editor, camera, play, hotbar, paletteDrag, panels, plans } = services();
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
     useEditorKeys(editor, camera, {
@@ -85,7 +89,7 @@ function RoadTogglesWithKeys({
       "div",
       null,
       createElement(EditorCanvas, { editor, camera, play, paletteDrag, options: CANVAS_OPTIONS }),
-      createElement(RoadKitList, { editor, snapshot, kits: snapshot.roadKits }),
+      createElement(EditorHud, { editor, snapshot, panels, plans }),
     );
   }
   return createElement(Panel);
@@ -114,7 +118,7 @@ describe("editor keys and focused controls", () => {
 
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
-    render(createElement(RoadTogglesWithKeys, { onShellCommand: (id) => opened.push(id) }));
+    render(createElement(StatsWithKeys, { onShellCommand: (id) => opened.push(id) }));
     hold("?", { shiftKey: true }, 5);
     hold("k", { ctrlKey: true }, 4);
     expect(opened).toEqual(["show-shortcuts", "open-palette"]);
