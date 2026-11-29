@@ -5318,7 +5318,7 @@ const MY_TECHNIC_POST = [
   "1 4 0 -32 0 0 0 1 0 1 0 -1 0 0 3700.dat",
   "",
 ].join("\n");
-const MY_PIN = "1 71 0 0 0 1 0 0 0 1 0 0 0 1 3673.dat\n";
+const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
 const WORKER_CRASH = "the import worker crashed";
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
