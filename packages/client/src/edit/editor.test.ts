@@ -6748,6 +6748,67 @@ it("places library tables a quarter turn at a time with their corner on the 8-st
   expect(tables()).toEqual(relaid);
 }, 240_000);
 
+it("lays club tables whose size is off the 8-stud grid flush against the tables beside them, side by side, front to back and when moved, so a user's model across the joint stands across a seam, not off the tables", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const tables = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const added = plans.addTableType({
+    name: "Club folding table",
+    widthMm: 1800,
+    depthMm: 750,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 4,
+  });
+  if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+  const width = 4500;
+  const depth = 1875;
+
+  editor.armTableType(added.value);
+  drag([width / 2, depth / 2], [width / 2, depth / 2]);
+  drag([width + 40 + width / 2, 30 + depth / 2], [width + 40 + width / 2, 30 + depth / 2]);
+  drag([width / 2 - 50, depth + 60 + depth / 2], [width / 2 - 50, depth + 60 + depth / 2]);
+  drag([2 * width + 230 + width / 2, depth / 2], [2 * width + 230 + width / 2, depth / 2]);
+  const stamped = tables();
+  editor.cancelGesture();
+  drag([2 * width + 300 + width / 2, depth / 2], [2 * width + 50 + width / 2, depth / 2]);
+  const moved = tables();
+  editor.setTableTool(false);
+  await placer(editor, backend)(brick, 600, depth + 10);
+  const planId = plans.activePlanId() ?? "";
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const issues = plans
+    .issues(planId)
+    .map((issue) => issue.rule)
+    .filter((rule) => rule !== "bomMapping");
+
+  const rect = (minX: number, minZ: number) => ({
+    minX,
+    minZ,
+    maxX: minX + width,
+    maxZ: minZ + depth,
+  });
+  expect(stamped).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(9280, 0)]);
+  expect(moved).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(2 * width, 0)]);
+  expect(issues).toEqual(["seam"]);
+}, 240_000);
+
 it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway and without catalog ids, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
@@ -11154,6 +11215,92 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const TABLE_VIEW_HALF_WIDTH_LDU = 4_000;
+const CLOSE_VIEW_HALF_WIDTH_LDU = 640;
+
+it("starts a drag from an open end of a user's own track file pressed ahead of it within the reach its marker has on screen, so zoomed out to a table the press extends the file's track and zoomed in the same press starts a run of its own, while a drag released there closes onto the end only within 3 studs", async () => {
+  const pressedAhead = 6 * STUD;
+  const drawnFrom = async (viewHalfWidthLdu: number) => {
+    const { editor, backend } = await startImportingEditor();
+    backend.viewHalfWidthLdu = viewHalfWidthLdu;
+    const file = await importUserFile(
+      editor,
+      "my-siding-stub.ldr",
+      userRoadFile("my-siding-stub.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    const ends = editor.dump().trackEnds;
+    const east = ends.find((end) => end.heading === 0);
+    const west = ends.find((end) => end.heading === ZETA16_ORDER / 2);
+    if (!east || !west) throw new Error("the stub has no ends facing east and west");
+    const from = east.xLdu + pressedAhead;
+    trackDrawer(editor, backend)([from, east.zLdu], [from + 3 * ONE_STRAIGHT_LDU, east.zLdu]);
+    const pressed = laidState(editor);
+    const to = west.xLdu - pressedAhead;
+    trackDrawer(editor, backend)([to - 3 * ONE_STRAIGHT_LDU, west.zLdu], [to, west.zLdu]);
+    return { pressed, released: laidState(editor) };
+  };
+
+  const zoomedOut = await drawnFrom(TABLE_VIEW_HALF_WIDTH_LDU);
+  const zoomedIn = await drawnFrom(CLOSE_VIEW_HALF_WIDTH_LDU);
+
+  expect({ zoomedOut, zoomedIn }).toEqual({
+    zoomedOut: {
+      pressed: { laid: 3, ends: 2, undo: "lay 3 pieces" },
+      released: { laid: 6, ends: 4, undo: "lay 3 pieces" },
+    },
+    zoomedIn: {
+      pressed: { laid: 3, ends: 4, undo: "lay 3 pieces" },
+      released: { laid: 6, ends: 6, undo: "lay 3 pieces" },
+    },
+  });
+}, 120_000);
+
+function twoStraightsAt(z: number): ReadonlyArray<string> {
+  return [
+    `1 16 -160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+  ];
+}
+
+it("drops a crossover across the two runs laid off a user's own double-track file, named with the spacing it needs, in place of a stretch of each run as one undo step with every end joined", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const linesApartLdu = 640;
+  const near = -linesApartLdu / 2;
+  const far = linesApartLdu / 2;
+  const file = await importUserFile(
+    editor,
+    "my-double-track.ldr",
+    userRoadFile("my-double-track.ldr", [...twoStraightsAt(near), ...twoStraightsAt(far)]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, near], [runEnd, near]);
+  trackDrawer(editor, backend)([runStart, far], [runEnd, far]);
+  const runs = laidState(editor);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const detail = heldDetail(editor, backend, [runEnd + 2 * ONE_STRAIGHT_LDU, near]);
+  const title = toolHints(editor.snapshot()).title;
+  editor.click(0, 0, 0);
+  const crossed = laidState(editor);
+  editor.undo(0);
+
+  expect({ title, detail }).toEqual({
+    title: "Holding Crossover, tracks 32 studs apart",
+    detail: "goes in place of 4 pieces exactly",
+  });
+  expect(crossed).toEqual({
+    laid: runs.laid,
+    ends: runs.ends,
+    undo: "lay 4 pieces in place of 4",
+  });
+  expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
 const PASSING_LOOP_SCENE = new URL(
   "../../../../docs/verified-facts/scenes/passing-loop.ldr",
   import.meta.url,
@@ -11760,7 +11907,7 @@ it("gives the track view after each kind of edit that a fresh editor gives on re
 }, 300_000);
 
 const FREE_SAMPLE: Ground = [0, -160 * STUD];
-const NEAR_MISS_LAY: Ground = [3 * STUD, -158 * STUD];
+const NEAR_MISS_LAY: Ground = [-3 * STUD, -158 * STUD];
 const END_OFFSET_LDU = 5 * STUD;
 
 function heldSamples(editor: IEditor): ReadonlyArray<Ground> {
