@@ -499,7 +499,7 @@ test("the gap in a user's own 9V file is offered as a one-click close that names
 
   expect(modelEnds).toHaveLength(4);
   expect(gap).toMatchObject({ pieces: 2, label: "Close with 2 pieces" });
-  expect(gap.text).toMatch(/^2 × 74746 Train Track 9V Straight\. It joins the open ends at /u);
+  expect(gap.text).toMatch(/^2 × 74746 Train Track 9V Straight · /u);
   expect(closed).toEqual({ pieces: 2, openEnds: 2, joins: 3, lastCommit: "joined" });
   expect(laid).toHaveLength(2);
   expect(undone).toEqual({ laid: [], ends: modelEnds });
@@ -602,7 +602,7 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
 
   await editor.dragFrom({ x: movedModel.x, z: movedModel.z }, { x: raised.x, z: raised.z + dz });
   await expect(page.locator(".tool-hud")).toContainText(
-    "would overlap Brick 2 x 2 in terrain-module.ldr",
+    "overlaps Brick 2 x 2 in terrain-module.ldr",
   );
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });
@@ -668,14 +668,14 @@ test("a plan lists an imported 9V run's open ends, clears them when the loop clo
   const redone = await editor.planRows();
 
   const onTheRun = expect.stringMatching(
-    /^Open track end at \(-?\d+ mm, -?\d+ mm\) on nine-volt-run\.ldr at stud -?\d+, -?\d+: nothing joins it\.$/u,
+    /^Open end at \(-?\d+ mm, -?\d+ mm\) on nine-volt-run\.ldr at stud -?\d+, -?\d+$/u,
   );
   expect(placed.filter((row) => row.rule === "trackOpenEnd")).toEqual([
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
   ]);
   expect(ruled(open, "trackOpenEnd")).toEqual([
-    expect.stringMatching(/ on Train Track 9V Curved #\d+: nothing joins it\.$/u),
+    expect.stringMatching(/ on Train Track 9V Curved #\d+$/u),
     onTheRun,
   ]);
   expect(ruled(closed, "trackOpenEnd")).toEqual([]);
@@ -746,7 +746,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(KINKED_RUN_FREE_ENDS);
   expect(ruled(placed, "trackJoin")).toEqual([
     expect.stringMatching(
-      /^Two track ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet at \(-?\d+ mm, -?\d+ mm\) but don't join: their headings are 90° off a straight join\.$/u,
+      /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
   expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
@@ -754,7 +754,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       rule: "trackUnverified",
       severity: "warning",
       message: expect.stringMatching(
-        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, whose connector poses are unverified: they're derived from the part file but not certified/u,
+        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, poses unverified$/u,
       ),
     },
   ]);

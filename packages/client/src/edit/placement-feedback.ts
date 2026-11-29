@@ -23,7 +23,7 @@ import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "refused" | "pending" | "waiting";
 
-export type ConnectorBadge = "inferred" | "unverified";
+export type ConnectorBadge = "inferred";
 
 export interface BadgeCount {
   readonly badge: ConnectorBadge;
@@ -331,15 +331,8 @@ function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
 
 function badgesOf(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<BadgeCount> {
   let inferred = 0;
-  let unverified = 0;
-  for (const mate of mates) {
-    inferred += mate.inferred;
-    unverified += mate.unverified;
-  }
-  const badges: BadgeCount[] = [];
-  if (inferred > 0) badges.push({ badge: "inferred", connectors: inferred });
-  if (unverified > 0) badges.push({ badge: "unverified", connectors: unverified });
-  return badges.length > 0 ? badges : NO_BADGES;
+  for (const mate of mates) inferred += mate.inferred;
+  return inferred > 0 ? [{ badge: "inferred", connectors: inferred }] : NO_BADGES;
 }
 
 function joined(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<HoverMateCount> {
@@ -393,7 +386,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     lines.push(line("refusal", hover.refusal ?? UNPLACEABLE));
   } else {
     if (placement.lifts.length > 0) {
-      lines.push(line("lifts", `Click: lift the ${plates(placement.lifts.length)} under it`));
+      lines.push(line("lifts", `Click lifts ${plates(placement.lifts.length)}`));
     }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
@@ -428,12 +421,12 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
 function waitLine({ placed, failed }: HoverWait): PlacementLine {
   const model = placed.label || placed.item;
   return failed
-    ? line("refusal", `${UNPLACEABLE}: ${model}'s connector data didn't load`)
-    : line("waiting", `Waiting for ${model}'s connector data…`);
+    ? line("refusal", `${UNPLACEABLE}: ${model} didn't load`)
+    : line("waiting", `Waiting for ${model}…`);
 }
 
 export function queuedText({ x, z }: QueuedPlacementView): string {
-  return `Queued: placing at stud ${studsText(x)}, ${studsText(z)} when ready`;
+  return `Queued at ${studsText(x)}, ${studsText(z)}`;
 }
 
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {

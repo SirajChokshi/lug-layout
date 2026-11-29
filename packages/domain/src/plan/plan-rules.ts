@@ -893,7 +893,7 @@ export function placementIssues(
       issue(
         "clearance",
         [key],
-        `${label} is too low for the tallest train: ${train} needs ${needPlates} plates, this bridge has ${hasPlates}.`,
+        `${label} is too low: ${train} needs ${needPlates} plates, has ${hasPlates}`,
       ),
     );
   }

@@ -24,7 +24,7 @@ export function LibraryColumn({
           data-action="toggle-library"
           aria-expanded={open}
           aria-controls={LIBRARY_BODY_ID}
-          title={open ? "Hide the library for a wider view" : "Show the library"}
+          title={open ? "Hide library" : "Show the library"}
           onClick={() => panels.setOpen("library", !open)}
         >
           <Icon name="sidebar" />

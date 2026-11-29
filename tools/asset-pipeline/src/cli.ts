@@ -108,6 +108,7 @@ import {
   publishBundle,
 } from "./publish.ts";
 import { attachRecords } from "./records.ts";
+import { attachModelTrackPieces } from "./track/model-track.ts";
 import { attachRenumberedTrackParts, type RenumberedTrackPart } from "./track/renumbered-track.ts";
 import {
   extractShadowArchive,
@@ -780,6 +781,7 @@ async function compileLod(
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await addVerifiedFacts(out);
   reportRenumberedTrackParts(lod, await attachRenumberedTrackParts(out, shared.ldrawParts));
+  await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);

@@ -37,8 +37,8 @@ const HELD = "custom-modular-holes.ldr";
 
 function refusalOf(hit: HoverRefusalHit | null): string {
   return hit
-    ? `${HELD} would overlap ${hit.partLabel} in ${hit.placed.label} at stud ${hit.cellX}, ${hit.cellZ}. Move it clear or turn it.`
-    : `${HELD} has nothing to rest on here: none of its connectors mate, and it isn't on the table. Move it onto studs or onto the table.`;
+    ? `${HELD} overlaps ${hit.partLabel} in ${hit.placed.label}`
+    : `${HELD}: nothing to rest on`;
 }
 
 const REFUSED: PlacementHover = {
@@ -201,8 +201,8 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       region: "status off",
       tone: "warn",
       detail:
-        "Magnetic · 0° · custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -11, -8. Move it clear or turn it.",
-      chip: "custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -11, -8. Move it clear or turn it.",
+        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "",
     },
@@ -210,10 +210,10 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       region: "status off",
       tone: "warn",
       detail:
-        "Magnetic · 0° · custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -11, -8. Move it clear or turn it.",
-      chip: "custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -11, -8. Move it clear or turn it.",
+        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
-      said: "Magnetic, 0°. Refused: custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -11, -8. Move it clear or turn it.",
+      said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
     },
   });
 });
@@ -234,12 +234,18 @@ it("never shows the searching cue for a search that settles within the beat, nor
   expect(cues.filter((cue) => cue?.includes(FINDING_A_FIT))).toEqual([]);
 });
 
-it("speaks nothing while the pointer sweeps across cells and the verdict where it comes to rest, once", () => {
+it("speaks nothing while the pointer sweeps across models and the verdict where it comes to rest, once", () => {
   const { show, spoken } = hintScene();
   const verdict = spoken("verdict");
   const heard: string[] = [];
   for (let cellX = -11; cellX <= -6; cellX++) {
-    const hit = REFUSED.hit ? { ...REFUSED.hit, cellX } : null;
+    const hit = REFUSED.hit
+      ? {
+          ...REFUSED.hit,
+          cellX,
+          placed: { ...REFUSED.hit.placed, label: `module-${cellX + 12}.ldr` },
+        }
+      : null;
     show({ hit, pose: { x: cellX * 20, z: 0, yPlates: 0, rot: 0 } });
     wait(SWEEP_STEP_MS);
     heard.push(verdict.textContent ?? "");
@@ -248,7 +254,7 @@ it("speaks nothing while the pointer sweeps across cells and the verdict where i
   heard.push(verdict.textContent ?? "");
 
   expect(heard.filter((said) => said !== "")).toEqual([
-    "Magnetic, 0°. Refused: custom-modular-holes.ldr would overlap Baseplate 16 x 16 in custom-modular-pinned.ldr at stud -6, -8. Move it clear or turn it.",
+    "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in module-6.ldr",
   ]);
 });
 
@@ -266,8 +272,8 @@ const ROAD_WAIT: Partial<PlacementHover> = {
     failed: false,
   },
 };
-const WAITING_LINE = "Waiting for Baseplate 32 x 32 Road 6-Stud Straight's connector data…";
-const QUEUED_LINE = "Queued: placing at stud -16, 16 when ready";
+const WAITING_LINE = "Waiting for Baseplate 32 x 32 Road 6-Stud Straight…";
+const QUEUED_LINE = "Queued at -16, 16";
 const QUEUED = { queuedPlacement: { item: "ldraw:3811@2", x: -320, z: 320, rot: 0 } };
 
 function waitingAt(cellX: number, rot: number): Partial<PlacementHover> {
@@ -341,7 +347,7 @@ it("shows the held item loading at the cursor once its beat passes, and a click 
   expect({ picked, afterBeat, detail: shown().detail, chip: chipLines() }).toEqual({
     picked: [],
     afterBeat: ["Loading ldraw:3811@2…"],
-    detail: `loading connectors… · ${QUEUED_LINE}`,
+    detail: QUEUED_LINE,
     chip: [QUEUED_LINE, "Loading ldraw:3811@2…"],
   });
 });
