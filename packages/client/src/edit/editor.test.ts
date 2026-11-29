@@ -151,6 +151,7 @@ import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
   InThreadModelImporter,
   pinnedOmrModel,
+  servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { TRACK_SEGMENT, WRITE_ADD, type EditKind, type PlanDelta } from "@brr/domain";
@@ -966,7 +967,12 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
     (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
       bound.rebind(SIM_CLIENT).toConstantValue(sim);
       bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
     },
@@ -1062,7 +1068,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
       bound.rebind(SIM_CLIENT).toConstantValue(sim);
       bound.rebind(RUNNING_GEAR_OVERRIDES).toConstantValue(overrides);
     },
