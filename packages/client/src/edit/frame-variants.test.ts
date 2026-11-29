@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   FrameVariants,
+  type FrameRefusal,
   type FrameVariantHost,
+  type FrameVariantLookup,
   type FrameVariantOutcome,
 } from "./frame-variants.ts";
 
@@ -27,8 +29,8 @@ class RecordingHost implements FrameVariantHost {
     this.held.push([variant, forHeld]);
   }
 
-  refused(source: string, offset: Int32Array, reason: string): void {
-    this.refusals.push(`${source} ${[...offset].join(",")}: ${reason}`);
+  refused({ source, offsetSixteenths, reason }: FrameRefusal): void {
+    this.refusals.push(`${source} ${[...offsetSixteenths].join(",")}: ${reason}`);
   }
 }
 
@@ -37,9 +39,9 @@ function settled(): Promise<void> {
 }
 
 function follow(variants: FrameVariants, held: string, residual: Int32Array): string | null {
-  let found: string | null = null;
+  let found: FrameVariantLookup | null = null;
   for (let move = 0; move < POINTER_MOVES; move++) found = variants.variantFor(held, residual);
-  return found;
+  return found?.kind === "variant" ? found.item : null;
 }
 
 describe("frame variants", () => {

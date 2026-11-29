@@ -5311,6 +5311,117 @@ it("tells a builder about their own model's import in one notice that follows it
   });
 }, 120_000);
 
+const MY_TECHNIC_POST = [
+  "0 A 1 x 2 Technic brick on a 1 x 2 plate, its hole facing east and west",
+  "0 Name: my-technic-post.ldr",
+  "1 4 0 -8 0 0 0 1 0 1 0 -1 0 0 3023.dat",
+  "1 4 0 -32 0 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "",
+].join("\n");
+const MY_PIN = "1 71 0 0 0 1 0 0 0 1 0 0 0 1 3673.dat\n";
+const WORKER_CRASH = "the import worker crashed";
+const OUT_OF_ASSIST_REACH_LDU = 400;
+
+class CrashingImporter implements IModelImporter {
+  private hung = false;
+  private readonly crashed = Promise.withResolvers<void>();
+
+  constructor(private readonly inner: IModelImporter) {}
+
+  async warmCompiler(): Promise<void> {}
+
+  hang(): void {
+    this.hung = true;
+  }
+
+  crash(): void {
+    this.crashed.resolve();
+  }
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
+    await this.crashed.promise;
+    throw new Error(WORKER_CRASH);
+  }
+
+  importStudio(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+}
+
+it("warns that a builder's own pin can't be copied to seat in their own post's hole only while the pin is held over that hole: not for a pin let go before its copy failed, not once the pointer leaves the hole, again back over it, and not once the pin is let go", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new CrashingImporter(new InThreadModelImporter(loader, servedConnectors(loader))),
+        );
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof CrashingImporter)) throw new Error("the crashing importer isn't bound");
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const box = selectedBox(editor);
+  const holeZ = (box.minZ + box.maxZ) / 2;
+  const pointAt = (x: number) => {
+    backend.aim(x, holeZ);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().frameRefusal;
+  };
+  importer.hang();
+
+  await chosen(editor, pin);
+  pointAt(box.maxX);
+  editor.chooseItem(null);
+  importer.crash();
+  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain(WORKER_CRASH));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const letGoBeforeItFailed = editor.snapshot().frameRefusal;
+  await chosen(editor, pin);
+  const overTheHole = pointAt(box.maxX);
+  const offTheHole = pointAt(box.maxX + OUT_OF_ASSIST_REACH_LDU);
+  const backOverTheHole = pointAt(box.maxX);
+  editor.chooseItem(null);
+  const letGo = editor.snapshot().frameRefusal;
+
+  const warning = expect.stringMatching(
+    /^my-pin\.ldr can't seat where its connectors meet that partner: .*the import worker crashed/u,
+  );
+  expect({ letGoBeforeItFailed, overTheHole, offTheHole, backOverTheHole, letGo }).toEqual({
+    letGoBeforeItFailed: null,
+    overTheHole: warning,
+    offTheHole: null,
+    backOverTheHole: warning,
+    letGo: null,
+  });
+}, 180_000);
+
 function importedRecord(
   fileName: string,
   record: ModelRecord,

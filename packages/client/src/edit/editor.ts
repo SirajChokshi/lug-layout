@@ -180,7 +180,7 @@ import {
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
-import { FrameVariants } from "./frame-variants.ts";
+import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type {
@@ -1774,9 +1774,11 @@ export class Editor implements IEditor, IEditedWorld {
     built: (variant, held) => {
       if (this.active?.id === held && this.hovering) this.chooseItem(variant);
     },
-    refused: (source, offset, reason) =>
-      this.update({ frameRefusal: frameRefusalText(this.labelOf(source), offset, reason) }),
+    refused: (_refusal, held) => {
+      if (this.active?.id === held) this.rehover();
+    },
   });
+  private shownFrameRefusal: FrameRefusal | null = null;
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
@@ -2887,6 +2889,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.thirdPartyRefusal !== null) this.update({ thirdPartyRefusal: null });
+    this.showFrameRefusal(null);
     this.queueClick(null);
     this.cancelGesture();
     if (this.state.mode === "road" && id !== this.state.activeItem) this.leaveRoadMode();
@@ -3164,20 +3167,34 @@ export class Editor implements IEditor, IEditedWorld {
       this.assist.cancel();
       this.railRefusal = null;
       this.railWaiting = null;
+      this.showFrameRefusal(null);
       return;
     }
     const startedMs = performance.now();
-    if (this.placeOnRails(placeable)) return;
+    if (this.placeOnRails(placeable)) {
+      this.showFrameRefusal(null);
+      return;
+    }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
-    if (mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true) {
-      this.followFrame(placeable, connected.model);
-    }
+    const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
+    const refusal = framed ? this.followFrame(placeable, connected.model) : null;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
+    this.showFrameRefusal(refusal);
   }
 
-  private followFrame(placeable: Placeable, held: ModelConnectors): void {
+  private showFrameRefusal(refusal: FrameRefusal | null): void {
+    if (refusal === this.shownFrameRefusal) return;
+    this.shownFrameRefusal = refusal;
+    this.update({
+      frameRefusal:
+        refusal &&
+        frameRefusalText(this.labelOf(refusal.source), refusal.offsetSixteenths, refusal.reason),
+    });
+  }
+
+  private followFrame(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
     const { frameOffset, frameSeat } = this;
@@ -3194,15 +3211,27 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.frameModels.length = 0;
     this.framePoses.length = 0;
-    if (!found) return;
+    if (!found) return null;
     if (isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
       this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
       this.pick.z = frameSeat[2] ?? this.pick.z;
-      return;
+      return null;
     }
-    const variant = this.frameVariants.variantFor(placeable.id, frameOffset);
-    if (variant !== null && this.catalog.itemRefId(variant) !== null) this.chooseItem(variant);
+    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
+    switch (lookup.kind) {
+      case "variant":
+        if (this.catalog.itemRefId(lookup.item) !== null) this.chooseItem(lookup.item);
+        return null;
+      case "building":
+        return null;
+      case "refused":
+        return lookup.refusal;
+      default: {
+        const unhandled: never = lookup;
+        throw new Error(`unhandled frame variant lookup ${String(unhandled)}`);
+      }
+    }
   }
 
   private connectorsNearRay(reachLdu: number): number {
@@ -7056,6 +7085,7 @@ export class Editor implements IEditor, IEditedWorld {
   private replaceWorld({ world, handles }: RestoredWorld): void {
     this.tracks.setPiering(false);
     this.cancelGesture();
+    this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
     this.clearRulers();
