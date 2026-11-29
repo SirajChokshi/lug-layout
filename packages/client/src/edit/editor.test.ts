@@ -11201,6 +11201,48 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+function twoStraightsAt(z: number): ReadonlyArray<string> {
+  return [
+    `1 16 -160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+  ];
+}
+
+it("drops a crossover across the two runs laid off a user's own double-track file, named with the spacing it needs, in place of a stretch of each run as one undo step with every end joined", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const linesApartLdu = 640;
+  const near = -linesApartLdu / 2;
+  const far = linesApartLdu / 2;
+  const file = await importUserFile(
+    editor,
+    "my-double-track.ldr",
+    userRoadFile("my-double-track.ldr", [...twoStraightsAt(near), ...twoStraightsAt(far)]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, near], [runEnd, near]);
+  trackDrawer(editor, backend)([runStart, far], [runEnd, far]);
+  const runs = laidState(editor);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const detail = heldDetail(editor, backend, [runEnd + 2 * ONE_STRAIGHT_LDU, near]);
+  const title = toolHints(editor.snapshot()).title;
+  editor.click(0, 0, 0);
+  const crossed = laidState(editor);
+  editor.undo(0);
+
+  expect({ title, detail }).toEqual({
+    title: "Holding Crossover, tracks 32 studs apart",
+    detail: "goes in place of 4 pieces exactly",
+  });
+  expect(crossed).toEqual({
+    laid: runs.laid,
+    ends: runs.ends,
+    undo: "lay 4 pieces in place of 4",
+  });
+  expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
 const PASSING_LOOP_SCENE = new URL(
   "../../../../docs/verified-facts/scenes/passing-loop.ldr",
   import.meta.url,
