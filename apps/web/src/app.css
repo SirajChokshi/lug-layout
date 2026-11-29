@@ -226,16 +226,8 @@ footer {
   white-space: nowrap;
 }
 
-.status-hint {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .status-legal {
-  margin: 0;
+  margin: 0 0 0 auto;
 }
 
 .shell-section > details > summary,
@@ -740,18 +732,8 @@ button.plan-issue:hover {
 }
 
 .plan-note,
-.plan-unchecked,
 .inspector p {
   color: var(--text-secondary);
-}
-
-.plan-unchecked {
-  margin-top: var(--space-3);
-}
-
-.plan-unchecked ul {
-  margin: var(--space-2) 0 0;
-  padding-left: var(--space-7);
 }
 
 .inspector p {
@@ -1932,12 +1914,6 @@ footer a {
 .welcome h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-display);
-}
-
-.welcome-intro {
-  max-width: 62ch;
-  margin: 0 0 var(--space-7);
-  color: var(--text-secondary);
 }
 
 .welcome-note {

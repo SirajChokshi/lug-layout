@@ -1,7 +1,7 @@
 import type { TrackEnd } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { ZETA16_ORDER } from "@brr/math";
-import { loadTrackEndMarkers } from "../track/track-ends.ts";
+import { measureRailProfile } from "../track/rail-profile.ts";
 import {
   composeDivergingWithCurve,
   crossCheckLdcadTrackSnaps,
@@ -9,7 +9,6 @@ import {
   measureFlexBend,
   measureMarkingBands,
   measureRecessedPlate,
-  measureRails,
   measureStudZones,
   reportTrackEnds,
   type TrackEndReport,
@@ -24,7 +23,6 @@ const OFFICIAL_TRACK = ["53401", "53400", "74746", "74747", "75541-f1", "75542-f
 const LDCAD_TRACK = ["53400", "32087"];
 const ENTRY_HEADING_STEPS = ZETA16_ORDER / 2;
 const STRAIGHT_HEADING_STEPS = 0;
-export const RAIL_SECTION_X = 20;
 const TABLE_REFERENCE_BASEPLATE = "3811";
 const BASEPLATES = [
   TABLE_REFERENCE_BASEPLATE,
@@ -67,10 +65,10 @@ function turningEnd(report: TrackEndReport | undefined): TrackEnd {
 export function buildGeometryReport(
   libraries: GeometryLibraries,
   topStudPrimitives: ReadonlyArray<string>,
+  trackParts: ReadonlyArray<string>,
 ) {
-  const markers = loadTrackEndMarkers();
   const official = new Map(
-    OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part, markers)]),
+    OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part)]),
   );
   const baseplates = BASEPLATES.map((part) => measureBaseplate(libraries.official, part));
   const reference = baseplates.find((plate) => plate.part === TABLE_REFERENCE_BASEPLATE);
@@ -89,10 +87,7 @@ export function buildGeometryReport(
       composeSwitchWithCurve(official.get("75541-f1"), official.get("74747")),
       composeSwitchWithCurve(official.get("75542-f1"), official.get("74747")),
     ],
-    rails: [
-      measureRails(libraries.official, "74746", RAIL_SECTION_X),
-      measureRails(libraries.official, "53401", RAIL_SECTION_X),
-    ],
+    rails: trackParts.flatMap((part) => measureRailProfile(libraries.official, part) ?? []),
     baseplates,
     tablePlane: { part: reference.part, depthBelowTopLdu: reference.thicknessLdu },
     roadStudZones: ROAD_STUD_ZONES.map((part) =>

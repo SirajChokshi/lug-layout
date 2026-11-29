@@ -32,9 +32,9 @@ function saveText(world: WorldFileView): string {
     case "failed":
       return "Not saved";
     case "off":
-      return "Not saved: storage unavailable";
+      return "Not saved";
     case "saved":
-      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""} · ${plural(world.shards, "shard", "shards")}`;
+      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
     default: {
       const unhandled: never = world.save;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -70,7 +70,7 @@ function WorldRow({
   readonly disabled: boolean;
 }) {
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}" from this browser? This can't be undone.`)) {
+    if (window.confirm(`Delete "${item.name}"?`)) {
       void editor.deleteWorld(item.id);
     }
   };
@@ -131,7 +131,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const importInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
-  const { world, worlds, bundleVersion, storageError, readOnly } = snapshot;
+  const { world, worlds, storageError, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
@@ -179,12 +179,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
     const file = input.files?.[0];
     if (!file) return;
     const replacesUnsaved = storageError !== null && snapshot.placements > 0;
-    if (
-      replacesUnsaved &&
-      !window.confirm(
-        `Storage is unavailable, so importing replaces "${world?.name ?? ""}" and its ${plural(snapshot.placements, "placement", "placements")}, which aren't saved anywhere. Export it first if you want to keep it. Import anyway?`,
-      )
-    ) {
+    if (replacesUnsaved && !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)) {
       input.value = "";
       return;
     }
@@ -203,7 +198,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       open={open || needsAttention}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary title={open ? "Fold the world menu" : "Open, create, export or import worlds"}>
+      <summary>
         <h2>World</h2>
         {world && (
           <span className="world-glance">
@@ -225,20 +220,13 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
         </p>
       )}
       {storageError !== null && (
-        <p className="world-warning" data-storage="unavailable">
-          Storage is unavailable, so nothing is saved ({storageError}). Export still works.
+        <p className="world-warning" data-storage="unavailable" title={storageError}>
+          Storage unavailable
         </p>
       )}
       {readOnly && (
         <p className="world-warning" data-read-only="1">
-          This world is open in another tab, so it is read-only here. Editing resumes when the other
-          tab closes it.
-        </p>
-      )}
-      {world && bundleVersion !== null && world.pinnedBundleVersion !== bundleVersion && (
-        <p className="world-note">
-          Saved with bundle {world.pinnedBundleVersion}; this app runs {bundleVersion}. The next
-          save pins {bundleVersion}.
+          Read-only: open in another tab
         </p>
       )}
       {stored && (

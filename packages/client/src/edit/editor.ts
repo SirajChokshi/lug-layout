@@ -189,7 +189,6 @@ import type {
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import {
-  MOVE_CLEAR,
   blockRefusalText,
   failedLoadText,
   mateCounts,
@@ -827,7 +826,7 @@ function atSnap(pose: LatticePose, snap: RoadSnap): boolean {
 }
 
 function roadOverlapText(placeable: Placeable, overlapping: number): string {
-  return `${placeable.label}'s road would lie on ${overlapping} studs of placed road there, at the same height. ${MOVE_CLEAR}`;
+  return `${placeable.label} overlaps ${overlapping} studs of road`;
 }
 
 type SeatOnRails = "allowed" | "refused";
@@ -2310,13 +2309,22 @@ export class Editor implements IEditor, IEditedWorld {
     const unseated = raised.filter((piece) => !track.seated(piece));
     const rampEnds = track.rampEndsAbove(change).filter((rest) => !track.rampEndSeated(rest));
     if (unseated.length === 0 && rampEnds.length === 0) return [];
+    const colors = this.catalog.colors();
+    const trackColor = (catalogIndices: ReadonlyArray<number>): number | null => {
+      const codes = new Set(catalogIndices.map((i) => colors.codeAt(track.pieceByIndex(i).color)));
+      const [only] = codes;
+      return codes.size === 1 && only !== undefined ? only : null;
+    };
     const levelPieces = unseated.map((piece): PierPiece => {
       const { partFrame } = track.pieceByIndex(piece.catalogIndex).piece;
       const box = track.pieceBox(piece.catalogIndex, piece.placement);
+      const antiStuds = support.antiStudCells(piece.catalogIndex, partFrame, piece.placement);
       return {
         indices: [piece.index],
         bottomLdu: track.bandBottomLdu(piece.yPlates),
-        antiStuds: support.antiStudCells(piece.catalogIndex, partFrame, piece.placement),
+        antiStuds,
+        heldAntiStuds: antiStuds,
+        trackColor: trackColor([piece.catalogIndex]),
         centreX: (box.minX + box.maxX) / 2,
         centreZ: (box.minZ + box.maxZ) / 2,
       };
@@ -2325,6 +2333,8 @@ export class Editor implements IEditor, IEditedWorld {
       indices: rest.indices,
       bottomLdu: track.bandBottomLdu(rest.yPlates),
       antiStuds: rest.antiStuds,
+      heldAntiStuds: rest.heldAntiStuds,
+      trackColor: trackColor(rest.catalogIndices),
       centreX: rest.xLdu,
       centreZ: rest.zLdu,
     }));
@@ -3046,7 +3056,7 @@ export class Editor implements IEditor, IEditedWorld {
     check.yPlates = pose.yPlates;
     if (choice.waitingOn !== NOT_WAITING) {
       const neighbour = this.searchModels.get(choice.waitingOn)?.placeable.label ?? "";
-      if (choice.waitFailed) check.refusal = failedLoadText(placeable.label, neighbour, "there");
+      if (choice.waitFailed) check.refusal = failedLoadText(placeable.label, neighbour);
       else check.waitingOn = choice.waitingOn;
       return check;
     }
@@ -3341,7 +3351,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "clear":
         return aim;
       case "clash": {
-        const reason = `${train.label} would run into ${modelLabel} there. Put it where it clears every model.`;
+        const reason = `${train.label} would run into ${modelLabel}`;
         return { kind: "refused", reason, seat };
       }
       case "waiting":
@@ -4351,9 +4361,7 @@ export class Editor implements IEditor, IEditedWorld {
     const layer = this.memberLayer(member);
     if (layer === null) return null;
     const record = this.layers.table().layer(layer);
-    return record?.locked
-      ? `That's on locked layer "${record.name}", so it can't be selected.`
-      : null;
+    return record?.locked ? `Layer "${record.name}" is locked` : null;
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
@@ -4364,7 +4372,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!blocker) return null;
     const layer = this.layers.table().layer(this.memberLayer(blocker) ?? BASE_LAYER_ID);
     const state = layer?.locked ? "locked" : "hidden";
-    return `That's in group "${this.groupTable.group(group)?.name ?? ""}", which has parts on ${state} layer "${layer?.name ?? ""}", so it can't be selected.`;
+    return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on ${state} layer "${layer?.name ?? ""}"`;
   }
 
   private selectableWhole(chosen: ReadonlyArray<SelectionMember>): ReadonlyArray<SelectionMember> {
@@ -4846,7 +4854,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private commitFill(fill: FillTool, placeable: Placeable, eventTimeMs: number): void {
     if (fill.overLimit) {
-      const reason = `That fill needs ${fill.wanted} tiles; one fill places at most ${MAX_FILL_TILES}.`;
+      const reason = `${fill.wanted} tiles is too many (max ${MAX_FILL_TILES})`;
       fill.cancel();
       this.update({
         fillDraft: null,
@@ -6125,7 +6133,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (choice.waitingOn !== NOT_WAITING) {
         const neighbour = this.searchModels.get(choice.waitingOn)?.placeable.label ?? "";
         const reason = choice.waitFailed
-          ? failedLoadText(placeable.label, neighbour, "there")
+          ? failedLoadText(placeable.label, neighbour)
           : waitingText(placeable.label, neighbour, "it there");
         return refusedAt(placeable.id, pose, reason);
       }

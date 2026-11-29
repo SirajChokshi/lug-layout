@@ -189,7 +189,7 @@ export function CommandPalette({
         <input
           type="search"
           className="cmdk-input"
-          placeholder="Find a part or command: green 32x32, crossroads, rotate…"
+          placeholder="Find a part or command"
           aria-label="Find a part or command"
           aria-controls="cmdk-results"
           aria-activedescendant={results.length > 0 ? `cmdk-result-${active}` : undefined}
@@ -236,7 +236,7 @@ export function CommandPalette({
             <kbd>↑</kbd> <kbd>↓</kbd> move
           </span>
           <span>
-            <kbd>Enter</kbd> pick up the part or run the command
+            <kbd>Enter</kbd> choose
           </span>
           <span>
             <kbd>Esc</kbd> close

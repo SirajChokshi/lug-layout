@@ -226,14 +226,14 @@ interface SubfilePlacement {
   readonly rotationUnit: number;
 }
 
+export function printedUnit(token: string): number {
+  const dot = token.indexOf(".");
+  if (dot < 0 || Number(token) === Math.trunc(Number(token))) return 0;
+  return 10 ** -(token.length - dot - 1);
+}
+
 function lastPrintedUnit(tokens: ReadonlyArray<string>): number {
-  let unit = 0;
-  for (const token of tokens) {
-    const dot = token.indexOf(".");
-    if (dot < 0 || Number(token) === Math.trunc(Number(token))) continue;
-    unit = Math.max(unit, 10 ** -(token.length - dot - 1));
-  }
-  return unit;
+  return tokens.reduce((unit, token) => Math.max(unit, printedUnit(token)), 0);
 }
 
 export function subfilePlacement(line: SubfileLine): SubfilePlacement {

@@ -1,4 +1,4 @@
-import { BrickCompiler, bakeReceptors } from "@brr/import";
+import { BrickCompiler, bakeFaces } from "@brr/import";
 import { decodePlanGlyph } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { readdir, readFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ import * as v from "valibot";
 const LISTING_FILE = "glyphs.json";
 const LIBRARY_KEY = "glyph-parity";
 const MISMATCHES_SHOWN = 20;
-const NO_RECEPTOR_PART = 0;
+const NO_FACE_PART = 0;
 
 const NativeOptions = v.strictObject({
   studPrimitives: v.array(v.string()),
@@ -78,7 +78,7 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
     const request = {
       source: await readFile(join(job.root, model.file), "utf8"),
       drawn: Uint8Array.from(model.drawn),
-      receptors: bakeReceptors(new Uint32Array(drawnCount).fill(NO_RECEPTOR_PART), [null]),
+      faces: bakeFaces(new Uint32Array(drawnCount).fill(NO_FACE_PART), [null]),
       studPrimitives: job.options.studPrimitives,
       unofficialAllowlist: job.options.unofficialAllowlist,
       translucentColors: job.options.translucentColors,

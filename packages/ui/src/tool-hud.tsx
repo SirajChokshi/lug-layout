@@ -157,9 +157,9 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
 }
 
 function pinTitle(slot: HotbarSlotView): string {
-  if (slot.pinned) return `Unpin ${slot.label}: it leaves once four newer parts are used`;
-  if (slot.pinnable) return `Pin ${slot.label}: it stays while you try other parts`;
-  return `${PINNED_SLOTS} slots are pinned: unpin one to pin ${slot.label}`;
+  if (slot.pinned) return `Unpin ${slot.label}`;
+  if (slot.pinnable) return `Pin ${slot.label}`;
+  return `${PINNED_SLOTS} slots pinned`;
 }
 
 function PinButton({

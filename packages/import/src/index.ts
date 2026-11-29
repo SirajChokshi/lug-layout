@@ -1,4 +1,4 @@
-export { bakeReceptors, type BakeReceptors } from "./bake-receptors.ts";
+export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,

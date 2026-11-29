@@ -29,6 +29,7 @@ import type {
   BundleModelEntry,
   CatalogPart,
   LibraryPartsFile,
+  OmrSetsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -64,7 +65,7 @@ import {
 import { LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
-import { PLATE_LDU, STUD_LDU, pose16, zeta16 } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { CHUNK_LDU, ZETA16_ORDER } from "@brr/math";
@@ -83,6 +84,7 @@ import {
   type NoteRecordV2,
   type ImportedFile,
   type NoteShardV2,
+  type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
   type WorldIndexEntry,
@@ -151,6 +153,7 @@ import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
   InThreadModelImporter,
   pinnedOmrModel,
+  servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
@@ -370,6 +373,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
     return this.loader.loadLibraryParts(lod);
+  }
+
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    return this.loader.loadOmrSets(lod);
   }
 }
 
@@ -784,7 +791,7 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   expect(warnings).toEqual([
     expect.stringMatching(
       new RegExp(
-        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, whose connector poses are unverified: they're derived from the part file but not certified`,
+        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
         "u",
       ),
     ),
@@ -966,7 +973,12 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
     (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
       bound.rebind(SIM_CLIENT).toConstantValue(sim);
       bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
     },
@@ -1062,7 +1074,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
       bound.rebind(SIM_CLIENT).toConstantValue(sim);
       bound.rebind(RUNNING_GEAR_OVERRIDES).toConstantValue(overrides);
     },
@@ -1683,8 +1700,7 @@ describe("note tools", () => {
     }).toEqual({
       notes: [],
       steps: 0,
-      refusal:
-        "This world has no notes layer, so there's nowhere to put a note. Notes go on a notes layer.",
+      refusal: "No notes layer",
       tone: "warn",
     });
   }, 240_000);
@@ -1766,7 +1782,7 @@ describe("layers", () => {
     }).toEqual({
       offered: created.value,
       drawn: [["zone", created.value]],
-      lockedRefusal: "Every notes layer is hidden or locked.",
+      lockedRefusal: "Notes layers hidden or locked",
       afterLocking: 1,
       onParts: false,
     });
@@ -1864,10 +1880,10 @@ describe("layers", () => {
       hidden: { picked: BASEPLATE, boxed: [BASEPLATE] },
       lockedClick: {
         picked: null,
-        refusal: "That's on locked layer \"Cottages\", so it can't be selected.",
+        refusal: 'Layer "Cottages" is locked',
         hint: {
           tone: "warn",
-          detail: "That's on locked layer \"Cottages\", so it can't be selected.",
+          detail: 'Layer "Cottages" is locked',
         },
       },
       lockedBox: { boxed: [BASEPLATE], refusal: "2 parts on locked layers left out." },
@@ -1948,11 +1964,11 @@ describe("layers", () => {
       hidden: { picked: null, refusal: null },
       locked: {
         picked: null,
-        refusal: "That's on locked layer \"Main line\", so it can't be selected.",
+        refusal: 'Layer "Main line" is locked',
       },
       lockedThrow: {
         lever: before,
-        reason: 'This switch is on locked layer "Main line", so it can\'t be thrown.',
+        reason: 'Switch is on locked layer "Main line"',
       },
       laidLayers: new Set([line]),
     });
@@ -1988,7 +2004,7 @@ describe("layers", () => {
       },
       runRefusal: `${onSpur} ${onSpur === 1 ? "part" : "parts"} on locked layers left out.`,
       lockedPiece: { took: true, tally: null, items: [], primary: undefined },
-      lockedRefusal: "That's on locked layer \"Spur\", so it can't be selected.",
+      lockedRefusal: 'Layer "Spur" is locked',
     });
   }, 240_000);
 
@@ -2013,7 +2029,7 @@ describe("layers", () => {
     expect({ locked, dropped, onLayers }).toEqual({
       locked: {
         refusedClicks: expect.any(Number),
-        reason: expect.stringContaining('would replace track on locked layer "Parts".'),
+        reason: expect.stringContaining('would replace track on locked layer "Parts"'),
         pieces: laid.length,
       },
       dropped: expect.objectContaining({ pieces: laid.length - 1 }),
@@ -2244,8 +2260,7 @@ describe("groups", () => {
         selected: [],
         groups: [],
         loose: 0,
-        refusal:
-          'That\'s in group "Group 1", which has parts on locked layer "Scenery", so it can\'t be selected.',
+        refusal: 'Group "Group 1" has parts on locked layer "Scenery"',
       },
       lockedBox: {
         selected: otherPieces,
@@ -2258,8 +2273,7 @@ describe("groups", () => {
         selected: [],
         groups: [],
         loose: 0,
-        refusal:
-          'That\'s in group "Group 1", which has parts on hidden layer "Scenery", so it can\'t be selected.',
+        refusal: 'Group "Group 1" has parts on hidden layer "Scenery"',
       },
     });
     expect({ deleted, restored, reselected: groupedSelection(editor) }).toEqual({
@@ -2885,7 +2899,7 @@ it("sets a train on the track inside a placed set, and refuses to delete or turn
     reason: throughTheCrane.reason,
   }).toEqual({
     refused: 1,
-    reason: `${MY_OWN_TRAIN_LABEL} would run into ${SET_LABEL} there. Put it where it clears every model.`,
+    reason: `${MY_OWN_TRAIN_LABEL} would run into ${SET_LABEL}`,
   });
   expect(trainsOf(editor)).toEqual([]);
   expect(editor.snapshot().placements).toBe(1);
@@ -4646,7 +4660,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   editor.redo(0);
   const redoRefused = outcome();
 
-  const refusal = expect.stringContaining("stands on this switch, so it can't be thrown under it");
+  const refusal = expect.stringContaining("is on this switch");
   expect({ thrown, clicked, trainLifted, undoRefused, undone, redoRefused }).toEqual({
     thrown: { lever: "branching", undoDepth: 4, redoDepth: 0, refusal: null, refusals: 0 },
     clicked: { lever: "branching", undoDepth: 5, redoDepth: 0, refusal, refusals: 1 },
@@ -4841,9 +4855,7 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
     hud: expect.objectContaining({
       tone: "warn",
       title: "Laid unsupported",
-      detail: expect.stringMatching(
-        /^1 piece rests on .+ where it has no studs, so it isn't supported$/u,
-      ),
+      detail: expect.stringMatching(/^1 piece unsupported on .+$/u),
     }),
     unsupported: 1,
   });
@@ -5061,11 +5073,11 @@ it("tells a builder about their own model's import in one notice that follows it
   if (warning) notices.dismiss(warning.id);
 
   expect({ first: told[0], placeable, dismissed, refusals, afterOne: shown() }).toEqual({
-    first: [["progress", "Importing my-cottage.ldr: reading, compiling and baking its parts…"]],
-    placeable: [["note", "my-cottage.ldr is in the palette. Click the layout to place it."]],
+    first: [["progress", "Importing my-cottage.ldr…"]],
+    placeable: [["note", "my-cottage.ldr added"]],
     dismissed: [],
     refusals: [
-      ["warn", expect.stringMatching(/^no-parts\.ldr can't be placed: /u)],
+      ["warn", expect.stringMatching(/^Can't place no-parts\.ldr: /u)],
       ["error", expect.stringMatching(/ failed: /u)],
     ],
     afterOne: [["error", expect.stringMatching(/ failed: /u)]],
@@ -5755,7 +5767,7 @@ it("shows only the world that is open: no studs or far models after New World, t
 
 const SET = `omr:${PLACEABLE_SET}`;
 const PLAIN_MODULE = `omr:${PLAIN_MODULE_MODEL}`;
-const OVERLAP = "would overlap";
+const OVERLAP = "overlaps";
 
 function latticeKeys(poses: CandidatePoses, x: number, z: number): Set<string> {
   const found = new Set<string>();
@@ -5785,14 +5797,14 @@ const OVERLAP_REFUSED = {
   ghostTone: "refused",
   hint: {
     tone: "warn",
-    detail: expect.stringContaining("would overlap Baseplate 32 x 32 in 3811 Baseplate 32 x 32"),
+    detail: expect.stringContaining("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32"),
   },
 };
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0° · Click: lift the 1 plate under it" },
+  hint: { tone: "place", detail: "Magnetic · 0° · Click lifts 1 plate" },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
@@ -6130,7 +6142,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   editor.undo(0);
 
   expect({ offered, lifted, settled, placed, plateOverIt, undone: posesOf(editor) }).toEqual({
-    offered: "Magnetic · 0° · Click: lift the 4 plates under it",
+    offered: "Magnetic · 0° · Click lifts 4 plates",
     lifted: { placements: 1, refusedClicks: 0, reason: null },
     settled: true,
     placed: [`${module} 0,0 y0`],
@@ -6225,7 +6237,7 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
       refusedClicks: 2,
       reason: 'Layer "Modules" is locked, so nothing can be added to it.',
     },
-    unlockedHint: "Magnetic · 0° · Click: lift the 4 plates under it",
+    unlockedHint: "Magnetic · 0° · Click lifts 4 plates",
     lifted: 1,
     placed: [`${module} on ${modules}`],
     undone: table,
@@ -8081,7 +8093,7 @@ describe("selection groups", () => {
     expect({ oneOverAir, overTheCaboose, carried }).toEqual({
       oneOverAir: {
         poses: apart.laid,
-        refusal: expect.stringMatching(/^Can't move them there\. .*has nothing to rest on here/u),
+        refusal: expect.stringMatching(/^Can't move them there\. .*: nothing to rest on/u),
         undoDepth: apart.laid.length,
         refusedAt: [200, 400],
       },
@@ -8244,8 +8256,8 @@ describe("selection groups with laid track", () => {
     editor.deleteSelection(0);
 
     const runEnds = (zLdu: number) => [
-      `Open track end at (${runPlanMm(-24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #1: nothing joins it.`,
-      `Open track end at (${runPlanMm(24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #3: nothing joins it.`,
+      `Open end at (${runPlanMm(-24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #1`,
+      `Open end at (${runPlanMm(24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #3`,
     ];
 
     expect(before).toEqual(runEnds(0));
@@ -8627,9 +8639,7 @@ describe("selection groups with laid track", () => {
     expect(acrossTrack.gesture).toMatchObject({
       kind: "move",
       pieces: 3,
-      refusal: expect.stringMatching(
-        / would cross the track laid there\. Move it clear or turn it\.$/u,
-      ),
+      refusal: expect.stringMatching(/ would cross the track laid there$/u),
     });
     expect({ ...left, refusal: null }).toEqual({ ...onRoadway, refusal: null });
   }, 120_000);
@@ -9804,8 +9814,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
       refused: lastFill?.refused ?? null,
       alreadyThere: lastFill?.alreadyThere ?? null,
       overlap:
-        lastFill?.reason?.includes("would overlap Baseplate 32 x 32 in 3811 Baseplate 32 x 32") ??
-        null,
+        lastFill?.reason?.includes("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32") ?? null,
       undo: history.undoLabel,
     };
   };
@@ -10057,7 +10066,7 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   });
   expect(hud).toMatchObject({
     title: "Laid unsupported",
-    detail: expect.stringContaining("where it has no studs"),
+    detail: expect.stringContaining("unsupported on"),
   });
   expect(editor.snapshot().track?.unsupported).toBeGreaterThan(0);
   expect(others).toEqual([]);
@@ -10074,7 +10083,7 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
 
   editor.setSnapRoads(false);
   const onto = await place(RAISED_ROAD, -500, 0);
-  expect(onto.reason).toMatch(/69958 .* would cross the track laid there\./u);
+  expect(onto.reason).toMatch(/69958 .* would cross the track laid there$/u);
 }, 120_000);
 
 it("stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece or the model dropped onto track, and lays a run that joins an open end", async () => {
@@ -10103,11 +10112,9 @@ it("stops a run short at a user's brick model or track it doesn't join and names
   expect(fromOpenEnd).toMatchObject({ lastCommit: "laid", lastBlock: null });
   expect(heldOntoBrick).toMatchObject({
     pieces: fromOpenEnd.pieces,
-    reason: `Train Track 9V Straight would run into ${label}. Move it clear or turn it.`,
+    reason: `Train Track 9V Straight would run into ${label}`,
   });
-  expect(brickOntoTrack.reason).toBe(
-    `${label} would cross the track laid there. Move it clear or turn it.`,
-  );
+  expect(brickOntoTrack.reason).toBe(`${label} would cross the track laid there`);
 }, 120_000);
 
 function outwardFrom(
@@ -10379,7 +10386,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   await placer(editor, backend)(LOCOMOTIVE, 0, at.apart[1]);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
-  expect(hud.detail).toBe("goes in place of 2 pieces exactly");
+  expect(hud.detail).toBe("replaces 2 pieces");
   expect(dropped).toEqual({
     pieces: laid.length - 1,
     ends: ends.length + 1,
@@ -10389,7 +10396,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   expect(onModel).toMatchObject({ refusedClicks: refusedBefore + 1, pieces: laid.length });
   expect(underTrain).toEqual({
     refusedClicks: refusedBefore + 2,
-    reason: expect.stringContaining(`would run into ${LOCOMOTIVE_LABEL}.`),
+    reason: expect.stringContaining(`would run into ${LOCOMOTIVE_LABEL}`),
     pieces: laid.length,
   });
 }, 120_000);
@@ -10546,10 +10553,10 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
 
   expect(keys).toEqual({ longer: true, extend: false });
   expect({ shorter, longer, onEnd, onGround }).toEqual({
-    shorter: "goes in place of 8 pieces exactly",
-    longer: "goes in place of 9 pieces exactly",
-    onEnd: "attaches to the open end exactly",
-    onGround: "free on the stud grid",
+    shorter: "replaces 8 pieces",
+    longer: "replaces 9 pieces",
+    onEnd: "attaches exactly",
+    onGround: null,
   });
   expect(siding).toEqual({
     laid: run.laid + 3,
@@ -10560,6 +10567,107 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(loop.undo).toBe(`lay ${loop.laid - siding.laid} pieces`);
   expect(oval).toEqual({ laid: loop.laid + 20, ends: loop.ends, undo: "lay 20 pieces" });
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
+}, 120_000);
+
+function laidBeside(before: ReadonlyArray<TrackRecordV2>, editor: IEditor) {
+  const partsBefore = new Set(before.map((record) => record.ref));
+  const laid = editor.dump().laidTrack;
+  const z = laid.reduce(
+    (sum, record) => sum + zeta16ToStuds(zeta16(record.position.map(BigInt))).z,
+    0,
+  );
+  return {
+    side: Math.sign(z),
+    newParts: laid
+      .filter((record) => !partsBefore.has(record.ref))
+      .map(({ ref, heading }) => ({ ref, heading })),
+    undo: editor.snapshot().history.undoLabel,
+  };
+}
+
+it("turns a passing siding or a switch held over a user's own track end for end on R and to its other hand on X, still in place of a stretch of the run, with the pointer on the canvas or off it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)(
+    [runStart, 0],
+    [runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+  );
+  const over: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, 0];
+  const laidWith = (
+    item: string,
+    keys: ReadonlyArray<"r" | "x">,
+    pointer: "on canvas" | "off canvas" = "on canvas",
+  ) => {
+    const before = editor.dump().laidTrack;
+    editor.chooseItem(item);
+    heldDetail(editor, backend, over);
+    if (pointer === "off canvas") editor.pointerLeave();
+    for (const key of keys) {
+      if (key === "r") editor.rotate(0);
+      else editor.mirrorPiece();
+    }
+    if (pointer === "off canvas") editor.pointerMove(0, 0);
+    const detail = toolHints(editor.snapshot()).detail;
+    editor.click(0, 0, 0);
+    const laid = laidBeside(before, editor);
+    editor.undo(0);
+    return { detail, ...laid };
+  };
+  const siding = blueprintId("passing-siding", TRACK_SYSTEM);
+  const sidingAsHeld = laidWith(siding, []);
+  const sidingTurned = laidWith(siding, ["r"]);
+  const sidingMirrored = laidWith(siding, ["x"]);
+  const sidingTurnedBack = laidWith(siding, ["r", "r"]);
+  const sidingTurnedBackOffCanvas = laidWith(siding, ["r", "r"], "off canvas");
+  const switchPiece = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+  const switchAsHeld = laidWith(switchPiece, []);
+  const switchTurned = laidWith(switchPiece, ["r"]);
+  const switchMirrored = laidWith(switchPiece, ["x"]);
+  const switchTurnedAndMirrored = laidWith(switchPiece, ["r", "x"]);
+  const switchTurnedAndMirroredOffCanvas = laidWith(switchPiece, ["r", "x"], "off canvas");
+  const [held] = switchAsHeld.newParts;
+  const [otherHand] = switchMirrored.newParts;
+  if (!held || !otherHand) throw new Error("the held switch laid nothing");
+
+  expect(new Set([sidingAsHeld, sidingTurned, sidingMirrored].map((laid) => laid.detail))).toEqual(
+    new Set(["replaces 8 pieces"]),
+  );
+  expect(sidingAsHeld.side).not.toBe(0);
+  expect({
+    turned: { side: sidingTurned.side, undo: sidingTurned.undo },
+    mirrored: { side: sidingMirrored.side, undo: sidingMirrored.undo },
+    turnedBack: { side: sidingTurnedBack.side, undo: sidingTurnedBack.undo },
+    turnedBackOffCanvas: {
+      side: sidingTurnedBackOffCanvas.side,
+      undo: sidingTurnedBackOffCanvas.undo,
+    },
+  }).toEqual({
+    turned: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
+    mirrored: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
+    turnedBack: { side: sidingAsHeld.side, undo: sidingAsHeld.undo },
+    turnedBackOffCanvas: { side: sidingAsHeld.side, undo: sidingAsHeld.undo },
+  });
+  const turnedHeading = (held.heading + ZETA16_ORDER / 2) % ZETA16_ORDER;
+  expect({
+    turned: switchTurned.newParts,
+    mirrored: switchMirrored.newParts,
+    turnedAndMirrored: switchTurnedAndMirrored.newParts,
+    turnedAndMirroredOffCanvas: switchTurnedAndMirroredOffCanvas.newParts,
+  }).toEqual({
+    turned: [{ ref: held.ref, heading: turnedHeading }],
+    mirrored: [{ ref: expect.not.stringMatching(held.ref), heading: held.heading }],
+    turnedAndMirrored: [{ ref: otherHand.ref, heading: turnedHeading }],
+    turnedAndMirroredOffCanvas: [{ ref: otherHand.ref, heading: turnedHeading }],
+  });
 }, 120_000);
 
 const TABLE_VIEW_HALF_WIDTH_LDU = 4_000;
@@ -10638,7 +10746,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
 
   expect({ title, detail }).toEqual({
     title: "Holding Crossover, tracks 32 studs apart",
-    detail: "goes in place of 4 pieces exactly",
+    detail: "replaces 4 pieces",
   });
   expect(crossed).toEqual({
     laid: runs.laid,
@@ -10941,7 +11049,7 @@ it("fills a user's track container across a road plate's roadway as track the pl
   expect(undone).toMatchObject({ unsupportedTrack: 0, carriersFlagged: 0 });
   expect(acrossTrack).toMatchObject({
     item: carrier,
-    reason: `${label} would cross the track laid there. Move it clear or turn it.`,
+    reason: `${label} would cross the track laid there`,
   });
   expect(acrossTrack?.refused).toBeGreaterThan(0);
   expect(acrossTrack?.placed).toBeGreaterThan(0);
@@ -11350,8 +11458,26 @@ const BRIDGE_PLATES = 39;
 const BESIDE_BRIDGE_LDU = 6 * STUD;
 const PIER_SIDE_SLOPE = 10;
 const PIER_SIDE_INSET_LDU = 30;
-const PIER_BRICK = "ldraw:3001";
-const PIER_PLATE = "ldraw:3020";
+const NINE_VOLT_BLOCK_STUDS = [2, 4];
+
+function pierCourseShapes(catalog: IPlaceableCatalog, ref: string) {
+  const parts = catalog.placeables()[catalog.itemRefId(ref) ?? -1]?.parts;
+  if (!parts) return [];
+  return Array.from({ length: parts.count }, (_, i) => {
+    const part = catalog.parts()[parts.partIndex[i] ?? 0];
+    const [minX = 0, minY = 0, minZ = 0] = part?.boundsMin ?? [];
+    const [maxX = 0, maxY = 0, maxZ = 0] = part?.boundsMax ?? [];
+    return {
+      studs: [(maxX - minX) / STUD, (maxZ - minZ) / STUD].toSorted((a, b) => a - b),
+      plates: (maxY - minY) / PLATE_LDU,
+      color: catalog.colors().codeAt(parts.colorIndex[i] ?? 0),
+    };
+  }).toSorted((a, b) => a.plates - b.plates);
+}
+
+function trackColor(catalog: IPlaceableCatalog, part = NINE_VOLT_STRAIGHT): number | undefined {
+  return catalog.parts().find((shipped) => shipped.id === part)?.producedColor;
+}
 
 async function raisedEditor(models: ReadonlyArray<string>, repository = new MemoryRepository()) {
   const started = await startEditor(models, new BundleDirectoryFetcher(), [], (bound) => {
@@ -11426,8 +11552,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   const announced = editor.snapshot().modelImport;
   const piers = placedImports(editor);
   const pierRef = piers[0]?.ref ?? "";
-  const pier = catalog.placeables()[catalog.itemRefId(pierRef) ?? -1];
-  const pierParts = Array.from(pier?.parts.partIndex ?? [], (index) => catalog.parts()[index]?.id);
+  const courses = pierCourseShapes(catalog, pierRef);
   const supported = editor.snapshot().track?.unsupported;
   const laid = editor.dump().laidTrack.length;
   const heights = laidHeights(editor);
@@ -11444,8 +11569,14 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
-  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-${PIER_PLATES}-plates.ldr`);
-  expect(pierParts.toSorted()).toEqual([PIER_BRICK, PIER_PLATE, PIER_PLATE]);
+  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-2x4-${PIER_PLATES}-plates.ldr`);
+  expect(courses).toEqual(
+    [1, 1, 3].map((plates) => ({
+      studs: NINE_VOLT_BLOCK_STUDS,
+      plates,
+      color: trackColor(catalog),
+    })),
+  );
   expect(heights).toEqual(Array.from({ length: laid }, () => [PIER_PLATES, 0]));
   expect(piers).toHaveLength(laid);
   expect(piers.every((placed) => placed.ref === pierRef && placed.yPlates === 0)).toBe(true);
@@ -11508,7 +11639,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const overTrain = clearanceOutcome(editor, ground);
   const caboose = editor.snapshot().catalog.find((item) => item.id === CABOOSE)?.label ?? CABOOSE;
-  const tooLow = `too low for the tallest train: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, this bridge has ${BRIDGE_PLATES - 1}`;
+  const tooLow = `too low: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, has ${BRIDGE_PLATES - 1}`;
 
   expect(tallest?.model).toBe(TALLEST_TRAIN);
   expect(tallest?.heightLdu).toBeCloseTo(282.92, 2);
@@ -11643,6 +11774,93 @@ it("holds a ramp joint on a user's own pier of official parts as on a generated 
   expect(bare).toBe(2);
   expect(placed).toMatchObject({ refusedClicks: 0 });
   expect(placedImports(editor).filter((pier) => pier.ref === mine)).toHaveLength(1);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const MY_DECK = `0 My station deck
+0 Name: my-station-deck.ldr
+0 Author: A Builder
+1 4 0 0 -30 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 -10 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 10 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 30 1 0 0 0 1 0 0 0 1 3008.dat
+1 0 0 -8 -20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -8 20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -16 -20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -16 20 1 0 0 0 1 0 0 0 1 3034.dat
+`;
+const DECK_PLATES = 5;
+
+it("ramps down from a user's hand-built deck on generated piers whose courses are the bundle's plain parts matching the track's 2 x 4 anti-stud blocks, stacked to each joint's own height in the track's colour, and builds none under the piece the deck holds", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  await editor.importModelFile({
+    name: "my-station-deck.ldr",
+    bytes: new TextEncoder().encode(MY_DECK),
+  });
+  const deck = editor.snapshot().modelImport?.item ?? "";
+  const placed = placerNow(editor, backend)(deck, -40 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(DECK_PLATES);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-32 * STUD, 0]);
+  const onDeck = placedImports(editor).filter((pier) => pier.ref !== deck);
+  editor.raiseTrack(-DECK_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, 0], [48 * STUD, 0]);
+  const piers = placedImports(editor)
+    .filter((pier) => pier.ref !== deck)
+    .toSorted((a, b) => a.x - b.x);
+  const color = trackColor(catalog);
+  const stack = (plates: ReadonlyArray<number>) =>
+    plates.map((height) => ({ studs: NINE_VOLT_BLOCK_STUDS, plates: height, color }));
+
+  expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(onDeck).toEqual([]);
+  expect(laidHeights(editor)).toEqual([
+    [DECK_PLATES, 0],
+    [5, -1],
+    [4, -1],
+    [3, -1],
+    [2, -1],
+    [1, -1],
+  ]);
+  expect(piers.map((pier) => [pier.x, catalogLabel(editor, pier.ref)])).toEqual([
+    [-16 * STUD, "track-pier-2x4-4-plates.ldr"],
+    [0, "track-pier-2x4-3-plates.ldr"],
+    [16 * STUD, "track-pier-2x4-2-plates.ldr"],
+    [32 * STUD, "track-pier-2x4-1-plates.ldr"],
+  ]);
+  expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
+    stack([1, 3]),
+    stack([3]),
+    stack([1, 1]),
+    stack([1]),
+  ]);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const PLASTIC_STRAIGHT = "ldraw:53401";
+const PLASTIC_SLEEPER_PAIR_STUDS = [1, 2];
+
+it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its sleeper-end anti-studs give, stacked from the fewest courses in the track's colour", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  editor.chooseItem(PLASTIC_TRACK);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  const piers = placedImports(editor);
+  const color = trackColor(catalog, PLASTIC_STRAIGHT);
+
+  expect(laidHeights(editor)).toEqual([
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+  ]);
+  expect(piers.map((pier) => catalogLabel(editor, pier.ref))).toEqual(
+    piers.map(() => `track-pier-1x2-${PIER_PLATES}-plates.ldr`),
+  );
+  expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual(
+    piers.map(() =>
+      [1, 1, 3].map((plates) => ({ studs: PLASTIC_SLEEPER_PAIR_STUDS, plates, color })),
+    ),
+  );
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
@@ -12107,7 +12325,7 @@ it("refuses a train set where its body meets a model over the track and a model 
     underLowTunnel: {
       placements: 2,
       refusedClicks: 1,
-      reason: `${LOCOMOTIVE_LABEL} would run into my-low-tunnel.ldr there. Put it where it clears every model.`,
+      reason: `${LOCOMOTIVE_LABEL} would run into my-low-tunnel.ldr`,
     },
     trains: 1,
   });
@@ -12213,7 +12431,7 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 4,
-    notice: `${LOCOMOTIVE_LABEL} stopped: it would run into my-low-tunnel.ldr.`,
+    notice: `${LOCOMOTIVE_LABEL} stopped at my-low-tunnel.ldr`,
   });
   expect(underLow).toMatchObject({ blockedBy: "my-low-tunnel.ldr", speedLduPerS: 0 });
   expect(Math.abs(underLow?.xLdu ?? 0)).toBeGreaterThan(0);
@@ -12285,7 +12503,7 @@ it("stops a running train under a user's own long model reaching over the track 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 2,
-    notice: `${LOCOMOTIVE_LABEL} stopped: it would run into my-cantilever.ldr.`,
+    notice: `${LOCOMOTIVE_LABEL} stopped at my-cantilever.ldr`,
   });
   expect(train).toMatchObject({ blockedBy: "my-cantilever.ldr", speedLduPerS: 0 });
   expect(Math.abs(train?.xLdu ?? 0) + (train?.lengthLdu ?? 0) / 2).toBeLessThan(TUNNEL_ALONG_LDU);

@@ -4,7 +4,6 @@ import {
   compareExactRational,
   divideExactRational,
   exactRational,
-  exactRationalEquals,
   exactRationalFromDecimal,
   exactRationalFromFloat64,
   multiplyExactRational,
@@ -13,7 +12,7 @@ import {
   type ExactDecimal,
   type ExactRational,
 } from "@brr/math";
-import { exactPolygons, type ExactPlacement } from "../ldraw/exact-walk.ts";
+import { exactPolygons } from "../ldraw/exact-walk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 
 const SCAN_INWARD_LDU = exactRational(BigInt(STUD_LDU), 1n);
@@ -23,7 +22,7 @@ export interface PlanPoint {
   readonly z: number;
 }
 
-interface ExactPlanPoint {
+export interface ExactPlanPoint {
   readonly x: ExactRational;
   readonly z: ExactRational;
 }
@@ -31,7 +30,7 @@ interface ExactPlanPoint {
 export interface ScanEnd {
   readonly origin: PlanPoint;
   readonly heading: number;
-  readonly endSleeperExtremes: readonly [ExactPlanPoint, ExactPlanPoint];
+  readonly faceExtremes: readonly [ExactPlanPoint, ExactPlanPoint];
 }
 
 export interface RailHeads {
@@ -45,18 +44,17 @@ export interface RailSection {
   readonly railCentreOffsetLdu: ExactRational;
 }
 
-interface FlatPolygon {
+export interface FlatPolygon {
   readonly y: ExactDecimal;
   readonly outline: ReadonlyArray<ExactPlanPoint>;
 }
 
-interface Interval {
+export interface Interval {
   readonly from: ExactRational;
   readonly to: ExactRational;
 }
 
 const ZERO = exactRational(0n, 1n);
-const ONE = exactRational(1n, 1n);
 const TWO = exactRational(2n, 1n);
 
 function exactPlanPoint(point: PlanPoint): ExactPlanPoint {
@@ -93,7 +91,7 @@ export function flatPolygons(library: LdrawLibrary, part: string): ReadonlyArray
   });
 }
 
-interface LevelScan {
+export interface LevelScan {
   readonly y: ExactDecimal;
   readonly polygons: ReadonlyArray<ReadonlyArray<ExactPlanPoint>>;
   readonly intervals: ReadonlyArray<Interval>;
@@ -109,7 +107,7 @@ function adjacentRunsSmallestFirst<T>(fromTop: ReadonlyArray<T>): ReadonlyArray<
   return runs;
 }
 
-function levelScansFromTop(
+export function levelScansFromTop(
   flat: ReadonlyArray<FlatPolygon>,
   line: ScanLine,
 ): ReadonlyArray<LevelScan> {
@@ -171,35 +169,81 @@ export function onRailHead(heads: RailHeads, point: PlanPoint): boolean {
   return heads.polygons.some((polygon) => insidePolygon(polygon, exact));
 }
 
+interface Fraction {
+  readonly numerator: bigint;
+  readonly denominator: bigint;
+}
+
+interface FractionVector {
+  readonly x: Fraction;
+  readonly z: Fraction;
+}
+
+function signOf(value: bigint): -1 | 0 | 1 {
+  return value < 0n ? -1 : value > 0n ? 1 : 0;
+}
+
+function difference(a: Fraction, b: Fraction): Fraction {
+  return {
+    numerator: a.numerator * b.denominator - b.numerator * a.denominator,
+    denominator: a.denominator * b.denominator,
+  };
+}
+
+function between(a: ExactPlanPoint, b: ExactPlanPoint): FractionVector {
+  return { x: difference(a.x, b.x), z: difference(a.z, b.z) };
+}
+
+function fractionCross(a: FractionVector, b: FractionVector): Fraction {
+  return {
+    numerator:
+      a.x.numerator * b.z.numerator * a.z.denominator * b.x.denominator -
+      a.z.numerator * b.x.numerator * a.x.denominator * b.z.denominator,
+    denominator: a.x.denominator * b.z.denominator * a.z.denominator * b.x.denominator,
+  };
+}
+
+function sideOf(point: ExactPlanPoint, centre: ExactPlanPoint, normal: ExactPlanPoint): -1 | 0 | 1 {
+  return signOf(fractionCross(between(point, centre), normal).numerator);
+}
+
 function crossingInterval(
   polygon: ReadonlyArray<ExactPlanPoint>,
   centre: ExactPlanPoint,
   normal: ExactPlanPoint,
 ): Interval | null {
-  const sides = polygon.map((point) =>
-    compareExactRational(cross(sub(point, centre), normal), ZERO),
-  );
+  const sides = polygon.map((point) => sideOf(point, centre, normal));
   if (sides.every((side) => side > 0) || sides.every((side) => side < 0)) return null;
   const crossings: ExactRational[] = [];
   for (let i = 0; i < polygon.length; i += 1) {
     const a = polygon[i];
     const b = polygon[(i + 1) % polygon.length];
     if (a === undefined || b === undefined) continue;
-    const edge = sub(b, a);
-    const toStart = sub(a, centre);
-    const denominator = cross(normal, edge);
-    if (exactRationalEquals(denominator, ZERO)) continue;
-    const alongEdge = divideExactRational(cross(toStart, normal), denominator);
-    if (compareExactRational(alongEdge, ZERO) < 0) continue;
-    if (compareExactRational(alongEdge, ONE) > 0) continue;
-    crossings.push(divideExactRational(cross(toStart, edge), denominator));
+    const edge = between(b, a);
+    const toStart = between(a, centre);
+    const denominator = fractionCross(normal, edge);
+    if (denominator.numerator === 0n) continue;
+    const along = fractionCross(toStart, normal);
+    const alongNumerator = along.numerator * denominator.denominator;
+    const alongDenominator = along.denominator * denominator.numerator;
+    const alongSign = signOf(alongNumerator) * signOf(alongDenominator);
+    if (alongSign < 0) continue;
+    const pastEnd = signOf(alongNumerator - alongDenominator) * signOf(alongDenominator);
+    if (pastEnd > 0) continue;
+    const offset = fractionCross(toStart, edge);
+    crossings.push(
+      exactRational(
+        offset.numerator * denominator.denominator,
+        offset.denominator * denominator.numerator,
+      ),
+    );
   }
   const [first, ...rest] = crossings;
   if (first === undefined) return null;
   return { from: rest.reduce(lesser, first), to: rest.reduce(greater, first) };
 }
 
-function mergedIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
+export function mergedIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
   const merged: Interval[] = [];
   for (const interval of intervals.toSorted((a, b) => compareExactRational(a.from, b.from))) {
     const last = merged.at(-1);
@@ -212,44 +256,14 @@ function mergedIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Inte
   return merged.filter((interval) => compareExactRational(interval.from, interval.to) < 0);
 }
 
-interface ScanLine {
+export interface ScanLine {
   readonly centre: ExactPlanPoint;
   readonly normal: ExactPlanPoint;
-  readonly endSleeperSpan: Interval;
+  readonly faceSpan: Interval;
 }
 
 function headingDirection(heading: number): ExactPlanPoint {
   return exactPlanPoint({ x: Math.cos(heading), z: Math.sin(heading) });
-}
-
-function headingNormal(heading: number): ExactPlanPoint {
-  return exactPlanPoint({ x: -Math.sin(heading), z: Math.cos(heading) });
-}
-
-interface SideExtreme {
-  readonly point: ExactPlanPoint;
-  readonly side: ExactRational;
-}
-
-export function scanEndAt(origin: PlanPoint, heading: number, endSleeper: ExactPlacement): ScanEnd {
-  const direction = headingDirection(heading);
-  const extremes: { least?: SideExtreme; greatest?: SideExtreme } = {};
-  endSleeper.visitVertices(([x, , z]) => {
-    const point = { x: exactRationalFromDecimal(x), z: exactRationalFromDecimal(z) };
-    const side = cross(point, direction);
-    const { least, greatest } = extremes;
-    if (least === undefined || compareExactRational(side, least.side) < 0) {
-      extremes.least = { point, side };
-    }
-    if (greatest === undefined || compareExactRational(side, greatest.side) > 0) {
-      extremes.greatest = { point, side };
-    }
-  });
-  const { least, greatest } = extremes;
-  if (least === undefined || greatest === undefined) {
-    throw new Error("an end sleeper has no vertices");
-  }
-  return { origin, heading, endSleeperExtremes: [least.point, greatest.point] };
 }
 
 function offsetAcross(
@@ -261,19 +275,25 @@ function offsetAcross(
   return divideExactRational(cross(sub(point, centre), direction), cross(normal, direction));
 }
 
-function scanLine(end: ScanEnd): ScanLine {
-  const direction = headingDirection(end.heading);
-  const normal = headingNormal(end.heading);
-  const start = exactPlanPoint(end.origin);
+export function scanLine(end: ScanEnd): ScanLine {
+  return scanLineAlong(exactPlanPoint(end.origin), headingDirection(end.heading), end.faceExtremes);
+}
+
+export function scanLineAlong(
+  start: ExactPlanPoint,
+  direction: ExactPlanPoint,
+  faceExtremes: ScanEnd["faceExtremes"],
+): ScanLine {
+  const normal = { x: subtractExactRational(ZERO, direction.z), z: direction.x };
   const centre = {
     x: addExactRational(start.x, multiplyExactRational(direction.x, SCAN_INWARD_LDU)),
     z: addExactRational(start.z, multiplyExactRational(direction.z, SCAN_INWARD_LDU)),
   };
-  const [leastExtreme, greatestExtreme] = end.endSleeperExtremes;
+  const [leastExtreme, greatestExtreme] = faceExtremes;
   const first = offsetAcross(leastExtreme, centre, normal, direction);
   const second = offsetAcross(greatestExtreme, centre, normal, direction);
-  const endSleeperSpan = { from: lesser(first, second), to: greater(first, second) };
-  return { centre, normal, endSleeperSpan };
+  const faceSpan = { from: lesser(first, second), to: greater(first, second) };
+  return { centre, normal, faceSpan };
 }
 
 function scanIntervals(
@@ -284,14 +304,33 @@ function scanIntervals(
     const interval = crossingInterval(polygon, line.centre, line.normal);
     if (interval === null) return [];
     const clipped = {
-      from: greater(interval.from, line.endSleeperSpan.from),
-      to: lesser(interval.to, line.endSleeperSpan.to),
+      from: greater(interval.from, line.faceSpan.from),
+      to: lesser(interval.to, line.faceSpan.to),
     };
     return compareExactRational(clipped.from, clipped.to) <= 0 ? [clipped] : [];
   });
 }
 
-function railPairIntervals(
+export interface TopRailPair {
+  readonly topY: ExactDecimal;
+  readonly heads: readonly [Interval, Interval];
+}
+
+export function topRailPair(levels: ReadonlyArray<LevelScan>): TopRailPair | null {
+  for (let length = 1; length <= levels.length; length += 1) {
+    const run = levels.slice(0, length);
+    const [top] = run;
+    const heads = railPairIntervals(run.flatMap((level) => level.intervals));
+    if (top !== undefined && heads !== null) return { topY: top.y, heads };
+  }
+  return null;
+}
+
+export function crossesScan(polygon: FlatPolygon, line: ScanLine): boolean {
+  return scanIntervals([polygon.outline], line).length > 0;
+}
+
+export function railPairIntervals(
   intervals: ReadonlyArray<Interval>,
 ): readonly [Interval, Interval] | null {
   const merged = mergedIntervals(intervals);

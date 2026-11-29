@@ -62,7 +62,7 @@ import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene
 import { MODEL_IMPORTER } from "../tokens.ts";
 import { customPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
-import { bundleShelf, type LibraryShelf } from "./library-shelves.ts";
+import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { RequestOrder } from "./request-order.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
@@ -324,7 +324,11 @@ function placeableSlot(
   };
 }
 
-function lazySlot(entry: BundleModelEntry, thumbnails: ReadonlyMap<string, string>): CatalogSlot {
+function lazySlot(
+  entry: BundleModelEntry,
+  thumbnails: ReadonlyMap<string, string>,
+  shelf: LibraryShelf,
+): CatalogSlot {
   const id = `${entry.origin}:${entry.name}`;
   const label = modelLabel(entry);
   const aabb = entry.lattice?.aabb;
@@ -351,7 +355,7 @@ function lazySlot(entry: BundleModelEntry, thumbnails: ReadonlyMap<string, strin
       toggleable: false,
       listedUnder: null,
       customParts: 0,
-      shelf: bundleShelf(entry),
+      shelf,
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -488,10 +492,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
     const skipped: SkippedModel[] = [];
     const trains: number[] = [];
+    const shelfOf = bundleShelving(index.models);
     for (const entry of index.models) {
       if (entry.lattice === null) {
         skipped.push({
-          item: { ...lazySlot(entry, thumbnails).view, draggable: false },
+          item: { ...lazySlot(entry, thumbnails, shelfOf(entry)).view, draggable: false },
           reason: NO_LATTICE_REASON,
           credit: { name: entry.name, source: entry.source, sections: entry.sections },
         });
@@ -499,7 +504,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       }
       if (entry.vehicles > 0) trains.push(slots.length);
       placeables.push(null);
-      slots.push(lazySlot(entry, thumbnails));
+      slots.push(lazySlot(entry, thumbnails, shelfOf(entry)));
     }
     this.trainRefIds = trains;
     this.slots = slots;
@@ -846,7 +851,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
-      shelf: "yours",
+      shelf: YOUR_MODELS,
     };
     const slot = { ...plain, view };
     this.slots.push(slot);

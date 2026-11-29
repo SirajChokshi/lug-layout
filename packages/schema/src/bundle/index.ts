@@ -127,6 +127,7 @@ export const TrackConnector = v.pipe(
     heading: Integer,
     status: PoseStatus,
     residualLdu: Finite,
+    railPart: v.optional(v.nullable(v.string())),
   }),
   v.transform((connector) => ({
     ...connector,
@@ -433,6 +434,7 @@ export const BundleModelEntry = v.object({
   instances: Count,
   lattice: v.nullable(ModelLattice),
   vehicles: Count,
+  trackPieces: Count,
   sha256: Sha256Hex,
   cover: BundleModelCover,
   notDrawn: v.optional(v.array(NotDrawnSection)),
@@ -653,10 +655,54 @@ export function rollingDiagnosticsFit(
   );
 }
 
+const WheelTread = v.pipe(
+  v.strictObject({
+    from: RollingAlong,
+    to: RollingAlong,
+    radii: v.pipe(
+      v.tuple([Count, Count]),
+      v.description("the radius at `from`, then at `to`, in sixteenths of an LDU"),
+    ),
+  }),
+  v.check(({ from, to }) => from < to, "a tread runs from below `to`"),
+  v.description(
+    "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands",
+  ),
+);
+const WheelFlange = v.pipe(
+  v.strictObject({ from: RollingAlong, to: RollingAlong, radius: Count }),
+  v.check(({ from, to }) => from <= to, "a flange runs from no higher than `to`"),
+  v.description(
+    "where the wheel reaches its largest radius, inboard of the tread, in sixteenths of an LDU",
+  ),
+);
+const RollingWheel = v.strictObject({ tread: WheelTread, flange: WheelFlange });
+export const RollingWheelset = v.pipe(
+  v.strictObject({
+    axis: RollingAxis,
+    at: RollingAt,
+    centreHalves: v.pipe(
+      Integer,
+      v.description(
+        "twice the position along `axis`, in sixteenths of an LDU, of the plane the two wheels mirror each other about",
+      ),
+    ),
+    wheels: v.pipe(
+      v.tuple([RollingWheel, RollingWheel]),
+      v.description("the wheel toward the low end of `axis`, then the one toward the high end"),
+    ),
+  }),
+  v.description(
+    "two flanged wheels on one axle line of the part's measured rolling surfaces, found from those surfaces alone: mirror images about one centre, each with its flange inboard of its tread and an axle or stub inboard of its flange narrower than its tread",
+  ),
+);
+export type RollingWheelset = v.InferOutput<typeof RollingWheelset>;
+
 export const PartRolling = v.object({
   stepsPerLdu: v.literal(ROLLING_STEPS_PER_LDU),
   surfaces: v.array(RollingSurface),
   unread: v.array(UnreadBand),
+  wheelsets: v.optional(v.array(RollingWheelset)),
 });
 export type PartRolling = v.InferOutput<typeof PartRolling>;
 
@@ -759,13 +805,6 @@ export const StudPrimitive = v.object({
 export type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
 export const CompilerVehicles = v.object({
-  parts: v.object({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   railHeads: v.array(
     v.object({ railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText }),
   ),
@@ -1018,6 +1057,7 @@ export const BundleIndex = v.object({
   thumbnails: v.array(BundleThumbnail),
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
+  omrSets: v.optional(FileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;
 
@@ -1136,6 +1176,54 @@ export const LibraryPartsFile = v.pipe(
   }, "library part columns are inconsistent"),
 );
 export type LibraryPartsFile = v.InferOutput<typeof LibraryPartsFile>;
+
+export const OmrLibraryPin = v.strictObject({
+  source: BundleSource,
+  files: v.record(
+    v.string(),
+    v.strictObject({ sha256: Sha256Hex, bytes: v.pipe(Count, v.minValue(1)) }),
+  ),
+});
+export type OmrLibraryPin = v.InferOutput<typeof OmrLibraryPin>;
+
+export const OMR_SETS_FORMAT = 1;
+
+export const OmrSetsFile = v.pipe(
+  v.strictObject({
+    format: v.literal(OMR_SETS_FORMAT),
+    source: BundleSource,
+    baseUrl: v.pipe(v.string(), v.url()),
+    sources: v.record(v.string(), CrosswalkSourcePin),
+    themes: v.array(v.pipe(v.array(v.string()), v.minLength(1))),
+    sets: v.strictObject({
+      number: v.array(v.string()),
+      name: v.array(v.string()),
+      year: v.array(Integer),
+      theme: v.array(Count),
+      parts: v.array(Count),
+    }),
+    models: v.strictObject({
+      file: v.array(v.string()),
+      variant: v.array(v.string()),
+      sha256: v.array(Sha256Hex),
+      bytes: v.array(v.pipe(Count, v.minValue(1))),
+      set: v.array(Count),
+    }),
+  }),
+  v.check(({ themes, sets, models }) => {
+    const setCount = sets.number.length;
+    const modelCount = models.file.length;
+    return (
+      [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
+      [models.variant, models.sha256, models.bytes, models.set].every(
+        (c) => c.length === modelCount,
+      ) &&
+      sets.theme.every((theme) => theme < themes.length) &&
+      models.set.every((set) => set < setCount)
+    );
+  }, "OMR set columns are inconsistent"),
+);
+export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
 export const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
 export type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;
@@ -1299,6 +1387,15 @@ export const CompilerGlyphInputs = v.strictObject({
 });
 export type CompilerGlyphInputs = v.InferOutput<typeof CompilerGlyphInputs>;
 
+const RidesHeadBand = v.strictObject({ inner: ExactRationalText, outer: ExactRationalText });
+export const RidesHead = v.pipe(
+  v.strictObject({ bands: v.pipe(v.array(RidesHeadBand), v.minLength(1), v.readonly()) }),
+  v.description(
+    "one rail head beside the track centre: its +side bands as (inner, outer) distances from the centre in LDU, mirrored about a wheelset's centre for the other side",
+  ),
+);
+export type RidesHead = v.InferOutput<typeof RidesHead>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -1324,6 +1421,11 @@ export const CompilerRequest = v.variant("op", [
     op: v.literal("bakeNeeds"),
     studPrimitives: StringList,
     vehicles: v.exactOptional(v.nullable(CompilerVehicles)),
+  }),
+  v.strictObject({
+    op: v.literal("wheelsetRides"),
+    surfaces: v.pipe(v.array(RollingSurface), v.readonly()),
+    heads: v.pipe(v.array(RidesHead), v.readonly()),
   }),
   v.strictObject({
     op: v.literal("bake"),
@@ -1511,6 +1613,22 @@ export const CompilerBake = v.variant("status", [
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
 export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+
+export const CompilerWheelsetRides = v.object({
+  status: v.literal("rides"),
+  wheelsets: v.array(
+    v.object({
+      wheelset: RollingWheelset,
+      contacts: v.pipe(
+        v.array(v.nullable(ExactRationalText)),
+        v.description(
+          "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, or null where it doesn't ride it",
+        ),
+      ),
+    }),
+  ),
+});
+export type CompilerWheelsetRides = v.InferOutput<typeof CompilerWheelsetRides>;
 
 function vehicleInstances(vehicle: ModelVehicle): ReadonlyArray<number> {
   return [
@@ -1908,6 +2026,7 @@ export const CatalogSourceUse = v.picklist([
   "inventory-check",
   "categories",
   "connectors",
+  "sets",
 ]);
 export type CatalogSourceUse = v.InferOutput<typeof CatalogSourceUse>;
 
@@ -1939,13 +2058,6 @@ export const Palette = v.strictObject({
   ),
   omrSource: BundleSource,
   models: v.array(PaletteModel),
-  vehicleParts: v.strictObject({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   audit: v.array(AuditGroup),
   connectivitySource: BundleSource,
   producedColorSource: v.optional(v.string()),

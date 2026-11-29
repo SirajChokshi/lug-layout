@@ -98,6 +98,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "thumbnails",
       "rollingDiagnostics",
       "libraryParts",
+      "omrSets",
     ],
     model: [
       "name",
@@ -112,6 +113,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "instances",
       "lattice",
       "vehicles",
+      "trackPieces",
       "sha256",
       "cover",
       "notDrawn",

@@ -48,6 +48,16 @@ function connectorGapsText(snapshot: EditorSnapshot): string {
   return `${gaps.length} parts have none: ${gaps.map((gap) => `${gap.partId} (${gap.reason})`).join("; ")}`;
 }
 
+function unverifiedTrackText(snapshot: EditorSnapshot): string {
+  const tools = snapshot.trackTools
+    .filter((tool) => tool.status === "unverified")
+    .map((tool) => itemLabel(snapshot, tool.item));
+  const pieces = snapshot.catalog
+    .filter((item) => item.unverified === true)
+    .map((item) => item.label);
+  return [...tools, ...pieces].join(", ") || "none";
+}
+
 function countText(count: number, label: string): string {
   return count > 0 ? `, ${integer.format(count)} ${label}` : "";
 }
@@ -351,8 +361,8 @@ export function PlacementToolbar({
 }
 
 function switchState(precise: boolean, held: boolean, alt: string): string {
-  if (held) return `${precise ? "On" : "Off"} while ${alt} held`;
-  return precise ? "On" : "Off, magnetic";
+  const state = precise ? "On" : "Off";
+  return held ? `${state} (${alt})` : state;
 }
 
 function PlacementModeSwitch({
@@ -374,6 +384,7 @@ function PlacementModeSwitch({
     <button
       type="button"
       role="switch"
+      aria-label="Precise placement"
       className="tool-button placement-mode"
       aria-checked={precise}
       aria-describedby={held ? heldId : undefined}
@@ -383,13 +394,13 @@ function PlacementModeSwitch({
       data-placement-mode={snapshot.placementMode}
       data-effective-mode={effective}
       data-held={held ? "" : undefined}
-      title={`Press ${shortcutText("toggle-placement-mode")} or click to switch. Magnetic placement snaps a held model onto connectors near the cursor; precise placement puts it exactly at the cursor. Hold ${alt} to switch while held (${alt} with a two-finger scroll still orbits).`}
+      title={`Precise placement (${shortcutText("toggle-placement-mode")}, or hold ${alt})`}
       onClick={(event) => onEditorAction("toggle-placement-mode", event.timeStamp)}
     >
       <Icon name="precise" />
-      <span className="tool-label">Precise placement</span>
+      <span className="tool-label">Precise</span>
       <span className="placement-mode-state" aria-hidden="true">
-        {switchState(effective === "precise", held, alt)} ({shortcutText("toggle-placement-mode")})
+        {switchState(effective === "precise", held, alt)}
       </span>
       {held && (
         <span id={heldId} hidden>
@@ -649,10 +660,10 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         onChange={(event) => setLibrary(event.currentTarget.value === "club" ? "club" : "personal")}
       >
         <option value="personal">Personal</option>
-        <option value="club">Club (downloads its file)</option>
+        <option value="club">Club</option>
       </select>
       <button type="submit" data-action="save-kit" disabled={disabled || name.trim() === ""}>
-        Save selection as kit
+        Save as kit
       </button>
     </form>
   );
@@ -864,7 +875,16 @@ export function EditorHud({
     );
   }
   if (snapshot.loadMs !== null) rows.push(["Load", `${integer.format(snapshot.loadMs)} ms`]);
-  if (snapshot.world) rows.push(["World open", `${snapshot.world.openMs.toFixed(1)} ms`]);
+  if (snapshot.world) {
+    rows.push(
+      ["World open", `${snapshot.world.openMs.toFixed(1)} ms`],
+      ["World shards", integer.format(snapshot.world.shards)],
+      [
+        "Bundle (world pinned)",
+        `${snapshot.bundleVersion ?? "–"} (${snapshot.world.pinnedBundleVersion})`,
+      ],
+    );
+  }
   if (snapshot.coldStartMs !== null) {
     rows.push(["First world frame", `${integer.format(snapshot.coldStartMs)} ms after navigation`]);
   }
@@ -876,6 +896,11 @@ export function EditorHud({
         : `${snapshot.mode} ${itemLabel(snapshot, snapshot.activeItem)}`,
     ],
     ["Connector records", connectorGapsText(snapshot)],
+    [
+      "Track not drawable",
+      snapshot.trackNotDrawable.map((part) => `${part.id} ${part.title}`).join("; ") || "none",
+    ],
+    ["Unverified track poses", unverifiedTrackText(snapshot)],
     ["Ghost rotation", degrees(snapshot.ghostRot)],
     ["Road-edge snap", snapText(snapshot)],
     [
@@ -883,6 +908,7 @@ export function EditorHud({
       snapshot.hover ? `${snapshot.hover.x}, ${snapshot.hover.z}` : "off the ground",
     ],
     ["Plan origin (chunks)", plan ? `${plan.originChunkX}, ${plan.originChunkZ}` : "no plan"],
+    ["Plan road edge joins", plan ? integer.format(plans.joinedRoadCells(plan.id)) : "no plan"],
     [
       "Lands at (plates)",
       snapshot.hover && snapshot.mode === "place" ? String(snapshot.hover.yPlates) : "–",
@@ -984,15 +1010,9 @@ export function EditorHud({
   );
 }
 
-const MOUSE_HINT =
-  "Right-drag orbits (pans in the 2D plan). Middle, Space or Shift-drag pans. Pinch or the wheel zooms at the cursor. Arrows nudge selected models and track pieces one stud, otherwise pan; Shift-arrows orbit. Double-click selects a track run (Shift adds all the track joined to it).";
-
 export function EditorFooter({ disclaimer }: { readonly disclaimer: string }) {
   return (
     <footer className="editor-footer">
-      <p className="status-hint" title={MOUSE_HINT}>
-        {MOUSE_HINT}
-      </p>
       <p className="status-legal">
         {disclaimer} <CreditLinks />
       </p>

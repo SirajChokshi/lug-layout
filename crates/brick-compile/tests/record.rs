@@ -5,12 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
-use brick_compile::compile::stud_primitives_from_table;
+use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::cover::{tree_order, CoverShard, PartSolid};
 use brick_compile::model::bake_model;
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::vehicle::part_bounds;
-use brick_compile::vehicle::VehicleSignatures;
+use brick_compile::vehicle::{part_bounds, RailHeadBand};
 use brick_compile::{compile_part, CompileOptions, Lod};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -19,15 +18,40 @@ const PART_FOLDER: &str = "parts/";
 const PART_EXTENSION: &str = ".dat";
 const MIN_RECORDED_PARTS: usize = 100;
 
-fn table_depth() -> f64 {
+fn geometry_facts() -> Value {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
-    let geometry: Value =
-        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
-            .expect("geometry facts are JSON");
-    geometry["tablePlane"]["depthBelowTopLdu"]
+    serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+        .expect("geometry facts are JSON")
+}
+
+fn table_depth() -> f64 {
+    geometry_facts()["tablePlane"]["depthBelowTopLdu"]
         .as_f64()
         .expect("geometry facts record the table plane depth")
+}
+
+fn measured_rails() -> Vec<RailHeadBand> {
+    geometry_facts()["rails"]
+        .as_array()
+        .expect("geometry facts list the rails")
+        .iter()
+        .map(|rail| {
+            let part = rail["part"].as_str().expect("a rail part");
+            let head = rail["railHeads"]
+                .as_array()
+                .expect("rail heads")
+                .iter()
+                .find(|head| !head["from"].as_str().unwrap_or("-").starts_with('-'))
+                .expect("a rail head on the positive side");
+            RailHeadBand::from_decimals(
+                &format!("ldraw:{part}"),
+                head["from"].as_str().expect("a decimal"),
+                head["to"].as_str().expect("a decimal"),
+            )
+            .expect("the rail head reads")
+        })
+        .collect()
 }
 
 fn palette_list(palette: &Value, key: &str) -> Vec<String> {
@@ -173,14 +197,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
     let palette = palette();
     let stud_primitives = table_studs();
     let allowlist = palette_list(&palette, "unofficialAllowlist");
-    let vehicle_parts = &palette["vehicleParts"];
-    let signatures = VehicleSignatures {
-        bogie_pivots: palette_list(vehicle_parts, "bogiePivots"),
-        pivot_pins: palette_list(vehicle_parts, "pivotPins"),
-        wheelsets: palette_list(vehicle_parts, "wheelsets"),
-        wheels: palette_list(vehicle_parts, "wheels"),
-        couplers: palette_list(vehicle_parts, "couplers"),
-    };
+    let rails = measured_rails();
     let source = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.cache/omr")
@@ -191,6 +208,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
         lod: Lod::Standard,
         stud_primitives: stud_primitives.clone(),
         unofficial_allowlist: allowlist.clone(),
+        rolling_mode: rolling_mode_from_studs(&library, &stud_primitives),
         ..CompileOptions::default()
     };
     let mut shelf = RecordShelf::new();
@@ -240,7 +258,9 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
         let cover = baker
             .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
             .expect("cover");
-        let vehicles = baker.vehicles(&drawn, &signatures, &[]).expect("vehicles");
+        let vehicles = baker
+            .vehicles(&drawn, &vec![&[][..]; drawn.len()], &rails)
+            .expect("vehicles");
         let refused = drawn.iter().all(|instance| {
             matches!(
                 baker.standard_part(&instance.part),

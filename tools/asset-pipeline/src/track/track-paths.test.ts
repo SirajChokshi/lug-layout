@@ -2,10 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { parseExactDecimal } from "@brr/math";
-import type { ExactPlacement, ExactVec3 } from "../ldraw/exact-walk.ts";
+import { exactRational } from "@brr/math";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { flatPolygons, railHeadsAtEnd, scanEndAt } from "./rail-heads.ts";
+import { flatPolygons, railHeadsAtEnd, type ScanEnd } from "./rail-heads.ts";
 import { fitRoutePath } from "./track-paths.ts";
 
 const root = mkdtempSync(join(tmpdir(), "track-paths-"));
@@ -39,26 +38,17 @@ describe("route fitting", () => {
   const start = { x: 0, z: 0, heading: 0 };
   const finish = { x: 8, z: 0, heading: 0 };
   const halfSpacing = 50;
-  const endSleeperVertices = [
-    ["-30", "-8", "-80"],
-    ["-10", "-8", "-80"],
-    ["-10", "-8", "80"],
-    ["-30", "-8", "80"],
-  ].map(([x = "", y = "", z = ""]): ExactVec3 => [
-    parseExactDecimal(x),
-    parseExactDecimal(y),
-    parseExactDecimal(z),
-  ]);
-  const endSleeper: ExactPlacement = {
-    origin: [parseExactDecimal("-20"), parseExactDecimal("-8"), parseExactDecimal("0")],
-    visitVertices: (visit) => endSleeperVertices.forEach((vertex) => visit(vertex)),
+  const end: ScanEnd = {
+    origin: { x: -20, z: 0 },
+    heading: 0,
+    faceExtremes: [
+      { x: exactRational(-20n, 1n), z: exactRational(80n, 1n) },
+      { x: exactRational(-20n, 1n), z: exactRational(-80n, 1n) },
+    ],
   };
 
   function fit(part: string) {
-    const heads = railHeadsAtEnd(
-      flatPolygons(library, part),
-      scanEndAt({ x: -20, z: 0 }, 0, endSleeper),
-    );
+    const heads = railHeadsAtEnd(flatPolygons(library, part), end);
     if (heads === null) throw new Error(`${part} has no rail pair`);
     return fitRoutePath(heads, (point) => point, start, finish, halfSpacing, part);
   }

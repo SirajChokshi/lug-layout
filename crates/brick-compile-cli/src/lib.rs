@@ -8,6 +8,7 @@ pub use brick_compile::connect::{patch_path, verified_patch_paths};
 use brick_compile::flatten::Library;
 
 pub mod errata;
+pub mod rails;
 
 const COMMENTED_SNAP: &str = "0 //!LDCAD SNAP_";
 const LIVE_SNAP: &str = "0 !LDCAD SNAP_";
@@ -172,4 +173,8 @@ pub fn read_section_vocabulary(path: &Path) -> Result<SectionVocabulary, String>
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     SectionVocabulary::from_json(&value).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn stem(reference: &str) -> String {
+    reference.trim_end_matches(".dat").replace('/', "-")
 }
