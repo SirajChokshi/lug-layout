@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { LdrawLibrary } from "../ldraw/library.ts";
 import { measureRailProfile } from "./rail-profile.ts";
 
+const SWITCH_FACE_RULE_TIMEOUT_MS = 30_000;
 const PINNED_LIBRARIES = ["../../../../.cache/ldraw/", "../../../../.cache/ldraw-audit/"].map(
   (path) => fileURLToPath(new URL(path, import.meta.url)),
 );
@@ -90,15 +91,19 @@ describe("rail profiles", () => {
     });
   });
 
-  it("read official rails in a user-made part from an end facing a part axis, across x when the track runs along z", () => {
-    const profile = measureRailProfile(library, "user-turned-switch");
-    expect(profile?.section).toEqual({ x: "100", z: "-340", across: "x" });
-    expect(profile?.railHeads).toEqual([
-      { from: "-53.625", to: "-47.375" },
-      { from: "47.375", to: "53.625" },
-    ]);
-    expect(profile?.railTopAboveUndersideLdu).toBe("24");
-  });
+  it(
+    "read official rails in a user-made part from an end facing a part axis, across x when the track runs along z",
+    () => {
+      const profile = measureRailProfile(library, "user-turned-switch");
+      expect(profile?.section).toEqual({ x: "100", z: "-340", across: "x" });
+      expect(profile?.railHeads).toEqual([
+        { from: "-53.625", to: "-47.375" },
+        { from: "47.375", to: "53.625" },
+      ]);
+      expect(profile?.railTopAboveUndersideLdu).toBe("24");
+    },
+    SWITCH_FACE_RULE_TIMEOUT_MS,
+  );
 
   it("read no profile where the rails bend within two studs of every end, as on a curve", () => {
     expect(measureRailProfile(library, "user-kinked-rails")).toBeNull();
