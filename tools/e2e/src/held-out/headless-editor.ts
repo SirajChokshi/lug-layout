@@ -328,6 +328,8 @@ class InProcessImportPool implements IImportWorkerPool {
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
   }
+
+  warmCompiler(): void {}
 }
 
 export interface HeadlessEditor {

@@ -42,15 +42,12 @@ if (!rootElement) throw new Error("Missing #root element");
 const container = new Container();
 const bundleBaseUrl = new URL(import.meta.env.VITE_BUNDLE_BASE_URL ?? "bundle/", document.baseURI)
   .href;
-const libraryBakeBaseUrl =
-  import.meta.env.VITE_LIBRARY_BAKE_BASE_URL ??
-  (import.meta.env.VITE_BUNDLE_BASE_URL === undefined
-    ? new URL("library-bake/", document.baseURI).href
-    : null);
 const bundleBucketUrl =
   import.meta.env.VITE_BUNDLE_BASE_URL === undefined
     ? document.baseURI
     : new URL(import.meta.env.VITE_BUNDLE_BASE_URL.replace(/\/?$/u, "/"), document.baseURI).href;
+const libraryBakeBaseUrl =
+  import.meta.env.VITE_LIBRARY_BAKE_BASE_URL ?? new URL("library-bake/", bundleBucketUrl).href;
 const libraryConnectorsBaseUrl =
   import.meta.env.VITE_LIBRARY_CONNECTORS_BASE_URL ??
   new URL("library-connectors/", bundleBucketUrl).href;
@@ -90,7 +87,7 @@ container.load(
     ...(import.meta.env.VITE_LDRAW_LIBRARY_BASE_URL
       ? { ldrawLibraryBaseUrl: import.meta.env.VITE_LDRAW_LIBRARY_BASE_URL }
       : {}),
-    ...(libraryBakeBaseUrl === null ? {} : { libraryBakeBaseUrl }),
+    libraryBakeBaseUrl,
     libraryConnectorsBaseUrl,
     shadowLibraryBaseUrl,
     ...(import.meta.env.VITE_CATALOG_API_BASE_URL

@@ -101,6 +101,7 @@ export {
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type WarmCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,

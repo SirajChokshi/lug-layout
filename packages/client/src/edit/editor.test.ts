@@ -5165,6 +5165,8 @@ function refusedBake(fileName: string): ImportResult {
 }
 
 class RefusingModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
 
   async importText(fileName: string): Promise<ImportResult> {
@@ -5317,6 +5319,8 @@ function importedRecord(
 }
 
 class GatedModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   private result: ImportResult | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
@@ -5803,6 +5807,8 @@ it("keeps a click queued while the held item's tables load through another impor
 }, 120_000);
 
 class BakedRecordImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(private readonly record: ModelRecord) {}
 
   private imported(fileName: string): ImportResult {
@@ -10321,6 +10327,8 @@ it("lists an import's own parts without records, with the import's reasons, whil
 }, 120_000);
 
 class ImporterBringing implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(
     private readonly partIds: ReadonlyArray<string>,
     private readonly connectors: ReadonlyArray<PartConnectors | null>,
@@ -12295,6 +12303,8 @@ it("holds a ramp joint on a user's own pier of official parts as on a generated 
 }, 180_000);
 
 class StudsLandLaterImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   private readonly gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}

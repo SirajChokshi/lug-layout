@@ -199,6 +199,8 @@ class BaseplateWorld implements IEditedWorld {
     return { kind: "refused", reason: "this test imports no models" };
   }
 
+  prepareImportedModel(): void {}
+
   planContents(): Decoded<PlanContents> {
     return { ok: false, issues: [{ path: "plan", message: "is not saved in this test" }] };
   }

@@ -64,6 +64,11 @@ export interface LayoutPartsRequest {
   readonly text: string;
 }
 
+export interface WarmCompilerRequest {
+  readonly kind: "warmCompiler";
+  readonly compilerUrl: string;
+}
+
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
