@@ -131,10 +131,12 @@ export function geometryReports(
   library: LdrawLibrary,
   shadowLibrary: LdrawLibrary,
   topStudPrimitives: ReadonlyArray<string>,
+  trackParts: ReadonlyArray<string>,
 ): ReadonlyArray<FactReport> {
   const geometry = buildGeometryReport(
     { official: library, shadow: shadowLibrary },
     topStudPrimitives,
+    trackParts,
   );
   const roadPlates = ROAD_SCENE_PLATES.map((part) => {
     const plate = geometry.baseplates.find((measured) => measured.part === part);
@@ -184,13 +186,16 @@ export function geometryReports(
 
 export const TRACK_CATALOG_FILE = "track-catalog.json";
 
+export function paletteTrackParts(palette: Palette): ReadonlyArray<string> {
+  return palette.parts.filter((part) => part.role === "track").map((part) => part.id);
+}
+
 export function paletteTrackCatalog(
   library: LdrawLibrary,
   palette: Palette,
   thirdParty: ReadonlyArray<MeasuredCurveSource>,
 ): TrackCatalogReport {
-  const trackParts = palette.parts.filter((part) => part.role === "track").map((part) => part.id);
-  return buildTrackCatalog(library, trackParts, thirdParty);
+  return buildTrackCatalog(library, paletteTrackParts(palette), thirdParty);
 }
 
 export function trackCatalogReports(
@@ -231,7 +236,7 @@ export function levelCrossingReports(
           frame,
           derivation: {
             railTopLdu:
-              "rail head top above the underside of the system's certified straight (measureRails)",
+              "rail head top above the underside of the system's certified straight (measureRailProfile)",
             ramps:
               "every palette part whose highest tilted top face rises one way along a plan axis and reaches the part's downhill side; edge heights above the underside, run along the rise",
             antiStuds:
