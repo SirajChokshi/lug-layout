@@ -3973,7 +3973,10 @@ export class Editor implements IEditor, IEditedWorld {
       return true;
     }
     const members = this.trackPaths.members(picked.placement, scope);
-    const kept = scope === "network" ? this.selection.members : NO_MEMBERS;
+    const kept =
+      scope === "network"
+        ? this.selection.members.filter((member) => member.kind !== "train")
+        : NO_MEMBERS;
     this.select([...kept, ...members]);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
     return true;
