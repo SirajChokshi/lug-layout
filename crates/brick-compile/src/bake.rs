@@ -537,17 +537,19 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     }
 
     pub fn vehicles(
-        &self,
+        &mut self,
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<Vec<Vehicle>, VehicleError> {
+        let slots = self.slots(drawn)?;
+        let solids: Vec<&PartSolid> = slots.iter().map(|&slot| &self.solids[slot]).collect();
         let gear = RunningGear {
             rails,
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        detect_vehicles(self.library, drawn, faces, gear, known)
+        detect_vehicles(self.library, drawn, faces, &solids, gear, known)
     }
 
     pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {

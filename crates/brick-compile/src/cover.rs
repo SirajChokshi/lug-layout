@@ -212,6 +212,26 @@ impl PartSolid {
             .map(|p| matrix.apply(*p)[1])
             .fold(f64::INFINITY, f64::min)
     }
+
+    pub fn has_surface_within(&self, matrix: &Affine, [low, high]: [Vec3; 2]) -> bool {
+        let meets = |[min, max]: [Vec3; 2]| {
+            (0..3).all(|axis| min[axis] <= high[axis] && max[axis] >= low[axis])
+        };
+        let mut found = false;
+        self.tree.walk(|bounds, leaf| {
+            if found || !meets(corner_box(matrix, bounds.min, bounds.max)) {
+                return false;
+            }
+            if let Some(range) = leaf {
+                found = self.tree_points[range].iter().any(|points| {
+                    let placed = points.map(|point| matrix.apply(point));
+                    polygon_area(&clip_to_box(&placed, low, high)) > 0.0
+                });
+            }
+            true
+        });
+        found
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
