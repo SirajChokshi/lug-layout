@@ -32,7 +32,6 @@ import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
-import type { IRoadEditSession } from "./edit/road-edit-session.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
@@ -88,9 +87,6 @@ export const TRACK_EDIT_SESSION: ServiceIdentifier<ITrackEditSession> = Symbol.f
 );
 export const TRACK_PATH_SELECTION: ServiceIdentifier<ITrackPathSelection> = Symbol.for(
   "brr.client.TrackPathSelection",
-);
-export const ROAD_EDIT_SESSION: ServiceIdentifier<IRoadEditSession> = Symbol.for(
-  "brr.client.RoadEditSession",
 );
 export const EDITOR_CAMERA: ServiceIdentifier<IEditorCamera> =
   Symbol.for("brr.client.EditorCamera");

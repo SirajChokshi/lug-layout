@@ -29,7 +29,6 @@ const TILE = 640;
 const HOVER_CALLS = Number(process.env["HOVER_CALLS"] ?? 400);
 const SETS = Number(process.env["SETS"] ?? 4);
 const SET_ITEM = "omr:10185-1";
-const STROKE_CALLS = 120;
 const GATE_WARMUP = 1000;
 const GATE_MOVES = 100;
 const GATE_WINDOWS = 5;
@@ -437,25 +436,6 @@ for (let i = 0; i < SETS; i++) {
 }
 const setParts = editor.dump().placements.x.length - FIELD * FIELD;
 if (setParts !== SETS) throw new Error(`placed ${setParts} of ${SETS} ${SET_ITEM}`);
-const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-if (!kit) throw new Error("no Dark Bluish Grey road kit");
-editor.chooseItem(kit.id);
-const strokeZ = setsZ + TILE;
-move(minX - TILE, strokeZ);
-editor.dragStart(0, 0);
-await time(
-  `road stroke: 2 to ${SETS + 1} tiles along the front of ${SETS} ${SET_ITEM}`,
-  STROKE_CALLS,
-  (i) => {
-    move(minX + (i % 2 === 0 ? SETS - 1 : 0) * TILE, strokeZ);
-    editor.dragMove(0, 0);
-  },
-  () => {
-    const stroke = editor.snapshot().roadStroke;
-    return `tiles=${stroke?.tiles ?? 0} issues=${stroke?.issues.length ?? "-"}`;
-  },
-);
-editor.cancelGesture();
 
 interface ProfileNode {
   readonly id: number;

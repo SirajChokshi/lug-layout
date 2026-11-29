@@ -23,6 +23,7 @@ const TRAIN_WITHOUT_TRACK = "omr:10014-1";
 const LAP_DEADLINE_MS = 90_000;
 const SAMPLE_MS = 150;
 const STRAIGHT_FILE = "74746.dat";
+const RENUMBERED_STRAIGHT_FILE = "2865.dat";
 const RUN_OFFSET_LDU = -960;
 const RUN_HALF_SPAN_LDU = 160;
 const EAST = 0;
@@ -200,6 +201,31 @@ test("a layout of circles, a figure-eight and switches turned in 22.5° steps fa
     { scene: "passing-loop", turns: 10, offset: [-2 * FAR_LDU, 0] },
   ]);
   const file = test.info().outputPath("turned-layouts.ldr");
+  await writeFile(file, text);
+
+  const editor = await importAndPlace(page, file);
+
+  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
+  expect(await editor.trackEnds()).toEqual([]);
+});
+
+test("a user's passing loop that places its 9V straights as 2865, the number LDraw moved to 74746, identifies every piece and joins every end", async ({
+  page,
+}) => {
+  const { text, pieces } = await layout(
+    "passing-loop-as-2865",
+    [{ scene: "passing-loop", turns: 0, offset: [0, 0] }],
+    (references) => {
+      references.forEach((reference, i) => {
+        if (reference.file === STRAIGHT_FILE) {
+          references[i] = { ...reference, file: RENUMBERED_STRAIGHT_FILE };
+        }
+      });
+    },
+    EDITOR_DECIMALS,
+  );
+  expect(text).toContain(RENUMBERED_STRAIGHT_FILE);
+  const file = test.info().outputPath("passing-loop-as-2865.ldr");
   await writeFile(file, text);
 
   const editor = await importAndPlace(page, file);
