@@ -4,7 +4,10 @@ import {
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
+import { Palette } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { importRef } from "@brr/schema/world";
 import {
   SCENE_BACKEND,
   THUMBNAIL_RENDERER,
@@ -31,6 +34,7 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
+import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
@@ -39,6 +43,7 @@ import {
   LIBRARY_FILTER_STORE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
+  OMR_SET_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -89,6 +94,8 @@ const WORKER_UNREACHABLE = "the import worker is unreachable";
 const PUBLISHED_KEY = "0123456789abcdef";
 const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
+const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
+const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
 const MY_WAGONS = new URL(
   "../../../import/test-data/my-container-and-tank-wagons.ldr",
   import.meta.url,
@@ -900,5 +907,72 @@ describe("parts library", () => {
         reason: `model import failed: ${WORKER_UNREACHABLE}`,
       },
     });
+  }, 120_000);
+});
+
+describe("on-demand sets", () => {
+  it("lists the shipped index's sets under More sets on the All and Sets tabs and no other", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const index = await container.get(PART_BUNDLE_LOADER).loadOmrSets("standard");
+    const modelled = index?.sets.number[index.models.set[0] ?? -1];
+    if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
+
+    search.setQuery(modelled);
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("sets");
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("road");
+    expect(search.snapshot().omrSets).toBeNull();
+  }, 120_000);
+
+  it("hands the editor's import a picked set's file only when its bytes are the ones its SHA-256 pins", async () => {
+    const importer = new UnreachableWorkerImporter();
+    const { container } = await startEditor((loading) =>
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer),
+    );
+    const placer = container.get(OMR_SET_PLACER);
+    const palette = decodedOrThrow(
+      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+      "palette",
+    );
+    const pinned = palette.models.find((model) => model.origin === "omr");
+    if (!pinned) throw new Error("the palette pins no OMR model");
+    const bytes = await readFile(new URL(pinned.file, PINNED_OMR));
+    const model: OmrModelView = {
+      item: importRef(pinned.sha256),
+      file: pinned.file,
+      variant: null,
+      sha256: pinned.sha256,
+      bytes: bytes.length,
+      url: `https://mirror.test/${pinned.file}`,
+    };
+    const set: OmrSetView = {
+      number: pinned.name,
+      name: pinned.set?.name ?? "",
+      year: pinned.set?.year ?? 0,
+      theme: pinned.set?.theme ?? [],
+      parts: 0,
+      models: [model],
+    };
+    let served = Buffer.concat([bytes, Buffer.from("0 a line the pinned file doesn't have\n")]);
+    vi.stubGlobal("fetch", async (url: string) =>
+      url === model.url ? new Response(served) : new Response(null, { status: 404 }),
+    );
+
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([]);
+    expect(placer.view().refused).toEqual({
+      file: pinned.file,
+      reason: `the downloaded ${pinned.file} isn't the file its SHA-256 pins`,
+    });
+
+    served = bytes;
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([
+      { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
+    ]);
+    expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
   }, 120_000);
 });

@@ -2318,13 +2318,22 @@ export class Editor implements IEditor, IEditedWorld {
     const unseated = raised.filter((piece) => !track.seated(piece));
     const rampEnds = track.rampEndsAbove(change).filter((rest) => !track.rampEndSeated(rest));
     if (unseated.length === 0 && rampEnds.length === 0) return [];
+    const colors = this.catalog.colors();
+    const trackColor = (catalogIndices: ReadonlyArray<number>): number | null => {
+      const codes = new Set(catalogIndices.map((i) => colors.codeAt(track.pieceByIndex(i).color)));
+      const [only] = codes;
+      return codes.size === 1 && only !== undefined ? only : null;
+    };
     const levelPieces = unseated.map((piece): PierPiece => {
       const { partFrame } = track.pieceByIndex(piece.catalogIndex).piece;
       const box = track.pieceBox(piece.catalogIndex, piece.placement);
+      const antiStuds = support.antiStudCells(piece.catalogIndex, partFrame, piece.placement);
       return {
         indices: [piece.index],
         bottomLdu: track.bandBottomLdu(piece.yPlates),
-        antiStuds: support.antiStudCells(piece.catalogIndex, partFrame, piece.placement),
+        antiStuds,
+        heldAntiStuds: antiStuds,
+        trackColor: trackColor([piece.catalogIndex]),
         centreX: (box.minX + box.maxX) / 2,
         centreZ: (box.minZ + box.maxZ) / 2,
       };
@@ -2333,6 +2342,8 @@ export class Editor implements IEditor, IEditedWorld {
       indices: rest.indices,
       bottomLdu: track.bandBottomLdu(rest.yPlates),
       antiStuds: rest.antiStuds,
+      heldAntiStuds: rest.heldAntiStuds,
+      trackColor: trackColor(rest.catalogIndices),
       centreX: rest.xLdu,
       centreZ: rest.zLdu,
     }));

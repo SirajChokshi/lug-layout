@@ -55,6 +55,7 @@ import {
   regionHolds,
   outlineContains,
   trackInsertions,
+  type InsertionEnds,
   arranged,
   pieceArrangement,
   ovalBlueprint,
@@ -219,6 +220,10 @@ interface HeadingOutline {
   readonly box: Float64Array;
 }
 
+function sameEnds(a: InsertionEnds | null, b: InsertionEnds | null): boolean {
+  return a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
+}
+
 function reachToward(heading: number, dx: number, dz: number, aheadReachLdu: number): number {
   const steps = normalizeHeading16(heading);
   const ahead = dx * (HEADING_COS[steps] ?? 0) + dz * (HEADING_SIN[steps] ?? 0);
@@ -275,8 +280,10 @@ export interface RaisedPiece {
 
 export interface RampEndRest {
   readonly indices: ReadonlyArray<number>;
+  readonly catalogIndices: ReadonlyArray<number>;
   readonly yPlates: number;
   readonly antiStuds: Int32Array;
+  readonly heldAntiStuds: Int32Array;
   readonly rows: ReadonlyArray<Int32Array>;
   readonly xLdu: number;
   readonly zLdu: number;
@@ -284,6 +291,8 @@ export interface RampEndRest {
 
 interface RampEndDraft {
   readonly indices: number[];
+  readonly catalogIndices: number[];
+  readonly held: Int32Array[];
   readonly rows: Int32Array[];
   readonly yPlates: number;
   readonly xLdu: number;
@@ -300,6 +309,10 @@ interface RampEndRow {
 
 function endKeyOf(pose: Pose16, yPlates: number): string {
   return `${pose.position.join(",")}@${yPlates}`;
+}
+
+function joinedCells(lists: ReadonlyArray<Int32Array>): Int32Array {
+  return Int32Array.from(lists.flatMap((cells) => Array.from(cells)));
 }
 
 interface RunHeightsResult {
@@ -470,6 +483,7 @@ export interface PieceSnap {
   readonly joins: number;
   readonly misses: ReadonlyArray<number>;
   readonly replaces: ReadonlySet<number>;
+  readonly ends: InsertionEnds | null;
 }
 
 export interface SwitchThrow {
@@ -829,6 +843,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private snapLatticeX = 0;
   private snapLatticeZ = 0;
   private snapHeading = 0;
+  private snapPreferred: InsertionEnds | null = null;
   private lastPieceGhost: PreviewGhost | null = null;
   private pieceGhostArrangement: TrackArrangement | null = null;
   private pieceGhostPlacement: Pose16 | null = null;
@@ -2449,6 +2464,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     latticeX: number,
     latticeZ: number,
     heading: number,
+    preferredEnds: InsertionEnds | null = null,
   ): PieceSnap {
     const end = arrangement.ends.length === 0 ? NO_END : (this.endNear(hitX, hitZ, null) ?? NO_END);
     const last = this.lastSnap;
@@ -2462,11 +2478,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       end === this.snapEnd &&
       latticeX === this.snapLatticeX &&
       latticeZ === this.snapLatticeZ &&
-      heading === this.snapHeading
+      heading === this.snapHeading &&
+      sameEnds(preferredEnds, this.snapPreferred)
     ) {
       return last;
     }
-    const snap = this.buildSnap(arrangement, connector, end, latticeX, latticeZ, heading);
+    const snap = this.buildSnap(
+      arrangement,
+      connector,
+      end,
+      latticeX,
+      latticeZ,
+      heading,
+      preferredEnds,
+    );
     this.lastSnap = snap;
     this.snapArrangementOf = arrangement;
     this.snapConnector = connector;
@@ -2477,6 +2502,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.snapLatticeX = latticeX;
     this.snapLatticeZ = latticeZ;
     this.snapHeading = heading;
+    this.snapPreferred = preferredEnds;
     return snap;
   }
 
@@ -2487,12 +2513,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     latticeX: number,
     latticeZ: number,
     heading: number,
+    preferredEnds: InsertionEnds | null,
   ): PieceSnap {
     const connectors = arrangement.ends;
     const held = normalizeConnector(connector, Math.max(connectors.length, 1));
     const local = connectors[held];
     const target = end === NO_END ? undefined : this.ends[end];
-    const insertion = target ? null : this.insertionAt(arrangement, connector, latticeX, latticeZ);
+    const insertion = target
+      ? null
+      : this.insertionAt(arrangement, connector, latticeX, latticeZ, preferredEnds);
     if (insertion) return insertion;
     const free = latticePose(latticeX, latticeZ, heading);
     const placement =
@@ -2535,6 +2564,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       joins,
       misses: this.stableMisses(misses),
       replaces: NO_PLACEMENTS,
+      ends: null,
     };
   }
 
@@ -2543,6 +2573,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     choice: number,
     xLdu: number,
     zLdu: number,
+    preferredEnds: InsertionEnds | null,
   ): PieceSnap | null {
     const through = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
     if (through === null) return null;
@@ -2557,19 +2588,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         const { placement, yPlates, replaces } = insertion;
         const centre = this.arrangementCentre(arrangement, placement);
         const blocked = this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null;
-        return { insertion, blocked, distance: planeHypot(centre.x - xLdu, centre.z - zLdu) };
+        const unwanted = preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds);
+        return {
+          insertion,
+          blocked,
+          unwanted,
+          distance: planeHypot(centre.x - xLdu, centre.z - zLdu),
+        };
       })
       .toSorted(
         (a, b) =>
           Number(a.blocked) - Number(b.blocked) ||
+          Number(a.unwanted) - Number(b.unwanted) ||
           b.insertion.joins - a.insertion.joins ||
           a.distance - b.distance,
       );
     if (ranked.length === 0) return null;
     const chosen = ranked[normalizeConnector(choice, ranked.length)]?.insertion;
     if (!chosen) return null;
-    const { placement, yPlates, joins, replaces } = chosen;
-    return { placement, yPlates, end: null, joins, misses: NO_MISSES, replaces };
+    const { placement, yPlates, joins, replaces, ends } = chosen;
+    return { placement, yPlates, end: null, joins, misses: NO_MISSES, replaces, ends };
   }
 
   private arrangementCentre(
@@ -2966,20 +3004,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         if (levelEnds.has(key)) continue;
         const studs = zeta16ToStuds(pose.position);
         const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
-        const draft = drafts.get(key) ?? { indices: [], rows: [], yPlates, ...end };
+        const draft = drafts.get(key) ?? {
+          indices: [],
+          catalogIndices: [],
+          held: [],
+          rows: [],
+          yPlates,
+          ...end,
+        };
         draft.indices.push(at.index);
+        draft.catalogIndices.push(at.piece);
+        draft.held.push(support.antiStudCells(at.piece, part.piece.partFrame, at.pose));
         draft.rows.push(support.endRowCells(at.piece, part.piece.partFrame, at.pose, end));
         drafts.set(key, draft);
       }
     }
-    return [...drafts.values()].map(({ indices, rows, yPlates, xLdu, zLdu }) => ({
-      indices,
-      yPlates,
-      antiStuds: Int32Array.from(rows.flatMap((row) => Array.from(row))),
-      rows,
-      xLdu,
-      zLdu,
-    }));
+    return [...drafts.values()].map(
+      ({ indices, catalogIndices, held, rows, yPlates, xLdu, zLdu }) => ({
+        indices,
+        catalogIndices,
+        yPlates,
+        antiStuds: joinedCells(rows),
+        heldAntiStuds: joinedCells(held),
+        rows,
+        xLdu,
+        zLdu,
+      }),
+    );
   }
 
   rampEndSeated(rest: RampEndRest): boolean {

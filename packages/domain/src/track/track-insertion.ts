@@ -13,11 +13,14 @@ import type { TrackArrangement } from "./track-arrangement.ts";
 import { NO_END, type TrackGraph } from "./track-graph.ts";
 import type { TrackLayout } from "./track-layout.ts";
 
+export type InsertionEnds = readonly [atRunEntry: number, atRunExit: number];
+
 export interface TrackInsertion {
   readonly placement: Pose16;
   readonly yPlates: number;
   readonly replaces: ReadonlySet<number>;
   readonly joins: number;
+  readonly ends: InsertionEnds;
 }
 
 interface RunLink {
@@ -80,6 +83,7 @@ export function trackInsertions(
             yPlates,
             replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
             joins: joined(graph, entry) + joined(graph, exit) + others.joins,
+            ends: [held, other],
           });
         }
       }

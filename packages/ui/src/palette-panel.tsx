@@ -37,6 +37,7 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import { LibraryPartResults } from "./library-part-results.tsx";
+import { OmrSetResults } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { RoadKitList } from "./road-draw-panel.tsx";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
@@ -748,6 +749,7 @@ export const PalettePanel = memo(function PalettePanel({
     counts,
     status,
     library,
+    omrSets,
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
   const [highlight, setHighlight] = useState(0);
@@ -905,6 +907,14 @@ export const PalettePanel = memo(function PalettePanel({
                 />
               ))
             )}
+            {searching && omrSets !== null && (
+              <OmrSetResults
+                sets={omrSets}
+                placer={palette.omrSetPlacer}
+                editor={editor}
+                readOnly={snapshot.readOnly}
+              />
+            )}
             {searching && library !== null && (
               <LibraryPartResults
                 library={library}
@@ -918,11 +928,14 @@ export const PalettePanel = memo(function PalettePanel({
                 Search offline
               </p>
             )}
-            {searching && nothingListed && (library?.hits.length ?? 0) === 0 && (
-              <p className="palette-empty" data-no-results>
-                No matches
-              </p>
-            )}
+            {searching &&
+              nothingListed &&
+              (library?.hits.length ?? 0) === 0 &&
+              (omrSets?.hits.length ?? 0) === 0 && (
+                <p className="palette-empty" data-no-results>
+                  No matches
+                </p>
+              )}
             {!searching && tab === "favorites" && nothingListed && (
               <p className="palette-empty" data-no-favorites>
                 No favourites
