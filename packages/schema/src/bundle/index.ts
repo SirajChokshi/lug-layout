@@ -654,10 +654,54 @@ export function rollingDiagnosticsFit(
   );
 }
 
+const WheelTread = v.pipe(
+  v.strictObject({
+    from: RollingAlong,
+    to: RollingAlong,
+    radii: v.pipe(
+      v.tuple([Count, Count]),
+      v.description("the radius at `from`, then at `to`, in sixteenths of an LDU"),
+    ),
+  }),
+  v.check(({ from, to }) => from < to, "a tread runs from below `to`"),
+  v.description(
+    "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands",
+  ),
+);
+const WheelFlange = v.pipe(
+  v.strictObject({ from: RollingAlong, to: RollingAlong, radius: Count }),
+  v.check(({ from, to }) => from <= to, "a flange runs from no higher than `to`"),
+  v.description(
+    "where the wheel reaches its largest radius, inboard of the tread, in sixteenths of an LDU",
+  ),
+);
+const RollingWheel = v.strictObject({ tread: WheelTread, flange: WheelFlange });
+export const RollingWheelset = v.pipe(
+  v.strictObject({
+    axis: RollingAxis,
+    at: RollingAt,
+    centreHalves: v.pipe(
+      Integer,
+      v.description(
+        "twice the position along `axis`, in sixteenths of an LDU, of the plane the two wheels mirror each other about",
+      ),
+    ),
+    wheels: v.pipe(
+      v.tuple([RollingWheel, RollingWheel]),
+      v.description("the wheel toward the low end of `axis`, then the one toward the high end"),
+    ),
+  }),
+  v.description(
+    "two flanged wheels on one axle line of the part's measured rolling surfaces, found from those surfaces alone: mirror images about one centre, each with its flange inboard of its tread and an axle or stub inboard of its flange narrower than its tread",
+  ),
+);
+export type RollingWheelset = v.InferOutput<typeof RollingWheelset>;
+
 export const PartRolling = v.object({
   stepsPerLdu: v.literal(ROLLING_STEPS_PER_LDU),
   surfaces: v.array(RollingSurface),
   unread: v.array(UnreadBand),
+  wheelsets: v.optional(v.array(RollingWheelset)),
 });
 export type PartRolling = v.InferOutput<typeof PartRolling>;
 
@@ -760,13 +804,6 @@ export const StudPrimitive = v.object({
 export type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
 export const CompilerVehicles = v.object({
-  parts: v.object({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   railHeads: v.array(
     v.object({ railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText }),
   ),
@@ -1349,6 +1386,15 @@ export const CompilerGlyphInputs = v.strictObject({
 });
 export type CompilerGlyphInputs = v.InferOutput<typeof CompilerGlyphInputs>;
 
+const RidesHeadBand = v.strictObject({ inner: ExactRationalText, outer: ExactRationalText });
+export const RidesHead = v.pipe(
+  v.strictObject({ bands: v.pipe(v.array(RidesHeadBand), v.minLength(1), v.readonly()) }),
+  v.description(
+    "one rail head beside the track centre: its +side bands as (inner, outer) distances from the centre in LDU, mirrored about a wheelset's centre for the other side",
+  ),
+);
+export type RidesHead = v.InferOutput<typeof RidesHead>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -1374,6 +1420,11 @@ export const CompilerRequest = v.variant("op", [
     op: v.literal("bakeNeeds"),
     studPrimitives: StringList,
     vehicles: v.exactOptional(v.nullable(CompilerVehicles)),
+  }),
+  v.strictObject({
+    op: v.literal("wheelsetRides"),
+    surfaces: v.pipe(v.array(RollingSurface), v.readonly()),
+    heads: v.pipe(v.array(RidesHead), v.readonly()),
   }),
   v.strictObject({
     op: v.literal("bake"),
@@ -1561,6 +1612,22 @@ export const CompilerBake = v.variant("status", [
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
 export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+
+export const CompilerWheelsetRides = v.object({
+  status: v.literal("rides"),
+  wheelsets: v.array(
+    v.object({
+      wheelset: RollingWheelset,
+      contacts: v.pipe(
+        v.array(v.nullable(ExactRationalText)),
+        v.description(
+          "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, or null where it doesn't ride it",
+        ),
+      ),
+    }),
+  ),
+});
+export type CompilerWheelsetRides = v.InferOutput<typeof CompilerWheelsetRides>;
 
 function vehicleInstances(vehicle: ModelVehicle): ReadonlyArray<number> {
   return [
@@ -1990,13 +2057,6 @@ export const Palette = v.strictObject({
   ),
   omrSource: BundleSource,
   models: v.array(PaletteModel),
-  vehicleParts: v.strictObject({
-    bogiePivots: v.array(v.string()),
-    pivotPins: v.array(v.string()),
-    wheelsets: v.array(v.string()),
-    wheels: v.array(v.string()),
-    couplers: v.array(v.string()),
-  }),
   audit: v.array(AuditGroup),
   connectivitySource: BundleSource,
   producedColorSource: v.optional(v.string()),
