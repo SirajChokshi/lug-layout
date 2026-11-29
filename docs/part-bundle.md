@@ -275,9 +275,9 @@ It keeps verified files in the asset cache it shares with the main thread (`brr-
 
 **What comes from records.** For every official reference the index lists:
 - **GLB:** the standard GLB, and its header, come from the GLB's `extras` instead of the compile op. That's at the standard LOD only.
-- **Bake:** the bake takes the part's record. The solid is rebuilt from the record's tree order, and vehicle detection uses the record's bounds.
+- **Bake:** the bake takes the part's record. The solid is rebuilt from the record's tree order, and vehicle detection uses the record's bounds, and the solid's surfaces where a group of touching parts reaches what its wheels stand on.
 
-**What still compiles.** The bake fetches LDraw only for the stud primitives, the parts of every group of touching parts that holds a wheelset (vehicle detection reads their geometry: the wheels' pieces, the bogie plates and the couplers), and parts without a record. Which parts hold a wheelset it decides from the records' rolling surfaces, before it fetches anything. Parts the index doesn't list (MPD-embedded and Studio custom parts, and anything unresolvable) compile as before, and so do inline comparisons. If the store can't be read, or a file fails verification, those parts compile too.
+**What still compiles.** The bake fetches LDraw only for the stud primitives, the wheels, bogie plates and couplers of every group of touching parts that holds a wheelset, including one that reaches what its wheels stand on (vehicle detection reads their geometry: the wheels' pieces, the bogie plates and the couplers), and parts without a record. Which parts hold a wheelset it decides from the records' rolling surfaces, before it fetches anything. Parts the index doesn't list (MPD-embedded and Studio custom parts, and anything unresolvable) compile as before, and so do inline comparisons. If the store can't be read, or a file fails verification, those parts compile too.
 
 **The report.** `report.records` gives:
 - the pinned parts found;

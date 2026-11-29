@@ -531,10 +531,11 @@ describe("palette search over the editor's catalog", () => {
       ]),
     ).toEqual([
       ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
-      ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:4555-1", "omr:10128-1"]],
+      ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
       [
         "Trains",
         [
+          "omr:4555-1",
           "omr:10133-1",
           "omr:10014-1",
           "omr:10020-1",
