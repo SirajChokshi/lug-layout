@@ -9,7 +9,7 @@ const OUTPUT_LIMIT = 1 << 30;
 
 let built = false;
 
-function ensureBuilt(): void {
+export function buildTrackGeometry(): void {
   if (built) return;
   const result = spawnSync(
     "cargo",
@@ -27,7 +27,7 @@ export function rootsOf(library: LdrawLibrary): ReadonlyArray<string> {
 }
 
 export function nativeTrack(request: object): unknown {
-  ensureBuilt();
+  buildTrackGeometry();
   const result = spawnSync(BINARY, [], {
     input: JSON.stringify(request),
     encoding: "utf8",

@@ -9,6 +9,7 @@ import {
   type BakeShard,
   CompilerError,
   CompilerModelRead,
+  CompilerTrackGeometry,
   CompilerWheelsetRides,
   StudioRead,
   type CompilerBaked,
@@ -25,6 +26,7 @@ import {
   type ModelSection,
   type RidesHead,
   type RollingSurface,
+  type TrackGeometryQuery,
 } from "@brr/schema/bundle";
 import { BlueBrickRead } from "@brr/schema/bluebrick";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -448,6 +450,11 @@ export class BrickCompiler {
     const { header } = this.call({ op: "wheelsetRides", surfaces, heads }, {});
     return decodedOrThrow(decode(CompilerWheelsetRides, header), "brick-compile wheelsetRides")
       .wheelsets;
+  }
+
+  trackGeometry(query: TrackGeometryQuery, library: LibraryFiles): CompilerTrackGeometry {
+    const { header } = this.call({ op: "trackGeometry", query }, {}, library);
+    return decodedOrThrow(decode(CompilerTrackGeometry, header), "brick-compile trackGeometry");
   }
 
   readBlueBrick(bbm: Uint8Array): BlueBrickRead {

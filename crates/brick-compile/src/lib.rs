@@ -40,6 +40,7 @@ pub mod technic;
 pub mod top_surface;
 pub mod track_ends;
 pub mod track_gate;
+pub mod track_geometry;
 pub mod track_paths;
 pub mod track_piece;
 pub mod trig;

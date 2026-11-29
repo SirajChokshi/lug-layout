@@ -83,6 +83,9 @@ pub enum Operation {
         surfaces: Vec<serde_json::Value>,
         heads: Vec<serde_json::Value>,
     },
+    TrackGeometry {
+        query: serde_json::Value,
+    },
     Bake {
         stud_primitives: Vec<String>,
         unofficial_allowlist: Vec<String>,

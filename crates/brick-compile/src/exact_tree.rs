@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use num_bigint::BigInt;
@@ -217,6 +217,26 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         };
         self.parsed.insert(reference.to_string(), parsed.clone());
         parsed.ok_or_else(|| TreeError::Missing(reference.to_string()))
+    }
+
+    pub fn reach(&mut self, part: &str, skip_studs: bool) {
+        let mut pending = vec![format!("{part}{PART_EXTENSION}").to_lowercase()];
+        let mut seen = HashSet::new();
+        while let Some(file) = pending.pop() {
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            let Ok(lines) = self.lines(&file) else {
+                continue;
+            };
+            for line in lines.iter() {
+                if let TreeLine::Subfile(subfile) = line {
+                    if !(skip_studs && is_stud_primitive(&subfile.reference)) {
+                        pending.push(subfile.reference.clone());
+                    }
+                }
+            }
+        }
     }
 
     pub fn placement_tree(

@@ -125,7 +125,7 @@ pub fn encode(value: &Zeta16) -> Vec<String> {
 pub struct FieldRepresentation {
     pub coefficients: Zeta16,
     pub residual: f64,
-    pub solution_count: usize,
+    pub solution_count: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -249,18 +249,18 @@ fn axis_hits(target: f64, basis: [f64; 3], bound: i64, tolerance: f64) -> Vec<Ax
     hits
 }
 
-fn same_parity(a: i64, b: i64) -> bool {
-    (a - b) % 2 == 0
+const PARITY_CLASSES: usize = 8;
+
+fn parity_class(hit: &AxisHit) -> usize {
+    [hit.first, hit.second, hit.third]
+        .iter()
+        .enumerate()
+        .map(|(bit, value)| usize::from(value.rem_euclid(2) == 1) << bit)
+        .sum()
 }
 
-fn combine(real: &AxisHit, imaginary: &AxisHit) -> Option<Zeta16> {
-    if !same_parity(real.first, imaginary.first)
-        || !same_parity(real.second, imaginary.second)
-        || !same_parity(real.third, imaginary.third)
-    {
-        return None;
-    }
-    Some([
+fn combine(real: &AxisHit, imaginary: &AxisHit) -> Zeta16 {
+    [
         real.rational,
         (real.first + imaginary.first) / 2,
         (real.second + imaginary.second) / 2,
@@ -269,11 +269,58 @@ fn combine(real: &AxisHit, imaginary: &AxisHit) -> Option<Zeta16> {
         (imaginary.third - real.third) / 2,
         (imaginary.second - real.second) / 2,
         (imaginary.first - real.first) / 2,
-    ])
+    ]
 }
 
-fn l1_norm(coefficients: &Zeta16) -> i64 {
-    coefficients.iter().map(|value| value.abs()).sum()
+fn combined_l1_norm(real: &AxisHit, imaginary: &AxisHit) -> i64 {
+    real.rational.abs()
+        + imaginary.rational.abs()
+        + real.first.abs().max(imaginary.first.abs())
+        + real.second.abs().max(imaginary.second.abs())
+        + real.third.abs().max(imaginary.third.abs())
+}
+
+fn hit_l1_norm(hit: &AxisHit) -> i64 {
+    hit.rational.abs() + hit.first.abs() + hit.second.abs() + hit.third.abs()
+}
+
+fn by_parity(hits: &[AxisHit]) -> [Vec<&AxisHit>; PARITY_CLASSES] {
+    let mut classes: [Vec<&AxisHit>; PARITY_CLASSES] = Default::default();
+    for hit in hits {
+        classes[parity_class(hit)].push(hit);
+    }
+    classes
+}
+
+fn by_norm<'a>(hits: &[&'a AxisHit]) -> Vec<&'a AxisHit> {
+    let mut sorted = hits.to_vec();
+    sorted.sort_by_key(|hit| hit_l1_norm(hit));
+    sorted
+}
+
+fn least_combined_norm(
+    reals: &[Vec<&AxisHit>; PARITY_CLASSES],
+    imaginaries: &[Vec<&AxisHit>; PARITY_CLASSES],
+) -> Option<i64> {
+    let mut least: Option<i64> = None;
+    for (class_reals, class_imaginaries) in reals.iter().zip(imaginaries) {
+        let class_imaginaries = by_norm(class_imaginaries);
+        for real in by_norm(class_reals) {
+            if least.is_some_and(|least| hit_l1_norm(real) > least) {
+                break;
+            }
+            for imaginary in &class_imaginaries {
+                if least.is_some_and(|least| hit_l1_norm(imaginary) > least) {
+                    break;
+                }
+                let norm = combined_l1_norm(real, imaginary);
+                if least.is_none_or(|least| norm < least) {
+                    least = Some(norm);
+                }
+            }
+        }
+    }
+    least
 }
 
 pub fn find_representation(x: f64, y: f64, tolerance: f64) -> Option<FieldRepresentation> {
@@ -282,25 +329,101 @@ pub fn find_representation(x: f64, y: f64, tolerance: f64) -> Option<FieldRepres
     let imaginary_basis = [sin(step), sin(2.0 * step), sin(3.0 * step)];
     let real_hits = axis_hits(x, real_basis, COEFFICIENT_BOUND, tolerance);
     let imaginary_hits = axis_hits(y, imaginary_basis, COEFFICIENT_BOUND, tolerance);
-    let mut solutions: Vec<Zeta16> = Vec::new();
-    for real in &real_hits {
-        for imaginary in &imaginary_hits {
-            if let Some(coefficients) = combine(real, imaginary) {
-                solutions.push(coefficients);
-            }
-        }
-    }
-    let mut best: Option<Zeta16> = None;
-    for candidate in &solutions {
-        if best.is_none_or(|best| l1_norm(candidate) < l1_norm(&best)) {
-            best = Some(*candidate);
-        }
-    }
-    let best = best?;
+    let reals = by_parity(&real_hits);
+    let imaginaries = by_parity(&imaginary_hits);
+    let solution_count = reals
+        .iter()
+        .zip(&imaginaries)
+        .map(|(class_reals, class_imaginaries)| {
+            class_reals.len() as u64 * class_imaginaries.len() as u64
+        })
+        .sum();
+    let least = least_combined_norm(&reals, &imaginaries)?;
+    let within = |hit: &&AxisHit| hit_l1_norm(hit) <= least;
+    let candidates: Vec<Vec<&AxisHit>> = imaginaries
+        .iter()
+        .map(|class| class.iter().copied().filter(within).collect())
+        .collect();
+    let best = real_hits
+        .iter()
+        .filter(|hit| within(hit))
+        .find_map(|real| {
+            candidates[parity_class(real)]
+                .iter()
+                .find(|imaginary| combined_l1_norm(real, imaginary) == least)
+                .map(|imaginary| combine(real, imaginary))
+        })?;
     let exact = to_studs(&best);
     Some(FieldRepresentation {
         coefficients: best,
         residual: (exact.x - x).abs().max((exact.z - y).abs()),
-        solution_count: solutions.len(),
+        solution_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GENERATED_POINTS: u64 = 12;
+    const STUD_SPAN: f64 = 24.0;
+    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / 20.0, 2e-6, 2e-5, 1e-4];
+
+    fn every_pair(x: f64, y: f64, tolerance: f64) -> Option<(Zeta16, u64)> {
+        let step = step_radians();
+        let real_hits = axis_hits(
+            x,
+            [cos(step), cos(2.0 * step), cos(3.0 * step)],
+            COEFFICIENT_BOUND,
+            tolerance,
+        );
+        let imaginary_hits = axis_hits(
+            y,
+            [sin(step), sin(2.0 * step), sin(3.0 * step)],
+            COEFFICIENT_BOUND,
+            tolerance,
+        );
+        let mut count = 0;
+        let mut best: Option<Zeta16> = None;
+        for real in &real_hits {
+            for imaginary in &imaginary_hits {
+                if parity_class(real) != parity_class(imaginary) {
+                    continue;
+                }
+                count += 1;
+                let candidate = combine(real, imaginary);
+                let norm = |value: &Zeta16| value.iter().map(|c| c.abs()).sum::<i64>();
+                if best.is_none_or(|best| norm(&candidate) < norm(&best)) {
+                    best = Some(candidate);
+                }
+            }
+        }
+        best.map(|best| (best, count))
+    }
+
+    fn generated(seed: u64) -> f64 {
+        let mixed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((mixed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 2.0 * STUD_SPAN
+    }
+
+    #[test]
+    fn finds_the_first_least_pair_and_counts_every_pair() {
+        let mut lattice = to_studs(&[3, 1, 0, -2, 1, 0, 1, 0]);
+        lattice.x += 1e-7;
+        let mut points = vec![(lattice.x, lattice.z)];
+        points.extend((0..GENERATED_POINTS).map(|i| (generated(2 * i), generated(2 * i + 1))));
+        for (x, y) in points {
+            for tolerance in TOLERANCES_STUDS {
+                let found = find_representation(x, y, tolerance)
+                    .map(|field| (field.coefficients, field.solution_count));
+                assert_eq!(
+                    found,
+                    every_pair(x, y, tolerance),
+                    "({x}, {y}) within {tolerance}"
+                );
+            }
+        }
+    }
 }

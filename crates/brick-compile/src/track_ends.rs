@@ -13,7 +13,7 @@ const HALF_STEPS_PER_TURN: f64 = 32.0;
 #[derive(Clone, Debug)]
 pub struct FieldSearch {
     pub best_residual_ldu: f64,
-    pub solution_count: usize,
+    pub solution_count: u64,
 }
 
 #[derive(Clone, Debug)]
