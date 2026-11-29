@@ -276,8 +276,10 @@ export interface RaisedPiece {
 
 export interface RampEndRest {
   readonly indices: ReadonlyArray<number>;
+  readonly catalogIndices: ReadonlyArray<number>;
   readonly yPlates: number;
   readonly antiStuds: Int32Array;
+  readonly heldAntiStuds: Int32Array;
   readonly rows: ReadonlyArray<Int32Array>;
   readonly xLdu: number;
   readonly zLdu: number;
@@ -285,6 +287,8 @@ export interface RampEndRest {
 
 interface RampEndDraft {
   readonly indices: number[];
+  readonly catalogIndices: number[];
+  readonly held: Int32Array[];
   readonly rows: Int32Array[];
   readonly yPlates: number;
   readonly xLdu: number;
@@ -301,6 +305,10 @@ interface RampEndRow {
 
 function endKeyOf(pose: Pose16, yPlates: number): string {
   return `${pose.position.join(",")}@${yPlates}`;
+}
+
+function joinedCells(lists: ReadonlyArray<Int32Array>): Int32Array {
+  return Int32Array.from(lists.flatMap((cells) => Array.from(cells)));
 }
 
 interface RunHeightsResult {
@@ -2972,20 +2980,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         if (levelEnds.has(key)) continue;
         const studs = zeta16ToStuds(pose.position);
         const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
-        const draft = drafts.get(key) ?? { indices: [], rows: [], yPlates, ...end };
+        const draft = drafts.get(key) ?? {
+          indices: [],
+          catalogIndices: [],
+          held: [],
+          rows: [],
+          yPlates,
+          ...end,
+        };
         draft.indices.push(at.index);
+        draft.catalogIndices.push(at.piece);
+        draft.held.push(support.antiStudCells(at.piece, part.piece.partFrame, at.pose));
         draft.rows.push(support.endRowCells(at.piece, part.piece.partFrame, at.pose, end));
         drafts.set(key, draft);
       }
     }
-    return [...drafts.values()].map(({ indices, rows, yPlates, xLdu, zLdu }) => ({
-      indices,
-      yPlates,
-      antiStuds: Int32Array.from(rows.flatMap((row) => Array.from(row))),
-      rows,
-      xLdu,
-      zLdu,
-    }));
+    return [...drafts.values()].map(
+      ({ indices, catalogIndices, held, rows, yPlates, xLdu, zLdu }) => ({
+        indices,
+        catalogIndices,
+        yPlates,
+        antiStuds: joinedCells(rows),
+        heldAntiStuds: joinedCells(held),
+        rows,
+        xLdu,
+        zLdu,
+      }),
+    );
   }
 
   rampEndSeated(rest: RampEndRest): boolean {

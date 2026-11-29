@@ -4,7 +4,10 @@ import {
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
+import { Palette } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { importRef } from "@brr/schema/world";
 import {
   SCENE_BACKEND,
   THUMBNAIL_RENDERER,
@@ -31,6 +34,7 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
+import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
@@ -39,6 +43,7 @@ import {
   LIBRARY_FILTER_STORE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
+  OMR_SET_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -53,7 +58,8 @@ import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./pa
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows } from "@brr/import";
+import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type { BundleLod } from "@brr/schema/bundle";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -88,6 +94,8 @@ const WORKER_UNREACHABLE = "the import worker is unreachable";
 const PUBLISHED_KEY = "0123456789abcdef";
 const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
+const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
+const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
 const MY_WAGONS = new URL(
   "../../../import/test-data/my-container-and-tank-wagons.ldr",
   import.meta.url,
@@ -239,6 +247,8 @@ function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
 }
 
 class UnreachableWorkerImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -251,12 +261,45 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async studioSource(): Promise<StudioSource> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     throw new Error(WORKER_UNREACHABLE);
   }
 
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
+  }
+}
+
+class CountingImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
+  readonly files: Array<{ readonly name: string; readonly text: string }> = [];
+
+  constructor(private readonly importer: IModelImporter) {}
+
+  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+    this.files.push({ name, text });
+    return this.importer.importText(name, text, lod);
+  }
+
+  importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    return this.importer.importStudio(name, bytes);
+  }
+
+  studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
+    return this.importer.studioSource(name, bytes);
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.importer.rollingDiagnostics([]);
+  }
+
+  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text);
   }
 }
 
@@ -806,6 +849,37 @@ describe("parts library", () => {
     expect(search.snapshot().library).toBeNull();
   }, 120_000);
 
+  it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
+    let importer: CountingImporter | null = null;
+    const { container, editor } = await startEditor((loading) => {
+      importer = new CountingImporter(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    });
+    const counted = importer as CountingImporter | null;
+    if (!counted) throw new Error("the importer was not bound");
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    placer.prepare(hit.part, red);
+    await vi.waitFor(() => expect(counted.files).toHaveLength(1));
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    expect({
+      imported: counted.files,
+      held: editor.snapshot().activeItem?.startsWith("import:"),
+    }).toEqual({
+      imported: [
+        { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
+      ],
+      held: true,
+    });
+  }, 120_000);
+
   it("hands the editor's import a one-part LDraw file of the picked part in the picked colour, and keeps the failure on that part", async () => {
     const importer = new UnreachableWorkerImporter();
     const { container } = await startEditor((loading) =>
@@ -832,5 +906,72 @@ describe("parts library", () => {
         reason: `model import failed: ${WORKER_UNREACHABLE}`,
       },
     });
+  }, 120_000);
+});
+
+describe("on-demand sets", () => {
+  it("lists the shipped index's sets under More sets on the All and Sets tabs and no other", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const index = await container.get(PART_BUNDLE_LOADER).loadOmrSets("standard");
+    const modelled = index?.sets.number[index.models.set[0] ?? -1];
+    if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
+
+    search.setQuery(modelled);
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("sets");
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("road");
+    expect(search.snapshot().omrSets).toBeNull();
+  }, 120_000);
+
+  it("hands the editor's import a picked set's file only when its bytes are the ones its SHA-256 pins", async () => {
+    const importer = new UnreachableWorkerImporter();
+    const { container } = await startEditor((loading) =>
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer),
+    );
+    const placer = container.get(OMR_SET_PLACER);
+    const palette = decodedOrThrow(
+      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+      "palette",
+    );
+    const pinned = palette.models.find((model) => model.origin === "omr");
+    if (!pinned) throw new Error("the palette pins no OMR model");
+    const bytes = await readFile(new URL(pinned.file, PINNED_OMR));
+    const model: OmrModelView = {
+      item: importRef(pinned.sha256),
+      file: pinned.file,
+      variant: null,
+      sha256: pinned.sha256,
+      bytes: bytes.length,
+      url: `https://mirror.test/${pinned.file}`,
+    };
+    const set: OmrSetView = {
+      number: pinned.name,
+      name: pinned.set?.name ?? "",
+      year: pinned.set?.year ?? 0,
+      theme: pinned.set?.theme ?? [],
+      parts: 0,
+      models: [model],
+    };
+    let served = Buffer.concat([bytes, Buffer.from("0 a line the pinned file doesn't have\n")]);
+    vi.stubGlobal("fetch", async (url: string) =>
+      url === model.url ? new Response(served) : new Response(null, { status: 404 }),
+    );
+
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([]);
+    expect(placer.view().refused).toEqual({
+      file: pinned.file,
+      reason: `the downloaded ${pinned.file} isn't the file its SHA-256 pins`,
+    });
+
+    served = bytes;
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([
+      { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
+    ]);
+    expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
   }, 120_000);
 });

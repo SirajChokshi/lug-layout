@@ -1071,13 +1071,19 @@ fn run(args: &Args) -> Result<(), String> {
             ));
         }
         let lattice_json = match &lattice {
-            Some(lattice) => json!({
-                "phase": lattice.phase,
-                "phaseLayerY": lattice.phase_layer_y,
-                "phaseLayerStuds": lattice.phase_layer_votes,
-                "phaseLayerAgreeing": lattice.phase_layer_agreeing,
-                "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
-            }),
+            Some(lattice) => {
+                let mut value = json!({
+                    "phase": lattice.phase,
+                    "phaseLayerY": lattice.phase_layer_y,
+                    "phaseLayerStuds": lattice.phase_layer_votes,
+                    "phaseLayerAgreeing": lattice.phase_layer_agreeing,
+                    "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
+                });
+                if lattice.framed {
+                    value["framed"] = json!(true);
+                }
+                value
+            }
             None => Value::Null,
         };
         let model_file = format!("model-{}.json", stem(name));

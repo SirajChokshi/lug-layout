@@ -1,4 +1,5 @@
 import {
+  AXIS_FREE,
   AXIS_NEG_Y,
   AXIS_POS_Y,
   CELL_BOX_INTS,
@@ -12,6 +13,7 @@ import {
   NO_SHAPE,
   ProposalProgress,
   VolumeIndex,
+  axisDimension,
   firstOverlap,
   firstOverlapFrom,
   ModelConnectors,
@@ -48,6 +50,10 @@ const RESTS = 1;
 const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
+
+function bearsAcrossItsAxis(axis: number): boolean {
+  return axis !== AXIS_FREE && axisDimension(axis) !== Y;
+}
 
 export const SETTLED_AT_ONCE = 0;
 
@@ -1191,7 +1197,7 @@ export class PlacementSearch implements IPlacementSearch {
     const report = this.tieReport;
     this.solver.evaluate(model, pose, report);
     const lowest = this.lowestFacingDown(model);
-    let heldFromBelow = pose.yPlates === tableYPlates;
+    let carried = pose.yPlates === tableYPlates;
     let pressesUp = false;
     for (let k = 0; k < report.count; k++) {
       if (report.shape[k] === NO_SHAPE) continue;
@@ -1199,10 +1205,11 @@ export class PlacementSearch implements IPlacementSearch {
       const axis = model.axis[connector];
       if (axis === AXIS_POS_Y) pressesUp = true;
       if (axis === AXIS_NEG_Y && model.origin[connector * ORIGIN_INTS + Y] === lowest) {
-        heldFromBelow = true;
+        carried = true;
       }
+      if (axis !== undefined && bearsAcrossItsAxis(axis)) carried = true;
     }
-    if (!heldFromBelow) return HANGS;
+    if (!carried) return HANGS;
     return pressesUp ? RESTS_PRESSING_UP : RESTS;
   }
 

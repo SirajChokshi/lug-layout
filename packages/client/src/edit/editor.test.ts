@@ -29,6 +29,7 @@ import type {
   BundleModelEntry,
   CatalogPart,
   LibraryPartsFile,
+  OmrSetsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -117,6 +118,7 @@ import type {
   LayoutPart,
   PlacementListener,
   RollingDiagnosticsRows,
+  StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import {
@@ -187,6 +189,7 @@ function isUserFileModel(name: string): boolean {
 }
 const OPEN_TABLE_X = 2_560;
 const RAY_HEIGHT_LDU = 10_000;
+const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const STUDLESS_SET = "10016-1";
@@ -368,6 +371,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
     return this.loader.loadLibraryParts(lod);
+  }
+
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    return this.loader.loadOmrSets(lod);
   }
 }
 
@@ -689,7 +696,7 @@ it("starts with a stud-less set in the bundle, leaving it out of the catalog and
     {
       id: `omr:${STUDLESS_SET}`,
       label: `${STUDLESS_SET} Tanker (2001)`,
-      reason: "no stud lattice from the bake",
+      reason: NO_LATTICE_REASON,
     },
   ]);
   expect(snapshot.credits?.models.map((credit) => credit.name)).toContain(STUDLESS_SET);
@@ -1050,7 +1057,7 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   return gear.snapshot().error;
 }
 
-it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, and stands them back there when Play stops", async () => {
+it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each setting off forward at 10 studs/s with the throttle untouched, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
   const { editor, backend, container, catalog } = await startEditor(
@@ -1103,13 +1110,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     return [0, 1, 2].map((t) => [data[trainEdgeStart + t], data[trainOffsetStart + t]]);
   };
   const before = trainAt();
-  play.drive(TRAIN_SPEED_LDU_PER_S);
-  play.chooseDriven(1);
-  play.drive(-TRAIN_SPEED_LDU_PER_S);
-  play.chooseDriven(2);
-  play.drive(TRAIN_SPEED_LDU_PER_S);
   sim.advance(RUN_TICKS);
   const after = trainAt();
+  play.chooseDriven(0);
+  const runningAt = play
+    .snapshot()
+    .trains.map((train) => ({ speed: train.speedLduPerS, direction: train.direction }));
   play.stop();
 
   expect(saveError).toBeNull();
@@ -1119,7 +1125,11 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     expect.stringMatching(/^import:/u),
   ]);
   expect(wagonsPlaced).toMatchObject({ placements: 0, refusedClicks: 0 });
-  expect(started).toMatchObject({ status: "running", error: null });
+  expect(started).toMatchObject({
+    status: "running",
+    error: null,
+    targetLduPerS: TRAIN_SPEED_LDU_PER_S,
+  });
   expect(started.trains.map((train) => [train.label, train.vehicles])).toEqual([
     ["10133-1 Burlington Northern Santa Fe Locomotive (2004)", 1],
     ["my-blue-caboose.mpd", 1],
@@ -1130,6 +1140,8 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   expect(after.every((position, t) => JSON.stringify(position) !== JSON.stringify(before[t]))).toBe(
     true,
   );
+  const forwardAtTenStuds = { speed: TRAIN_SPEED_LDU_PER_S, direction: 1 };
+  expect(runningAt).toEqual([forwardAtTenStuds, forwardAtTenStuds, forwardAtTenStuds]);
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
 }, 240_000);
 
@@ -5098,8 +5110,6 @@ it("saves the world without a track run once it is undone, and with it again onc
   await vi.waitFor(() => expect(repository.storedTrack()).toBe(laid));
 }, 120_000);
 
-const NO_LATTICE_REASON = "no stud lattice from the bake";
-
 function importReport(
   fileName: string,
   instanceCount: number,
@@ -5165,6 +5175,8 @@ function refusedBake(fileName: string): ImportResult {
 }
 
 class RefusingModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
 
   async importText(fileName: string): Promise<ImportResult> {
@@ -5173,6 +5185,10 @@ class RefusingModelImporter implements IModelImporter {
 
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.refused(fileName);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -5317,6 +5333,8 @@ function importedRecord(
 }
 
 class GatedModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   private result: ImportResult | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
@@ -5358,6 +5376,10 @@ class GatedModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     return this.importText(fileName, "", lod, onPlaced);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -5803,6 +5825,8 @@ it("keeps a click queued while the held item's tables load through another impor
 }, 120_000);
 
 class BakedRecordImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(private readonly record: ModelRecord) {}
 
   private imported(fileName: string): ImportResult {
@@ -5837,6 +5861,10 @@ class BakedRecordImporter implements IModelImporter {
 
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.imported(fileName);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -10321,6 +10349,8 @@ it("lists an import's own parts without records, with the import's reasons, whil
 }, 120_000);
 
 class ImporterBringing implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(
     private readonly partIds: ReadonlyArray<string>,
     private readonly connectors: ReadonlyArray<PartConnectors | null>,
@@ -10336,6 +10366,10 @@ class ImporterBringing implements IModelImporter {
 
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.importText(fileName);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -10869,7 +10903,7 @@ function laidStraights(count: number): ReadonlyArray<string> {
 }
 
 describe("track path select", () => {
-  it("selects a laid run up to the switch in a user's track model, takes in the model when the run reaches that switch through the model's own track, and Shift selects all the track joined to it", async () => {
+  it("selects a laid run up to the switch in a user's track model, takes in the model when the run reaches that switch through the model's own track, and Shift adds all the track joined to it to what's selected, so two networks apart can be selected together", async () => {
     const { editor, backend, carrier, counts, at } = await runsOffUsersSwitch();
 
     expect(counts).toEqual({ west: RUN_STRAIGHTS, east: RUN_STRAIGHTS, apart: expect.any(Number) });
@@ -10899,8 +10933,8 @@ describe("track path select", () => {
       },
       apart: {
         took: true,
-        tally: { models: 0, pieces: counts.apart, trains: 0 },
-        items: laidStraights(counts.apart),
+        tally: { models: 1, pieces: counts.west + counts.east + counts.apart, trains: 0 },
+        items: [carrier, ...laidStraights(counts.west + counts.east + counts.apart)],
         primary: at.apart,
       },
     });
@@ -11998,8 +12032,26 @@ const BRIDGE_PLATES = 39;
 const BESIDE_BRIDGE_LDU = 6 * STUD;
 const PIER_SIDE_SLOPE = 10;
 const PIER_SIDE_INSET_LDU = 30;
-const PIER_BRICK = "ldraw:3001";
-const PIER_PLATE = "ldraw:3020";
+const NINE_VOLT_BLOCK_STUDS = [2, 4];
+
+function pierCourseShapes(catalog: IPlaceableCatalog, ref: string) {
+  const parts = catalog.placeables()[catalog.itemRefId(ref) ?? -1]?.parts;
+  if (!parts) return [];
+  return Array.from({ length: parts.count }, (_, i) => {
+    const part = catalog.parts()[parts.partIndex[i] ?? 0];
+    const [minX = 0, minY = 0, minZ = 0] = part?.boundsMin ?? [];
+    const [maxX = 0, maxY = 0, maxZ = 0] = part?.boundsMax ?? [];
+    return {
+      studs: [(maxX - minX) / STUD, (maxZ - minZ) / STUD].toSorted((a, b) => a - b),
+      plates: (maxY - minY) / PLATE_LDU,
+      color: catalog.colors().codeAt(parts.colorIndex[i] ?? 0),
+    };
+  }).toSorted((a, b) => a.plates - b.plates);
+}
+
+function trackColor(catalog: IPlaceableCatalog, part = NINE_VOLT_STRAIGHT): number | undefined {
+  return catalog.parts().find((shipped) => shipped.id === part)?.producedColor;
+}
 
 async function raisedEditor(models: ReadonlyArray<string>, repository = new MemoryRepository()) {
   const started = await startEditor(models, new BundleDirectoryFetcher(), [], (bound) => {
@@ -12074,8 +12126,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   const announced = editor.snapshot().modelImport;
   const piers = placedImports(editor);
   const pierRef = piers[0]?.ref ?? "";
-  const pier = catalog.placeables()[catalog.itemRefId(pierRef) ?? -1];
-  const pierParts = Array.from(pier?.parts.partIndex ?? [], (index) => catalog.parts()[index]?.id);
+  const courses = pierCourseShapes(catalog, pierRef);
   const supported = editor.snapshot().track?.unsupported;
   const laid = editor.dump().laidTrack.length;
   const heights = laidHeights(editor);
@@ -12092,8 +12143,14 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
-  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-${PIER_PLATES}-plates.ldr`);
-  expect(pierParts.toSorted()).toEqual([PIER_BRICK, PIER_PLATE, PIER_PLATE]);
+  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-2x4-${PIER_PLATES}-plates.ldr`);
+  expect(courses).toEqual(
+    [1, 1, 3].map((plates) => ({
+      studs: NINE_VOLT_BLOCK_STUDS,
+      plates,
+      color: trackColor(catalog),
+    })),
+  );
   expect(heights).toEqual(Array.from({ length: laid }, () => [PIER_PLATES, 0]));
   expect(piers).toHaveLength(laid);
   expect(piers.every((placed) => placed.ref === pierRef && placed.yPlates === 0)).toBe(true);
@@ -12294,7 +12351,96 @@ it("holds a ramp joint on a user's own pier of official parts as on a generated 
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
+const MY_DECK = `0 My station deck
+0 Name: my-station-deck.ldr
+0 Author: A Builder
+1 4 0 0 -30 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 -10 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 10 1 0 0 0 1 0 0 0 1 3008.dat
+1 4 0 0 30 1 0 0 0 1 0 0 0 1 3008.dat
+1 0 0 -8 -20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -8 20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -16 -20 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 0 -16 20 1 0 0 0 1 0 0 0 1 3034.dat
+`;
+const DECK_PLATES = 5;
+
+it("ramps down from a user's hand-built deck on generated piers whose courses are the bundle's plain parts matching the track's 2 x 4 anti-stud blocks, stacked to each joint's own height in the track's colour, and builds none under the piece the deck holds", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  await editor.importModelFile({
+    name: "my-station-deck.ldr",
+    bytes: new TextEncoder().encode(MY_DECK),
+  });
+  const deck = editor.snapshot().modelImport?.item ?? "";
+  const placed = placerNow(editor, backend)(deck, -40 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(DECK_PLATES);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-32 * STUD, 0]);
+  const onDeck = placedImports(editor).filter((pier) => pier.ref !== deck);
+  editor.raiseTrack(-DECK_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, 0], [48 * STUD, 0]);
+  const piers = placedImports(editor)
+    .filter((pier) => pier.ref !== deck)
+    .toSorted((a, b) => a.x - b.x);
+  const color = trackColor(catalog);
+  const stack = (plates: ReadonlyArray<number>) =>
+    plates.map((height) => ({ studs: NINE_VOLT_BLOCK_STUDS, plates: height, color }));
+
+  expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(onDeck).toEqual([]);
+  expect(laidHeights(editor)).toEqual([
+    [DECK_PLATES, 0],
+    [5, -1],
+    [4, -1],
+    [3, -1],
+    [2, -1],
+    [1, -1],
+  ]);
+  expect(piers.map((pier) => [pier.x, catalogLabel(editor, pier.ref)])).toEqual([
+    [-16 * STUD, "track-pier-2x4-4-plates.ldr"],
+    [0, "track-pier-2x4-3-plates.ldr"],
+    [16 * STUD, "track-pier-2x4-2-plates.ldr"],
+    [32 * STUD, "track-pier-2x4-1-plates.ldr"],
+  ]);
+  expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
+    stack([1, 3]),
+    stack([3]),
+    stack([1, 1]),
+    stack([1]),
+  ]);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const PLASTIC_STRAIGHT = "ldraw:53401";
+const PLASTIC_SLEEPER_PAIR_STUDS = [1, 2];
+
+it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its sleeper-end anti-studs give, stacked from the fewest courses in the track's colour", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  editor.chooseItem(PLASTIC_TRACK);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  const piers = placedImports(editor);
+  const color = trackColor(catalog, PLASTIC_STRAIGHT);
+
+  expect(laidHeights(editor)).toEqual([
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+  ]);
+  expect(piers.map((pier) => catalogLabel(editor, pier.ref))).toEqual(
+    piers.map(() => `track-pier-1x2-${PIER_PLATES}-plates.ldr`),
+  );
+  expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual(
+    piers.map(() =>
+      [1, 1, 3].map((plates) => ({ studs: PLASTIC_SLEEPER_PAIR_STUDS, plates, color })),
+    ),
+  );
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
 class StudsLandLaterImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   private readonly gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
@@ -12325,6 +12471,10 @@ class StudsLandLaterImporter implements IModelImporter {
 
   importStudio(): Promise<ImportResult> {
     throw new Error("piers are LDraw files");
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {

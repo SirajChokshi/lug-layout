@@ -113,8 +113,7 @@
 .palette-title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-5);
 }
 
 .palette-scope {
@@ -641,6 +640,14 @@
   gap: var(--space-2);
 }
 
+.palette-unplaceable-reason {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
 .palette-item-row .catalog-item[aria-pressed="true"] .catalog-name {
   color: var(--accent-ink);
 }
@@ -876,7 +883,8 @@
   color: var(--text-muted);
 }
 
-.palette-library {
+.palette-library,
+.palette-more-sets {
   margin: var(--space-5) 0 0;
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-subtle);
