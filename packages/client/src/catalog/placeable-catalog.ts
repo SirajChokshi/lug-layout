@@ -36,6 +36,7 @@ import {
 } from "@brr/schema/bundle";
 import { importRef, type ImportedFile } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
+import type { FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
@@ -167,6 +168,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   prepareImport(file: ImportedFile): void;
   addImported(file: ImportedFile): Promise<ImportOutcome>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
+  frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -659,6 +661,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) throw new Error(STUDIO_LAYOUT_REFUSAL);
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+  }
+
+  async frameSource(file: ImportedFile): Promise<FrameSource> {
+    if (!STUDIO_FILE.test(file.name)) {
+      return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
+    }
+    const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
+    return { text: studio.ldraw, customFiles: studio.customFiles };
   }
 
   async rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null> {

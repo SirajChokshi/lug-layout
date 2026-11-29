@@ -117,6 +117,7 @@ import type {
   LayoutPart,
   PlacementListener,
   RollingDiagnosticsRows,
+  StudioSource,
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import {
@@ -5177,6 +5178,10 @@ class RefusingModelImporter implements IModelImporter {
     return this.refused(fileName);
   }
 
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
   }
@@ -5362,6 +5367,10 @@ class GatedModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     return this.importText(fileName, "", lod, onPlaced);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -5843,6 +5852,10 @@ class BakedRecordImporter implements IModelImporter {
 
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.imported(fileName);
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
@@ -10346,6 +10359,10 @@ class ImporterBringing implements IModelImporter {
     return this.importText(fileName);
   }
 
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
   }
@@ -12335,6 +12352,10 @@ class StudsLandLaterImporter implements IModelImporter {
 
   importStudio(): Promise<ImportResult> {
     throw new Error("piers are LDraw files");
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {

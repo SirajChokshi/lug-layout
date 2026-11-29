@@ -5,7 +5,7 @@ use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
 use crate::cover::{
-    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellsTooLarge,
+    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellLattice, CellsTooLarge,
     CoverInstance, CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid,
     ProbeCache, StudShape,
 };
@@ -509,7 +509,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         };
         model_cover_with(
             &model,
-            lattice.map(|lattice| (lattice.phase, lattice.phase_layer_y)),
+            lattice.map(|lattice| CellLattice {
+                phase: lattice.phase,
+                layer_y: lattice.phase_layer_y,
+                framed: lattice.framed,
+            }),
             shard,
             self.table_depth,
             &mut self.probes,

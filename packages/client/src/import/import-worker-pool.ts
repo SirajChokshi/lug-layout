@@ -9,6 +9,8 @@ import type {
   PlacementListener,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
+  StudioSource,
+  StudioSourceRequest,
   WarmCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
@@ -30,6 +32,7 @@ export interface IImportWorkerPool {
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
+  studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   warmCompiler(compilerUrl: string): void;
 }
 
@@ -39,6 +42,7 @@ interface Primary {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | StudioSourceRequest
     | WarmCompilerRequest
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
@@ -104,6 +108,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
           throw new Error("the import worker replied with a placement instead of a result");
         case "rollingDiagnostics":
         case "layoutParts":
+        case "studioSource":
           throw new Error(`the import worker answered an import with ${response.kind}`);
         default: {
           const unhandled: never = response;
@@ -133,6 +138,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "layoutParts":
+      case "studioSource":
         throw new Error(
           `the import worker answered a rolling diagnostics request with ${response.kind}`,
         );
@@ -157,7 +163,31 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "rollingDiagnostics":
+      case "studioSource":
         throw new Error(`the import worker answered a layout request with ${response.kind}`);
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled import worker response ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
+    const primary = this.primary ?? this.startPrimary();
+    const response = await Promise.race([
+      primary.endpoint.request({ ...request, kind: "studioSource" }, []),
+      primary.crashed,
+    ]);
+    switch (response.kind) {
+      case "studioSource":
+        return response.source;
+      case "failed":
+        throw new Error(response.message);
+      case "imported":
+      case "placed":
+      case "rollingDiagnostics":
+      case "layoutParts":
+        throw new Error(`the import worker answered a Studio source request with ${response.kind}`);
       default: {
         const unhandled: never = response;
         throw new Error(`unhandled import worker response ${String(unhandled)}`);

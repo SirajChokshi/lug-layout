@@ -53,7 +53,7 @@ import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./pa
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows } from "@brr/import";
+import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 
@@ -254,6 +254,10 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async studioSource(): Promise<StudioSource> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -277,6 +281,10 @@ class CountingImporter implements IModelImporter {
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
     return this.importer.importStudio(name, bytes);
+  }
+
+  studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
+    return this.importer.studioSource(name, bytes);
   }
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {

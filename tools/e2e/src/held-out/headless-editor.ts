@@ -15,12 +15,15 @@ import {
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
+  studioSource,
   type FetchFunction,
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
+  type StudioSource,
+  type StudioSourceRequest,
 } from "@brr/import";
 import {
   SCENE_BACKEND,
@@ -327,6 +330,14 @@ class InProcessImportPool implements IImportWorkerPool {
     text,
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+  }
+
+  studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
+    return studioSource(
+      new BrickCompiler(this.bundle.compiler),
+      new LdrawMirror(this.bundle.source, this.fetchUrl),
+      input,
+    );
   }
 
   warmCompiler(): void {}

@@ -208,6 +208,7 @@ export const ModelLattice = v.object({
   phaseLayerStuds: Count,
   phaseLayerAgreeing: Count,
   aabb: Bounds,
+  framed: v.exactOptional(v.literal(true)),
 });
 export type ModelLattice = v.InferOutput<typeof ModelLattice>;
 
