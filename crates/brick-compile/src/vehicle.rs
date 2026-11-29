@@ -641,42 +641,55 @@ struct RidesRequest {
     heads: Vec<HeadText>,
 }
 
-pub fn wheelset_rides_json(request: Value) -> Result<Value, String> {
-    let request: RidesRequest =
-        serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))?;
-    let mut surfaces = Vec::with_capacity(request.surfaces.len());
-    for surface in &request.surfaces {
-        if surface.axis >= LATTICE_AXES {
-            return Err(format!(
-                "a rolling surface's axis {} isn't 0, 1 or 2",
-                surface.axis
-            ));
-        }
-        surfaces.push(RollingSurface {
-            axis: surface.axis,
-            at: surface.at,
-            from: surface.from,
-            to: surface.to,
-            radii: surface.radii,
-        });
-    }
-    let mut heads = Vec::with_capacity(request.heads.len());
-    for (index, head) in request.heads.iter().enumerate() {
-        if head.bands.is_empty() {
-            return Err(format!("head {index} has no bands"));
-        }
-        let mut bands = Vec::with_capacity(head.bands.len());
-        for band in &head.bands {
-            let checked = RailHeadBand::from_rationals(
-                &format!("head {index}"),
-                band.inner.read()?,
-                band.outer.read()?,
-            )?;
-            bands.push(checked.head);
-        }
-        heads.push(bands);
-    }
-    let wheelsets: Vec<Value> = wheelset_rides(&surfaces, &heads)
+fn read_surfaces(texts: &[SurfaceText]) -> Result<Vec<RollingSurface>, String> {
+    texts
+        .iter()
+        .map(|surface| {
+            if surface.axis >= LATTICE_AXES {
+                return Err(format!(
+                    "a rolling surface's axis {} isn't 0, 1 or 2",
+                    surface.axis
+                ));
+            }
+            Ok(RollingSurface {
+                axis: surface.axis,
+                at: surface.at,
+                from: surface.from,
+                to: surface.to,
+                radii: surface.radii,
+            })
+        })
+        .collect()
+}
+
+fn read_heads(texts: &[HeadText]) -> Result<Vec<Vec<(ExactRational, ExactRational)>>, String> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(index, head)| {
+            if head.bands.is_empty() {
+                return Err(format!("head {index} has no bands"));
+            }
+            head.bands
+                .iter()
+                .map(|band| {
+                    RailHeadBand::from_rationals(
+                        &format!("head {index}"),
+                        band.inner.read()?,
+                        band.outer.read()?,
+                    )
+                    .map(|checked| checked.head)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn rides_reply(
+    surfaces: &[RollingSurface],
+    heads: &[Vec<(ExactRational, ExactRational)>],
+) -> Value {
+    let wheelsets: Vec<Value> = wheelset_rides(surfaces, heads)
         .iter()
         .map(|riding| {
             let contacts: Vec<Value> = riding
@@ -687,7 +700,32 @@ pub fn wheelset_rides_json(request: Value) -> Result<Value, String> {
             json!({ "wheelset": riding.profile.to_json(), "contacts": contacts })
         })
         .collect();
-    Ok(json!({ "wheelsets": wheelsets }))
+    json!({ "wheelsets": wheelsets })
+}
+
+fn rides_request(request: Value) -> Result<RidesRequest, String> {
+    serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))
+}
+
+pub fn wheelset_rides_json(request: Value) -> Result<Value, String> {
+    let request = rides_request(request)?;
+    Ok(rides_reply(
+        &read_surfaces(&request.surfaces)?,
+        &read_heads(&request.heads)?,
+    ))
+}
+
+pub fn wheelset_rides_on_rails_json(
+    request: Value,
+    rails: &[RailHeadBand],
+) -> Result<Value, String> {
+    let request = rides_request(request)?;
+    if !request.heads.is_empty() {
+        return Err("a request ridden on the bake's rails names no heads of its own".into());
+    }
+    let heads: Vec<Vec<(ExactRational, ExactRational)>> =
+        rails.iter().map(|rail| vec![rail.head.clone()]).collect();
+    Ok(rides_reply(&read_surfaces(&request.surfaces)?, &heads))
 }
 
 fn sixteenths_to_ldu(contact: &ExactRational) -> f64 {

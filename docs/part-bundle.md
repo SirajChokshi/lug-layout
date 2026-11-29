@@ -71,6 +71,16 @@ A row is dropped when the other pass already reports the same triangles with rou
 
 Over the 24,983 parts of the pinned library, 54 have a wheelset. 41 of them ride a measured rail head (*Vehicles* in `docs/architecture.md`), and every one of the 41 is a train wheel part: `2878c01`, `2878c02`, `2879c01`, `38339c01`, `38339c02`, `57877c01`, `70720c01`, the 4.5V and 12V motors and the train bases, battery box cars and bricks with red train wheels. The other 13 are wheels that don't fit the rails, such as Technic rims (`2994`, `32020`, `86652`), a Technic racing wheel (`22969a`), pull-back motors (`2574c01`, `74572`) and a Duplo vehicle base (`42093`).
 
+**Riding a rail head.** `brick_compile::vehicle::rides_heads(bands, centre_halves, heads)` decides whether a wheelset rides one rail head, exactly, over `ExactRational` (`brick_compile::exact`). `heads` is the head's +side bands, one or more (inner, outer) distances from the track centre in LDU, mirrored about the wheelset's centre for the other side. `bands` is every served rolling surface on the wheelset's axle line, not only its tread and flange. On each side, the head is read as follows:
+- **Contact:** the largest radius at which any served band overlaps any band of the head by positive length.
+- **Flange:** some band in the contact band's contiguous run, inside the gauge (from the centre to the head's innermost inner edge), rises strictly above that radius.
+
+The answer is the deeper side's contact radius in sixteenths, or none. The vehicle bake reaches it through `RailHeadBand::from_decimals` (`geometry.json` `rails[]`), and other callers reach it through the same request:
+- the native `wheelset-rides` command (`target/release/wheelset-rides`, request on stdin; `--rails <geometry.json>` rides the bake's decimal rails);
+- the shipped WASM compiler's `wheelsetRides` op (`BrickCompiler.wheelsetRides` in `@brr/import`).
+
+The request is `{ surfaces, heads: [{ bands: [{ inner, outer }] }] }`, with `ExactRationalText` ends, and the reply is each wheelset with one contact or null per head. `pnpm --filter @brr/e2e wheelset-rides-parity` rides every library wheelset natively and in WASM, on the measured rails as decimals and as rationals and on a curve-end and a grooved head, and fails on any difference.
+
 ### Top surfaces
 
 The top surface (`brick_compile::top_surface`, `PartTopSurface` in `@brr/schema/bundle`) says what a part's top presents on each 20 LDU cell of its plan. Road cells are to come from it (the cleanup plan's D3), so it reads no role, title or part id. `compile_part` reads it from the Standard-LOD triangles at every LOD, so the bundle, the library bake and the WASM compile of an import give the same record.
