@@ -10,6 +10,7 @@ export interface PaletteCatalogSnapshot {
   readonly skipped: EditorSnapshot["catalogSkipped"];
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
+  readonly itemIds: ReadonlySet<string>;
 }
 
 export interface IPaletteCatalog {
@@ -58,6 +59,8 @@ function indexCatalog(
         ? previous.unplaceable
         : new PaletteIndex(catalogSkipped.map((model) => model.item)),
     offeredParts: previous?.catalog === catalog ? previous.offeredParts : offeredParts(catalog),
+    itemIds:
+      previous?.catalog === catalog ? previous.itemIds : new Set(catalog.map((item) => item.id)),
   };
 }
 

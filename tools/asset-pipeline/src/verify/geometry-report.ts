@@ -1,7 +1,8 @@
-import type { TrackEnd } from "@brr/schema/bundle";
+import { TablePlane, type TrackEnd } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { ZETA16_ORDER } from "@brr/math";
 import { measureRailProfile } from "../track/rail-profile.ts";
+import * as v from "valibot";
 import {
   composeDivergingWithCurve,
   crossCheckLdcadTrackSnaps,
@@ -23,19 +24,7 @@ const OFFICIAL_TRACK = ["53401", "53400", "74746", "74747", "75541-f1", "75542-f
 const LDCAD_TRACK = ["53400", "32087"];
 const ENTRY_HEADING_STEPS = ZETA16_ORDER / 2;
 const STRAIGHT_HEADING_STEPS = 0;
-const TABLE_REFERENCE_BASEPLATE = "3811";
-const BASEPLATES = [
-  TABLE_REFERENCE_BASEPLATE,
-  "3857",
-  "3867",
-  "4186",
-  "782",
-  "44336",
-  "2358",
-  "610",
-  "606",
-  "30225b",
-];
+const BASEPLATES = ["3811", "3857", "3867", "4186", "782", "44336", "2358", "610", "606", "30225b"];
 const ROAD_STUD_ZONES = ["44336", "44341", "44342", "44343", "2358", "610", "606", "30225b"];
 const ROAD_MARKINGS = ["44336p01", "44336p04"];
 const RECESSED_ROAD_PLATES = ["69958", "71772", "71772p01"];
@@ -62,17 +51,23 @@ function turningEnd(report: TrackEndReport | undefined): TrackEnd {
   return end;
 }
 
+export const DerivedTablePlane = v.object({
+  ...TablePlane.entries,
+  derivation: v.string(),
+  parts: v.pipe(v.array(v.string()), v.minLength(1)),
+});
+export type DerivedTablePlane = v.InferOutput<typeof DerivedTablePlane>;
+
 export function buildGeometryReport(
   libraries: GeometryLibraries,
   topStudPrimitives: ReadonlyArray<string>,
   trackParts: ReadonlyArray<string>,
+  tablePlane: DerivedTablePlane,
 ) {
   const official = new Map(
     OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part)]),
   );
   const baseplates = BASEPLATES.map((part) => measureBaseplate(libraries.official, part));
-  const reference = baseplates.find((plate) => plate.part === TABLE_REFERENCE_BASEPLATE);
-  if (!reference) throw new Error(`${TABLE_REFERENCE_BASEPLATE} was not measured`);
   return {
     trackEnds: [...official.values()],
     ldcadTrackSnapCrossCheck: LDCAD_TRACK.map((part) =>
@@ -89,7 +84,7 @@ export function buildGeometryReport(
     ],
     rails: trackParts.flatMap((part) => measureRailProfile(libraries.official, part) ?? []),
     baseplates,
-    tablePlane: { part: reference.part, depthBelowTopLdu: reference.thicknessLdu },
+    tablePlane,
     roadStudZones: ROAD_STUD_ZONES.map((part) =>
       measureStudZones(libraries.official, part, topStudPrimitives),
     ),

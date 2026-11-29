@@ -3,7 +3,7 @@ import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
-import { OmrSetIndex, type OmrSetView } from "./omr-set-index.ts";
+import { OMR_SETS_LOD, OmrSetIndex, type OmrSetView } from "./omr-set-index.ts";
 
 export interface OmrSetSearchView {
   readonly query: string;
@@ -18,12 +18,12 @@ export interface OmrSetSearchView {
 export interface IOmrSetSearch {
   view(): OmrSetSearchView;
   subscribe(listener: () => void): () => void;
-  search(query: LibraryQuery): void;
+  search(query: LibraryQuery, inCatalog: ReadonlySet<string>): void;
 }
 
 export const OMR_SET_RESULT_LIMIT = 12;
 const MIN_QUERY_LENGTH = 2;
-const SEARCH_LOD = "standard";
+const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
 
 @injectable()
 export class OmrSetSearch implements IOmrSetSearch {
@@ -31,6 +31,7 @@ export class OmrSetSearch implements IOmrSetSearch {
   private index: OmrSetIndex | null = null;
   private loading: Promise<void> | null = null;
   private absent = false;
+  private inCatalog = NOTHING_IN_CATALOG;
   private query = LibraryQuery.parse("");
   private state: OmrSetSearchView = {
     query: "",
@@ -55,8 +56,9 @@ export class OmrSetSearch implements IOmrSetSearch {
     return () => this.listeners.delete(listener);
   }
 
-  search(query: LibraryQuery): void {
-    if (query.text === this.state.query) return;
+  search(query: LibraryQuery, inCatalog: ReadonlySet<string>): void {
+    if (query.text === this.state.query && inCatalog === this.inCatalog) return;
+    this.inCatalog = inCatalog;
     this.query = query;
     if (this.absent) {
       this.set({ ...this.state, query: query.text, status: "off", hits: [], total: 0 });
@@ -69,7 +71,7 @@ export class OmrSetSearch implements IOmrSetSearch {
   }
 
   private load(): Promise<void> {
-    this.loading ??= this.loader.loadOmrSets(SEARCH_LOD).then(
+    this.loading ??= this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (file) => {
         this.loading = null;
         if (file === null) {
@@ -101,7 +103,7 @@ export class OmrSetSearch implements IOmrSetSearch {
     if (index === null || text.length < MIN_QUERY_LENGTH) {
       return { query: text, status: "idle", hits: [], total: 0, ...sizes, error: null };
     }
-    const { hits, total } = index.search(this.query, OMR_SET_RESULT_LIMIT);
+    const { hits, total } = index.search(this.query, OMR_SET_RESULT_LIMIT, this.inCatalog);
     return { query: text, status: "ready", hits, total, ...sizes, error: null };
   }
 
