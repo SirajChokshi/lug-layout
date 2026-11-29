@@ -1,4 +1,4 @@
-import type { OmrSetsFile } from "@brr/schema/bundle";
+import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import { phraseScore, searchWords, spaced, textScore } from "./search-text.ts";
@@ -26,10 +26,18 @@ export interface OmrSetMatches {
   readonly total: number;
 }
 
+export interface PinnedOmrModel {
+  readonly set: OmrSetView;
+  readonly model: OmrModelView;
+}
+
 interface Ranked {
   readonly set: number;
   readonly score: number;
+  readonly models: ReadonlyArray<OmrModelView>;
 }
+
+export const OMR_SETS_LOD: BundleLod = "standard";
 
 const EXACT_NUMBER = 8;
 const PREFIX_NUMBER = 6;
@@ -37,6 +45,46 @@ const EXACT_NAME_WORD = 5;
 const EXACT_TAG = 4;
 const PREFIX_NAME_WORD = 3;
 const PREFIX_TAG = 1;
+
+function modelView(file: OmrSetsFile, index: number): OmrModelView {
+  const modelFile = file.models.file[index] ?? "";
+  const sha256 = file.models.sha256[index] ?? "";
+  return {
+    item: importRef(sha256),
+    file: modelFile,
+    variant: file.models.variant[index] || null,
+    sha256,
+    bytes: file.models.bytes[index] ?? 0,
+    url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
+  };
+}
+
+function setView(file: OmrSetsFile, set: number, models: ReadonlyArray<OmrModelView>): OmrSetView {
+  return {
+    number: file.sets.number[set] ?? "",
+    name: file.sets.name[set] ?? "",
+    year: file.sets.year[set] ?? 0,
+    theme: file.themes[file.sets.theme[set] ?? 0] ?? [],
+    parts: file.sets.parts[set] ?? 0,
+    models,
+  };
+}
+
+export function pinnedOmrModel(file: OmrSetsFile, sha256: string): PinnedOmrModel | null {
+  const index = file.models.sha256.indexOf(sha256);
+  if (index < 0) return null;
+  const model = modelView(file, index);
+  return { set: setView(file, file.models.set[index] ?? 0, [model]), model };
+}
+
+export function omrModelTitle(set: OmrSetView, model: OmrModelView): string {
+  return `${set.number} ${set.name}${model.variant === null ? "" : `, ${model.variant}`}`;
+}
+
+export function omrModelLabel({ set, model }: PinnedOmrModel): string {
+  return `${omrModelTitle(set, model)} (${set.year})`;
+}
+
 export class OmrSetIndex {
   private readonly sets: ReadonlyArray<OmrSetView>;
   private readonly numberText: ReadonlyArray<string>;
@@ -46,33 +94,18 @@ export class OmrSetIndex {
   readonly modelled: number;
 
   constructor(file: OmrSetsFile) {
-    const { number, name, year, theme, parts } = file.sets;
-    const models: OmrModelView[][] = number.map(() => []);
-    file.models.file.forEach((modelFile, index) => {
-      const sha256 = file.models.sha256[index] ?? "";
-      models[file.models.set[index] ?? 0]?.push({
-        item: importRef(sha256),
-        file: modelFile,
-        variant: file.models.variant[index] || null,
-        sha256,
-        bytes: file.models.bytes[index] ?? 0,
-        url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
-      });
+    const count = file.sets.number.length;
+    const models: OmrModelView[][] = Array.from({ length: count }, () => []);
+    file.models.file.forEach((_, index) => {
+      models[file.models.set[index] ?? 0]?.push(modelView(file, index));
     });
     const sets: OmrSetView[] = [];
     const numberText: string[] = [];
     const nameText: string[] = [];
     const tagText: string[] = [];
-    this.nameWords = new Uint16Array(number.length);
-    for (let i = 0; i < number.length; i++) {
-      const set: OmrSetView = {
-        number: number[i] ?? "",
-        name: name[i] ?? "",
-        year: year[i] ?? 0,
-        theme: file.themes[theme[i] ?? 0] ?? [],
-        parts: parts[i] ?? 0,
-        models: models[i] ?? [],
-      };
+    this.nameWords = new Uint16Array(count);
+    for (let i = 0; i < count; i++) {
+      const set = setView(file, i, models[i] ?? []);
       const ownName = searchWords(set.name);
       sets.push(set);
       numberText.push(spaced(searchWords(set.number)));
@@ -97,23 +130,28 @@ export class OmrSetIndex {
     return this.sets.length;
   }
 
-  search(query: LibraryQuery, limit: number): OmrSetMatches {
+  search(query: LibraryQuery, limit: number, inCatalog: ReadonlySet<string>): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0 };
     const ranked: Ranked[] = [];
     for (let i = 0; i < this.sets.length; i++) {
+      const own = this.sets[i]?.models ?? [];
+      const models = own.length === 0 ? own : own.filter((model) => !inCatalog.has(model.item));
+      if (own.length > 0 && models.length === 0) continue;
       const score = this.score(i, query.terms);
-      if (score > 0) ranked.push({ set: i, score });
+      if (score > 0) ranked.push({ set: i, score, models });
     }
-    const modelled = (set: number): number => Number((this.sets[set]?.models.length ?? 0) > 0);
     ranked.sort(
       (a, b) =>
         b.score - a.score ||
-        modelled(b.set) - modelled(a.set) ||
+        Number(b.models.length > 0) - Number(a.models.length > 0) ||
         (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
         a.set - b.set,
     );
     return {
-      hits: ranked.slice(0, limit).flatMap(({ set }) => this.sets[set] ?? []),
+      hits: ranked.slice(0, limit).flatMap(({ set, models }) => {
+        const view = this.sets[set];
+        return view ? [{ ...view, models }] : [];
+      }),
       total: ranked.length,
     };
   }
