@@ -188,6 +188,7 @@ function isUserFileModel(name: string): boolean {
 }
 const OPEN_TABLE_X = 2_560;
 const RAY_HEIGHT_LDU = 10_000;
+const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const STUDLESS_SET = "10016-1";
@@ -690,7 +691,7 @@ it("starts with a stud-less set in the bundle, leaving it out of the catalog and
     {
       id: `omr:${STUDLESS_SET}`,
       label: `${STUDLESS_SET} Tanker (2001)`,
-      reason: "no stud lattice from the bake",
+      reason: NO_LATTICE_REASON,
     },
   ]);
   expect(snapshot.credits?.models.map((credit) => credit.name)).toContain(STUDLESS_SET);
@@ -5098,8 +5099,6 @@ it("saves the world without a track run once it is undone, and with it again onc
   editor.redo(0);
   await vi.waitFor(() => expect(repository.storedTrack()).toBe(laid));
 }, 120_000);
-
-const NO_LATTICE_REASON = "no stud lattice from the bake";
 
 function importReport(
   fileName: string,

@@ -194,7 +194,7 @@ interface SkippedModel extends SkippedCatalogModel {
 }
 
 const FAR_LOD: BundleLod = "far";
-const NO_LATTICE_REASON = "no stud lattice from the bake";
+export const NO_LATTICE_REASON = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
 const STUDIO_LAYOUT_REFUSAL =
   "a Studio .io imports as one model; export it from Studio as LDraw (.mpd) to import its submodels as a layout";
