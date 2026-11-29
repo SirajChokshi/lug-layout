@@ -1337,6 +1337,15 @@ export const CompilerGlyphInputs = v.strictObject({
 });
 export type CompilerGlyphInputs = v.InferOutput<typeof CompilerGlyphInputs>;
 
+const RidesHeadBand = v.strictObject({ inner: ExactRationalText, outer: ExactRationalText });
+export const RidesHead = v.pipe(
+  v.strictObject({ bands: v.pipe(v.array(RidesHeadBand), v.minLength(1), v.readonly()) }),
+  v.description(
+    "one rail head beside the track centre: its +side bands as (inner, outer) distances from the centre in LDU, mirrored about a wheelset's centre for the other side",
+  ),
+);
+export type RidesHead = v.InferOutput<typeof RidesHead>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -1362,6 +1371,11 @@ export const CompilerRequest = v.variant("op", [
     op: v.literal("bakeNeeds"),
     studPrimitives: StringList,
     vehicles: v.exactOptional(v.nullable(CompilerVehicles)),
+  }),
+  v.strictObject({
+    op: v.literal("wheelsetRides"),
+    surfaces: v.pipe(v.array(RollingSurface), v.readonly()),
+    heads: v.pipe(v.array(RidesHead), v.readonly()),
   }),
   v.strictObject({
     op: v.literal("bake"),
@@ -1549,6 +1563,22 @@ export const CompilerBake = v.variant("status", [
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
 export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+
+export const CompilerWheelsetRides = v.object({
+  status: v.literal("rides"),
+  wheelsets: v.array(
+    v.object({
+      wheelset: RollingWheelset,
+      contacts: v.pipe(
+        v.array(v.nullable(ExactRationalText)),
+        v.description(
+          "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, or null where it doesn't ride it",
+        ),
+      ),
+    }),
+  ),
+});
+export type CompilerWheelsetRides = v.InferOutput<typeof CompilerWheelsetRides>;
 
 function vehicleInstances(vehicle: ModelVehicle): ReadonlyArray<number> {
   return [
