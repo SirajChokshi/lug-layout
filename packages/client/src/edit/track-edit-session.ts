@@ -345,6 +345,13 @@ type HeldSource =
       readonly hand: number;
     };
 
+interface HeldAim {
+  readonly hitX: number;
+  readonly hitZ: number;
+  readonly latticeX: number;
+  readonly latticeZ: number;
+}
+
 interface HeldPiece {
   readonly source: HeldSource;
   readonly arrangement: TrackArrangement;
@@ -353,6 +360,7 @@ interface HeldPiece {
   readonly insertEnds: InsertionEnds | null;
   readonly snap: PieceSnap | null;
   readonly blocked: TrackBlockView | null;
+  readonly aim: HeldAim | null;
 }
 
 function undrawableTrack(
@@ -526,6 +534,7 @@ export class TrackEditSession implements ITrackEditSession {
             insertEnds: null,
             snap: null,
             blocked: null,
+            aim: null,
           };
     this.backend.setGhost(null);
     this.trackWorld.requestPieceMeshes();
@@ -565,19 +574,11 @@ export class TrackEditSession implements ITrackEditSession {
       this.backend.setGhost(null);
       return null;
     }
-    this.trackWorld.ensureObstacles();
-    const snap = track.snapArrangement(
-      held.arrangement,
-      held.connector,
-      hitX,
-      hitZ,
-      latticeX,
-      latticeZ,
-      held.heading,
-      held.insertEnds,
-    );
+    const snap = this.snapHeld(track, held, hitX, hitZ, latticeX, latticeZ);
     const blocked = this.heldBlock(track, held, snap);
-    if (snap !== held.snap || blocked !== held.blocked) this.held = { ...held, snap, blocked };
+    if (snap !== held.snap || blocked !== held.blocked) {
+      this.held = { ...held, snap, blocked, aim: { hitX, hitZ, latticeX, latticeZ } };
+    }
     const ghost = track.arrangementGhost(
       held.arrangement,
       snap.placement,
@@ -989,22 +990,56 @@ export class TrackEditSession implements ITrackEditSession {
     if (!held) return;
     const inserted = held.snap?.ends;
     if (inserted) {
-      this.held = { ...held, insertEnds: [inserted[1], inserted[0]], connector: 0 };
+      this.reaim({ ...held, insertEnds: [inserted[1], inserted[0]], connector: 0 });
       return;
     }
     const free = !held.snap || (held.snap.end === null && held.snap.replaces.size === 0);
-    this.held = free
-      ? {
-          ...held,
-          heading: (held.heading + direction * QUARTER_TURN_16 + ZETA16_ORDER) % ZETA16_ORDER,
-        }
-      : { ...held, connector: held.connector + direction };
+    this.reaim(
+      free
+        ? {
+            ...held,
+            heading: (held.heading + direction * QUARTER_TURN_16 + ZETA16_ORDER) % ZETA16_ORDER,
+          }
+        : { ...held, connector: held.connector + direction },
+    );
   }
 
   nextConnector(): void {
     const held = this.held;
     if (!held) return;
-    this.held = { ...held, connector: held.connector + 1 };
+    this.reaim({ ...held, connector: held.connector + 1 });
+  }
+
+  private reaim(held: HeldPiece): void {
+    const track = this.trackWorld.drawing();
+    const { aim } = held;
+    if (!track || !aim || !held.snap) {
+      this.held = held;
+      return;
+    }
+    const snap = this.snapHeld(track, held, aim.hitX, aim.hitZ, aim.latticeX, aim.latticeZ);
+    this.held = { ...held, snap, blocked: this.heldBlock(track, held, snap) };
+  }
+
+  private snapHeld(
+    track: TrackDrawing,
+    held: HeldPiece,
+    hitX: number,
+    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
+  ): PieceSnap {
+    this.trackWorld.ensureObstacles();
+    return track.snapArrangement(
+      held.arrangement,
+      held.connector,
+      hitX,
+      hitZ,
+      latticeX,
+      latticeZ,
+      held.heading,
+      held.insertEnds,
+    );
   }
 
   mirror(): string | null {
@@ -1015,9 +1050,11 @@ export class TrackEditSession implements ITrackEditSession {
     const arrangement = source && this.arrangementOf(track, source);
     if (!source || !arrangement) return null;
     const inserted = held.snap?.ends;
-    this.held = inserted
-      ? { ...held, source, arrangement, insertEnds: inserted, connector: 0 }
-      : { ...held, source, arrangement };
+    this.reaim(
+      inserted
+        ? { ...held, source, arrangement, insertEnds: inserted, connector: 0 }
+        : { ...held, source, arrangement },
+    );
     return this.heldItem(track, source);
   }
 

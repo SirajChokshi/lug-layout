@@ -11157,7 +11157,7 @@ function laidBeside(before: ReadonlyArray<TrackRecordV2>, editor: IEditor) {
   };
 }
 
-it("turns a passing siding or a switch held over a user's own track end for end on R and to its other hand on X, still in place of a stretch of the run", async () => {
+it("turns a passing siding or a switch held over a user's own track end for end on R and to its other hand on X, still in place of a stretch of the run, with the pointer on the canvas or off it", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
@@ -11174,14 +11174,20 @@ it("turns a passing siding or a switch held over a user's own track end for end 
     [runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
   );
   const over: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, 0];
-  const laidWith = (item: string, keys: ReadonlyArray<"r" | "x">) => {
+  const laidWith = (
+    item: string,
+    keys: ReadonlyArray<"r" | "x">,
+    pointer: "on canvas" | "off canvas" = "on canvas",
+  ) => {
     const before = editor.dump().laidTrack;
     editor.chooseItem(item);
     heldDetail(editor, backend, over);
+    if (pointer === "off canvas") editor.pointerLeave();
     for (const key of keys) {
       if (key === "r") editor.rotate(0);
       else editor.mirrorPiece();
     }
+    if (pointer === "off canvas") editor.pointerMove(0, 0);
     const detail = toolHints(editor.snapshot()).detail;
     editor.click(0, 0, 0);
     const laid = laidBeside(before, editor);
@@ -11193,12 +11199,16 @@ it("turns a passing siding or a switch held over a user's own track end for end 
   const sidingTurned = laidWith(siding, ["r"]);
   const sidingMirrored = laidWith(siding, ["x"]);
   const sidingTurnedBack = laidWith(siding, ["r", "r"]);
+  const sidingTurnedBackOffCanvas = laidWith(siding, ["r", "r"], "off canvas");
   const switchPiece = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
   const switchAsHeld = laidWith(switchPiece, []);
   const switchTurned = laidWith(switchPiece, ["r"]);
   const switchMirrored = laidWith(switchPiece, ["x"]);
+  const switchTurnedAndMirrored = laidWith(switchPiece, ["r", "x"]);
+  const switchTurnedAndMirroredOffCanvas = laidWith(switchPiece, ["r", "x"], "off canvas");
   const [held] = switchAsHeld.newParts;
-  if (!held) throw new Error("the held switch laid nothing");
+  const [otherHand] = switchMirrored.newParts;
+  if (!held || !otherHand) throw new Error("the held switch laid nothing");
 
   expect(new Set([sidingAsHeld, sidingTurned, sidingMirrored].map((laid) => laid.detail))).toEqual(
     new Set(["goes in place of 8 pieces exactly"]),
@@ -11208,14 +11218,27 @@ it("turns a passing siding or a switch held over a user's own track end for end 
     turned: { side: sidingTurned.side, undo: sidingTurned.undo },
     mirrored: { side: sidingMirrored.side, undo: sidingMirrored.undo },
     turnedBack: { side: sidingTurnedBack.side, undo: sidingTurnedBack.undo },
+    turnedBackOffCanvas: {
+      side: sidingTurnedBackOffCanvas.side,
+      undo: sidingTurnedBackOffCanvas.undo,
+    },
   }).toEqual({
     turned: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
     mirrored: { side: -sidingAsHeld.side, undo: sidingAsHeld.undo },
     turnedBack: { side: sidingAsHeld.side, undo: sidingAsHeld.undo },
+    turnedBackOffCanvas: { side: sidingAsHeld.side, undo: sidingAsHeld.undo },
   });
-  expect({ turned: switchTurned.newParts, mirrored: switchMirrored.newParts }).toEqual({
-    turned: [{ ref: held.ref, heading: (held.heading + ZETA16_ORDER / 2) % ZETA16_ORDER }],
+  const turnedHeading = (held.heading + ZETA16_ORDER / 2) % ZETA16_ORDER;
+  expect({
+    turned: switchTurned.newParts,
+    mirrored: switchMirrored.newParts,
+    turnedAndMirrored: switchTurnedAndMirrored.newParts,
+    turnedAndMirroredOffCanvas: switchTurnedAndMirroredOffCanvas.newParts,
+  }).toEqual({
+    turned: [{ ref: held.ref, heading: turnedHeading }],
     mirrored: [{ ref: expect.not.stringMatching(held.ref), heading: held.heading }],
+    turnedAndMirrored: [{ ref: otherHand.ref, heading: turnedHeading }],
+    turnedAndMirroredOffCanvas: [{ ref: otherHand.ref, heading: turnedHeading }],
   });
 }, 120_000);
 
