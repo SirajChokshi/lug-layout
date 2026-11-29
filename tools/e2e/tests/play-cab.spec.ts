@@ -48,6 +48,8 @@ test("the Play cab throws a switch dropped into a hand-drawn oval from its lever
 
   await editor.startPlay();
   const panel = page.locator("section.play-panel");
+  await page.keyboard.press(" ");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
   const lever = page.locator(".switch-lever");
   await expect(lever).toHaveCount(1);
   const thrown = async () => [

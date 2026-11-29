@@ -1052,7 +1052,7 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   return gear.snapshot().error;
 }
 
-it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, and stands them back there when Play stops", async () => {
+it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each setting off forward at 10 studs/s with the throttle untouched, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
   const { editor, backend, container, catalog } = await startEditor(
@@ -1105,13 +1105,12 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     return [0, 1, 2].map((t) => [data[trainEdgeStart + t], data[trainOffsetStart + t]]);
   };
   const before = trainAt();
-  play.drive(TRAIN_SPEED_LDU_PER_S);
-  play.chooseDriven(1);
-  play.drive(-TRAIN_SPEED_LDU_PER_S);
-  play.chooseDriven(2);
-  play.drive(TRAIN_SPEED_LDU_PER_S);
   sim.advance(RUN_TICKS);
   const after = trainAt();
+  play.chooseDriven(0);
+  const runningAt = play
+    .snapshot()
+    .trains.map((train) => ({ speed: train.speedLduPerS, direction: train.direction }));
   play.stop();
 
   expect(saveError).toBeNull();
@@ -1121,7 +1120,11 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     expect.stringMatching(/^import:/u),
   ]);
   expect(wagonsPlaced).toMatchObject({ placements: 0, refusedClicks: 0 });
-  expect(started).toMatchObject({ status: "running", error: null });
+  expect(started).toMatchObject({
+    status: "running",
+    error: null,
+    targetLduPerS: TRAIN_SPEED_LDU_PER_S,
+  });
   expect(started.trains.map((train) => [train.label, train.vehicles])).toEqual([
     ["10133-1 Burlington Northern Santa Fe Locomotive (2004)", 1],
     ["my-blue-caboose.mpd", 1],
@@ -1132,6 +1135,8 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   expect(after.every((position, t) => JSON.stringify(position) !== JSON.stringify(before[t]))).toBe(
     true,
   );
+  const forwardAtTenStuds = { speed: TRAIN_SPEED_LDU_PER_S, direction: 1 };
+  expect(runningAt).toEqual([forwardAtTenStuds, forwardAtTenStuds, forwardAtTenStuds]);
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
 }, 240_000);
 
