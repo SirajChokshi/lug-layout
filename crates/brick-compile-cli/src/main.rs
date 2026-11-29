@@ -262,6 +262,7 @@ fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 }
 
 const LDRAW_NAMESPACE: &str = "ldraw";
+const TRACK_ROLE: &str = "track";
 
 struct Compiled {
     summary: Value,
@@ -524,6 +525,56 @@ fn connector_records<L: Library, S: Library>(
     Ok(indexes)
 }
 
+fn derived_track_parts(
+    catalog: &Option<PathBuf>,
+    palette_parts: &[Value],
+) -> Result<BTreeSet<String>, String> {
+    let Some(catalog) = catalog else {
+        return Ok(BTreeSet::new());
+    };
+    let prefix = format!("{LDRAW_NAMESPACE}:");
+    let track: BTreeSet<String> = read_json(catalog)?["pieces"]
+        .as_array()
+        .ok_or("trackCatalog.pieces must be an array")?
+        .iter()
+        .filter_map(|piece| piece["part"].as_str()?.strip_prefix(&prefix))
+        .map(str::to_string)
+        .collect();
+    let listed: BTreeSet<&str> = palette_parts
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    let unlisted: Vec<&str> = track
+        .iter()
+        .map(String::as_str)
+        .filter(|part| !listed.contains(part))
+        .collect();
+    if !unlisted.is_empty() {
+        return Err(format!(
+            "the track catalog derives track for {}, which the palette doesn't list",
+            unlisted.join(", ")
+        ));
+    }
+    Ok(track)
+}
+
+fn palette_role(
+    entry: &Value,
+    id: &str,
+    derived_track: &BTreeSet<String>,
+) -> Result<Value, String> {
+    match (entry["role"].as_str(), derived_track.contains(id)) {
+        (None, true) => Ok(json!(TRACK_ROLE)),
+        (Some(role), false) => Ok(json!(role)),
+        (None, false) => Err(format!(
+            "palette part {id} declares no role, and the track catalog derives no track piece from it"
+        )),
+        (Some(role), true) => Err(format!(
+            "palette part {id} declares role {role}, but the track catalog derives a track piece from it"
+        )),
+    }
+}
+
 struct ThirdPartyPart {
     namespace: String,
     source: String,
@@ -721,12 +772,14 @@ fn run(args: &Args) -> Result<(), String> {
     let mut parts = Vec::new();
     let mut shapes: Vec<LatticeShape> = Vec::new();
     let mut part_index: HashMap<String, usize> = HashMap::new();
-    for entry in palette["parts"]
+    let palette_parts = palette["parts"]
         .as_array()
-        .ok_or("palette.parts must be an array")?
-    {
+        .ok_or("palette.parts must be an array")?;
+    let derived_track = derived_track_parts(&args.track_catalog, palette_parts)?;
+    for entry in palette_parts {
         let id = entry["id"].as_str().ok_or("part id must be a string")?;
         let reference = format!("{id}.dat");
+        let role = palette_role(entry, id, &derived_track)?;
         let Compiled {
             mut summary, shape, ..
         } = compile_entry(
@@ -735,7 +788,7 @@ fn run(args: &Args) -> Result<(), String> {
                 namespace: LDRAW_NAMESPACE,
                 reference: &reference,
             },
-            &entry["role"],
+            &role,
             &part_options,
             &args.out,
             &mut credits,
@@ -1147,7 +1200,7 @@ fn run(args: &Args) -> Result<(), String> {
                 namespace: &part.namespace,
                 reference: &reference,
             },
-            &json!("track"),
+            &json!(TRACK_ROLE),
             &third_party_options,
             &args.out,
             &mut credits,

@@ -30,7 +30,7 @@ const ROAD_WORDS = ["road", "roadplate", "street", "driveway"];
 const ROLE_RULES: Readonly<Record<PartRole, RoleRule | null>> = {
   ground: { categories: ["Baseplate"], needsOneOf: [], refusesAll: ROAD_WORDS },
   road: { categories: ["Baseplate", "Plate"], needsOneOf: ROAD_WORDS, refusesAll: [] },
-  track: { categories: ["Train"], needsOneOf: ["track"], refusesAll: [] },
+  track: { categories: ["Train"], needsOneOf: [], refusesAll: [] },
   wall: { categories: ["Brick"], needsOneOf: [], refusesAll: [] },
   roof: { categories: ["Plate"], needsOneOf: [], refusesAll: [] },
   detail: { categories: ["Brick", "Plate", "Tile", "Slope"], needsOneOf: [], refusesAll: [] },
@@ -174,7 +174,7 @@ export function paletteCategoryProblems(
   categories: LdrawCategories,
 ): string[] {
   const parts = palette.parts.flatMap(({ id, role }) => {
-    const label = `${LDRAW_NAMESPACE}${id} (${role})`;
+    const label = `${LDRAW_NAMESPACE}${id} (${role ?? "role derived from its geometry"})`;
     const facts = ldrawParts.get(id.toLowerCase());
     if (!facts) return [`${label} is not a part of the pinned LDraw library`];
     const problem = fileProblem(facts);
@@ -184,7 +184,7 @@ export function paletteCategoryProblems(
     if (!categories.active.has(category)) {
       return [`${label} is in the inactive or retired LDraw category ${category}`];
     }
-    const misfiled = roleProblem(role, category, facts);
+    const misfiled = role === undefined ? null : roleProblem(role, category, facts);
     return misfiled === null ? [] : [`${label} ${misfiled}`];
   });
   const models = palette.models

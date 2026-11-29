@@ -77,7 +77,19 @@ function greater(a: ExactRational, b: ExactRational): ExactRational {
   return compareExactRational(a, b) >= 0 ? a : b;
 }
 
+const flatByLibrary = new WeakMap<LdrawLibrary, Map<string, ReadonlyArray<FlatPolygon>>>();
+
 export function flatPolygons(library: LdrawLibrary, part: string): ReadonlyArray<FlatPolygon> {
+  const byPart = flatByLibrary.get(library) ?? new Map<string, ReadonlyArray<FlatPolygon>>();
+  flatByLibrary.set(library, byPart);
+  const known = byPart.get(part);
+  if (known !== undefined) return known;
+  const flat = measuredFlatPolygons(library, part);
+  byPart.set(part, flat);
+  return flat;
+}
+
+function measuredFlatPolygons(library: LdrawLibrary, part: string): ReadonlyArray<FlatPolygon> {
   return exactPolygons(library, part, true).flatMap((polygon) => {
     const [first, ...rest] = polygon.vertices;
     if (first === undefined) return [];

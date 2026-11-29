@@ -38,6 +38,7 @@ import {
   flatPolygons,
   railHeadsAtEnd,
   railSection,
+  type ExactPlanPoint,
   type RailSection,
   type PlanPoint,
   type ScanEnd,
@@ -46,6 +47,7 @@ import {
   identifyEndRail,
   measuredRails,
   midpointOf,
+  type EndFaceLine,
   type EndRail,
   type MeasuredRail,
 } from "./end-rails.ts";
@@ -543,6 +545,35 @@ function faceCentre(curve: CurveMeasurement, end: MeasuredEnd, radiusLdu: number
   };
 }
 
+function measuredFaceExtremes(
+  curve: CurveMeasurement,
+  end: MeasuredEnd,
+): readonly [ExactPlanPoint, ExactPlanPoint] {
+  const across = (radius: number): ExactPlanPoint =>
+    exactPlanPointOf({
+      x: curve.centre.x + radius * Math.cos(end.radialAngle),
+      z: curve.centre.z + radius * Math.sin(end.radialAngle),
+    });
+  return [across(curve.innermostRingLdu), across(curve.outermostRingLdu)];
+}
+
+function measuredEndFace(
+  curve: CurveMeasurement,
+  end: MeasuredEnd,
+  radiusLdu: number,
+): EndFaceLine {
+  return {
+    centre: exactPlanPointOf(faceCentre(curve, end, radiusLdu)),
+    outward: end.outward,
+    extremes: measuredFaceExtremes(curve, end),
+  };
+}
+
+export function measuredCurveFaces(curve: CurveMeasurement): ReadonlyArray<EndFaceLine> {
+  const radiusLdu = Math.round(curve.centrelineRadiusLdu / LDU_PER_STUD) * LDU_PER_STUD;
+  return curve.ends.map((end) => measuredEndFace(curve, end, radiusLdu));
+}
+
 function exactPlanPointOf(point: PlanPoint): {
   readonly x: ExactRational;
   readonly z: ExactRational;
@@ -653,31 +684,16 @@ export function buildMeasuredCurve(
   const ends = [reference, exit] as const;
   const scanAt = (end: ExactEnd, measured: MeasuredEnd): ScanEnd => {
     const pose = poseInEntryFrame(end);
-    const across = (radius: number): PlanPoint => ({
-      x: curve.centre.x + radius * Math.cos(measured.radialAngle),
-      z: curve.centre.z + radius * Math.sin(measured.radialAngle),
-    });
     return {
       origin: toPartFrame(frame, pose),
       heading: pose.heading + Math.PI + frame.inward,
-      faceExtremes: [
-        exactPlanPointOf(across(curve.innermostRingLdu)),
-        exactPlanPointOf(across(curve.outermostRingLdu)),
-      ],
+      faceExtremes: measuredFaceExtremes(curve, measured),
     };
   };
   const scans = [scanAt(reference, entryEnd), scanAt(exit, exitEnd)] as const;
   const flat = flatPolygons(source.library, part);
-  const endRails = ([entryEnd, exitEnd] as const).map((measured, at) =>
-    identifyEndRail(
-      flat,
-      {
-        centre: exactPlanPointOf(faceCentre(curve, measured, radiusLdu)),
-        outward: measured.outward,
-        extremes: scans[at]?.faceExtremes ?? scans[0].faceExtremes,
-      },
-      rails,
-    ),
+  const endRails = ([entryEnd, exitEnd] as const).map((measured) =>
+    identifyEndRail(flat, measuredEndFace(curve, measured, radiusLdu), rails),
   );
   const heads = railHeadsAtEnd(flat, scans[0]);
   if (heads === null) {

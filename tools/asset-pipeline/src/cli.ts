@@ -122,17 +122,20 @@ import {
   waitUntilServed,
 } from "./remote-bundle.ts";
 import {
+  derivedTrack,
+  derivedTrackCatalog,
   geometryReports,
   levelCrossingReports,
   licenseAuditReport,
   magnetSeatReports,
-  paletteTrackCatalog,
-  paletteTrackParts,
   readSources,
   singlePartSceneReports,
   trackCatalogReports,
+  trackGateCandidates,
+  trackGateReports,
   writeReports,
 } from "./verify/facts.ts";
+import { runTrackGate } from "./track/track-gate.ts";
 import { auditBundleStuds, summarizeStudAudit } from "./verify/stud-audit-bundle.ts";
 import {
   measuredCurveSources,
@@ -447,11 +450,16 @@ async function factsCommand(check: boolean): Promise<void> {
   }
   const auditLibrary = new LdrawLibrary([auditRoot]);
   const shadowLibrary = new LdrawLibrary([connectivityRoot]);
-  const catalog = paletteTrackCatalog(
-    auditLibrary,
-    palette,
-    measuredCurveSources(thirdParty, thirdPartyRoot),
-  );
+  const curveSources = measuredCurveSources(thirdParty, thirdPartyRoot);
+  const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
+  const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
+    repoRoot,
+    ldraw: ldrawRoot,
+    palette: palettePath,
+    primitives: primitiveTablePath,
+  });
+  const track = derivedTrack(palette.parts, curveSources, gate);
+  const catalog = derivedTrackCatalog(measuredLibrary, track);
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
   const reports = [
     licenseAuditReport({
@@ -464,9 +472,10 @@ async function factsCommand(check: boolean): Promise<void> {
       auditLibrary,
       shadowLibrary,
     }),
-    ...geometryReports(lock.source, auditLibrary, shadowLibrary, studs, paletteTrackParts(palette)),
+    ...geometryReports(lock.source, measuredLibrary, shadowLibrary, studs, track.parts),
+    ...trackGateReports(gate),
     ...singlePartSceneReports(new LdrawLibrary([ldrawRoot])),
-    ...trackCatalogReports(auditLibrary, catalog),
+    ...trackCatalogReports(measuredLibrary, catalog),
     ...levelCrossingReports(
       new LdrawLibrary([ldrawRoot, auditRoot]),
       palette,
@@ -508,7 +517,9 @@ async function colorsCommand(
     throw new Error("usage: cli.ts colors <directory with the S13 Rebrickable export> [--check]");
   }
   const palette = await readPalette(palettePath);
-  const catalogParts = palette.parts.filter((part) => CATALOG_ROLES.has(part.role));
+  const catalogParts = palette.parts.filter(
+    (part) => part.role !== undefined && CATALOG_ROLES.has(part.role),
+  );
   const report = producedColors(
     await readProducedColorInputs(
       rebrickableDirectory,

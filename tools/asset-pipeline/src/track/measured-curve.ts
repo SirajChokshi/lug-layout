@@ -345,7 +345,19 @@ function measuredEnd(faces: ReadonlyArray<RadialFace>, extreme: RadialFace, sign
   };
 }
 
+const curvesByLibrary = new WeakMap<LdrawLibrary, Map<string, CurveMeasurement | null>>();
+
 export function measureCurve(library: LdrawLibrary, part: string): CurveMeasurement | null {
+  const byPart = curvesByLibrary.get(library) ?? new Map<string, CurveMeasurement | null>();
+  curvesByLibrary.set(library, byPart);
+  const known = byPart.get(part);
+  if (known !== undefined) return known;
+  const curve = measuredCurve(library, part);
+  byPart.set(part, curve);
+  return curve;
+}
+
+function measuredCurve(library: LdrawLibrary, part: string): CurveMeasurement | null {
   const geometry = partGeometry(library, part);
   const voted = votedCentre(geometry);
   if (voted === null) return null;

@@ -80,7 +80,7 @@ Every part and model comes through a **`PartSource`** plugin. Each source declar
    6. Build LODs: **LOD0** from `p/48` primitives plus a small bevel on hero parts; **LOD1** from standard primitives; **LOD2** from `p/8` primitives with the underside dropped, simplified with meshoptimizer.
    7. Emit GLB palette bundles plus optional edge-line data for an instruction-style look.
    8. Never substitute logo studs.
-5. **Connector build.** Merge LDCad `SNAP_*` metadata over the parts, then add connectors inferred from primitives (`stud*`, tubes, Technic `peghole`/`axlehole`/`connect*`). Convert everything to our schema (§5). Hand-curate the **city palette**: track, road plates, baseplates, train bases and bogies, Technic bricks for module joins. Run the track field-membership test (§5.3) on every track part.
+5. **Connector build.** Merge LDCad `SNAP_*` metadata over the parts, then add connectors inferred from primitives (`stud*`, tubes, Technic `peghole`/`axlehole`/`connect*`). Convert everything to our schema (§5). Hand-curate the **city palette**: track, road plates, baseplates, train bases and bogies, Technic bricks for module joins. Which palette parts are track isn't curated: the track gate derives it from the rail heads a railway wheelset rides (`docs/verified-facts.md`, *Track gate*; coordinator decision 2026-11-28, pending owner review). Run the track field-membership test (§5.3) on every track part.
 6. **OMR ingest.** Parse each set, match it to its Rebrickable set by number, run model badges L1 and L2 (§7.1), and bake the model (§3.3). Sets that pass L1 and L2 exactly become "Real set" catalog entries.
 7. **Publish.** Upload a content-addressed CDN bundle with a manifest (`bundleVersion`, input versions, per-source license summary).
 
