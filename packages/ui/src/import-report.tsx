@@ -163,12 +163,15 @@ const SOURCE_TEXT: Readonly<Record<(typeof SOURCE_ORDER)[number], string>> = {
 };
 
 function connectorText(connectors: ConnectorCounts | null): string {
-  if (connectors === null) return "no connector table, for the reason listed above";
-  if (connectors.total === 0) return "no connectors found at import";
-  const tiers = SOURCE_ORDER.map(
+  if (connectors === null) return "no connectors";
+  return `${integer.format(connectors.total)} connectors`;
+}
+
+function connectorTiers(connectors: ConnectorCounts | null): string | undefined {
+  if (connectors === null || connectors.total === 0) return undefined;
+  return SOURCE_ORDER.map(
     (source) => `${integer.format(connectors.bySource[source])} ${SOURCE_TEXT[source]}`,
-  );
-  return `${integer.format(connectors.total)} connectors read at import (${tiers.join(", ")}), ${integer.format(connectors.unverified)} unverified`;
+  ).join(", ");
 }
 
 function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
@@ -188,9 +191,9 @@ function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
             {part.header.author || "no author given"}, {part.header.license ?? "no licence"}
             {part.header.ldrawOrg ? `, ${part.header.ldrawOrg}` : ""};{" "}
             {CUSTOM_ORIGIN_TEXT[part.origin]}.{" "}
-            {part.difference ? `${differenceText(part.difference, part.official)} ` : ""}Drawn on
-            this device only; the parts list shows it as custom, never as a buyable part.{" "}
+            {part.difference ? `${differenceText(part.difference, part.official)} ` : ""}
             <span
+              title={connectorTiers(part.connectors)}
               data-kind="inferredConnectors"
               data-total={part.connectors?.total ?? 0}
               data-shadow={part.connectors?.bySource.shadow ?? 0}

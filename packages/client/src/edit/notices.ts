@@ -26,17 +26,17 @@ export interface INotices {
 export function modelImportText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
-      return `Importing ${view.file}: reading, compiling and baking its parts…`;
+      return `Importing ${view.file}…`;
     case "checking":
-      return `${view.file} is in the palette, checking studs. Click the layout to place it.`;
+      return `${view.file} added, checking studs`;
     case "placeable":
-      return `${view.file} is in the palette. Click the layout to place it.`;
+      return `${view.file} added`;
     case "check-failed":
-      return `${view.file} is in the palette, but its ${view.reason ?? "stud check failed"}. Its studs stay unchecked.`;
+      return `${view.file} added, ${view.reason ?? "stud check failed"}`;
     case "refused":
-      return `${view.file} can't be placed: ${view.reason ?? NO_LATTICE_REASON}.`;
+      return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
-      return `${view.file} is held as laid out, one placement per submodel: click the layout to place it, R turns it, Esc lets go. Its submodels stay in the palette.${view.reason === null ? "" : ` ${view.reason}`}`;
+      return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);

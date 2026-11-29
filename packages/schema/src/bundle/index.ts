@@ -442,6 +442,7 @@ export const BundleModelEntry = v.object({
   instances: Count,
   lattice: v.nullable(ModelLattice),
   vehicles: Count,
+  trackPieces: Count,
   sha256: Sha256Hex,
   cover: BundleModelCover,
   notDrawn: v.optional(v.array(NotDrawnSection)),

@@ -61,7 +61,7 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
     });
   };
   const onRemove = (kit: KitIndexEntry): void => {
-    if (window.confirm(`Remove the kit "${kit.name}" from this browser? This can't be undone.`)) {
+    if (window.confirm(`Remove the kit "${kit.name}"?`)) {
       void editor.removeKit(kit.id);
     }
   };
@@ -85,23 +85,18 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
                     className="palette-kit"
                     data-kit={kit.id}
                     disabled={readOnly}
-                    title="Hold this kit, then click the layout to set it down"
                     onClick={() => void editor.placeKit(kit.id)}
                   >
                     <span className="palette-kit-name">{kit.name}</span>
                     <span className="palette-kit-meta">{kitContents(kit)}</span>
                   </button>
-                  <button
-                    type="button"
-                    title="Download the kit file to share it"
-                    onClick={() => onDownload(kit)}
-                  >
+                  <button type="button" title="Download" onClick={() => onDownload(kit)}>
                     File
                   </button>
                   <button
                     type="button"
                     aria-label={`Remove ${kit.name}`}
-                    title="Remove from this browser"
+                    title="Remove"
                     onClick={() => onRemove(kit)}
                   >
                     ×
@@ -112,10 +107,6 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
           </div>
         );
       })}
-      <p className="palette-hint">
-        Select parts and track, then Save selection as kit. A kit places as one group, and each part
-        joins by its own studs and track ends.
-      </p>
       <button
         type="button"
         className="kit-add"

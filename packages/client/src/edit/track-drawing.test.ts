@@ -2625,7 +2625,7 @@ it("lists a bridge lower than the measured train as a plan clearance issue that 
   plans.apply(delta);
   const lifted = clearanceIssues(plans, planId);
   plans.removePlan(planId);
-  const finding = `needs ${lowPlates + 1} plates, this bridge has ${lowPlates}.`;
+  const finding = `needs ${lowPlates + 1} plates, has ${lowPlates}`;
 
   expect([...low.keys()]).toEqual([bridge]);
   expect(beforeRow).toEqual([]);

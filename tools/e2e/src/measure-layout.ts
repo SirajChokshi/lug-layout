@@ -457,7 +457,7 @@ async function reopenWarm(page: Page, baseUrl: string): Promise<OpenTimes> {
     "the world to save",
   );
   const started = Date.now();
-  await page.goto(`${baseUrl}?api=webgl2&tier=far`);
+  await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
   await page.waitForSelector('.editor[data-status="ready"]', {
     state: "attached",
     timeout: READY_TIMEOUT_MS,
@@ -870,7 +870,7 @@ async function measureWorld(
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(READY_TIMEOUT_MS);
   try {
-    await page.goto(`${baseUrl}?api=webgl2&tier=far`);
+    await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
     await page.waitForSelector('.editor[data-status="ready"]', { state: "attached" });
     update({ open: await openArchive(page, archive), placements: await placements(page) });
     await view(page, "orbit");
