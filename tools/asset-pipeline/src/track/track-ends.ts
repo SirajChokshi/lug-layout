@@ -1,82 +1,114 @@
+import type { TrackEnd } from "@brr/schema/bundle";
+import { CERTIFIED_RESIDUAL_LIMIT_LDU, ZETA16_STEP_RADIANS } from "@brr/math";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { encodeZeta16, type TrackEnd } from "@brr/schema/bundle";
-import {
-  CERTIFIED_RESIDUAL_LIMIT_LDU,
-  findZeta16Representation,
-  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-  ZETA16_ORDER,
-  ZETA16_STEP_RADIANS,
-  type FieldRepresentation,
-} from "@brr/math";
-import { findEndFaces, type FaceTrackEnd, type TrackEndPose } from "./end-faces.ts";
+import { memoized, nativeTrack, rootsOf } from "./native-track.ts";
+import { exactPlanPoint, type ExactPlanPoint, type RationalPoint } from "./plan-geometry.ts";
 
 export const LDU_PER_STUD = 20;
 export const PART_FRAME_HEADING_GRID = ZETA16_STEP_RADIANS / 2;
 export { CERTIFIED_RESIDUAL_LIMIT_LDU };
-export type { FaceTrackEnd, TrackEndPose };
 
-const HALF_STEPS_PER_TURN = 2 * ZETA16_ORDER;
-const endsByLibrary = new WeakMap<LdrawLibrary, Map<string, ReadonlyArray<FaceTrackEnd>>>();
+export interface TrackEndPose {
+  readonly provenance: string;
+  readonly x: number;
+  readonly z: number;
+  readonly outward: number;
+  readonly toleranceLdu: number;
+}
 
-function summarize(field: FieldRepresentation): NonNullable<TrackEnd["fieldSearch"]> {
+export interface FaceTrackEnd extends TrackEndPose {
+  readonly face: readonly [ExactPlanPoint, ExactPlanPoint];
+  readonly outwardNormal: ExactPlanPoint;
+}
+
+export interface PartTrackEnds {
+  readonly ends: ReadonlyArray<FaceTrackEnd>;
+  readonly relative: ReadonlyArray<TrackEnd>;
+  readonly entryInward: number | null;
+}
+
+interface NativeEnd extends TrackEndPose {
+  readonly face: readonly [RationalPoint, RationalPoint];
+  readonly outwardNormal: RationalPoint;
+}
+
+interface NativeEnds {
+  readonly part: string;
+  readonly ends?: ReadonlyArray<NativeEnd>;
+  readonly relative?: ReadonlyArray<TrackEnd>;
+  readonly entryInward?: number | null;
+  readonly error?: string;
+}
+
+const endsByLibrary = new WeakMap<LdrawLibrary, Map<string, PartTrackEnds>>();
+
+function relativeEnd(end: TrackEnd): TrackEnd {
   return {
-    bestResidualLdu: field.residual * LDU_PER_STUD,
-    solutionCount: field.solutionCount,
+    marker: end.marker,
+    xStuds: end.xStuds,
+    zStuds: end.zStuds,
+    headingSteps: end.headingSteps,
+    headingResidualDegrees: end.headingResidualDegrees,
+    toleranceLdu: end.toleranceLdu,
+    fieldSearch:
+      end.fieldSearch === null || end.fieldSearch === undefined
+        ? null
+        : {
+            bestResidualLdu: end.fieldSearch.bestResidualLdu,
+            solutionCount: end.fieldSearch.solutionCount,
+          },
+    fieldCertified: end.fieldCertified,
+    coefficients: end.coefficients,
   };
 }
 
-export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
-  const byPart = endsByLibrary.get(library) ?? new Map<string, ReadonlyArray<FaceTrackEnd>>();
-  endsByLibrary.set(library, byPart);
-  const known = byPart.get(part);
-  if (known !== undefined) return known;
-  const ends = findEndFaces(library, part);
-  byPart.set(part, ends);
-  return ends;
+function decoded(row: NativeEnds): PartTrackEnds {
+  if (row.error !== undefined) throw new Error(row.error);
+  return {
+    ends: (row.ends ?? []).map((end) => ({
+      provenance: end.provenance,
+      x: end.x,
+      z: end.z,
+      outward: end.outward,
+      toleranceLdu: end.toleranceLdu,
+      face: [exactPlanPoint(end.face[0]), exactPlanPoint(end.face[1])],
+      outwardNormal: exactPlanPoint(end.outwardNormal),
+    })),
+    relative: (row.relative ?? []).map(relativeEnd),
+    entryInward: row.entryInward ?? null,
+  };
 }
 
-function normalizeAngle(angle: number): number {
-  const turn = 2 * Math.PI;
-  return ((angle % turn) + turn) % turn;
+export function prefetchTrackEnds(library: LdrawLibrary, parts: ReadonlyArray<string>): void {
+  const known = endsByLibrary.get(library);
+  const wanted = parts.filter((part) => known?.has(part) !== true);
+  if (wanted.length === 0) return;
+  const rows = nativeTrack({ op: "ends", roots: rootsOf(library), parts: wanted }) as NativeEnds[];
+  for (const row of rows) memoized(endsByLibrary, library, row.part, () => decoded(row));
 }
 
-export function entryInwardAngle(entry: TrackEndPose): number {
-  const halfSteps = Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID);
-  return (
-    (((halfSteps % HALF_STEPS_PER_TURN) + HALF_STEPS_PER_TURN) % HALF_STEPS_PER_TURN) *
-    PART_FRAME_HEADING_GRID
-  );
-}
-
-export function relativeToEntry(ends: ReadonlyArray<TrackEndPose>): ReadonlyArray<TrackEnd> {
-  const entry = ends[0];
-  if (entry === undefined) return [];
-  const inward = entryInwardAngle(entry);
-  const cos = Math.cos(-inward);
-  const sin = Math.sin(-inward);
-  return ends.map((end) => {
-    const dx = end.x - entry.x;
-    const dz = end.z - entry.z;
-    const xStuds = (dx * cos - dz * sin) / LDU_PER_STUD;
-    const zStuds = (dx * sin + dz * cos) / LDU_PER_STUD;
-    const steps = normalizeAngle(end.outward - inward) / ZETA16_STEP_RADIANS;
-    const headingSteps = Math.round(steps) % ZETA16_ORDER;
-    const toleranceLdu = Math.max(end.toleranceLdu, entry.toleranceLdu);
-    const field = findZeta16Representation({ x: xStuds, y: zStuds }, toleranceLdu / LDU_PER_STUD);
-    const certified =
-      field !== undefined &&
-      field.solutionCount === 1 &&
-      field.residual * LDU_PER_STUD <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
-    return {
-      marker: end.provenance,
-      xStuds,
-      zStuds,
-      headingSteps,
-      headingResidualDegrees: ((steps - Math.round(steps)) * ZETA16_STEP_RADIANS * 180) / Math.PI,
-      toleranceLdu,
-      fieldSearch: field === undefined ? null : summarize(field),
-      fieldCertified: certified,
-      coefficients: certified ? encodeZeta16(field.coefficients) : null,
-    };
+export function partTrackEnds(library: LdrawLibrary, part: string): PartTrackEnds {
+  return memoized(endsByLibrary, library, part, () => {
+    const [row] = nativeTrack({
+      op: "ends",
+      roots: rootsOf(library),
+      parts: [part],
+    }) as NativeEnds[];
+    if (row === undefined) throw new Error(`track-geometry returned no ends for ${part}`);
+    return decoded(row);
   });
+}
+
+export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
+  return partTrackEnds(library, part).ends;
+}
+
+export function relativeTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<TrackEnd> {
+  return partTrackEnds(library, part).relative;
+}
+
+export function entryInwardOf(library: LdrawLibrary, part: string): number {
+  const inward = partTrackEnds(library, part).entryInward;
+  if (inward === null) throw new Error(`${part} has no track end`);
+  return inward;
 }

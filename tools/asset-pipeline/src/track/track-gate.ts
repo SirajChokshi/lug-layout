@@ -5,11 +5,9 @@ import { join } from "node:path";
 import { formatExactRational } from "@brr/math";
 import * as v from "valibot";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { endFaceBands, midpointOf, type EndFaceLine } from "./end-rails.ts";
-import { measureCurve } from "./measured-curve.ts";
-import { flatPolygons, type Interval } from "./rail-heads.ts";
-import { measuredCurveFaces, type MeasuredCurveSource } from "./track-catalog.ts";
-import { findTrackEnds } from "./track-ends.ts";
+import { nativeTrack, rootsOf } from "./native-track.ts";
+import { interval, type Interval } from "./plan-geometry.ts";
+import type { MeasuredCurveSource } from "./track-catalog.ts";
 
 const LDRAW_NAMESPACE = "ldraw";
 
@@ -46,34 +44,41 @@ export interface TrackGatePaths {
   readonly primitives: string;
 }
 
-function candidateOf(
-  part: string,
-  library: LdrawLibrary,
-  file: string,
-  faces: ReadonlyArray<EndFaceLine>,
-): GateCandidate {
-  if (faces.length === 0) return { part, ends: [] };
-  const flat = flatPolygons(library, file);
-  return { part, ends: faces.map((face) => endFaceBands(flat, face)) };
+interface NativeCandidate {
+  readonly part: string;
+  readonly namespace?: string;
+  readonly ends: ReadonlyArray<ReadonlyArray<readonly [unknown, unknown]>>;
 }
 
 export function libraryPartId(part: string): string {
   return `${LDRAW_NAMESPACE}:${part}`;
 }
 
-export function libraryPartCandidate(library: LdrawLibrary, part: string): GateCandidate {
-  const faces = findTrackEnds(library, part).map((end) => ({
-    centre: midpointOf(end.face),
-    outward: end.outward,
-    extremes: end.face,
+export function gateCandidates(
+  library: LdrawLibrary,
+  parts: ReadonlyArray<string>,
+  curves: ReadonlyArray<MeasuredCurveSource>,
+): ReadonlyArray<GateCandidate> {
+  const rows = nativeTrack({
+    op: "gate-candidates",
+    roots: rootsOf(library),
+    parts,
+    curves: curves.map((source) => ({
+      namespace: source.namespace,
+      roots: rootsOf(source.library),
+      parts: source.parts,
+    })),
+  }) as NativeCandidate[];
+  return rows.map((row) => ({
+    part: row.namespace === undefined ? libraryPartId(row.part) : `${row.namespace}:${row.part}`,
+    ends: row.ends.map((bands) => bands.map(interval)),
   }));
-  return candidateOf(libraryPartId(part), library, part, faces);
 }
 
-export function measuredCurveCandidate(source: MeasuredCurveSource, part: string): GateCandidate {
-  const curve = measureCurve(source.library, part);
-  const faces = curve === null ? [] : measuredCurveFaces(curve);
-  return candidateOf(`${source.namespace}:${part}`, source.library, part, faces);
+export function libraryPartCandidate(library: LdrawLibrary, part: string): GateCandidate {
+  const [candidate] = gateCandidates(library, [part], []);
+  if (candidate === undefined) throw new Error(`track-geometry returned no candidate for ${part}`);
+  return candidate;
 }
 
 export function isRidden(part: GatedPart): boolean {

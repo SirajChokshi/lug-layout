@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { buildMeasuredCurve, type MeasuredCurveSource } from "./track-catalog.ts";
+import { buildTrackCatalog, type MeasuredCurveSource } from "./track-catalog.ts";
 
 const LDU_PER_STUD = 20;
 const BED_HALF_WIDTH = 79.75;
@@ -108,7 +108,10 @@ function measured(spec: CurveSpec) {
     library: new LdrawLibrary([root]),
     parts: ["TestCurve"],
   };
-  return buildMeasuredCurve(source, "TestCurve", []);
+  const catalog = buildTrackCatalog(source.library, [], [source]);
+  const report = catalog.thirdParty[0]?.curves[0];
+  if (report === undefined) throw new Error("the test curve has no report");
+  return { piece: catalog.pieces[0] ?? null, report };
 }
 
 describe("a curve measured from its own mesh", () => {

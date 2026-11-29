@@ -10,10 +10,9 @@ import {
   type TrackCatalogReport,
 } from "../track/track-catalog.ts";
 import {
+  gateCandidates,
   isRidden,
-  libraryPartCandidate,
   libraryPartId,
-  measuredCurveCandidate,
   type GateCandidate,
   type TrackGate,
 } from "../track/track-gate.ts";
@@ -206,12 +205,11 @@ export function trackGateCandidates(
   palette: Palette,
   thirdParty: ReadonlyArray<MeasuredCurveSource>,
 ): ReadonlyArray<GateCandidate> {
-  return [
-    ...palette.parts.map((part) => libraryPartCandidate(library, part.id)),
-    ...thirdParty.flatMap((source) =>
-      source.parts.map((part) => measuredCurveCandidate(source, part)),
-    ),
-  ];
+  return gateCandidates(
+    library,
+    palette.parts.map((part) => part.id),
+    thirdParty,
+  );
 }
 
 export function derivedTrack(
