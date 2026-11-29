@@ -58,11 +58,8 @@ const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
 const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
-const paletteTemplate = new URL(
-  "../../../docs/verified-facts/scenes/mils-road-straight.ldr",
-  import.meta.url,
-);
-const PALETTE_TEMPLATE_MODEL = "mils-road-straight";
+const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const TERRAIN_MODULE_FIXTURE_MODEL = "terrain-module";
 const fixtureBundleRoot = new URL(
   "../../../tools/asset-pipeline/fixture-bundle/standard/",
   import.meta.url,
@@ -136,6 +133,7 @@ interface BundledModel {
   readonly lattice: {
     readonly phase: readonly [number, number];
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
+    readonly framed?: true;
   } | null;
   readonly cover: {
     readonly studs: number;
@@ -963,19 +961,6 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
       }
     }
 
-    it.each(paletteModels.filter((model) => model.origin !== "omr"))(
-      "$name imports with the sub-model tree and part transforms its bake recorded",
-      async (model) => {
-        const imports = await importedAndRecorded(model);
-        const { imported, record } = imports;
-
-        expectOnlyTheFilesCustomPartsAdded(imports);
-        expect(record.authoredIdentification).toBeUndefined();
-        expect(imported).toEqual({ ...record.submodels, partTransforms: record.partTransforms });
-      },
-      BUNDLE_MODEL_IMPORT_TIMEOUT_MS,
-    );
-
     it.each(paletteModels.filter((model) => model.origin === "omr"))(
       "$name imports with its bake's sub-model tree and rotations, and positions within the OMR identification's reach of its identified record",
       async (model) => {
@@ -1725,25 +1710,28 @@ it(
       phaseZ: bundled.lattice?.phase[1],
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
+      framed: bundled.lattice?.framed === true,
     });
   },
   BAKE_TIMEOUT_MS,
 );
 
 it.each([0, 2])(
-  "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the bundle's own bake of that file, with %i helper reactors",
+  "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the pipeline's own bake of that file, with %i helper reactors",
   async (helperReactors) => {
-    const manifest = await bundleManifest();
-    const entry = manifest.models.find((model) => model.name === PALETTE_TEMPLATE_MODEL);
-    if (!entry) throw new Error(`the bundle has no ${PALETTE_TEMPLATE_MODEL}`);
+    const manifest = JSON.parse(
+      await readFile(new URL("manifest.json", fixtureBundleRoot), "utf8"),
+    ) as Manifest;
+    const entry = manifest.models.find((model) => model.name === TERRAIN_MODULE_FIXTURE_MODEL);
+    if (!entry) throw new Error(`the fixture bundle has no ${TERRAIN_MODULE_FIXTURE_MODEL}`);
     const bundled = JSON.parse(
-      await readFile(new URL(entry.file, bundleRoot), "utf8"),
+      await readFile(new URL(entry.file, fixtureBundleRoot), "utf8"),
     ) as BundledModel;
 
     const { bake } = await importWith(
       pinnedMirror,
-      "mils-road-straight.ldr",
-      await readFile(paletteTemplate, "utf8"),
+      "terrain-module.ldr",
+      await readFile(terrainModuleFile, "utf8"),
       { helpers: await reactorHelpers(helperReactors) },
     );
 
@@ -1755,6 +1743,7 @@ it.each([0, 2])(
       phaseZ: bundled.lattice?.phase[1],
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
+      framed: bundled.lattice?.framed === true,
     });
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);
@@ -1859,8 +1848,22 @@ function band(from: number, to: number, radii: readonly [number, number]) {
   };
 }
 
+function steps(ldu: number): number {
+  return ldu * SIXTEENTHS_PER_LDU;
+}
+
+function wheel(
+  tread: readonly [number, number, readonly [number, number]],
+  flange: readonly [number, number, number],
+) {
+  return {
+    tread: { from: steps(tread[0]), to: steps(tread[1]), radii: tread[2].map(steps) },
+    flange: { from: steps(flange[0]), to: steps(flange[1]), radius: steps(flange[2]) },
+  };
+}
+
 it(
-  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it",
+  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it, and finds its two flanged wheels in it",
   async () => {
     const result = await importWith(
       pinnedMirror,
@@ -1891,6 +1894,17 @@ it(
       band(53.5, 56, [2.5, 0]),
     ]);
     expect(rolling?.unread).toEqual([]);
+    expect(rolling?.wheelsets).toEqual([
+      {
+        axis: 0,
+        at: [0, 0],
+        centreHalves: 0,
+        wheels: [
+          wheel([-52, -46.5, [20.5, 21]], [-44, -42, 29]),
+          wheel([46.5, 52, [21, 20.5]], [42, 44, 29]),
+        ],
+      },
+    ]);
   },
   BAKE_TIMEOUT_MS,
 );

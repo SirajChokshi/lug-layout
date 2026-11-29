@@ -1,4 +1,4 @@
-export { bakeReceptors, type BakeReceptors } from "./bake-receptors.ts";
+export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
@@ -48,8 +48,10 @@ export {
   importStudioFile,
   MirrorPartExists,
   prepareStudioImport,
+  studioSource,
   type StudioPrepared,
   type StudioReport,
+  type StudioSource,
 } from "./studio-import.ts";
 export {
   LdrawMirror,
@@ -101,6 +103,8 @@ export {
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type StudioSourceRequest,
+  type WarmCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,

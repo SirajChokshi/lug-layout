@@ -25,6 +25,7 @@ import type {
   BundleManifest,
   CatalogPart,
   LibraryPartsFile,
+  OmrSetsFile,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -45,6 +46,7 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import type { IEditor } from "./editor.ts";
 import { chosen } from "./editor-choice.test-support.ts";
+import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WORLD_PER_NDC = 10_000;
@@ -55,8 +57,8 @@ const WOBBLE_LDU = 10;
 const SETTLE_FRAMES = 10_000;
 const PLACED_MODEL_NAME = "10185-1";
 const PLACED_MODEL = `omr:${PLACED_MODEL_NAME}`;
-const RAISED_MODULE_NAME = "mils-plain";
-const RAISED_MODULE = `generated:${RAISED_MODULE_NAME}`;
+const RAISED_MODULE_NAME = "terrain-module";
+const RAISED_MODULE = `omr:${RAISED_MODULE_NAME}`;
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -78,7 +80,10 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 class ModelSubsetLoader implements IPartBundleLoader {
-  constructor(private readonly loader: IPartBundleLoader) {}
+  constructor(
+    private readonly loader: IPartBundleLoader,
+    private readonly userFiles: IPartBundleLoader,
+  ) {}
 
   loadManifestFile(): Promise<string> {
     return this.loader.loadManifestFile();
@@ -86,8 +91,13 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   async loadIndex(lod: BundleLod): Promise<BundleIndex> {
     const index = await this.loader.loadIndex(lod);
-    const loaded = [PLACED_MODEL_NAME, RAISED_MODULE_NAME];
-    return { ...index, models: index.models.filter((m) => loaded.includes(m.name)) };
+    const raised = (await this.userFiles.loadIndex(lod)).models
+      .filter((m) => m.name === RAISED_MODULE_NAME)
+      .map((m) => ({ ...m, origin: "omr" as const }));
+    return {
+      ...index,
+      models: [...index.models.filter((m) => m.name === PLACED_MODEL_NAME), ...raised],
+    };
   }
 
   loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
@@ -98,8 +108,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadPartShape(lod, part);
   }
 
-  loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
-    return this.loader.loadModelRecord(lod, name);
+  async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
+    if (name !== RAISED_MODULE_NAME) return this.loader.loadModelRecord(lod, name);
+    const record = await this.userFiles.loadModelRecord(lod, name);
+    return { ...record, entry: { ...record.entry, origin: "omr" } };
   }
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
@@ -145,6 +157,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
     return this.loader.loadLibraryParts(lod);
+  }
+
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    return this.loader.loadOmrSets(lod);
   }
 
   importContext(lod: BundleLod): Promise<ImportContext> {
@@ -250,7 +266,9 @@ async function startEditor(): Promise<StartedEditor> {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader));
+  container
+    .rebind(PART_BUNDLE_LOADER)
+    .toConstantValue(new ModelSubsetLoader(realLoader, fixtureBundleLoader()));
   container.rebind(SCENE_BACKEND).toConstantValue(new TopDownBackend());
   const editor = container.get(EDITOR);
   const canvas = {

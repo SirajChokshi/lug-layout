@@ -1,6 +1,6 @@
 import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
-import type { BakeReceptors } from "./bake-receptors.ts";
+import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
   CompilerBake,
@@ -9,6 +9,7 @@ import {
   type BakeShard,
   CompilerError,
   CompilerModelRead,
+  CompilerWheelsetRides,
   StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
@@ -22,6 +23,8 @@ import {
   type CompilerVehicle,
   type CompilerVehicles,
   type ModelSection,
+  type RidesHead,
+  type RollingSurface,
 } from "@brr/schema/bundle";
 import { BlueBrickRead } from "@brr/schema/bluebrick";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -123,12 +126,12 @@ export interface BakeInputs {
 
 export interface VisibilityBakeRequest extends BakeInputs {
   readonly shard: BakeShard & { readonly visibilityOnly: true };
-  readonly receptors?: never;
+  readonly faces?: never;
 }
 
 export interface PlacementBakeRequest extends BakeInputs {
   readonly shard?: BakeShard & { readonly visibilityOnly: false };
-  readonly receptors: BakeReceptors;
+  readonly faces: BakeFaces;
 }
 
 export type BakeRequest = VisibilityBakeRequest | PlacementBakeRequest;
@@ -157,7 +160,12 @@ export interface BakeFailure {
 
 export type BakeOutcome = BakedModel | Need | BakeFailure;
 
-export type BakeNeedsRequest = Pick<BakeInputs, "source" | "drawn" | "studPrimitives" | "vehicles">;
+export type BakeNeedsRequest = Pick<
+  BakeInputs,
+  "source" | "drawn" | "studPrimitives" | "vehicles"
+> & {
+  readonly faces?: BakeFaces;
+};
 
 export type BakeNeeds = { readonly status: "complete" } | Need;
 
@@ -174,19 +182,20 @@ function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
 }
 
-function receptorSegments(receptors: BakeReceptors): Segments {
+function faceSegments(faces: BakeFaces): Segments {
   return {
-    receptorParts: valueBytes(receptors.instanceParts),
-    receptorStarts: valueBytes(receptors.partStarts),
-    receptorSixteenths: valueBytes(receptors.sixteenths),
-    receptorDirections: receptors.directions,
-    receptorCaps: receptors.caps,
-    receptorSlides: receptors.slides,
-    receptorGroups: utf8.encode(JSON.stringify(receptors.groups)),
-    receptorSectionStarts: valueBytes(receptors.sectionStarts),
-    receptorSectionCodes: receptors.sectionCodes,
-    receptorSectionSizes: valueBytes(receptors.sectionSizes),
-    receptorSectionLengths: valueBytes(receptors.sectionLengths),
+    faceParts: valueBytes(faces.instanceParts),
+    faceStarts: valueBytes(faces.partStarts),
+    faceSixteenths: valueBytes(faces.sixteenths),
+    faceDirections: faces.directions,
+    faceGenders: faces.genders,
+    faceCaps: faces.caps,
+    faceSlides: faces.slides,
+    faceGroups: utf8.encode(JSON.stringify(faces.groups)),
+    faceSectionStarts: valueBytes(faces.sectionStarts),
+    faceSectionCodes: faces.sectionCodes,
+    faceSectionSizes: valueBytes(faces.sectionSizes),
+    faceSectionLengths: valueBytes(faces.sectionLengths),
   };
 }
 
@@ -268,6 +277,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             phaseZ: lattice.phase[1],
             aabbMin: lattice.aabb.min,
             aabbMax: lattice.aabb.max,
+            framed: lattice.framed === true,
           },
     latticeIssue: header.latticeIssue ?? null,
     studCover: {
@@ -431,6 +441,15 @@ export class BrickCompiler {
     return decodedOrThrow(decode(StudioRead, header), "brick-compile readStudio");
   }
 
+  wheelsetRides(
+    surfaces: ReadonlyArray<RollingSurface>,
+    heads: ReadonlyArray<RidesHead>,
+  ): CompilerWheelsetRides["wheelsets"] {
+    const { header } = this.call({ op: "wheelsetRides", surfaces, heads }, {});
+    return decodedOrThrow(decode(CompilerWheelsetRides, header), "brick-compile wheelsetRides")
+      .wheelsets;
+  }
+
   readBlueBrick(bbm: Uint8Array): BlueBrickRead {
     const { header } = this.call({ op: "readBlueBrick" }, { bbm });
     return decodedOrThrow(decode(BlueBrickRead, header), "brick-compile readBlueBrick");
@@ -467,7 +486,11 @@ export class BrickCompiler {
   ): BakeNeeds {
     const { header } = this.call(
       { op: "bakeNeeds", studPrimitives: request.studPrimitives, vehicles: request.vehicles },
-      { source: utf8.encode(request.source), drawn: request.drawn },
+      {
+        source: utf8.encode(request.source),
+        drawn: request.drawn,
+        ...(request.faces === undefined ? {} : faceSegments(request.faces)),
+      },
       library,
       records,
     );
@@ -479,13 +502,13 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, receptors, ...rest } = request;
+    const { drawn, source, faces, ...rest } = request;
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
         source: utf8.encode(source),
         drawn,
-        ...(receptors === undefined ? {} : receptorSegments(receptors)),
+        ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,
       records,

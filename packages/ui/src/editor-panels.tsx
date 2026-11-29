@@ -1016,7 +1016,7 @@ export function EditorHud({
 }
 
 const MOUSE_HINT =
-  "Right-drag orbits (pans in the 2D plan). Middle, Space or Shift-drag pans. Pinch or the wheel zooms at the cursor. Arrows nudge selected models and track pieces one stud, otherwise pan; Shift-arrows orbit. Double-click selects a track run (Shift: all joined track).";
+  "Right-drag orbits (pans in the 2D plan). Middle, Space or Shift-drag pans. Pinch or the wheel zooms at the cursor. Arrows nudge selected models and track pieces one stud, otherwise pan; Shift-arrows orbit. Double-click selects a track run (Shift adds all the track joined to it).";
 
 export function EditorFooter({ disclaimer }: { readonly disclaimer: string }) {
   return (

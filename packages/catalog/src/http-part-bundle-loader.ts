@@ -17,6 +17,7 @@ import {
   CreditTableFile,
   CrosswalkFile,
   LibraryPartsFile,
+  OmrSetsFile,
   ModelFile,
   PartShape,
   PartTableFile,
@@ -103,7 +104,13 @@ const FAR_LOD: BundleLod = "far";
 function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
   if (lattice === null) return null;
   const [phaseX, phaseZ] = lattice.phase;
-  return { phaseX, phaseZ, aabbMin: lattice.aabb.min, aabbMax: lattice.aabb.max };
+  return {
+    phaseX,
+    phaseZ,
+    aabbMin: lattice.aabb.min,
+    aabbMax: lattice.aabb.max,
+    framed: lattice.framed === true,
+  };
 }
 
 function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCells | null {
@@ -679,6 +686,12 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const { libraryParts } = await this.loadIndex(lod);
     if (libraryParts === undefined) return null;
     return this.json(LibraryPartsFile, `${lod}/${libraryParts.file}`);
+  }
+
+  async loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    const { omrSets } = await this.loadIndex(lod);
+    if (omrSets === undefined) return null;
+    return this.json(OmrSetsFile, `${lod}/${omrSets.file}`);
   }
 
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {

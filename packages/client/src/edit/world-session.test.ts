@@ -53,6 +53,7 @@ import { eventDraft } from "../event/event-details.ts";
 import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
+import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type {
   IEditedWorld,
@@ -197,6 +198,12 @@ class BaseplateWorld implements IEditedWorld {
 
   async addImportedModel(): Promise<ModelFileOutcome> {
     return { kind: "refused", reason: "this test imports no models" };
+  }
+
+  prepareImportedModel(): void {}
+
+  async frameSource(): Promise<FrameSource> {
+    throw new Error("this test builds no frame variants");
   }
 
   planContents(): Decoded<PlanContents> {

@@ -6,6 +6,7 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
 import {
+  Box3,
   InstancedMesh,
   Matrix3,
   Matrix4,
@@ -279,6 +280,47 @@ function frameDrawn(backend: ThreeSceneBackend): void {
 function trackEnd(xLdu: number): TrackEndMarker {
   return { xLdu, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" };
 }
+
+const VIEW_WIDTH_PX = 640;
+const VIEW_HEIGHT_PX = 480;
+const TABLE_PLAN_HALF_HEIGHT_LDU = 2_400;
+const CLOSE_PLAN_HALF_HEIGHT_LDU = 240;
+const FAR_EYE_HEIGHT_LDU = 20_000;
+
+function trackEndArrowPx(backend: ThreeSceneBackend): number {
+  const head: Object3D | undefined = backend["trackEndGroup"].children[0]?.children[0];
+  if (!head) throw new Error("no track end arrow is shown");
+  const box = new Box3().setFromObject(head);
+  const middleY = (box.min.y + box.max.y) / 2;
+  const middleZ = (box.min.z + box.max.z) / 2;
+  const camera = backend["camera"];
+  const base = new Vector3(box.min.x, middleY, middleZ).project(camera);
+  const tip = new Vector3(box.max.x, middleY, middleZ).project(camera);
+  return Math.round(
+    Math.hypot(((tip.x - base.x) * VIEW_WIDTH_PX) / 2, ((tip.y - base.y) * VIEW_HEIGHT_PX) / 2),
+  );
+}
+
+it("draws a track end's arrow at its own size up close, and no shorter than 16 px on screen when the 2D plan or the 3D view is zoomed out", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend.setTrackEnds([trackEnd(0)]);
+  const arrowPx = (look: () => void) => {
+    look();
+    return trackEndArrowPx(backend);
+  };
+
+  const tablePlan = arrowPx(() =>
+    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
+  );
+  const closePlan = arrowPx(() =>
+    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
+  );
+  const far3d = arrowPx(() => backend.setView(0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
+
+  expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
+  expect(far3d).toBeGreaterThanOrEqual(16);
+});
 
 function edgeMarker(minX: number): EdgeMarker {
   return { kind: "open", box: { minX, minY: 0, minZ: 0, maxX: minX + 20, maxY: 8, maxZ: 20 } };

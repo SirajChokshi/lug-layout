@@ -1,14 +1,18 @@
 import type { IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
+  BundleThenLibraryConnectors,
   LdrawMirror,
+  LibraryConnectorStore,
   ModelImportEngine,
+  NO_BYTE_CACHE,
   layoutParts,
   type FetchFunction,
   type ImportResult,
   type LayoutPart,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
+  type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readFile } from "node:fs/promises";
@@ -35,7 +39,47 @@ export function pinnedOmrModel(file: string): Promise<string> {
 
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
+const libraryConnectorsRoot = new URL(
+  "../../../../tools/asset-pipeline/dist/library-connectors/",
+  import.meta.url,
+);
+const LIBRARY_CONNECTORS_URL = "https://library-connectors.test/";
+
+const libraryConnectorFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(LIBRARY_CONNECTORS_URL.length), libraryConnectorsRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
+
+async function bundleThenLibrary(
+  loader: IPartBundleLoader,
+  lod: BundleLod,
+): Promise<PartConnectorSource> {
+  const context = await loader.importContext(lod);
+  const bundle: PartConnectorSource = { read: (partId) => loader.readPartConnectors(lod, partId) };
+  if (context.libraryConnectors === null) return bundle;
+  const library = new LibraryConnectorStore(
+    LIBRARY_CONNECTORS_URL,
+    context.libraryConnectors,
+    libraryConnectorFiles,
+    NO_BYTE_CACHE,
+  ).source({ source: context.source, sectionVocabulary: context.sectionVocabulary.sha256 });
+  return new BundleThenLibraryConnectors(bundle, library);
+}
+
+export function servedConnectors(
+  loader: IPartBundleLoader,
+  lod: BundleLod = "standard",
+): PartConnectorSource {
+  let composed: Promise<PartConnectorSource> | null = null;
+  return {
+    read: async (partId) => (await (composed ??= bundleThenLibrary(loader, lod))).read(partId),
+  };
+}
+
 export class InThreadModelImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
@@ -76,6 +120,10 @@ export class InThreadModelImporter implements IModelImporter {
 
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: Studio files are not imported in this test`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: Studio files are not read in this test`));
   }
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {

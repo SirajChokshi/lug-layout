@@ -167,6 +167,8 @@ pub enum Reply {
     },
     #[serde(rename = "failed")]
     BakeFailed { message: String },
+    #[serde(rename = "rides")]
+    WheelsetRides { wheelsets: serde_json::Value },
     #[serde(rename = "error")]
     Error { message: String },
 }
@@ -387,6 +389,8 @@ pub struct Lattice {
     phase_layer_studs: usize,
     phase_layer_agreeing: usize,
     aabb: Aabb,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    framed: bool,
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -400,6 +404,7 @@ impl From<&ModelLattice> for Lattice {
                 min: lattice.aabb_min,
                 max: lattice.aabb_max,
             },
+            framed: lattice.framed,
         }
     }
 }

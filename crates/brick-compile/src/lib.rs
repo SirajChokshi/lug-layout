@@ -34,6 +34,7 @@ pub mod top_surface;
 pub mod trig;
 pub mod vehicle;
 pub mod voxel;
+pub mod wheelset;
 pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};

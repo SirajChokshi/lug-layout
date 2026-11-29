@@ -19,6 +19,11 @@ import {
   type StudioPart,
 } from "./studio-mapping.ts";
 
+export interface StudioSource {
+  readonly ldraw: string;
+  readonly customFiles: ReadonlyArray<CustomSource>;
+}
+
 export interface StudioReport {
   readonly file: string;
   readonly entry: string;
@@ -81,14 +86,12 @@ export async function prepareStudioImport(
   };
 }
 
-export async function importStudioFile(
-  engine: ModelImportEngine,
+function preparedFrom(
   compiler: BrickCompiler,
   mirror: LdrawMirror,
   input: StudioFileInput,
-  onPlaced: PlacementListener = IGNORE_PLACEMENT,
-): Promise<ImportResult> {
-  const prepared = await prepareStudioImport(
+): Promise<StudioPrepared> {
+  return prepareStudioImport(
     compiler,
     input.job.fileName,
     input.bytes,
@@ -96,6 +99,26 @@ export async function importStudioFile(
     new MirrorPartExists(mirror, new Set(input.job.bundlePartIds)),
     new Set(input.job.ldconfigCodes),
   );
+}
+
+export async function studioSource(
+  compiler: BrickCompiler,
+  mirror: LdrawMirror,
+  input: StudioFileInput,
+): Promise<StudioSource> {
+  const prepared = await preparedFrom(compiler, mirror, input);
+  if (prepared.kind === "rejected") throw new Error(prepared.rejection.message);
+  return { ldraw: prepared.ldraw, customFiles: prepared.customFiles };
+}
+
+export async function importStudioFile(
+  engine: ModelImportEngine,
+  compiler: BrickCompiler,
+  mirror: LdrawMirror,
+  input: StudioFileInput,
+  onPlaced: PlacementListener = IGNORE_PLACEMENT,
+): Promise<ImportResult> {
+  const prepared = await preparedFrom(compiler, mirror, input);
   if (prepared.kind === "rejected") throw new Error(prepared.rejection.message);
   const result = await engine.importText(
     {

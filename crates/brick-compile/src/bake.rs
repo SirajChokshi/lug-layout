@@ -5,7 +5,7 @@ use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
 use crate::cover::{
-    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellsTooLarge,
+    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellLattice, CellsTooLarge,
     CoverInstance, CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid,
     ProbeCache, StudShape,
 };
@@ -20,7 +20,7 @@ use crate::record::{BakeRecord, RecordError};
 use crate::stud_fit::{ReceptorSeats, StudFit};
 use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
-    detect_vehicles_with_bounds, RailHeadBand, Vehicle, VehicleError, VehicleSignatures,
+    detect_vehicles, KnownParts, PartFace, RailHeadBand, RunningGear, Vehicle, VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
@@ -81,6 +81,17 @@ impl std::fmt::Display for PartSpan {
 }
 
 pub type RecordShelf = HashMap<String, Arc<BakeRecord>>;
+
+pub fn known_parts(records: &RecordShelf) -> KnownParts {
+    let mut known = KnownParts::default();
+    for (reference, record) in records {
+        known.bounds.insert(reference.clone(), record.whole_bounds);
+        if let Some(surfaces) = &record.rolling {
+            known.rolling.insert(reference.clone(), surfaces.clone());
+        }
+    }
+    known
+}
 
 enum PartSource {
     Compiled(Box<CompiledPart>),
@@ -509,7 +520,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         };
         model_cover_with(
             &model,
-            lattice.map(|lattice| (lattice.phase, lattice.phase_layer_y)),
+            lattice.map(|lattice| CellLattice {
+                phase: lattice.phase,
+                layer_y: lattice.phase_layer_y,
+                framed: lattice.framed,
+            }),
             shard,
             self.table_depth,
             &mut self.probes,
@@ -524,18 +539,15 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn vehicles(
         &self,
         drawn: &[ModelInstance],
-        signatures: &VehicleSignatures,
+        faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<Vec<Vehicle>, VehicleError> {
-        let recorded = self
-            .index
-            .iter()
-            .filter_map(|(reference, &slot)| match &self.sources[slot] {
-                PartSource::Recorded(record) => Some((reference.clone(), record.whole_bounds)),
-                PartSource::Compiled(_) => None,
-            })
-            .collect();
-        detect_vehicles_with_bounds(self.library, drawn, signatures, rails, recorded)
+        let gear = RunningGear {
+            rails,
+            stud_primitives: &self.options.stud_primitives,
+        };
+        let known = self.records.map(known_parts).unwrap_or_default();
+        detect_vehicles(self.library, drawn, faces, gear, known)
     }
 
     pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {

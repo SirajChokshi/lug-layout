@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle, type Bundle } from "./bundle.ts";
@@ -47,16 +47,11 @@ const FULL_SWEEP_TIMEOUT_FACTOR = 4;
 const FULL_SWEEP = process.env["HELD_OUT_SWEEP"] === "full";
 const MS_PER_SECOND = 1000;
 const ORIGIN = 0;
-const ASSET_PIPELINE = join(REPO_ROOT, "tools/asset-pipeline");
-const PALETTE = join(ASSET_PIPELINE, "palette.json");
+const CUSTOM_MODULE = join(REPO_ROOT, "packages/import/test-data/terrain-module.ldr");
 
-interface PaletteModel {
+interface HoledModule {
   readonly name: string;
-  readonly file: string;
-}
-
-interface Template {
-  readonly name: string;
+  readonly text: string;
   readonly edges: TemplateEdges;
 }
 
@@ -104,17 +99,10 @@ function generatedPairs(pools: BlockPools, seed: number, count: number): ModuleP
   return pairs;
 }
 
-async function templates(pools: BlockPools, bundle: Bundle): Promise<Template[]> {
-  const palette = JSON.parse(await readFile(PALETTE, "utf8")) as {
-    readonly models: ReadonlyArray<PaletteModel>;
-  };
-  const found: Template[] = [];
-  for (const model of palette.models) {
-    const text = await readFile(join(ASSET_PIPELINE, model.file), "utf8").catch(() => null);
-    const edges = text === null ? null : templateEdges(pools, text, bundle.parts);
-    if (edges) found.push({ name: model.name, edges });
-  }
-  return found.toSorted((a, b) => a.name.localeCompare(b.name));
+async function holedModule(pools: BlockPools, bundle: Bundle): Promise<HoledModule | null> {
+  const text = await readFile(CUSTOM_MODULE, "utf8");
+  const edges = templateEdges(pools, text, bundle.parts);
+  return edges ? { name: basename(CUSTOM_MODULE), text, edges } : null;
 }
 
 async function checkCornerModule(
@@ -122,10 +110,10 @@ async function checkCornerModule(
   fetchUrl: FetchFunction,
   pools: BlockPools,
   seed: number,
-  template: Template,
+  neighbour: HoledModule,
 ): Promise<PairOutcome> {
   const started = performance.now();
-  const corner = cornerJoinedModule(pools, seed, template.edges);
+  const corner = cornerJoinedModule(pools, seed, neighbour.edges);
   const { editor, backend, frame, clock } = await startHeadlessEditor(
     BUNDLE_ROOT,
     bundle,
@@ -133,11 +121,8 @@ async function checkCornerModule(
   );
   const path = new EditorPath(editor, backend, frame, clock);
   path.snapRoads(false);
-  const templateItem = editor
-    .snapshot()
-    .catalog.find((item) => item.id.endsWith(`:${template.name}`))?.id;
-  if (templateItem === undefined) throw new Error(`the catalog lists no item for ${template.name}`);
-  const templatePose = await placeAtOrigin(path, templateItem);
+  const neighbourItem = await path.importModel({ name: neighbour.name, text: neighbour.text });
+  const neighbourPose = await placeAtOrigin(path, neighbourItem);
   const moduleItem = await path.importModel({
     name: corner.module.names.file,
     text: corner.module.text,
@@ -145,13 +130,13 @@ async function checkCornerModule(
   return {
     seed,
     pins: corner.pins,
-    label: `corner-joined module beside the palette's ${template.name}`,
+    label: `corner-joined module beside the user's own ${neighbour.name}`,
     seconds: (performance.now() - started) / MS_PER_SECOND,
     checks: [
       await cornerModuleCheck(
         path,
-        templateItem,
-        templatePose,
+        neighbourItem,
+        neighbourPose,
         moduleItem,
         corner.offset,
         corner.pins,
@@ -347,13 +332,12 @@ it(
     for (const pair of generatedPairs(pools, seed, pairCount())) {
       outcomes.push(await checkPair(bundle, fetchUrl, pair));
     }
-    const found = await templates(pools, bundle);
+    const neighbour = await holedModule(pools, bundle);
     expect(
-      found.length,
-      "the palette has a flat square module with Technic hole bricks on an edge",
-    ).toBeGreaterThan(0);
-    const template = found[seed % found.length];
-    if (template) outcomes.push(await checkCornerModule(bundle, fetchUrl, pools, seed, template));
+      neighbour,
+      "the user's own terrain module is a flat square module with Technic hole bricks on an edge",
+    ).not.toBeNull();
+    if (neighbour) outcomes.push(await checkCornerModule(bundle, fetchUrl, pools, seed, neighbour));
     const report = markdown(seed, outcomes, (performance.now() - started) / MS_PER_SECOND);
     const results = join(CACHE_ROOT, "results");
     await mkdir(results, { recursive: true });

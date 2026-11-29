@@ -181,7 +181,8 @@ export {
   type PathSampler,
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
-export { pierCourses, type PierCourses } from "./track/pier-courses.ts";
+export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
+export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export {
   INT8_MAX,
@@ -199,7 +200,11 @@ export {
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
 export { TrackPaths } from "./track/track-paths.ts";
-export { trackInsertions, type TrackInsertion } from "./track/track-insertion.ts";
+export {
+  trackInsertions,
+  type InsertionEnds,
+  type TrackInsertion,
+} from "./track/track-insertion.ts";
 export {
   arranged,
   pieceArrangement,
@@ -207,6 +212,7 @@ export {
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
+  crossoverBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,

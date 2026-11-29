@@ -10,9 +10,9 @@ use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
 use brick_compile::connect::{
-    lattice_receptors, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
-    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
-    CONNECTIVITY_LICENSE,
+    lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
+    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
+    TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
@@ -23,11 +23,12 @@ use brick_compile::ldraw::{normalize_reference, parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
-use brick_compile::vehicle::{GuideKind, RailHeadBand, Vehicle, VehicleSignatures};
+use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
 use brick_compile_cli::errata::{apply_omr_errata, parse_omr_errata, OmrErratum, PinnedModel};
-use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_compile_cli::rails::{rail_head_texts, rail_heads};
+use brick_compile_cli::{read_section_vocabulary, stem, verified_patch_paths, LazyLibrary};
 use serde_json::{json, Value};
 
 const DISCLAIMER: &str =
@@ -168,10 +169,6 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
             "lineKind": columns.excluded_line_kind,
         },
     })
-}
-
-fn stem(reference: &str) -> String {
-    reference.trim_end_matches(".dat").replace('/', "-")
 }
 
 fn part_summary(part: &CompiledPart) -> Value {
@@ -341,70 +338,6 @@ fn acknowledged_not_drawn(entry: &Value, file: &str) -> Result<BTreeMap<String, 
         acknowledged.insert(normalize_reference(section), reason.to_string());
     }
     Ok(acknowledged)
-}
-
-fn string_list(value: &Value, label: &str) -> Result<Vec<String>, String> {
-    value
-        .as_array()
-        .ok_or(format!("{label} must be an array"))?
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .map(str::to_string)
-                .ok_or(format!("{label} must hold strings"))
-        })
-        .collect()
-}
-
-fn vehicle_signatures(palette: &Value) -> Result<VehicleSignatures, String> {
-    let parts = &palette["vehicleParts"];
-    Ok(VehicleSignatures {
-        bogie_pivots: string_list(&parts["bogiePivots"], "vehicleParts.bogiePivots")?,
-        pivot_pins: string_list(&parts["pivotPins"], "vehicleParts.pivotPins")?,
-        wheelsets: string_list(&parts["wheelsets"], "vehicleParts.wheelsets")?,
-        wheels: string_list(&parts["wheels"], "vehicleParts.wheels")?,
-        couplers: string_list(&parts["couplers"], "vehicleParts.couplers")?,
-    })
-}
-
-fn is_positive_decimal(text: &str) -> bool {
-    !text.starts_with('-') && text.bytes().any(|digit| (b'1'..=b'9').contains(&digit))
-}
-
-struct RailHeadText {
-    rail_part: String,
-    inner: String,
-    outer: String,
-}
-
-fn rail_head_texts(geometry: &Value) -> Result<Vec<RailHeadText>, String> {
-    geometry["rails"]
-        .as_array()
-        .ok_or("geometry.rails must be an array")?
-        .iter()
-        .map(|rail| {
-            let part = rail["part"]
-                .as_str()
-                .ok_or("rails[].part must be a string")?;
-            let heads = rail["railHeads"]
-                .as_array()
-                .ok_or("rails[].railHeads must be an array")?;
-            let text = |head: &Value, end: &str| {
-                head[end].as_str().map(str::to_string).ok_or(format!(
-                    "rail {part}: railHeads[].{end} must be a decimal string"
-                ))
-            };
-            let outward = heads
-                .iter()
-                .find(|head| head["from"].as_str().is_some_and(is_positive_decimal))
-                .ok_or(format!("rail {part} has no rail head on the +z side"))?;
-            Ok(RailHeadText {
-                rail_part: format!("ldraw:{}", stem(part)),
-                inner: text(outward, "from")?,
-                outer: text(outward, "to")?,
-            })
-        })
-        .collect()
 }
 
 fn vehicle_json(vehicle: &Vehicle) -> Value {
@@ -838,18 +771,13 @@ fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    let signatures = vehicle_signatures(&palette)?;
     let rail_texts = rail_head_texts(&geometry)?;
-    let rails = rail_texts
-        .iter()
-        .map(|rail| RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer))
-        .collect::<Result<Vec<_>, _>>()?;
+    let rails = rail_heads(&rail_texts)?;
     let mut compiler = compiler;
     if let Some(entry) = compiler.as_object_mut() {
         entry.insert(
             "vehicles".into(),
             json!({
-                "parts": palette["vehicleParts"],
                 "railHeads": rail_texts
                     .iter()
                     .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer }))
@@ -969,12 +897,6 @@ fn run(args: &Args) -> Result<(), String> {
                 })
             })
             .collect();
-        let vehicles: Vec<Value> = baker
-            .vehicles(&drawn, &signatures, &rails)
-            .map_err(|e| format!("{file}: {e}"))?
-            .iter()
-            .map(vehicle_json)
-            .collect();
         let mut model_parts: Vec<Value> = Vec::new();
         let mut model_part_index: HashMap<usize, usize> = HashMap::new();
         let mut instance_parts = Vec::with_capacity(drawn.len());
@@ -1019,6 +941,30 @@ fn run(args: &Args) -> Result<(), String> {
             part_transforms.extend(instance.matrix.m);
             of_part.push(submodel_index(instance.submodel));
         }
+        let mut faces_of_part: HashMap<usize, Vec<PartFace>> = HashMap::new();
+        for &index in &instance_global_parts {
+            if faces_of_part.contains_key(&index) {
+                continue;
+            }
+            let path = parts[index]["path"]
+                .as_str()
+                .ok_or_else(|| format!("part summary {} needs a path", parts[index]))?;
+            let faces = published_faces(extraction(&mut extractor, &mut extractions, path))
+                .iter()
+                .filter_map(|published| PartFace::of(&published.face))
+                .collect();
+            faces_of_part.insert(index, faces);
+        }
+        let drawn_faces: Vec<&[PartFace]> = instance_global_parts
+            .iter()
+            .map(|index| faces_of_part[index].as_slice())
+            .collect();
+        let vehicles: Vec<Value> = baker
+            .vehicles(&drawn, &drawn_faces, &rails)
+            .map_err(|e| format!("{file}: {e}"))?
+            .iter()
+            .map(vehicle_json)
+            .collect();
         let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
             .iter()
             .map(|&index| &shapes[index])
@@ -1071,13 +1017,19 @@ fn run(args: &Args) -> Result<(), String> {
             ));
         }
         let lattice_json = match &lattice {
-            Some(lattice) => json!({
-                "phase": lattice.phase,
-                "phaseLayerY": lattice.phase_layer_y,
-                "phaseLayerStuds": lattice.phase_layer_votes,
-                "phaseLayerAgreeing": lattice.phase_layer_agreeing,
-                "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
-            }),
+            Some(lattice) => {
+                let mut value = json!({
+                    "phase": lattice.phase,
+                    "phaseLayerY": lattice.phase_layer_y,
+                    "phaseLayerStuds": lattice.phase_layer_votes,
+                    "phaseLayerAgreeing": lattice.phase_layer_agreeing,
+                    "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
+                });
+                if lattice.framed {
+                    value["framed"] = json!(true);
+                }
+                value
+            }
             None => Value::Null,
         };
         let model_file = format!("model-{}.json", stem(name));
@@ -1146,9 +1098,6 @@ fn run(args: &Args) -> Result<(), String> {
         }
         if !applied_errata.is_empty() {
             manifest_entry["errata"] = errata_json(&applied_errata);
-        }
-        if !entry["role"].is_null() {
-            manifest_entry["role"] = entry["role"].clone();
         }
         if args.lod == Lod::Far {
             let model_ldraw = json!({
@@ -1300,51 +1249,5 @@ fn main() -> ExitCode {
             eprintln!("brick-compile: {message}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rail_head_texts;
-    use serde_json::json;
-
-    fn rail(heads: serde_json::Value) -> serde_json::Value {
-        json!({ "rails": [{ "part": "custom-rail.dat", "railHeads": heads }] })
-    }
-
-    #[test]
-    fn a_rail_is_read_from_its_head_whose_from_is_a_positive_decimal() {
-        let geometry = rail(json!([
-            { "from": "-53.1", "to": "-46.9" },
-            { "from": "46.9", "to": "53.1" }
-        ]));
-        let rails = rail_head_texts(&geometry).expect("the rail has a positive head");
-        let head = &rails[0];
-        assert_eq!(
-            (
-                head.rail_part.as_str(),
-                head.inner.as_str(),
-                head.outer.as_str()
-            ),
-            ("ldraw:custom-rail", "46.9", "53.1")
-        );
-    }
-
-    #[test]
-    fn a_head_above_zero_is_positive_however_small_its_float_would_be() {
-        let tiny = format!("0.{}1", "0".repeat(399));
-        let geometry = rail(json!([{ "from": tiny, "to": "6.2" }]));
-        let rails = rail_head_texts(&geometry).expect("a head above zero is positive");
-        assert_eq!(rails[0].inner, tiny);
-    }
-
-    #[test]
-    fn a_rail_whose_heads_start_at_zero_or_below_is_refused() {
-        let geometry = rail(json!([
-            { "from": "-53.1", "to": "-46.9" },
-            { "from": "0", "to": "6.2" },
-            { "from": "0.000", "to": "6.2" }
-        ]));
-        assert!(rail_head_texts(&geometry).is_err());
     }
 }

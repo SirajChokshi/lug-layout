@@ -13,6 +13,7 @@ use crate::rolling::{read_rolling, PartRolling, Roundness};
 use crate::technic::{self, TechnicPart, TechnicPrimitives};
 use crate::top_surface::{ExactCorners, TopSurface};
 use crate::voxel::VOXEL_NOTE;
+use crate::wheelset::{wheelsets, WheelsetProfile};
 
 pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";
@@ -182,6 +183,16 @@ fn standard_geometry<L: Library>(
             .collect(),
         exact: flattened.exact,
     })
+}
+
+pub fn standard_rolling<L: Library>(
+    library: &L,
+    path: &str,
+    stud_primitives: &[String],
+    roundness: Roundness,
+) -> Result<PartRolling, CompileError> {
+    let standard = standard_geometry(library, path, stud_primitives)?;
+    Ok(read_rolling(&standard.triangles, roundness))
 }
 
 pub const NO_STUD_RING: &str =
@@ -393,6 +404,11 @@ impl CompiledPart {
         }
         if let Some(rolling) = &self.rolling {
             extras["rolling"] = rolling.to_json();
+            let wheelsets = wheelsets(&rolling.surfaces);
+            if !wheelsets.is_empty() {
+                extras["rolling"]["wheelsets"] =
+                    wheelsets.iter().map(WheelsetProfile::to_json).collect();
+            }
         }
         if let Some(top_surface) = &self.top_surface {
             extras["topSurface"] = top_surface.to_json();

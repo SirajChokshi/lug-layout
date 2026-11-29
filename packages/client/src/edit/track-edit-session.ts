@@ -1,7 +1,14 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { LegoTrackSystem, PoseStatus, TrackPiece } from "@brr/schema/bundle";
-import type { LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
-import { PLATE_LDU, QUARTER_TURN_16, STUD_LDU, ZETA16_ORDER, type Pose16 } from "@brr/math";
+import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
+import {
+  PLATE_LDU,
+  QUARTER_TURN_16,
+  STUD_LDU,
+  ZETA16_ORDER,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
 import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -300,16 +307,19 @@ const TRACK_BLUEPRINT_GROUP_LABEL = "Track blueprints";
 const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   oval: "Oval",
   "passing-siding": "Passing siding",
+  crossover: "Crossover",
   "reversing-loop": "Reversing loop",
 };
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
   "passing-siding": ["passing loop", "loop"],
+  crossover: ["double track", "cross over"],
   "reversing-loop": ["balloon loop", "return loop"],
 };
 const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   oval: 2,
   "passing-siding": 2,
+  crossover: null,
   "reversing-loop": null,
 };
 const TRACK_PIECE_GROUP = "track-pieces";
@@ -345,13 +355,34 @@ type HeldSource =
       readonly hand: number;
     };
 
+interface HeldAim {
+  readonly hitX: number;
+  readonly hitZ: number;
+  readonly latticeX: number;
+  readonly latticeZ: number;
+}
+
 interface HeldPiece {
   readonly source: HeldSource;
   readonly arrangement: TrackArrangement;
   readonly connector: number;
   readonly heading: number;
+  readonly insertEnds: InsertionEnds | null;
   readonly snap: PieceSnap | null;
   readonly blocked: TrackBlockView | null;
+  readonly aim: HeldAim | null;
+}
+
+function linesApartStuds({ ends }: TrackArrangement): number {
+  const across = ends.map((end) => zeta16ToStuds(end.position).z);
+  return Math.round(Math.max(...across) - Math.min(...across));
+}
+
+function heldBlueprintLabel(blueprint: TrackBlueprint, arrangement: TrackArrangement): string {
+  const label = BLUEPRINT_LABELS[blueprint];
+  return blueprint === "crossover"
+    ? `${label}, tracks ${linesApartStuds(arrangement)} studs apart`
+    : label;
 }
 
 function undrawableTrack(
@@ -517,7 +548,16 @@ export class TrackEditSession implements ITrackEditSession {
     this.held =
       source === null || arrangement === null
         ? null
-        : { source, arrangement, connector: 0, heading: 0, snap: null, blocked: null };
+        : {
+            source,
+            arrangement,
+            connector: 0,
+            heading: 0,
+            insertEnds: null,
+            snap: null,
+            blocked: null,
+            aim: null,
+          };
     this.backend.setGhost(null);
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
@@ -556,18 +596,11 @@ export class TrackEditSession implements ITrackEditSession {
       this.backend.setGhost(null);
       return null;
     }
-    this.trackWorld.ensureObstacles();
-    const snap = track.snapArrangement(
-      held.arrangement,
-      held.connector,
-      hitX,
-      hitZ,
-      latticeX,
-      latticeZ,
-      held.heading,
-    );
+    const snap = this.snapHeld(track, held, hitX, hitZ, latticeX, latticeZ);
     const blocked = this.heldBlock(track, held, snap);
-    if (snap !== held.snap || blocked !== held.blocked) this.held = { ...held, snap, blocked };
+    if (snap !== held.snap || blocked !== held.blocked) {
+      this.held = { ...held, snap, blocked, aim: { hitX, hitZ, latticeX, latticeZ } };
+    }
     const ghost = track.arrangementGhost(
       held.arrangement,
       snap.placement,
@@ -977,19 +1010,58 @@ export class TrackEditSession implements ITrackEditSession {
   turnHeld(direction: TurnDirection): void {
     const held = this.held;
     if (!held) return;
+    const inserted = held.snap?.ends;
+    if (inserted) {
+      this.reaim({ ...held, insertEnds: [inserted[1], inserted[0]], connector: 0 });
+      return;
+    }
     const free = !held.snap || (held.snap.end === null && held.snap.replaces.size === 0);
-    this.held = free
-      ? {
-          ...held,
-          heading: (held.heading + direction * QUARTER_TURN_16 + ZETA16_ORDER) % ZETA16_ORDER,
-        }
-      : { ...held, connector: held.connector + direction };
+    this.reaim(
+      free
+        ? {
+            ...held,
+            heading: (held.heading + direction * QUARTER_TURN_16 + ZETA16_ORDER) % ZETA16_ORDER,
+          }
+        : { ...held, connector: held.connector + direction },
+    );
   }
 
   nextConnector(): void {
     const held = this.held;
     if (!held) return;
-    this.held = { ...held, connector: held.connector + 1 };
+    this.reaim({ ...held, connector: held.connector + 1 });
+  }
+
+  private reaim(held: HeldPiece): void {
+    const track = this.trackWorld.drawing();
+    const { aim } = held;
+    if (!track || !aim || !held.snap) {
+      this.held = held;
+      return;
+    }
+    const snap = this.snapHeld(track, held, aim.hitX, aim.hitZ, aim.latticeX, aim.latticeZ);
+    this.held = { ...held, snap, blocked: this.heldBlock(track, held, snap) };
+  }
+
+  private snapHeld(
+    track: TrackDrawing,
+    held: HeldPiece,
+    hitX: number,
+    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
+  ): PieceSnap {
+    this.trackWorld.ensureObstacles();
+    return track.snapArrangement(
+      held.arrangement,
+      held.connector,
+      hitX,
+      hitZ,
+      latticeX,
+      latticeZ,
+      held.heading,
+      held.insertEnds,
+    );
   }
 
   mirror(): string | null {
@@ -999,7 +1071,12 @@ export class TrackEditSession implements ITrackEditSession {
     const source = this.mirroredSource(track, held.source);
     const arrangement = source && this.arrangementOf(track, source);
     if (!source || !arrangement) return null;
-    this.held = { ...held, source, arrangement };
+    const inserted = held.snap?.ends;
+    this.reaim(
+      inserted
+        ? { ...held, source, arrangement, insertEnds: inserted, connector: 0 }
+        : { ...held, source, arrangement },
+    );
     return this.heldItem(track, source);
   }
 
@@ -1049,10 +1126,10 @@ export class TrackEditSession implements ITrackEditSession {
       : blueprintId(source.blueprint, track.activeSystem);
   }
 
-  private heldLabel(track: TrackDrawing, { source }: HeldPiece): string {
+  private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
     return source.kind === "piece"
       ? track.pieceByIndex(source.catalogIndex).piece.title
-      : BLUEPRINT_LABELS[source.blueprint];
+      : heldBlueprintLabel(source.blueprint, arrangement);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {
@@ -1262,7 +1339,7 @@ export class TrackEditSession implements ITrackEditSession {
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
-          : BLUEPRINT_LABELS[source.blueprint],
+          : heldBlueprintLabel(source.blueprint, held.arrangement),
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,

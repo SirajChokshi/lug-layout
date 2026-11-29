@@ -12,20 +12,15 @@ import {
 } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import {
-  addExactRational,
-  compareExactRational,
   conjugateZeta16,
-  exactRationalFromDecimal,
   exactRationalFromFloat64,
   exactRationalToFloat64,
   formatExactDecimal,
   formatExactRational,
   HALF_TURN_16,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-  multiplyExactRational,
   normalizeHeading16,
   rotateZeta16,
-  subtractExactRational,
   subtractZeta16,
   ZETA16_ORDER,
   ZETA16_ZERO,
@@ -37,24 +32,32 @@ import {
   type ExactRationalText,
   type Zeta16,
 } from "@brr/math";
-import { exactPlacements, type ExactPlacement } from "../ldraw/exact-walk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { metaValues } from "../ldraw/parse.ts";
 import {
   flatPolygons,
   railHeadsAtEnd,
   railSection,
-  scanEndAt,
+  type RailSection,
   type PlanPoint,
   type ScanEnd,
 } from "./rail-heads.ts";
 import {
+  identifyEndRail,
+  measuredRails,
+  midpointOf,
+  type EndRail,
+  type MeasuredRail,
+} from "./end-rails.ts";
+import { measureRailProfile } from "./rail-profile.ts";
+import {
+  entryInwardAngle,
   findTrackEnds,
   LDU_PER_STUD,
   PART_FRAME_HEADING_GRID,
   relativeToEntry,
-  type MarkerEnd,
-  type TrackEndMarker,
+  type FaceTrackEnd,
+  type TrackEndPose,
 } from "./track-ends.ts";
 import { measureCurve, type CurveMeasurement, type MeasuredEnd } from "./measured-curve.ts";
 import { fitRoutePath, type FittedPath, type RoutePose } from "./track-paths.ts";
@@ -87,6 +90,9 @@ export interface ConnectorCheck {
   readonly markerResidualLdu: number;
   readonly railCentreOffsetLdu: ExactRationalText | null;
   readonly railHalfSpacingLdu: ExactRationalText | null;
+  readonly railPart: string | null;
+  readonly railResidualLdu: number | null;
+  readonly rail: string;
 }
 
 export interface RouteCheck {
@@ -162,7 +168,7 @@ function helpRotationPoint(library: LdrawLibrary, part: string): PlanPoint | nul
 function arcFromHelp(
   library: LdrawLibrary,
   part: string,
-  ends: ReadonlyArray<MarkerEnd>,
+  ends: ReadonlyArray<TrackEndPose>,
   exit: TrackEnd,
 ): ExactEnd | null {
   const pivot = helpRotationPoint(library, part);
@@ -182,7 +188,7 @@ function arcFromHelp(
     position,
     heading: exit.headingSteps,
     status: "unverified",
-    derivation: `arc: radius ${radiusStuds} studs from the file's !HELP rotation point (${pivot.x}/${pivot.z}), turn ${turn} step from the end markers; not certified (no unique field candidate within the file's precision)`,
+    derivation: `arc: radius ${radiusStuds} studs from the file's !HELP rotation point (${pivot.x}/${pivot.z}), turn ${turn} step from the end faces; not certified (no unique field candidate within the file's precision)`,
     residualLdu: residualLdu(position, exit),
   };
 }
@@ -190,7 +196,7 @@ function arcFromHelp(
 function exactEnd(
   library: LdrawLibrary,
   part: string,
-  ends: ReadonlyArray<MarkerEnd>,
+  ends: ReadonlyArray<TrackEndPose>,
   end: TrackEnd,
   index: number,
 ): ExactEnd {
@@ -275,10 +281,8 @@ interface EntryFrame {
   readonly inward: number;
 }
 
-function entryFrame(entry: MarkerEnd): EntryFrame {
-  const inward =
-    Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID) * PART_FRAME_HEADING_GRID;
-  return { origin: { x: entry.x, z: entry.z }, inward };
+function entryFrame(entry: TrackEndPose): EntryFrame {
+  return { origin: { x: entry.x, z: entry.z }, inward: entryInwardAngle(entry) };
 }
 
 function toPartFrame(frame: EntryFrame, point: PlanPoint): PlanPoint {
@@ -325,52 +329,40 @@ function partFrameInBundle(frame: EntryFrame): v.InferInput<typeof TrackPiece>["
   return { xLdu: x, zLdu: -z, headingHalfSteps: halfSteps };
 }
 
-function squaredPlanDistance(placement: ExactPlacement, point: PlanPoint): ExactRational {
-  const [x, , z] = placement.origin;
-  const dx = subtractExactRational(exactRationalFromDecimal(x), exactRationalFromFloat64(point.x));
-  const dz = subtractExactRational(exactRationalFromDecimal(z), exactRationalFromFloat64(point.z));
-  return addExactRational(multiplyExactRational(dx, dx), multiplyExactRational(dz, dz));
-}
-
-function nearestEndSleeper(
-  endSleepers: ReadonlyArray<ExactPlacement>,
-  point: PlanPoint,
-): ExactPlacement {
-  const [first, ...rest] = endSleepers;
-  if (first === undefined) throw new Error("a track part has no end sleepers");
-  return rest.reduce(
-    (nearest, candidate) =>
-      compareExactRational(
-        squaredPlanDistance(candidate, point),
-        squaredPlanDistance(nearest, point),
-      ) < 0
-        ? candidate
-        : nearest,
-    first,
-  );
-}
-
-function endInPart(
-  frame: EntryFrame,
-  end: ExactEnd,
-  endSleepers: ReadonlyArray<ExactPlacement>,
-): ScanEnd {
+function endInPart(frame: EntryFrame, end: ExactEnd, measured: FaceTrackEnd): ScanEnd {
   const pose = poseInEntryFrame(end);
-  const origin = toPartFrame(frame, pose);
-  const heading = pose.heading + Math.PI + frame.inward;
-  return scanEndAt(origin, heading, nearestEndSleeper(endSleepers, origin));
+  return {
+    origin: toPartFrame(frame, pose),
+    heading: pose.heading + Math.PI + frame.inward,
+    faceExtremes: measured.face,
+  };
 }
 
 function exactRationalText(value: ExactRational | undefined): ExactRationalText | null {
   return value === undefined ? null : formatExactRational(value);
 }
 
+function railPartId(rail: EndRail): string | null {
+  return rail.railPart === null ? null : bundlePartId(rail.railPart);
+}
+
+function railChecks(rail: EndRail | undefined, section: RailSection | null | undefined) {
+  const identified = rail !== undefined && rail.railPart !== null;
+  return {
+    railCentreOffsetLdu: identified ? exactRationalText(section?.railCentreOffsetLdu) : null,
+    railHalfSpacingLdu: identified ? exactRationalText(section?.railHalfSpacingLdu) : null,
+    railPart: rail === undefined ? null : railPartId(rail),
+    railResidualLdu: rail?.residualLdu ?? null,
+    rail: rail?.reason ?? "no rail identified",
+  };
+}
+
 export function buildTrackPiece(
   library: LdrawLibrary,
   part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
+  rails: ReadonlyArray<MeasuredRail>,
 ): { readonly piece: v.InferInput<typeof TrackPiece>; readonly checks: PieceChecks } {
-  const ends = findTrackEnds(library, part, markers);
+  const ends = findTrackEnds(library, part);
   const relative = relativeToEntry(ends);
   const measured = relative.map((end, index) => exactEnd(library, part, ends, end, index));
   const order = orderConnectors(measured);
@@ -385,11 +377,24 @@ export function buildTrackPiece(
   const firstEnd = ends[0];
   if (firstEnd === undefined) throw new Error(`${part}: no track ends`);
   const frame = entryFrame(firstEnd);
-  const endSleepers = exactPlacements(library, part, new Set(markers.map((marker) => marker.file)));
-  const scanEnds = ordered.map((end) => endInPart(frame, end, endSleepers));
+  const scanEnds = ordered.map((end, connector) => {
+    const found = ends[order[connector] ?? -1];
+    if (found === undefined) throw new Error(`${part}: lost the face of end ${connector}`);
+    return endInPart(frame, end, found);
+  });
   const [referenceScan] = scanEnds;
   if (referenceScan === undefined) throw new Error(`${part}: no reference end`);
-  const heads = railHeadsAtEnd(flatPolygons(library, part), referenceScan);
+  const flat = flatPolygons(library, part);
+  const endRails = order.map((index) => {
+    const found = ends[index];
+    if (found === undefined) throw new Error(`${part}: lost track end ${index}`);
+    return identifyEndRail(
+      flat,
+      { centre: midpointOf(found.face), outward: found.outward, extremes: found.face },
+      rails,
+    );
+  });
+  const heads = railHeadsAtEnd(flat, referenceScan);
   if (heads === null) throw new Error(`${part}: no rail pair at the reference end`);
   const sections = scanEnds.map((scan) => railSection(heads, scan));
   const referenceSection = sections[0];
@@ -426,12 +431,16 @@ export function buildTrackPiece(
     system: systemOf(part, title),
     joinClass: "lego-train",
     status,
-    connectors: ordered.map((end, index) => ({
-      coefficients: encodeZeta16(conjugateZeta16(end.position)),
-      heading: normalizeHeading16(-end.heading),
-      status: index === 0 ? status : end.status,
-      residualLdu: end.residualLdu,
-    })),
+    connectors: ordered.map((end, index) => {
+      const rail = endRails[index];
+      return {
+        coefficients: encodeZeta16(conjugateZeta16(end.position)),
+        heading: normalizeHeading16(-end.heading),
+        status: index === 0 ? status : end.status,
+        residualLdu: end.residualLdu,
+        railPart: rail === undefined ? null : railPartId(rail),
+      };
+    }),
     routes: fitted.map(({ from, to, path }) => ({
       from,
       to,
@@ -448,8 +457,7 @@ export function buildTrackPiece(
       marker: relative[index]?.marker ?? "",
       derivation: ordered[connector]?.derivation ?? "",
       markerResidualLdu: ordered[connector]?.residualLdu ?? Number.NaN,
-      railCentreOffsetLdu: exactRationalText(sections[connector]?.railCentreOffsetLdu),
-      railHalfSpacingLdu: exactRationalText(sections[connector]?.railHalfSpacingLdu),
+      ...railChecks(endRails[connector], sections[connector]),
     })),
     routes: fitted.map(({ from, to, path }) => ({
       from,
@@ -508,9 +516,9 @@ function arcExit(radiusStuds: number, turn: number): Zeta16 {
   );
 }
 
-function radialJoint(curve: CurveMeasurement, end: MeasuredEnd, radiusLdu: number): MarkerEnd {
+function radialJoint(curve: CurveMeasurement, end: MeasuredEnd, radiusLdu: number): TrackEndPose {
   return {
-    marker: "radial joint plane",
+    provenance: "radial joint plane",
     x: curve.centre.x + radiusLdu * Math.cos(end.radialAngle),
     z: curve.centre.z + radiusLdu * Math.sin(end.radialAngle),
     outward: end.outward,
@@ -574,7 +582,11 @@ function skip(report: MeasuredCurveReport): MeasuredPiece {
   return { piece: null, checks: null, report };
 }
 
-export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): MeasuredPiece {
+export function buildMeasuredCurve(
+  source: MeasuredCurveSource,
+  part: string,
+  rails: ReadonlyArray<MeasuredRail>,
+): MeasuredPiece {
   const curve = measureCurve(source.library, part);
   if (curve === null) {
     return skip(measuredReport(part, null, null, null, false, "no centre of curvature measured"));
@@ -607,7 +619,7 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
   const radiusLdu = radiusStuds * LDU_PER_STUD;
   const lowJoint = radialJoint(curve, low, radiusLdu);
   const highJoint = radialJoint(curve, high, radiusLdu);
-  const headingFrom = (from: MarkerEnd, to: MarkerEnd): number =>
+  const headingFrom = (from: TrackEndPose, to: TrackEndPose): number =>
     Math.round(normalizeAngle(to.outward - entryFrame(from).inward) / STEP_RADIANS) % ZETA16_ORDER;
   const [entry, entryEnd, exitEnd] =
     signedTurn(headingFrom(lowJoint, highJoint)) < 0
@@ -648,14 +660,26 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
     return {
       origin: toPartFrame(frame, pose),
       heading: pose.heading + Math.PI + frame.inward,
-      endSleeperExtremes: [
+      faceExtremes: [
         exactPlanPointOf(across(curve.innermostRingLdu)),
         exactPlanPointOf(across(curve.outermostRingLdu)),
       ],
     };
   };
   const scans = [scanAt(reference, entryEnd), scanAt(exit, exitEnd)] as const;
-  const heads = railHeadsAtEnd(flatPolygons(source.library, part), scans[0]);
+  const flat = flatPolygons(source.library, part);
+  const endRails = ([entryEnd, exitEnd] as const).map((measured, at) =>
+    identifyEndRail(
+      flat,
+      {
+        centre: exactPlanPointOf(faceCentre(curve, measured, radiusLdu)),
+        outward: measured.outward,
+        extremes: scans[at]?.faceExtremes ?? scans[0].faceExtremes,
+      },
+      rails,
+    ),
+  );
+  const heads = railHeadsAtEnd(flat, scans[0]);
   if (heads === null) {
     return skip(
       measuredReport(part, curve, radiusStuds, turn, false, "no rail pair at its entry end"),
@@ -687,12 +711,16 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
     joinClass: "lego-train",
     status: "unverified",
     thirdParty: { source: source.id, vendor: source.vendor },
-    connectors: ends.map((end) => ({
-      coefficients: encodeZeta16(conjugateZeta16(end.position)),
-      heading: normalizeHeading16(-end.heading),
-      status: end.status,
-      residualLdu: end.residualLdu,
-    })),
+    connectors: ends.map((end, index) => {
+      const rail = endRails[index];
+      return {
+        coefficients: encodeZeta16(conjugateZeta16(end.position)),
+        heading: normalizeHeading16(-end.heading),
+        status: end.status,
+        residualLdu: end.residualLdu,
+        railPart: rail === undefined ? null : railPartId(rail),
+      };
+    }),
     routes: [
       { from: 0, to: 1, lengthLdu: path.lengthLdu, segments: path.segments.map(mirrorSegment) },
     ],
@@ -706,8 +734,7 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
       marker: "radial joint plane",
       derivation: end.derivation,
       markerResidualLdu: end.residualLdu,
-      railCentreOffsetLdu: exactRationalText(sections[connector]?.railCentreOffsetLdu),
-      railHalfSpacingLdu: exactRationalText(sections[connector]?.railHalfSpacingLdu),
+      ...railChecks(endRails[connector], sections[connector]),
     })),
     routes: [
       {
@@ -729,13 +756,13 @@ export function buildMeasuredCurve(source: MeasuredCurveSource, part: string): M
 export function buildTrackCatalog(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
-  markers: ReadonlyArray<TrackEndMarker>,
   thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
 ): TrackCatalogReport {
-  const built = parts.map((part) => buildTrackPiece(library, part, markers));
+  const rails = measuredRails(parts.flatMap((part) => measureRailProfile(library, part) ?? []));
+  const built = parts.map((part) => buildTrackPiece(library, part, rails));
   const measured = thirdParty.map((source) => ({
     source: source.id,
-    built: source.parts.map((part) => buildMeasuredCurve(source, part)),
+    built: source.parts.map((part) => buildMeasuredCurve(source, part, rails)),
   }));
   const offered = measured.flatMap(({ built: pieces }) =>
     pieces.flatMap(({ piece, checks }) => (piece && checks ? [{ piece, checks }] : [])),

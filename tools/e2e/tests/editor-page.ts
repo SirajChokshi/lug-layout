@@ -145,6 +145,15 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
+interface CameraView {
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetZ: number;
+  readonly distance: number;
+  readonly yaw: number;
+  readonly pitch: number;
+}
+
 interface PlacementColumns {
   readonly refId: ReadonlyArray<number>;
   readonly x: ReadonlyArray<number>;
@@ -408,6 +417,20 @@ export class EditorPage {
     return this.page.evaluate(
       ({ sx, sy }) => document.elementFromPoint(sx, sy)?.matches("canvas.scene") ?? false,
       point,
+    );
+  }
+
+  async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    const view: CameraView = JSON.parse(
+      (await this.page.locator("#camera-state").textContent()) ?? "",
+    );
+    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
+    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
+    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
+    const toGround = eyeY / (eyeY - y);
+    return (await this.groundMap()).screenOf(
+      eyeX + (x - eyeX) * toGround,
+      eyeZ + (z - eyeZ) * toGround,
     );
   }
 
@@ -918,6 +941,31 @@ export class EditorPage {
     if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
     await swatch.click();
     return this.importOutcome(`${part} ${partInColor}.ldr`);
+  }
+
+  async searchSets(query: string): Promise<Locator> {
+    await this.page.locator(".palette-search").fill(query);
+    const sets = this.page.locator(".palette-more-sets");
+    await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
+    return sets;
+  }
+
+  async pickOmrModel(file: string): Promise<string | null> {
+    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    await model.click();
+    await expect(model).not.toHaveAttribute("aria-busy", "true", {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
+    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    return (await refused.count()) > 0 ? await refused.textContent() : null;
+  }
+
+  async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
+    await UsersOwnParts.of(this.page.context()).learn(file);
+    await this.page
+      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .setInputFiles(file);
+    return this.importOutcome(basename(file));
   }
 
   async refs(): Promise<ReadonlyArray<string>> {

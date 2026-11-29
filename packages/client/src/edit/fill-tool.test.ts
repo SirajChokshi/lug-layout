@@ -204,21 +204,25 @@ describe("filling tables", () => {
     },
   );
 
-  it("fits a 32 × 32 plate only where a whole one lands on the grid inside the table", () => {
+  it("starts 32 × 32 plates at a table's back-left corner, the first stud inside it, on any grid, and takes only whole ones", () => {
     const plate: LocalBox = { min: [-320, -4, -320], max: [320, 0, 320] };
-    const fill = new FillTool(GUIDE_Y);
-    fill.layTables(plate, 0, 8 * STUD_LDU, tables);
+    const fromCorner = [
+      [160, 660],
+      [800, 660],
+      [1440, 660],
+      [2080, 660],
+      [160, 1300],
+      [800, 1300],
+      [1440, 1300],
+      [2080, 1300],
+    ];
 
-    expect(pivots(fill)).toEqual([
-      [160, 800],
-      [800, 800],
-      [1440, 800],
-      [2080, 800],
-      [160, 1440],
-      [800, 1440],
-      [1440, 1440],
-      [2080, 1440],
-    ]);
+    for (const gridStuds of GRIDS_STUDS) {
+      const fill = new FillTool(GUIDE_Y);
+      fill.layTables(plate, 0, gridStuds * STUD_LDU, tables);
+
+      expect(pivots(fill)).toEqual(fromCorner);
+    }
   });
 });
 

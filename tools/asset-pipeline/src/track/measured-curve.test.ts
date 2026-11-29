@@ -108,7 +108,7 @@ function measured(spec: CurveSpec) {
     library: new LdrawLibrary([root]),
     parts: ["TestCurve"],
   };
-  return buildMeasuredCurve(source, "TestCurve");
+  return buildMeasuredCurve(source, "TestCurve", []);
 }
 
 describe("a curve measured from its own mesh", () => {
