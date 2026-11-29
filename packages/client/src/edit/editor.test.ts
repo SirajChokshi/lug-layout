@@ -7048,6 +7048,39 @@ it.each([
   120_000,
 );
 
+const PLATES_AND_A_BRICK_FILE = "plates-and-a-brick-on-the-table.ldr";
+const PLATES_AND_A_BRICK = new URL(
+  `../../../import/test-data/${PLATES_AND_A_BRICK_FILE}`,
+  import.meta.url,
+);
+
+it("rests a user's file of baseplates, road baseplates and a brick on the bare table with every plate's top face at 0 and the brick's underside on the table plane", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const file = await importUserFile(
+    editor,
+    PLATES_AND_A_BRICK_FILE,
+    new Uint8Array(await readFile(PLATES_AND_A_BRICK)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const heights = (part: string) => placedHeights(backend, part).heights;
+
+  expect({
+    poses: posesOf(editor).map((pose) => pose.replace(/^\S+/u, "file")),
+    baseplates: [heights("ldraw:3811"), heights("ldraw:3867")],
+    roadBaseplates: [heights("ldraw:44336p01"), heights("ldraw:30225b")],
+    brickTopFace: heights("ldraw:3001"),
+  }).toEqual({
+    poses: [expect.stringMatching(/ y0$/u)],
+    baseplates: [[0], [0]],
+    roadBaseplates: [[0], [0]],
+    brickTopFace: [20],
+  });
+}, 120_000);
+
 it("refuses to turn a 16 x 32 baseplate into the 3811 beside it", async () => {
   const { editor, backend } = await startEditor([]);
   const place = placer(editor, backend);

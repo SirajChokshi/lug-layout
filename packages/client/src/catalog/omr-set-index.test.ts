@@ -1,7 +1,7 @@
 import { OMR_SETS_FORMAT, type OmrSetsFile } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
-import { OmrSetIndex } from "./omr-set-index.ts";
+import { OmrSetIndex, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 
 const BASE_URL = "https://mirror.test/models/";
 const sha = (digit: string): string => digit.repeat(64);
@@ -29,24 +29,33 @@ const FILE: OmrSetsFile = {
     parts: [314, 677, 787, 411],
   },
   models: {
-    file: ["10022-1_Sleeping-Car.mpd", "4551-1.mpd", "7740-1.mpd"],
-    variant: ["Sleeping Car", "", ""],
-    sha256: [sha("b"), sha("d"), sha("e")],
-    bytes: [18469, 14314, 39155],
-    set: [3, 0, 2],
+    file: ["10022-1_Observation-Car.mpd", "10022-1_Sleeping-Car.mpd", "4551-1.mpd", "7740-1.mpd"],
+    variant: ["Observation Car", "Sleeping Car", "", ""],
+    sha256: [sha("a"), sha("b"), sha("d"), sha("e")],
+    bytes: [17547, 18469, 14314, 39155],
+    set: [3, 3, 0, 2],
   },
 };
 
+const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
+
 function numbers(index: OmrSetIndex, text: string): ReadonlyArray<string> {
-  return index.search(LibraryQuery.parse(text), 10).hits.map((set) => set.number);
+  return index
+    .search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG)
+    .hits.map((set) => set.number);
+}
+
+function variants(index: OmrSetIndex, text: string, inCatalog: ReadonlySet<string>) {
+  return index
+    .search(LibraryQuery.parse(text), 10, inCatalog)
+    .hits.map((set) => [set.number, set.models.map((model) => model.variant)]);
 }
 
 describe("OmrSetIndex", () => {
   const index = new OmrSetIndex(FILE);
 
   it("finds a set by number with its pinned model, downloaded from the index's own base URL", () => {
-    const [crocodile] = index.search(LibraryQuery.parse("4551"), 10).hits;
-    const [santaFe] = index.search(LibraryQuery.parse("sleeping car"), 10).hits;
+    const [crocodile] = index.search(LibraryQuery.parse("4551"), 10, NOTHING_IN_CATALOG).hits;
 
     expect(crocodile?.models).toEqual([
       {
@@ -58,7 +67,9 @@ describe("OmrSetIndex", () => {
         url: `${BASE_URL}4551-1.mpd`,
       },
     ]);
-    expect(santaFe?.models.map((model) => model.variant)).toEqual(["Sleeping Car"]);
+    expect(variants(index, "santa fe", NOTHING_IN_CATALOG)).toEqual([
+      ["10022-1", ["Observation Car", "Sleeping Car"]],
+    ]);
     expect({ size: index.size, modelled: index.modelled }).toEqual({ size: 4, modelled: 3 });
   });
 
@@ -70,5 +81,23 @@ describe("OmrSetIndex", () => {
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);
+  });
+
+  it("leaves out the models the catalog already holds, and a set once it holds them all", () => {
+    expect(variants(index, "santa fe", new Set([`import:${sha("b")}`]))).toEqual([
+      ["10022-1", ["Observation Car"]],
+    ]);
+    expect(
+      variants(index, "santa fe", new Set([`import:${sha("a")}`, `import:${sha("b")}`])),
+    ).toEqual([]);
+  });
+
+  it("names the set and variant a file's SHA-256 pins, and nothing for a file it doesn't", () => {
+    const pinned = pinnedOmrModel(FILE, sha("b"));
+
+    expect(pinned && omrModelLabel(pinned)).toBe(
+      "10022-1 Santa Fe Cars - Set II, Sleeping Car (2002)",
+    );
+    expect(pinnedOmrModel(FILE, sha("f"))).toBeNull();
   });
 });

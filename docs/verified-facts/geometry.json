@@ -1017,8 +1017,46 @@
     }
   ],
   "tablePlane": {
-    "part": "3811",
-    "depthBelowTopLdu": 4
+    "depthBelowTopLdu": 4,
+    "derivation": "h = (lowest upright stud layer at whole-LDU x and z − underside) mod 8 LDU, read from the exact LDraw decimals of every part the bundle ships. A part counts when it can stand only on the table: no receptor from any connector tier sits at its underside, the faces lying at its underside cover the plan of every face it draws (compared exactly), and h ≠ 0. A part with h = 0 lands on the plate lattice with its underside on it, so it never needs the table. Every counted part must share one h, which is the depth; any disagreement fails the pipeline.",
+    "parts": [
+      "ldraw:2358p02",
+      "ldraw:2359p02",
+      "ldraw:2359p03",
+      "ldraw:30225b",
+      "ldraw:309p03",
+      "ldraw:3334",
+      "ldraw:3497",
+      "ldraw:3811",
+      "ldraw:3857",
+      "ldraw:3865",
+      "ldraw:3867",
+      "ldraw:4186",
+      "ldraw:4187",
+      "ldraw:425p01",
+      "ldraw:44336p01",
+      "ldraw:44336p02",
+      "ldraw:44336p03",
+      "ldraw:44336p04",
+      "ldraw:44341p01",
+      "ldraw:44341p02",
+      "ldraw:44342p01",
+      "ldraw:44342p02",
+      "ldraw:44343p01",
+      "ldraw:44343p02",
+      "ldraw:44343p03",
+      "ldraw:4478p01",
+      "ldraw:51595",
+      "ldraw:51595p01",
+      "ldraw:51595p02",
+      "ldraw:51595p03",
+      "ldraw:608p02",
+      "ldraw:6099p02",
+      "ldraw:611p01",
+      "ldraw:612p01",
+      "ldraw:613p01",
+      "ldraw:80547"
+    ]
   },
   "roadStudZones": [
     {

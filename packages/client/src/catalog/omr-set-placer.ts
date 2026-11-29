@@ -4,7 +4,7 @@ import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
 import { EDITOR } from "../tokens.ts";
 import { importRefusal } from "./library-part-placer.ts";
-import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
+import { omrModelTitle, type OmrModelView, type OmrSetView } from "./omr-set-index.ts";
 
 export interface OmrPlacementView {
   readonly pending: string | null;
@@ -15,11 +15,6 @@ export interface IOmrSetPlacer {
   view(): OmrPlacementView;
   subscribe(listener: () => void): () => void;
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
-}
-
-export function omrModelFileName(set: OmrSetView, model: OmrModelView): string {
-  const variant = model.variant === null ? "" : `, ${model.variant}`;
-  return `${set.number} ${set.name}${variant}.mpd`;
 }
 
 async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | string> {
@@ -62,7 +57,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     }
     this.set({ pending: model.file, refused: null });
     const bytes = await pinnedBytes(model);
-    const name = omrModelFileName(set, model);
+    const name = `${omrModelTitle(set, model)}.mpd`;
     const placed =
       typeof bytes !== "string" && (await this.editor.importModelFile({ name, bytes }));
     const reason = typeof bytes === "string" ? bytes : importRefusal(this.editor, name);

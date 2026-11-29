@@ -267,6 +267,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly rollingDiagnosticsFiles = new Map<
     BundleLod,
     Promise<RollingDiagnosticsFile | null>
@@ -690,10 +691,12 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.json(LibraryPartsFile, `${lod}/${libraryParts.file}`);
   }
 
-  async loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
-    const { omrSets } = await this.loadIndex(lod);
-    if (omrSets === undefined) return null;
-    return this.json(OmrSetsFile, `${lod}/${omrSets.file}`);
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    return this.cached(this.omrSetFiles, lod, async () => {
+      const { omrSets } = await this.loadIndex(lod);
+      if (omrSets === undefined) return null;
+      return this.json(OmrSetsFile, `${lod}/${omrSets.file}`);
+    });
   }
 
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
