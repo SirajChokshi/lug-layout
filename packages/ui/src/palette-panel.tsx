@@ -335,12 +335,12 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
         <span className="catalog-name">{item.label}</span>
       </button>
       <span className="palette-item-side">
-        <span className="part-badge" data-badge="not-placeable" title={reason}>
+        <span className="part-badge" data-badge="not-placeable">
           not placeable
         </span>
         <FavoriteStar entryKey={item.group} title={item.label} />
       </span>
-      <p className="palette-unplaceable-reason">Can't be placed: {reason}</p>
+      <p className="palette-unplaceable-reason">{reason}</p>
     </li>
   );
 }
