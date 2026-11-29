@@ -24,6 +24,7 @@ use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::affine::{Affine, Vec3};
 use crate::clip::{clip_to_box, polygon_area};
 use crate::flatten::INHERIT_COLOR;
+use crate::identify::sixteenth;
 use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::record::{BakeRecord, RecordError};
@@ -805,9 +806,30 @@ fn closed_below_all(model: &ModelSolids, candidates: &[BelowStud], shape: StudSh
     closed
 }
 
-fn column_floor_y(underside_y: f64, stud_layer_y: f64, table_depth: f64) -> f64 {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellLattice {
+    pub phase: [u32; 2],
+    pub layer_y: f64,
+    pub framed: bool,
+}
+
+impl CellLattice {
+    pub fn phased(phase: [u32; 2], layer_y: f64) -> Self {
+        CellLattice {
+            phase,
+            layer_y,
+            framed: false,
+        }
+    }
+}
+
+fn column_floor_y(underside_y: f64, lattice: CellLattice, table_depth: f64) -> f64 {
+    if lattice.framed {
+        let underside = sixteenth(underside_y).unwrap_or(underside_y);
+        return (underside / PLATE_LDU).floor() * PLATE_LDU + 0.0;
+    }
     let on_table = underside_y + table_depth;
-    if (stud_layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
+    if (lattice.layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
         on_table
     } else {
         underside_y
@@ -858,7 +880,7 @@ pub fn model_cover(
     instances: &[CoverInstance],
     solids: &[PartSolid],
     opacity: &Opacity,
-    lattice: Option<([u32; 2], f64)>,
+    lattice: Option<CellLattice>,
     stud: StudShape,
     shard: CoverShard,
     table_depth: f64,
@@ -880,7 +902,7 @@ pub fn model_cover(
 
 pub fn model_cover_with(
     model: &CoverModel,
-    lattice: Option<([u32; 2], f64)>,
+    lattice: Option<CellLattice>,
     shard: CoverShard,
     table_depth: f64,
     probes: &mut ProbeCache,
@@ -929,8 +951,9 @@ pub fn model_cover_with(
         .map(|instance| solids[instance.part].lowest_y(instance.matrix))
         .fold(f64::INFINITY, f64::min);
     let cells = lattice
-        .map(|(phase, stud_layer_y)| {
-            let floor_y = column_floor_y(underside_y, stud_layer_y, table_depth);
+        .map(|lattice| {
+            let floor_y = column_floor_y(underside_y, lattice, table_depth);
+            let phase = lattice.phase;
             model_cells(
                 instances,
                 &boxes,
@@ -1535,7 +1558,7 @@ mod tests {
         solids: &[PartSolid],
         parts: &[(usize, u32, Affine)],
         studs: &[Affine],
-        lattice: Option<([u32; 2], f64)>,
+        lattice: Option<CellLattice>,
     ) -> ModelCover {
         let instances: Vec<CoverInstance> = parts
             .iter()
@@ -1796,7 +1819,7 @@ mod tests {
                     (part, OPAQUE, placed_piece(&mut draws))
                 })
                 .collect();
-            let cells = cover_of(&solids, &parts, &[], Some(([0, 0], 0.0)))
+            let cells = cover_of(&solids, &parts, &[], Some(CellLattice::phased([0, 0], 0.0)))
                 .cells
                 .expect("a phase gives cells");
             let (lowest, highest) = columns_clipping_every_triangle(&solids, &parts, &cells);
@@ -1935,7 +1958,7 @@ mod tests {
                     (part, OPAQUE, placed_piece(&mut draws))
                 })
                 .collect();
-            let cells = cover_of(&solids, &parts, &[], Some(([0, 0], 0.0)))
+            let cells = cover_of(&solids, &parts, &[], Some(CellLattice::phased([0, 0], 0.0)))
                 .cells
                 .expect("a phase gives cells");
             let boxes = &cells.part_cells;
@@ -2006,7 +2029,7 @@ mod tests {
         let has_box_in_next_cell = |min: Vec3, max: Vec3| {
             let solids = [solid(min, max, true, true, max[1])];
             let parts = [(0, OPAQUE, Affine::IDENTITY)];
-            let cells = cover_of(&solids, &parts, &[], Some((PHASE, 0.0)))
+            let cells = cover_of(&solids, &parts, &[], Some(CellLattice::phased(PHASE, 0.0)))
                 .cells
                 .expect("a phase gives cells");
             let column = ((STUD_LDU + 1.0 - cells.origin[0]) / STUD_LDU).floor() as usize;
@@ -2100,7 +2123,7 @@ mod tests {
         ];
         let identity = Affine::IDENTITY;
         let parts = [(0, OPAQUE, identity), (1, OPAQUE, identity)];
-        let cells = cover_of(&solids, &parts, &[], Some((PHASE, 0.0)))
+        let cells = cover_of(&solids, &parts, &[], Some(CellLattice::phased(PHASE, 0.0)))
             .cells
             .expect("a phase gives cells");
         assert_eq!([cells.width, cells.depth], [4, 2]);
@@ -2119,9 +2142,14 @@ mod tests {
         let identity = Affine::IDENTITY;
         let floor_and_tops = |base: usize, stud_layer_y: f64| {
             let parts = [(base, OPAQUE, identity), (1, OPAQUE, identity)];
-            let cells = cover_of(&solids, &parts, &[], Some((PHASE, stud_layer_y)))
-                .cells
-                .expect("a phase gives cells");
+            let cells = cover_of(
+                &solids,
+                &parts,
+                &[],
+                Some(CellLattice::phased(PHASE, stud_layer_y)),
+            )
+            .cells
+            .expect("a phase gives cells");
             (cells.bottom_y, cells.column_top, cells.flat)
         };
         let all_cells: Vec<usize> = (0..8).collect();
@@ -2158,7 +2186,7 @@ mod tests {
             ],
         };
         let parts = [(0, OPAQUE, Affine::IDENTITY), (0, OPAQUE, tilted)];
-        let cells = cover_of(&solids, &parts, &[], Some((PHASE, 0.0)))
+        let cells = cover_of(&solids, &parts, &[], Some(CellLattice::phased(PHASE, 0.0)))
             .cells
             .expect("a phase gives cells");
         let lowest = -10.0 - 8.0 * cos - 20.0 * sin;

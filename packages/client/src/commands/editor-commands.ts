@@ -575,7 +575,7 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   { gesture: "Two-finger scroll", action: "Pan (Alt orbits)" },
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
-  { gesture: "Shift-double-click a track piece", action: "Select joined track" },
+  { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
   { gesture: "Double-click a model or train", action: "Frame it" },
   { gesture: "Click a switch", action: "Throw it" },
 ];

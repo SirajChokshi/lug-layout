@@ -67,7 +67,7 @@ const TRACK_DRAWING_CALLBACKS: ReadonlyArray<string> = [
   "carriedParts",
 ];
 const HELD_TRACK: ReadonlyArray<string> = ["latticeFrame", "heldPieces", "heldRuns"];
-const CARRIED_TRACK_ITEM = "generated:mils-rail-straight";
+const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
 const WARMUP = 40;
@@ -664,7 +664,7 @@ await sampledFill({
   atZero: true,
 });
 await sampledFill({
-  name: "fill move: 4 x 4 MILS rail straights, which carry track, on empty ground, with track laid",
+  name: "fill move: 4 x 4 7936-1 level crossings, which carry track, on empty ground, with track laid",
   item: CARRIED_TRACK_ITEM,
   side: 4,
   ...emptyGround,

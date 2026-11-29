@@ -53,7 +53,8 @@ import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./pa
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows } from "@brr/import";
+import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type { BundleLod } from "@brr/schema/bundle";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -239,6 +240,8 @@ function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
 }
 
 class UnreachableWorkerImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -251,12 +254,45 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async studioSource(): Promise<StudioSource> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     throw new Error(WORKER_UNREACHABLE);
   }
 
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
+  }
+}
+
+class CountingImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
+  readonly files: Array<{ readonly name: string; readonly text: string }> = [];
+
+  constructor(private readonly importer: IModelImporter) {}
+
+  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+    this.files.push({ name, text });
+    return this.importer.importText(name, text, lod);
+  }
+
+  importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    return this.importer.importStudio(name, bytes);
+  }
+
+  studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
+    return this.importer.studioSource(name, bytes);
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.importer.rollingDiagnostics([]);
+  }
+
+  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text);
   }
 }
 
@@ -487,23 +523,6 @@ describe("palette search over the editor's catalog", () => {
           "omr:10017-1",
           "omr:10013-1 (not placeable)",
           "omr:10016-1 (not placeable)",
-        ],
-      ],
-      [
-        "Modules",
-        [
-          "generated:mils-plain",
-          "generated:mils-road-straight",
-          "generated:mils-road-curve",
-          "generated:mils-road-t-junction",
-          "generated:mils-road-crossroads",
-          "generated:mils-track-straight",
-          "generated:mils-track-curve",
-          "generated:mils-path-straight",
-          "generated:mils-path-curve",
-          "generated:mils-river-straight",
-          "generated:mils-river-curve",
-          "generated:mils-rail-straight",
         ],
       ],
       ["Your models", [wagons]],
@@ -822,6 +841,37 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
+    let importer: CountingImporter | null = null;
+    const { container, editor } = await startEditor((loading) => {
+      importer = new CountingImporter(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    });
+    const counted = importer as CountingImporter | null;
+    if (!counted) throw new Error("the importer was not bound");
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    placer.prepare(hit.part, red);
+    await vi.waitFor(() => expect(counted.files).toHaveLength(1));
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    expect({
+      imported: counted.files,
+      held: editor.snapshot().activeItem?.startsWith("import:"),
+    }).toEqual({
+      imported: [
+        { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
+      ],
+      held: true,
+    });
   }, 120_000);
 
   it("hands the editor's import a one-part LDraw file of the picked part in the picked colour, and keeps the failure on that part", async () => {

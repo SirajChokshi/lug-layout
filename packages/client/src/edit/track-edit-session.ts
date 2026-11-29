@@ -1,7 +1,14 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { LegoTrackSystem, PoseStatus, TrackPiece } from "@brr/schema/bundle";
 import type { LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
-import { PLATE_LDU, QUARTER_TURN_16, STUD_LDU, ZETA16_ORDER, type Pose16 } from "@brr/math";
+import {
+  PLATE_LDU,
+  QUARTER_TURN_16,
+  STUD_LDU,
+  ZETA16_ORDER,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
 import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -299,16 +306,19 @@ const TRACK_BLUEPRINT_GROUP_LABEL = "Track blueprints";
 const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   oval: "Oval",
   "passing-siding": "Passing siding",
+  crossover: "Crossover",
   "reversing-loop": "Reversing loop",
 };
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
   "passing-siding": ["passing loop", "loop"],
+  crossover: ["double track", "cross over"],
   "reversing-loop": ["balloon loop", "return loop"],
 };
 const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   oval: 2,
   "passing-siding": 2,
+  crossover: null,
   "reversing-loop": null,
 };
 const TRACK_PIECE_GROUP = "track-pieces";
@@ -351,6 +361,18 @@ interface HeldPiece {
   readonly heading: number;
   readonly snap: PieceSnap | null;
   readonly blocked: TrackBlockView | null;
+}
+
+function linesApartStuds({ ends }: TrackArrangement): number {
+  const across = ends.map((end) => zeta16ToStuds(end.position).z);
+  return Math.round(Math.max(...across) - Math.min(...across));
+}
+
+function heldBlueprintLabel(blueprint: TrackBlueprint, arrangement: TrackArrangement): string {
+  const label = BLUEPRINT_LABELS[blueprint];
+  return blueprint === "crossover"
+    ? `${label}, tracks ${linesApartStuds(arrangement)} studs apart`
+    : label;
 }
 
 function undrawableTrack(
@@ -1048,10 +1070,10 @@ export class TrackEditSession implements ITrackEditSession {
       : blueprintId(source.blueprint, track.activeSystem);
   }
 
-  private heldLabel(track: TrackDrawing, { source }: HeldPiece): string {
+  private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
     return source.kind === "piece"
       ? track.pieceByIndex(source.catalogIndex).piece.title
-      : BLUEPRINT_LABELS[source.blueprint];
+      : heldBlueprintLabel(source.blueprint, arrangement);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {
@@ -1261,7 +1283,7 @@ export class TrackEditSession implements ITrackEditSession {
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
-          : BLUEPRINT_LABELS[source.blueprint],
+          : heldBlueprintLabel(source.blueprint, held.arrangement),
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,

@@ -6,6 +6,8 @@ import {
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
+  type StudioSourceRequest,
+  type WarmCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -28,7 +30,12 @@ function messageOf(error: unknown): string {
 export class ImportWorkerHost {
   private readonly endpoint: RpcEndpoint<
     ImportWorkerResponse | ImportWorkerPlaced,
-    ImportWorkerRequest | RollingDiagnosticsRequest | LayoutPartsRequest | BakeHelperHandoff
+    | ImportWorkerRequest
+    | RollingDiagnosticsRequest
+    | LayoutPartsRequest
+    | StudioSourceRequest
+    | WarmCompilerRequest
+    | BakeHelperHandoff
   >;
 
   constructor(
@@ -71,6 +78,16 @@ export class ImportWorkerHost {
               (error: unknown) =>
                 this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
             );
+          return;
+        case "studioSource":
+          this.service.studioSource(message).then(
+            (source) => this.endpoint.reply(id, { kind: "studioSource", source }),
+            (error: unknown) =>
+              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+          );
+          return;
+        case "warmCompiler":
+          this.compilers.load(message.compilerUrl).catch(() => undefined);
           return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);

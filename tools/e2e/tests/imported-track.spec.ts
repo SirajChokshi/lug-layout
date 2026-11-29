@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   STUD,
@@ -27,7 +28,9 @@ const RUN_HALF_SPAN_LDU = 160;
 const EAST = 0;
 const DRAWN_RUN_LDU = 640;
 const HALF_TURN_CURVES = 8;
-const PLAIN_MODULE = "generated:mils-plain";
+const TERRAIN_MODULE_FILE = fileURLToPath(
+  new URL("../../../packages/import/test-data/terrain-module.ldr", import.meta.url),
+);
 const RAISED_OFFSET_LDU = 1600;
 const WEST = 8;
 const TABLE_GRID_LDU = 8 * STUD;
@@ -526,7 +529,9 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
   expect(run).toMatchObject({ pieces: 2, joins: 3 });
   await editor.escape();
   const raised = { x: model.x, z: model.z + RAISED_OFFSET_LDU };
-  await editor.placeAt(PLAIN_MODULE, raised);
+  const terrain = await editor.importModel(TERRAIN_MODULE_FILE);
+  expect(terrain.status, terrain.text).toBe("placeable");
+  await editor.placeAt(terrain.item, raised);
   await editor.escape();
   const laid = { poses: await editor.poses(), track: await editor.laidTrack() };
 
@@ -571,7 +576,7 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
 
   await editor.dragFrom({ x: movedModel.x, z: movedModel.z }, { x: raised.x, z: raised.z + dz });
   await expect(page.locator(".tool-hud")).toContainText(
-    "overlaps Brick 2 x 2 in MILS Basic Terrain Module",
+    "overlaps Brick 2 x 2 in terrain-module.ldr",
   );
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });

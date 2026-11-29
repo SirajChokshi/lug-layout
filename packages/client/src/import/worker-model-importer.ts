@@ -12,6 +12,7 @@ import type {
   LayoutPart,
   PlacementListener,
   RollingDiagnosticsRows,
+  StudioSource,
 } from "@brr/import";
 import { inject, injectable } from "inversify";
 import {
@@ -41,6 +42,8 @@ export interface IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
+  warmCompiler(lod?: BundleLod): Promise<void>;
 }
 
 @injectable()
@@ -94,6 +97,27 @@ export class WorkerModelImporter implements IModelImporter {
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     const compilerUrl = this.compilerUrl(await this.loader.importContext("standard"));
     return this.workers.layoutParts({ compilerUrl, fileName, text });
+  }
+
+  async studioSource(
+    fileName: string,
+    bytes: Uint8Array,
+    lod: BundleLod = "standard",
+  ): Promise<StudioSource> {
+    const [context, job, bricklinkParts] = await Promise.all([
+      this.loader.importContext(lod),
+      this.job(fileName, lod),
+      this.loader.loadBricklinkParts(lod),
+    ]);
+    return this.workers.studioSource({
+      compilerUrl: this.compilerUrl(context),
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      input: { kind: "studio", job, bytes, bricklinkParts },
+    });
+  }
+
+  async warmCompiler(lod: BundleLod = "standard"): Promise<void> {
+    this.workers.warmCompiler(this.compilerUrl(await this.loader.importContext(lod)));
   }
 
   private compilerUrl(context: ImportContext): string {

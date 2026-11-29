@@ -1192,6 +1192,18 @@ function brickWithStudAndReceptor(f: Fixture): Piece {
   };
 }
 
+const SIDE_STUD_LDU = PLATE_LDU / 2;
+
+function plateWithSideStud(f: Fixture): Piece {
+  return {
+    connectors: f.connectors([
+      table([[f.stud, GENDER_MALE, STUD_LDU, SIDE_STUD_LDU, HALF, AXIS_POS_X]]),
+    ]),
+    volumes: columns(1, 1, 0, PLATE_LDU),
+    parts: partsOf([[0, 0, 0, STUD_LDU, PLATE_LDU, STUD_LDU]]),
+  };
+}
+
 function bricksStepped(f: Fixture): Piece {
   const lower = [0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU];
   const upper = [STUD_LDU, BRICK_LDU, 0, 2 * STUD_LDU, 2 * BRICK_LDU, STUD_LDU];
@@ -1212,12 +1224,13 @@ describe("PlacementSearch assist support", () => {
   const CEILING = 8;
   const FLOOR = 9;
   const PILLAR = 10;
+  const SOCKET = 11;
   const CEILING_UNDERSIDE_PLATES = 4;
   const PILLAR_TOP_LDU = 4 * PLATE_LDU;
   const HELD_PLATES = 1;
   const NO_HIT = -1;
 
-  type Neighbour = "wall" | "ceiling" | "floor" | "pillar";
+  type Neighbour = "wall" | "ceiling" | "floor" | "pillar" | "socket";
 
   function scene(neighbours: ReadonlyArray<Neighbour>): Fixture {
     const f = fixture();
@@ -1248,6 +1261,29 @@ describe("PlacementSearch assist support", () => {
           break;
         case "pillar":
           place(f, PILLAR, studAt(PILLAR_TOP_LDU), { x: 2 * STUD_LDU, z: 0, yPlates: 0, rot: 0 });
+          break;
+        case "socket":
+          place(
+            f,
+            SOCKET,
+            {
+              connectors: f.connectors([
+                table([
+                  [
+                    f.receptor(BRICK_LDU - 4),
+                    GENDER_FEMALE,
+                    0,
+                    HELD_PLATES * PLATE_LDU + SIDE_STUD_LDU,
+                    HALF,
+                    AXIS_NEG_X,
+                  ],
+                ]),
+              ]),
+              volumes: columns(1, 1, 0, BRICK_LDU),
+              parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
+            },
+            { x: STUD_LDU, z: 0, yPlates: 0, rot: 0 },
+          );
           break;
         default: {
           const unknown: never = neighbour;
@@ -1327,6 +1363,15 @@ describe("PlacementSearch assist support", () => {
       atCursor: [false, 0, HELD_PLATES, WALL],
     },
     {
+      name: "the only mated pose in reach holds the part off the floor by a stud pushed sideways into a socket, so assist takes it",
+      f: () => scene(["socket"]),
+      held: plateWithSideStud,
+      cursorX: -STUD_LDU,
+      cells: 1,
+      chosen: [true, 0, HELD_PLATES, NO_HIT],
+      atCursor: [false, -STUD_LDU, HELD_PLATES, NO_HIT],
+    },
+    {
       name: "a mated cursor pose that only hangs, which assist keeps as precise does",
       f: () => scene(["ceiling"]),
       held: brickWithStudAndReceptor,
@@ -1336,7 +1381,7 @@ describe("PlacementSearch assist support", () => {
       atCursor: [true, STUD_LDU, HELD_PLATES, NO_HIT],
     },
   ])(
-    "takes the nearest mated pose that rests on its lowest layer with nothing pressed up into a partner, and otherwise precise's verdict at the cursor: $name",
+    "takes the nearest mated pose that rests on its lowest layer or on a joint across a level axis, with nothing pressed up into a partner, and otherwise precise's verdict at the cursor: $name",
     ({ f: build, held, cursorX, cells, chosen, atCursor }) => {
       const f = build();
       const piece = held(f);
