@@ -56,6 +56,84 @@ impl Library for LazyLibrary {
     }
 }
 
+const SEARCH_FOLDERS: [&str; 2] = ["parts", "p"];
+
+pub struct IndexedLibrary {
+    index: HashMap<String, PathBuf>,
+    loaded: RefCell<HashMap<PathBuf, Option<&'static str>>>,
+}
+
+fn index_folder(base: &Path, folder: &str, at: &Path, index: &mut HashMap<String, PathBuf>) {
+    let Ok(entries) = fs::read_dir(at) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            index_folder(base, folder, &path, index);
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !kind.is_file() || !name.ends_with(PART_EXTENSION) {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(base) else {
+            continue;
+        };
+        let relative = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        let key = format!(
+            "{folder}/{}",
+            brick_compile::exact_tree::normalized_reference(&relative)
+        );
+        index.entry(key).or_insert(path);
+    }
+}
+
+impl IndexedLibrary {
+    pub fn new(roots: &[PathBuf]) -> Self {
+        let mut index = HashMap::new();
+        for root in roots {
+            for folder in SEARCH_FOLDERS {
+                let base = root.join(folder);
+                if base.is_dir() {
+                    index_folder(&base, folder, &base, &mut index);
+                }
+            }
+        }
+        IndexedLibrary {
+            index,
+            loaded: RefCell::new(HashMap::new()),
+        }
+    }
+}
+
+impl Library for IndexedLibrary {
+    fn source(&self, path: &str) -> Option<&str> {
+        let file = self.index.get(path)?;
+        if let Some(found) = self.loaded.borrow().get(file) {
+            return *found;
+        }
+        let found: Option<&'static str> = fs::read(file).ok().map(|bytes| {
+            &*Box::leak(
+                String::from_utf8_lossy(&bytes)
+                    .into_owned()
+                    .into_boxed_str(),
+            )
+        });
+        self.loaded.borrow_mut().insert(file.clone(), found);
+        found
+    }
+}
+
 pub fn shadow_texts(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

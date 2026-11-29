@@ -12,12 +12,7 @@ import { applyToPoint, type Vec3 } from "../ldraw/affine.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { isStudPrimitive, LDCAD_META, metaValues, subfilePlacement } from "../ldraw/parse.ts";
 import { dependencyClosure, INHERIT_COLOR, walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
-import {
-  findTrackEnds,
-  LDU_PER_STUD,
-  relativeToEntry,
-  type TrackEndPose,
-} from "../track/track-ends.ts";
+import { LDU_PER_STUD, partTrackEnds, type TrackEndPose } from "../track/track-ends.ts";
 
 const TRAIN_TRACK_SNAP = /\[group=traintrk\].*\[pos=(\S+) (\S+) (\S+)\]/;
 const FLAT_EPSILON = 1e-6;
@@ -275,8 +270,7 @@ function arcFromEnds(
 }
 
 export function reportTrackEnds(library: LdrawLibrary, part: string): TrackEndReport {
-  const ends = findTrackEnds(library, part);
-  const relative = relativeToEntry(ends);
+  const { ends, relative } = partTrackEnds(library, part);
   const polygons = collectPolygons(library, part, true);
   const centreX = (extent(polygons, 0).from + extent(polygons, 0).to) / 2;
   const centreZ = (extent(polygons, 2).from + extent(polygons, 2).to) / 2;

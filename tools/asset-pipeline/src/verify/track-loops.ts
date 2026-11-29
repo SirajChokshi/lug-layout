@@ -12,12 +12,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import {
-  entryInwardAngle,
-  findTrackEnds,
-  relativeToEntry,
-  type TrackEndPose,
-} from "../track/track-ends.ts";
+import { partTrackEnds, type TrackEndPose } from "../track/track-ends.ts";
 import { rotationY, toLdraw, translated, type ScenePlacement } from "./scenes.ts";
 
 const STRAIGHT = "74746";
@@ -38,6 +33,7 @@ const FULL_TURN = 2 * Math.PI;
 interface MeasuredPiece {
   readonly part: string;
   readonly entry: TrackEndPose;
+  readonly entryInward: number;
   readonly relative: ReadonlyArray<TrackEnd>;
 }
 
@@ -108,8 +104,9 @@ function measuredPiece(pieces: ReadonlyMap<string, MeasuredPiece>, part: string)
 function measurePieces(library: LdrawLibrary): ReadonlyMap<string, MeasuredPiece> {
   return new Map(
     LOOP_PARTS.map((part) => {
-      const ends = findTrackEnds(library, part);
-      return [part, { part, entry: at(ends, 0), relative: relativeToEntry(ends) }];
+      const { ends, relative, entryInward } = partTrackEnds(library, part);
+      if (entryInward === null) throw new Error(`${part} has no track end`);
+      return [part, { part, entry: at(ends, 0), entryInward, relative }];
     }),
   );
 }
@@ -346,7 +343,7 @@ export function trackLoopReport(library: LdrawLibrary): object {
 }
 
 function scenePlacement(piece: MeasuredPiece, frame: Pose16): ScenePlacement {
-  const angle = frame.heading * ZETA16_STEP_RADIANS - entryInwardAngle(piece.entry);
+  const angle = frame.heading * ZETA16_STEP_RADIANS - piece.entryInward;
   const rotation = rotationY(angle);
   const origin = zeta16ToStuds(frame.position);
   const cos = Math.cos(angle);

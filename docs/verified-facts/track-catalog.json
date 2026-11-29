@@ -1071,7 +1071,7 @@
             "denominator": "122101886065763239770768410979946386739254696840838680157399226698348105785064534202936035000000"
           },
           "railPart": "ldraw:74746",
-          "railResidualLdu": 0.0002863404604530529,
+          "railResidualLdu": 0.0002863404604478943,
           "rail": "identified to the rail measured on 74746, 0.000286 LDU per coordinate at most"
         }
       ],

@@ -15,6 +15,7 @@ use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::BakeRecord;
 use brick_compile::studio::read_io;
+use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
@@ -24,6 +25,8 @@ use brick_compile::{
 
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
+const PIPELINE_ONLY_SOURCES: &str =
+    "third-party curve sources are measured only by the asset pipeline";
 const MS_PER_SECOND: f64 = 1000.0;
 
 fn ms(elapsed: Duration) -> f64 {
@@ -163,6 +166,21 @@ impl Session {
                     Err(message) => Reply::Error { message },
                 },
             ),
+            Operation::TrackGeometry { query } => {
+                reach_track_geometry(query, &self.library);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                let result = track_geometry(query, &self.library, &|_| {
+                    Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::Compile {
                 lod,
                 stud_primitives,

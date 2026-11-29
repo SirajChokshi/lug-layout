@@ -1290,6 +1290,17 @@ const IndexRange = v.tuple([Count, Count]);
 
 const StringList = v.pipe(v.array(v.string()), v.readonly());
 
+export const TrackGeometryQuery = v.pipe(
+  v.strictObject({
+    op: v.picklist(["ends", "rail-profiles", "gate-candidates", "catalog"]),
+    parts: StringList,
+  }),
+  v.description(
+    "a question about the track geometry of library parts, answered by brick_compile::track_geometry exactly as the native track-geometry binary answers it",
+  ),
+);
+export type TrackGeometryQuery = v.InferOutput<typeof TrackGeometryQuery>;
+
 export const SHADOW_NAMESPACE = "shadow:";
 export const SHADOW_PATCH_NAMESPACE = "shadow-patch:";
 
@@ -1435,6 +1446,7 @@ export const CompilerRequest = v.variant("op", [
     surfaces: v.pipe(v.array(RollingSurface), v.readonly()),
     heads: v.pipe(v.array(RidesHead), v.readonly()),
   }),
+  v.strictObject({ op: v.literal("trackGeometry"), query: TrackGeometryQuery }),
   v.strictObject({
     op: v.literal("bake"),
     studPrimitives: StringList,
@@ -1621,6 +1633,18 @@ export const CompilerBake = v.variant("status", [
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
 export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+
+export const CompilerTrackGeometry = v.variant("status", [
+  v.object({
+    status: v.literal("geometry"),
+    result: v.pipe(
+      v.unknown(),
+      v.description("the JSON the native track-geometry binary prints for the same query"),
+    ),
+  }),
+  CompilerNeed,
+]);
+export type CompilerTrackGeometry = v.InferOutput<typeof CompilerTrackGeometry>;
 
 export const CompilerWheelsetRides = v.object({
   status: v.literal("rides"),
