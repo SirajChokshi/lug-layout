@@ -268,6 +268,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             phaseZ: lattice.phase[1],
             aabbMin: lattice.aabb.min,
             aabbMax: lattice.aabb.max,
+            framed: lattice.framed === true,
           },
     latticeIssue: header.latticeIssue ?? null,
     studCover: {

@@ -208,6 +208,7 @@ export const ModelLattice = v.object({
   phaseLayerStuds: Count,
   phaseLayerAgreeing: Count,
   aabb: Bounds,
+  framed: v.exactOptional(v.literal(true)),
 });
 export type ModelLattice = v.InferOutput<typeof ModelLattice>;
 
@@ -370,9 +371,6 @@ export const ModelSet = v.object({
 });
 export type ModelSet = v.InferOutput<typeof ModelSet>;
 
-export const ModelRole = v.picklist(["mils-module"]);
-export type ModelRole = v.InferOutput<typeof ModelRole>;
-
 const LineNumber = v.pipe(Integer, v.minValue(1));
 const OmrLine = v.strictObject({ line: LineNumber, text: v.string() });
 
@@ -427,7 +425,6 @@ export const BundleModelEntry = v.object({
   file: v.string(),
   origin: ModelOrigin,
   set: v.nullable(ModelSet),
-  role: v.optional(ModelRole),
   source: v.string(),
   authors: v.array(v.string()),
   licenses: v.array(v.string()),
@@ -1747,7 +1744,6 @@ export type RunningGearOverride = v.InferOutput<typeof RunningGearOverride>;
 export const PaletteModel = v.strictObject({
   name: v.string(),
   origin: ModelOrigin,
-  role: v.optional(ModelRole),
   file: v.string(),
   sha256: Sha256Hex,
   source: v.string(),
@@ -1972,20 +1968,5 @@ export {
   PlanRing,
   RampRise,
 } from "./level-crossing.ts";
-
-export {
-  MilsBuild,
-  MilsBuildFeature,
-  MilsBuildRiver,
-  MilsFeature,
-  MilsFinish,
-  MilsModuleEdge,
-  MilsProfile,
-  MilsSpec,
-  MilsSpecLevelFeature,
-  MilsSpecRiver,
-  MilsSurfaceFeature,
-  MilsTemplate,
-} from "./mils-profile.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";

@@ -709,7 +709,7 @@ function view(snapshot: EditorSnapshot): HintView {
         return {
           tone: "place",
           title: `Placing ${armed.name}`,
-          detail: `${armed.widthMm} × ${armed.depthMm} mm, its back-left corner on the 8-stud grid`,
+          detail: `${armed.widthMm} × ${armed.depthMm} mm, on the 8-stud grid or flush against a table beside it`,
           hints: [
             gesture("Click", "place one"),
             key("rotate", "turn 90°"),
@@ -721,7 +721,8 @@ function view(snapshot: EditorSnapshot): HintView {
       return {
         tone: "place",
         title: "Drawing tables",
-        detail: "edges land on the 8-stud grid; library tables keep their size",
+        detail:
+          "edges land on the 8-stud grid or flush with a table beside them; library tables keep their size",
         hints: [
           gesture("Drag", "draw, move, or drag an edge to resize"),
           key("rotate", "turn the table under the cursor"),

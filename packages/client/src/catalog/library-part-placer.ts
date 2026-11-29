@@ -23,6 +23,8 @@ export interface LibraryPlacementView {
 export interface ILibraryPartPlacer {
   view(): LibraryPlacementView;
   subscribe(listener: () => void): () => void;
+  prepare(part: LibraryPartView, color: CatalogColorView): void;
+  warm(): void;
   place(part: LibraryPartView, color: CatalogColorView): Promise<boolean>;
 }
 
@@ -46,8 +48,20 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
   private state: LibraryPlacementView = { pending: null, refused: null };
 
   constructor(
-    @inject(EDITOR) private readonly editor: Pick<IEditor, "importModelFile" | "snapshot">,
+    @inject(EDITOR)
+    private readonly editor: Pick<
+      IEditor,
+      "importModelFile" | "prepareModelFile" | "warmModelImports" | "snapshot"
+    >,
   ) {}
+
+  warm(): void {
+    this.editor.warmModelImports();
+  }
+
+  prepare(part: LibraryPartView, color: CatalogColorView): void {
+    this.editor.prepareModelFile(libraryPartFile(part, color));
+  }
 
   view(): LibraryPlacementView {
     return this.state;

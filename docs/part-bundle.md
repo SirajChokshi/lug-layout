@@ -237,7 +237,7 @@ The `compile` op returns records only at the standard LOD, and refuses `records`
 The import worker reads records from a base URL:
 - **`VITE_LIBRARY_BAKE_BASE_URL`**, when it's set;
 - otherwise **`library-bake/` beside the app** whenever the bundle is served locally. That's `pnpm --filter @brr/web dev` and `vite preview`, whose `brr-library-bake-files` plugin serves `.cache/library-bake` at `/library-bake/`. The records live outside `tools/asset-pipeline/dist`, so a local `vite build` doesn't copy their 2.5 GB into `apps/web/dist`.
-- **Deployed builds have none until `VITE_LIBRARY_BAKE_BASE_URL` points at the published records** (the bucket's public URL plus `library-bake/`; `vercel-build.sh` doesn't set it), and until then they import exactly as before.
+- otherwise **`library-bake/` under `VITE_BUNDLE_BASE_URL`** when the bundle is remote: the part bundle bucket, which `part-bundle.yml`'s `library-bake-publish` job publishes the records to, so Vercel builds need no setting of their own. Before this, deployed builds read no records and compiled every pinned part from LDraw files fetched one by one from GitHub raw.
 
 `.cache/library-bake` holds the top index under its content-addressed name too, `library-bake.<16 hex>.json`, as R2 will.
 
@@ -315,7 +315,7 @@ The records publish from `.github/workflows/part-bundle.yml`, the part bundle's 
 
 The same commands run by hand: `pnpm --filter @brr/asset-pipeline library-bake published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]`. `upload` reads `.cache/library-bake`, so run `library-bake` first. Readers find the records at the bucket's public URL (`public_base_url` in `infra/cloudflare/part-bundles.json`, or `PART_BUNDLE_BASE_URL`) plus `library-bake/`.
 
-**A preview can lose its records.** Previews read the same bundle pointer as Production, so they import with the index the current bundle names. A preview whose app needs a bundle older than any kept one, after a format change, finds that bundle's records pruned, and its imports compile those parts instead. No deployed site reads the records until `VITE_LIBRARY_BAKE_BASE_URL` is set.
+**A preview can lose its records.** Previews read the same bundle pointer as Production, so they import with the index the current bundle names. A preview whose app needs a bundle older than any kept one, after a format change, finds that bundle's records pruned, and its imports compile those parts instead. Deployed sites read the records under the bundle bucket's `library-bake/` unless `VITE_LIBRARY_BAKE_BASE_URL` names another base.
 
 `src/library-bake/**` isn't a bundle input, so changes there don't change the bundle key.
 

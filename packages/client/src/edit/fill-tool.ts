@@ -71,10 +71,6 @@ function gridRound(ldu: number, gridLdu: number): number {
   return Math.round(ldu / gridLdu) * gridLdu + 0;
 }
 
-function gridCeil(ldu: number, gridLdu: number): number {
-  return Math.ceil(ldu / gridLdu) * gridLdu + 0;
-}
-
 function pitchOf(reach: number, gridLdu: number): number {
   return Math.max(1, Math.ceil(reach / gridLdu)) * gridLdu;
 }
@@ -232,8 +228,8 @@ export class FillTool {
     this.clear();
     const grids: TileGrid[] = [];
     for (const table of tables) {
-      const cornerX = gridCeil(table.minX, gridLdu);
-      const cornerZ = gridCeil(table.minZ, gridLdu);
+      const cornerX = latticeCeil(table.minX);
+      const cornerZ = latticeCeil(table.minZ);
       const columns = Math.floor((table.maxX - cornerX) / frame.pitchX);
       const rows = Math.floor((table.maxZ - cornerZ) / frame.pitchZ);
       if (columns <= 0 || rows <= 0) continue;

@@ -123,7 +123,7 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   const end = { x: -320, z: 0 };
   const offset = { x: -260, z: 40 };
   await editor.dragTrack({ x: -960, z: 0 }, end);
-  await editor.dragTrack(offset, { x: 380, z: 40 });
+  await editor.dragTrack({ x: 380, z: 40 }, offset);
   await editor.escape();
   const laid = (await editor.laidTrack()).length;
 

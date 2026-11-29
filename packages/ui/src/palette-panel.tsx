@@ -339,6 +339,7 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
         </span>
         <FavoriteStar entryKey={item.group} title={item.label} />
       </span>
+      <p className="palette-unplaceable-reason">Can't be placed: {reason}</p>
     </li>
   );
 }
