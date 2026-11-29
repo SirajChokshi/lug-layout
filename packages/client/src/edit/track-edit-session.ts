@@ -1,6 +1,6 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { LegoTrackSystem, PoseStatus, TrackPiece } from "@brr/schema/bundle";
-import type { LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
+import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
 import {
   PLATE_LDU,
   QUARTER_TURN_16,
@@ -360,6 +360,7 @@ interface HeldPiece {
   readonly arrangement: TrackArrangement;
   readonly connector: number;
   readonly heading: number;
+  readonly insertEnds: InsertionEnds | null;
   readonly snap: PieceSnap | null;
   readonly blocked: TrackBlockView | null;
 }
@@ -539,7 +540,15 @@ export class TrackEditSession implements ITrackEditSession {
     this.held =
       source === null || arrangement === null
         ? null
-        : { source, arrangement, connector: 0, heading: 0, snap: null, blocked: null };
+        : {
+            source,
+            arrangement,
+            connector: 0,
+            heading: 0,
+            insertEnds: null,
+            snap: null,
+            blocked: null,
+          };
     this.backend.setGhost(null);
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
@@ -587,6 +596,7 @@ export class TrackEditSession implements ITrackEditSession {
       latticeX,
       latticeZ,
       held.heading,
+      held.insertEnds,
     );
     const blocked = this.heldBlock(track, held, snap);
     if (snap !== held.snap || blocked !== held.blocked) this.held = { ...held, snap, blocked };
@@ -999,6 +1009,11 @@ export class TrackEditSession implements ITrackEditSession {
   turnHeld(direction: TurnDirection): void {
     const held = this.held;
     if (!held) return;
+    const inserted = held.snap?.ends;
+    if (inserted) {
+      this.held = { ...held, insertEnds: [inserted[1], inserted[0]], connector: 0 };
+      return;
+    }
     const free = !held.snap || (held.snap.end === null && held.snap.replaces.size === 0);
     this.held = free
       ? {
@@ -1021,7 +1036,10 @@ export class TrackEditSession implements ITrackEditSession {
     const source = this.mirroredSource(track, held.source);
     const arrangement = source && this.arrangementOf(track, source);
     if (!source || !arrangement) return null;
-    this.held = { ...held, source, arrangement };
+    const inserted = held.snap?.ends;
+    this.held = inserted
+      ? { ...held, source, arrangement, insertEnds: inserted, connector: 0 }
+      : { ...held, source, arrangement };
     return this.heldItem(track, source);
   }
 
