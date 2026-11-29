@@ -109,6 +109,7 @@ import {
   publishBundle,
 } from "./publish.ts";
 import { attachRecords } from "./records.ts";
+import { attachModelTrackPieces } from "./track/model-track.ts";
 import {
   extractShadowArchive,
   pinnedShadowArchive,
@@ -812,6 +813,7 @@ async function compileLod(
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await addVerifiedFacts(out);
+  await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);

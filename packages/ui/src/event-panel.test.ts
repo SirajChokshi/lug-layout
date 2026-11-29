@@ -38,7 +38,7 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
   details.open = true;
   fireEvent(details, new Event("toggle"));
 
-  expect(screen.getByText("Nothing placed yet.")).toBeTruthy();
+  expect(screen.getByText("Nothing placed")).toBeTruthy();
   fireEvent.change(field("Title"), { target: { value: "Brickworld 2027" } });
   fireEvent.change(field("Start date"), { target: { value: "2027-06-20" } });
   fireEvent.change(field("End date"), { target: { value: "2027-06-18" } });

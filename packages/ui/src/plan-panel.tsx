@@ -4,7 +4,6 @@ import {
   MM_PER_CM,
   MM_PER_STUD,
   OBSTACLE_KINDS,
-  UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   buildableAsPlanned,
   cmText,
@@ -378,13 +377,13 @@ function NewPlanForm({
 function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   const top = tables.find((t) => t.id === tableId);
   if (!top) return "";
-  return `${top.studs.studsWide} × ${top.studs.studsDeep} studs (${top.studs.studsWide * MM_PER_STUD} × ${top.studs.studsDeep * MM_PER_STUD} mm on the lattice)`;
+  return `${top.studs.studsWide} × ${top.studs.studsDeep} studs`;
 }
 
 function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
-  if (held === null) return "Pick a part to fill the tables with";
-  if (held.tables === "loading") return "Loading the part in hand…";
-  return `Fill the tables with the part in hand, on the ${fillGridStuds}-stud grid`;
+  if (held === null) return "Fill tables";
+  if (held.tables === "loading") return "Loading…";
+  return `Fill tables (${fillGridStuds}-stud grid)`;
 }
 
 function FillTablesButton({
@@ -431,11 +430,6 @@ function TablesEditor({
   return (
     <section className="plan-section">
       <h3>Tables</h3>
-      <p className="plan-meta">
-        Draw a table on the canvas, or drag its edges and corners to resize it. Drawn edges land on
-        the 8-stud grid, or flush with the edge of a table beside them; type any size in studs or cm
-        below. Library tables keep their type&apos;s size.
-      </p>
       <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables (B)" />
       <FillTablesButton
         editor={editor}
@@ -455,7 +449,7 @@ function TablesEditor({
               <button
                 type="button"
                 data-action="turn-table"
-                title="Turn 90° about its back-left corner"
+                title="Turn 90°"
                 onClick={() => plans.turnTable(plan.id, table.id)}
               >
                 Turn
@@ -527,10 +521,7 @@ function newTableType(form: HTMLFormElement): TableTypeInput {
 
 function placedText(type: TableType, placed: number | null): string {
   if (placed === null) return `${type.owned} owned`;
-  const short = placed - type.owned;
-  return short > 0
-    ? `${placed} placed, ${short} more than the ${type.owned} owned`
-    : `${placed} of ${type.owned} owned placed in this plan`;
+  return `${placed} placed / ${type.owned} owned`;
 }
 
 function TableLibrary({
@@ -552,11 +543,6 @@ function TableLibrary({
   return (
     <section className="plan-section" aria-label="Table library">
       <h3>Table library</h3>
-      <p className="plan-meta">
-        The tables your club owns. A placed table keeps its type&apos;s size and height, lands with
-        its back-left corner on the 8-stud grid or flush against a table beside it, and turns in
-        quarter turns (R).
-      </p>
       {plans.tableTypes().map((type) => {
         const placed = counts ? (counts.get(type.id) ?? 0) : null;
         const armed = armedType === type.id;
@@ -628,11 +614,7 @@ function TableLibrary({
               >
                 {placedText(type, placed)}
               </span>
-              <button
-                type="button"
-                title="Its placed tables stay, at their size, as plain tables"
-                onClick={() => plans.removeTableType(type.id)}
-              >
+              <button type="button" onClick={() => plans.removeTableType(type.id)}>
                 Remove
               </button>
             </div>
@@ -716,7 +698,6 @@ function VenueSection<L extends VenueList, T extends string>({
   list,
   items,
   title,
-  hint,
   noun,
   newItem,
   choice,
@@ -726,7 +707,6 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly list: L;
   readonly items: ReadonlyArray<VenueItems[L]>;
   readonly title: string;
-  readonly hint: string;
   readonly noun: string;
   readonly newItem: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
@@ -734,7 +714,6 @@ function VenueSection<L extends VenueList, T extends string>({
   return (
     <section className="plan-section" aria-label={title}>
       <h3>{title}</h3>
-      <p className="plan-meta">{hint}</p>
       {items.map((item) => (
         <div className="plan-item" key={item.id} data-venue={list} data-venue-item={item.id}>
           <div className="plan-item-head">
@@ -793,7 +772,6 @@ function VenueEditors({
         items={rooms}
         title="Rooms"
         noun="Room"
-        hint="The room is the floor these rectangles cover; with none, it's the whole plan. A room past the plan grows the plan."
         newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
       />
       <VenueSection
@@ -803,7 +781,6 @@ function VenueEditors({
         items={obstacles}
         title="Obstacles"
         noun="Obstacle"
-        hint="Pillars and doors keep tables and placements off them, and nobody stands where they meet a table or aisle edge. Power points are markers: they block nothing."
         newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
         choice={{
           label: "Kind",
@@ -819,7 +796,6 @@ function VenueEditors({
         items={aisles}
         title="Aisles"
         noun="Aisle"
-        hint="Crew aisles are where you stand to reach in: once the plan has one, reach is measured from crew aisles alone. Public aisles mark where visitors watch."
         newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
         choice={{
           label: "Side",
@@ -835,24 +811,23 @@ function VenueEditors({
 type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
 const PLAN_CHECKS = {
-  footprint: "Rooms, tables, obstacles and aisles are well formed, and tables stay out of aisles",
-  crossesRegion: "Placements stay inside the plan",
-  fit: "Placements stand on the tables, clear of obstacles",
-  unsupported: "Placements are held: on studs or on the table",
-  clearance: "Bridges leave room for the tallest train",
-  seam: "No placement stands across a table seam",
-  reach: "Every part is within reach of a crew aisle, or of a table edge when there's none",
-  overlap: "Placements don't overlap",
-  roadJoin: "Roads continue into their neighbours",
-  bomMapping: "Every part has a Rebrickable and BrickLink id",
-  trackOpenEnd: "Every track end joins another",
-  trackJoin: "Track ends that meet join exactly",
-  trackUnverified: "Every track part's connector poses are verified",
-  trackUnidentified: "Every model's track sits on exact track poses",
-  trackReversing: "No reversing loop or wye, which would short two-rail powered track",
-  trackOffTable: "Track, laid or a model's own, stands on the tables, by its outline",
-  trackSeam:
-    "No track piece's body, laid or a model's own, spans a table seam; a joint may sit on one",
+  footprint: "Room and tables",
+  crossesRegion: "Inside the plan",
+  fit: "On the tables",
+  unsupported: "Supported",
+  clearance: "Bridge clearance",
+  seam: "Clear of seams",
+  reach: "Within reach",
+  overlap: "No overlaps",
+  roadJoin: "Roads join",
+  bomMapping: "Parts have catalog ids",
+  trackOpenEnd: "No open track ends",
+  trackJoin: "Track joins exactly",
+  trackUnverified: "Track poses verified",
+  trackUnidentified: "Model track on exact poses",
+  trackReversing: "No reversing loops",
+  trackOffTable: "Track on the tables",
+  trackSeam: "Track clear of seams",
 } satisfies Record<CheckedRule, string>;
 
 function isCheckedRule(rule: string): rule is CheckedRule {
@@ -876,7 +851,7 @@ function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
 
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
   if (buildableAsPlanned(plans, planId)) return "Buildable as planned";
-  if (tally.errors + tally.warnings === 0) return "No errors in the checks so far";
+  if (tally.errors + tally.warnings === 0) return "No errors yet";
   return tallyText(tally);
 }
 
@@ -898,7 +873,7 @@ function IssueRows({
             <button
               type="button"
               className="plan-issue"
-              title="Select its parts and frame them"
+              title="Select and frame"
               onClick={() => onShow(issue)}
             >
               {issue.message}
@@ -960,30 +935,17 @@ function PlanChecks({
             </li>
           );
         })}
-        <li className="plan-note" data-custom-parts={customParts}>
-          {customParts} custom {customParts === 1 ? "part isn't" : "parts aren't"} buyable; that's
-          not an error
-        </li>
+        {customParts > 0 && (
+          <li className="plan-note" data-custom-parts={customParts}>
+            {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
       </ul>
-      <p className="plan-meta" data-joined-road-cells={plans.joinedRoadCells(planId)}>
-        {plans.joinedRoadCells(planId)} road edge cells join their neighbours.
-      </p>
       {unmeasured > 0 && (
         <p className="plan-errors" data-unmeasured={unmeasured}>
-          {unmeasured} {unmeasured === 1 ? "placement isn't" : "placements aren't"} fully checked
-          yet: their connector records or part mappings are loading or didn't load.
+          {unmeasured} not checked yet
         </p>
       )}
-      <details className="plan-unchecked">
-        <summary>Not checked yet ({UNCHECKED_PLAN_RULES.length})</summary>
-        <ul>
-          {UNCHECKED_PLAN_RULES.map((rule) => (
-            <li key={rule.id} data-unchecked={rule.id}>
-              {rule.text} ({rule.owner})
-            </li>
-          ))}
-        </ul>
-      </details>
     </section>
   );
 }
@@ -1194,8 +1156,8 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary title={open ? "Fold the plan away" : "Plan a real table layout in millimetres"}>
-        <h2>Plan (mm, true scale)</h2>
+      <summary>
+        <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
       {regions.length > 1 && (
@@ -1226,11 +1188,6 @@ export function PlanPanel({
         />
       ) : (
         <>
-          <p className="plan-meta">
-            No plan yet. Outside plans the world is a sandbox and plan rules don't apply. Check this
-            layout to plan it on one table under everything laid, or draw a table to start a plan
-            around it.
-          </p>
           <PlanEdits readOnly={readOnly}>
             <button
               type="button"

@@ -373,12 +373,9 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     >
       <summary>
         <h2>Minimap</h2>
-        <span className="minimap-legend">{placed} placed · north up</span>
+        <span className="minimap-legend">{placed} placed</span>
       </summary>
-      <canvas
-        ref={canvasRef}
-        title="Click or drag to move the view. The blue outline is the part of the ground the panels leave uncovered."
-      />
+      <canvas ref={canvasRef} title="Click or drag to move the view" />
     </details>
   );
 }
