@@ -3629,34 +3629,48 @@ it("road snap checks a join at the height the held plate rests at: beside a road
   );
 }, 120_000);
 
-it.each([
-  {
-    surface: "a user's own baseplate",
-    onBaseplate: true,
-    settles: { pose: [660, 660], snap: "free" },
-  },
-  {
-    surface: "the bare table",
-    onBaseplate: false,
-    settles: { pose: [720, 640], snap: "snapped" },
-  },
-] as const)(
-  "road snap never moves a held user's road plate to a join mating fewer studs than where the assist settled, and does where it settled with none: on $surface",
-  async ({ onBaseplate, settles }) => {
-    const { editor, backend, frame } = await startConnectingEditor();
-    const place = placer(editor, backend);
-    if (onBaseplate) {
-      const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
-      await place(await importUserFile(editor, "my-baseplate.ldr", baseplate), 320, 320);
-    }
-    const road = userRoadFile("my-road-plate.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat"]);
-    const roadPlate = await importUserFile(editor, "my-road-plate.ldr", road);
-    await place(roadPlate, 720, 320);
-    await chosen(editor, roadPlate);
-    expect(await settledAt(editor, backend, frame, 660, 660)).toEqual(settles);
-  },
-  120_000,
-);
+const HELD_AT = [660, 660] as const;
+const NEAREST_FLUSH = [720, 640] as const;
+
+async function holdingUserRoadPlate(onBaseplate: boolean) {
+  const started = await startConnectingEditor();
+  const place = placer(started.editor, started.backend);
+  if (onBaseplate) {
+    const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
+    await place(await importUserFile(started.editor, "my-baseplate.ldr", baseplate), 320, 320);
+  }
+  const road = userRoadFile("my-road-plate.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat"]);
+  const roadPlate = await importUserFile(started.editor, "my-road-plate.ldr", road);
+  await place(roadPlate, 720, 320);
+  await chosen(started.editor, roadPlate);
+  return started;
+}
+
+it("road snap moves a held user's road plate where the assist settled with no joints: on the bare table, to the flush pose nearest the cursor", async () => {
+  const { editor, backend, frame } = await holdingUserRoadPlate(false);
+  expect(await settledAt(editor, backend, frame, ...HELD_AT)).toEqual({
+    pose: [...NEAREST_FLUSH],
+    snap: "snapped",
+  });
+}, 120_000);
+
+it("road snap never moves a held user's road plate to a join mating fewer studs than where the assist settled: on a user's own baseplate, it passes over the nearest flush pose, which mates fewer", async () => {
+  const { editor, backend, frame } = await holdingUserRoadPlate(true);
+  const jointsShown = () => editor.snapshot().hover?.placement?.joints;
+  editor.setSnapRoads(false);
+  await settledAt(editor, backend, frame, ...HELD_AT);
+  const settledJoints = jointsShown();
+  editor.setPlacementMode("precise");
+  await settledAt(editor, backend, frame, ...NEAREST_FLUSH);
+  const nearestFlushJoints = jointsShown();
+  editor.setPlacementMode("assist");
+  editor.setSnapRoads(true);
+  const { pose } = await settledAt(editor, backend, frame, ...HELD_AT);
+  expect(settledJoints).toBeGreaterThan(0);
+  expect(nearestFlushJoints).toBeLessThan(settledJoints ?? 0);
+  expect(pose).not.toEqual([...NEAREST_FLUSH]);
+  expect(jointsShown()).toBeGreaterThanOrEqual(settledJoints ?? 0);
+}, 120_000);
 
 it.each([
   { baseplateZ: 320, landsAt: 160 },
