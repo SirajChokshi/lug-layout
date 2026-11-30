@@ -8,10 +8,12 @@ import {
   commandSpec,
   placementModeSwitchEnabled,
   tallyText,
+  type CommandId,
   type EditorActionId,
   type EditorSnapshot,
   type IEditor,
   type IPanelLayout,
+  type IPlanService,
   type LatencySample,
   type MeshCounts,
   type MeshProgress,
@@ -24,11 +26,16 @@ import {
   type TrainSelectionView,
   type UndrawnPart,
 } from "@brr/client";
+import type { KitLibrary } from "@brr/schema/world";
+import { downloadBlob } from "./download.ts";
+import type { IconName } from "./icons/glyphs.ts";
+import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
+import { useActivePlan } from "./use-plan-version.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const DEGREES_PER_QUARTER_TURN = 90;
@@ -39,6 +46,16 @@ function connectorGapsText(snapshot: EditorSnapshot): string {
   const gaps = snapshot.connectorGaps;
   if (gaps.length === 0) return "every part has one";
   return `${gaps.length} parts have none: ${gaps.map((gap) => `${gap.partId} (${gap.reason})`).join("; ")}`;
+}
+
+function unverifiedTrackText(snapshot: EditorSnapshot): string {
+  const tools = snapshot.trackTools
+    .filter((tool) => tool.status === "unverified")
+    .map((tool) => itemLabel(snapshot, tool.item));
+  const pieces = snapshot.catalog
+    .filter((item) => item.unverified === true)
+    .map((item) => item.label);
+  return [...tools, ...pieces].join(", ") || "none";
 }
 
 function countText(count: number, label: string): string {
@@ -95,11 +112,7 @@ function degrees(rot: number): string {
 
 function itemLabel(snapshot: EditorSnapshot, id: string | null): string {
   if (id === null) return "none";
-  return (
-    snapshot.catalog.find((item) => item.id === id)?.label ??
-    snapshot.roadKits.find((kit) => kit.id === id)?.label ??
-    id
-  );
+  return snapshot.catalog.find((item) => item.id === id)?.label ?? id;
 }
 
 interface PanelProps {
@@ -113,7 +126,7 @@ function issueText(issue: RoadIssueView): string {
   return `${issue.item.replace(/^[a-z]+:/u, "")} ${issue.side} edge at ${axis} = ${issue.line}, ${along} ${issue.from}…${issue.to}, top ${issue.topLdu} LDU`;
 }
 
-function RoadJoins({ editor, snapshot }: PanelProps) {
+function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
   const { roads } = snapshot;
   return (
     <details className="stats-section road-joins" aria-label="Road joins">
@@ -123,23 +136,6 @@ function RoadJoins({ editor, snapshot }: PanelProps) {
           {roads.joinedCells} joined · {roads.openCells} open · {roads.mismatchedCells} mismatched
         </span>
       </summary>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={snapshot.showJoins}
-          onChange={(event) => editor.setShowJoins(event.target.checked)}
-        />
-        Show join markers (green joined, amber open, red mismatch)
-      </label>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={snapshot.snapRoads}
-          onChange={(event) => editor.setSnapRoads(event.target.checked)}
-        />
-        Snap road pieces to matching road edges and refuse clicks that would put road in placed road
-        at the same height
-      </label>
       <dl>
         <div>
           <dt>Road pieces</dt>
@@ -191,122 +187,182 @@ function RoadJoins({ editor, snapshot }: PanelProps) {
   );
 }
 
+function ToolButton({
+  icon,
+  label,
+  command,
+  hint,
+  labelled = false,
+  ...button
+}: {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly command: CommandId;
+  readonly hint?: string;
+  readonly labelled?: boolean;
+} & Omit<ComponentProps<"button">, "children" | "title" | "type">) {
+  const keys = shortcutText(command);
+  const tipId = useId();
+  return (
+    <button
+      type="button"
+      className="tool-button"
+      aria-keyshortcuts={keys}
+      aria-describedby={tipId}
+      {...button}
+    >
+      <Icon name={icon} />
+      <span className={labelled ? "tool-label" : "visually-hidden"}>{label}</span>
+      <span id={tipId} className="tool-tip" role="tooltip" aria-hidden="true">
+        {`${label} (${keys})${hint === undefined ? "" : `. ${hint}`}`}
+      </span>
+    </button>
+  );
+}
+
+const NOTE_TOOL_BUTTONS: ReadonlyArray<{
+  readonly id: EditorActionId;
+  readonly label: string;
+  readonly icon: IconName;
+}> = [
+  { id: "zone-tool", label: "Zone", icon: "plan" },
+  { id: "label-tool", label: "Label", icon: "text" },
+  { id: "ruler-tool", label: "Ruler", icon: "ruler" },
+];
+
 export function PlacementToolbar({
   editor,
   snapshot,
   play,
+  editing,
   onEditorAction,
   onShellCommand,
 }: PanelProps & {
   readonly play: PlaySnapshot;
+  readonly editing: boolean;
   readonly onEditorAction: (id: EditorActionId, eventTimeMs: number) => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
 }) {
   const { history } = snapshot;
   return (
     <div className="toolbar" role="toolbar" aria-label="Placement tools">
-      <button
-        type="button"
-        aria-pressed={snapshot.mode === "select"}
-        onClick={() => editor.chooseItem(null)}
-      >
-        Select ({shortcutText("select-tool")})
-      </button>
-      <button
-        type="button"
-        data-action="draw-track"
-        aria-pressed={commandActive("draw-track", snapshot)}
-        disabled={!commandEnabled("draw-track", snapshot, play)}
-        onClick={(event) => onEditorAction("draw-track", event.timeStamp)}
-      >
-        Draw track ({shortcutText("draw-track")})
-      </button>
-      <button
-        type="button"
-        data-action="draw-road-tool"
-        aria-pressed={commandActive("draw-road", snapshot)}
-        disabled={!commandEnabled("draw-road", snapshot, play)}
-        onClick={(event) => onEditorAction("draw-road", event.timeStamp)}
-      >
-        Draw road ({shortcutText("draw-road")})
-      </button>
-      <button
-        type="button"
-        data-action="measure"
-        aria-pressed={commandActive("measure", snapshot)}
-        disabled={!commandEnabled("measure", snapshot, play)}
-        onClick={(event) => onEditorAction("measure", event.timeStamp)}
-      >
-        Measure ({shortcutText("measure")})
-      </button>
-      {snapshot.rulers > 0 && (
-        <button type="button" data-action="clear-rulers" onClick={() => editor.clearRulers()}>
-          Clear {snapshot.rulers} {snapshot.rulers === 1 ? "ruler" : "rulers"}
-        </button>
+      {editing && (
+        <>
+          <ToolButton
+            icon="select"
+            label="Select"
+            command="select-tool"
+            labelled
+            aria-pressed={snapshot.mode === "select"}
+            onClick={() => editor.chooseItem(null)}
+          />
+          <ToolButton
+            icon="track"
+            label="Draw track"
+            command="draw-track"
+            labelled
+            data-action="draw-track"
+            aria-pressed={commandActive("draw-track", snapshot)}
+            disabled={!commandEnabled("draw-track", snapshot, play)}
+            onClick={(event) => onEditorAction("draw-track", event.timeStamp)}
+          />
+          <ToolButton
+            icon="measure"
+            label="Measure"
+            command="measure"
+            labelled
+            data-action="measure"
+            aria-pressed={commandActive("measure", snapshot)}
+            disabled={!commandEnabled("measure", snapshot, play)}
+            onClick={(event) => onEditorAction("measure", event.timeStamp)}
+          />
+          {NOTE_TOOL_BUTTONS.map(({ id, label, icon }) => (
+            <ToolButton
+              key={id}
+              icon={icon}
+              label={label}
+              command={id}
+              data-action={id}
+              aria-pressed={commandActive(id, snapshot)}
+              disabled={!commandEnabled(id, snapshot, play)}
+              onClick={(event) => onEditorAction(id, event.timeStamp)}
+            />
+          ))}
+          {snapshot.rulers > 0 && (
+            <button
+              type="button"
+              className="tool-button"
+              data-action="clear-rulers"
+              onClick={() => editor.clearRulers()}
+            >
+              <Icon name="ruler" />
+              <span className="tool-label">
+                Clear {snapshot.rulers} {snapshot.rulers === 1 ? "ruler" : "rulers"}
+              </span>
+            </button>
+          )}
+          <span className="toolbar-divider" />
+          <ToolButton
+            icon="rotate"
+            label="Rotate"
+            command="rotate"
+            hint={`Shift-click or ${shortcutText("rotate-back")} turns the other way`}
+            disabled={!commandEnabled("rotate", snapshot, play)}
+            onClick={(event) => editor.rotate(event.timeStamp, event.shiftKey ? -1 : 1)}
+          />
+          <PlacementModeSwitch
+            snapshot={snapshot}
+            enabled={placementModeSwitchEnabled(snapshot, play)}
+            onEditorAction={onEditorAction}
+          />
+          <span className="toolbar-divider" />
+          <ToolButton
+            icon="delete"
+            label="Delete"
+            command="delete"
+            disabled={!commandEnabled("delete", snapshot, play)}
+            onClick={(event) => editor.deleteSelection(event.timeStamp)}
+          />
+          <ToolButton
+            icon="undo"
+            label={history.undoLabel === null ? "Undo" : `Undo ${history.undoLabel}`}
+            command="undo"
+            data-action="undo"
+            disabled={!commandEnabled("undo", snapshot, play)}
+            onClick={(event) => editor.undo(event.timeStamp)}
+          />
+          <ToolButton
+            icon="redo"
+            label={history.redoLabel === null ? "Redo" : `Redo ${history.redoLabel}`}
+            command="redo"
+            data-action="redo"
+            disabled={!commandEnabled("redo", snapshot, play)}
+            onClick={(event) => editor.redo(event.timeStamp)}
+          />
+          <span className="toolbar-divider" />
+        </>
       )}
-      <button
-        type="button"
-        disabled={!commandEnabled("rotate", snapshot, play)}
-        title={`Shift-click or ${shortcutText("rotate-back")} turns the other way`}
-        onClick={(event) => editor.rotate(event.timeStamp, event.shiftKey ? -1 : 1)}
-      >
-        Rotate ({shortcutText("rotate")})
-      </button>
-      <PlacementModeSwitch
-        snapshot={snapshot}
-        enabled={placementModeSwitchEnabled(snapshot, play)}
-        onEditorAction={onEditorAction}
-      />
-      <button
-        type="button"
-        disabled={!commandEnabled("delete", snapshot, play)}
-        onClick={(event) => editor.deleteSelection(event.timeStamp)}
-      >
-        Delete ({shortcutText("delete")})
-      </button>
-      <button
-        type="button"
-        data-action="undo"
-        disabled={!commandEnabled("undo", snapshot, play)}
-        onClick={(event) => editor.undo(event.timeStamp)}
-      >
-        Undo{history.undoLabel === null ? "" : ` ${history.undoLabel}`} ({shortcutText("undo")})
-      </button>
-      <button
-        type="button"
-        data-action="redo"
-        disabled={!commandEnabled("redo", snapshot, play)}
-        onClick={(event) => editor.redo(event.timeStamp)}
-      >
-        Redo{history.redoLabel === null ? "" : ` ${history.redoLabel}`} ({shortcutText("redo")})
-      </button>
-      <button
-        type="button"
+      <ToolButton
+        icon="find"
+        label="Find"
+        command="open-palette"
         data-action="open-palette"
         onClick={() => onShellCommand("open-palette")}
-      >
-        Find ({shortcutText("open-palette")})
-      </button>
-      <button
-        type="button"
+      />
+      <ToolButton
+        icon="keyboard"
+        label="Shortcuts"
+        command="show-shortcuts"
         data-action="show-shortcuts"
         onClick={() => onShellCommand("show-shortcuts")}
-      >
-        Shortcuts ({shortcutText("show-shortcuts")})
-      </button>
-      <GoTo editor={editor} />
-      <p className="toolbar-hint">
-        Right-drag orbits (pans in the 2D plan). Middle, Space or Shift-drag pans. Pinch or the
-        wheel zooms at the cursor. Arrows nudge selected models and track pieces one stud, otherwise
-        pan; Shift-arrows orbit, double-click frames the selection.
-      </p>
+      />
     </div>
   );
 }
 
 function switchState(precise: boolean, held: boolean, alt: string): string {
-  if (held) return `${precise ? "On" : "Off"} while ${alt} held`;
-  return precise ? "On" : "Off, magnetic";
+  const state = precise ? "On" : "Off";
+  return held ? `${state} (${alt})` : state;
 }
 
 function PlacementModeSwitch({
@@ -328,7 +384,8 @@ function PlacementModeSwitch({
     <button
       type="button"
       role="switch"
-      className="placement-mode"
+      aria-label="Precise placement"
+      className="tool-button placement-mode"
       aria-checked={precise}
       aria-describedby={held ? heldId : undefined}
       aria-keyshortcuts={chord?.key}
@@ -337,12 +394,13 @@ function PlacementModeSwitch({
       data-placement-mode={snapshot.placementMode}
       data-effective-mode={effective}
       data-held={held ? "" : undefined}
-      title={`Press ${shortcutText("toggle-placement-mode")} or click to switch. Magnetic placement snaps a held model onto connectors near the cursor; precise placement puts it exactly at the cursor. Hold ${alt} to switch while held (${alt} with a two-finger scroll still orbits).`}
+      title={`Precise placement (${shortcutText("toggle-placement-mode")}, or hold ${alt})`}
       onClick={(event) => onEditorAction("toggle-placement-mode", event.timeStamp)}
     >
-      Precise placement
+      <Icon name="precise" />
+      <span className="tool-label">Precise</span>
       <span className="placement-mode-state" aria-hidden="true">
-        {switchState(effective === "precise", held, alt)} ({shortcutText("toggle-placement-mode")})
+        {switchState(effective === "precise", held, alt)}
       </span>
       {held && (
         <span id={heldId} hidden>
@@ -450,7 +508,7 @@ interface StudDraft {
   readonly owner: string;
 }
 
-function StudField({
+export function StudField({
   label,
   value,
   owner,
@@ -550,11 +608,65 @@ function TrainFacts({
   );
 }
 
+function quoted(names: ReadonlyArray<string>): string {
+  return names.map((name) => `"${name}"`).join(", ");
+}
+
+function groupingText({ groups, loose }: SelectionView): string | null {
+  if (groups.length === 0) return null;
+  const named = `${groups.length === 1 ? "Group" : "Groups"} ${quoted(groups)}`;
+  return loose === 0 ? named : `${named} and ${loose} more`;
+}
+
 function selectionMeta(selection: SelectionView, size: string, items: string): string {
   const { primary, members } = selection;
   if (members.length > 1) return `${size} · ${items}`;
   if (primary.kind !== "track") return size;
   return `Track piece · heading ${(primary.heading * FULL_TURN_DEGREES) / ZETA16_ORDER}° · ${size}`;
+}
+
+function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly disabled: boolean }) {
+  const [name, setName] = useState("");
+  const [library, setLibrary] = useState<KitLibrary>("personal");
+  const onSave = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void editor.saveKit(name, library).then((file) => {
+      if (!file) return;
+      setName("");
+      if (library === "club") {
+        downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: "application/zip" }));
+      }
+    });
+  };
+  return (
+    <form
+      className="selection-actions selection-kit"
+      aria-label="Save selection as kit"
+      onSubmit={onSave}
+    >
+      <input
+        type="text"
+        value={name}
+        maxLength={editor.worldNameMaxLength}
+        placeholder="Kit name"
+        aria-label="Kit name"
+        disabled={disabled}
+        onChange={(event) => setName(event.currentTarget.value)}
+      />
+      <select
+        aria-label="Kit library"
+        value={library}
+        disabled={disabled}
+        onChange={(event) => setLibrary(event.currentTarget.value === "club" ? "club" : "personal")}
+      >
+        <option value="personal">Personal</option>
+        <option value="club">Club</option>
+      </select>
+      <button type="submit" data-action="save-kit" disabled={disabled || name.trim() === ""}>
+        Save as kit
+      </button>
+    </form>
+  );
 }
 
 export function SelectionPanel({
@@ -584,6 +696,7 @@ export function SelectionPanel({
   const owner = pivotStuds
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
     : primary.item;
+  const grouping = groupingText(selection);
   return (
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
@@ -592,6 +705,7 @@ export function SelectionPanel({
       ) : (
         <>
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
+          {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
         </>
       )}
@@ -661,9 +775,36 @@ export function SelectionPanel({
           Delete
         </button>
       </div>
-      {single && primary.kind !== "track" && (
-        <RollingDiagnostics key={primary.item} editor={editor} item={primary.item} />
+      {movable && (
+        <div className="selection-actions" role="group" aria-label="Grouping">
+          <button type="button" data-action="group" {...action("group")}>
+            Group <kbd>{shortcutText("group")}</kbd>
+          </button>
+          <button type="button" data-action="ungroup" {...action("ungroup")}>
+            Ungroup <kbd>{shortcutText("ungroup")}</kbd>
+          </button>
+        </div>
       )}
+      {movable && (
+        <KitSaver
+          editor={editor}
+          disabled={snapshot.status !== "ready" || snapshot.storageError !== null}
+        />
+      )}
+    </section>
+  );
+}
+
+function SelectionRollingBands({ editor, snapshot }: PanelProps) {
+  const { selection } = snapshot;
+  if (!selection || selection.members.length !== 1 || selection.primary.kind === "track") {
+    return null;
+  }
+  const { item } = selection.primary;
+  return (
+    <section className="stats-section" aria-label="Selection rolling bands">
+      <h3>Rolling bands of {itemLabel(snapshot, item)}</h3>
+      <RollingDiagnostics key={item} editor={editor} item={item} />
     </section>
   );
 }
@@ -703,12 +844,19 @@ function rebuildText(sample: LatencySample | null): string {
   return `${sample.rebuiltChunks} chunks, ${integer.format(sample.rebuiltInstances)} parts, ${integer.format(sample.rebuiltStuds)} studs`;
 }
 
+function splitText(sample: LatencySample | null): string {
+  if (!sample) return "none yet";
+  return `${sample.rebuildMs.toFixed(1)} ms rebuild, ${sample.queueMs.toFixed(1)} ms to the frame, ${sample.submitMs.toFixed(1)} ms submit, ${sample.gpuWaitMs.toFixed(1)} ms GPU wait`;
+}
+
 export function EditorHud({
   editor,
   snapshot,
   panels,
-}: PanelProps & { readonly panels: IPanelLayout }) {
+  plans,
+}: PanelProps & { readonly panels: IPanelLayout; readonly plans: IPlanService }) {
   const [open, setOpen] = useState(() => !isCompactLayout() && panels.snapshot().stats);
+  const plan = useActivePlan(plans);
   const { backend, stats } = snapshot;
   const glance = [
     ...(stats ? [`${stats.fps.toFixed(0)} fps`] : []),
@@ -727,7 +875,16 @@ export function EditorHud({
     );
   }
   if (snapshot.loadMs !== null) rows.push(["Load", `${integer.format(snapshot.loadMs)} ms`]);
-  if (snapshot.world) rows.push(["World open", `${snapshot.world.openMs.toFixed(1)} ms`]);
+  if (snapshot.world) {
+    rows.push(
+      ["World open", `${snapshot.world.openMs.toFixed(1)} ms`],
+      ["World shards", integer.format(snapshot.world.shards)],
+      [
+        "Bundle (world pinned)",
+        `${snapshot.bundleVersion ?? "–"} (${snapshot.world.pinnedBundleVersion})`,
+      ],
+    );
+  }
   if (snapshot.coldStartMs !== null) {
     rows.push(["First world frame", `${integer.format(snapshot.coldStartMs)} ms after navigation`]);
   }
@@ -739,12 +896,19 @@ export function EditorHud({
         : `${snapshot.mode} ${itemLabel(snapshot, snapshot.activeItem)}`,
     ],
     ["Connector records", connectorGapsText(snapshot)],
+    [
+      "Track not drawable",
+      snapshot.trackNotDrawable.map((part) => `${part.id} ${part.title}`).join("; ") || "none",
+    ],
+    ["Unverified track poses", unverifiedTrackText(snapshot)],
     ["Ghost rotation", degrees(snapshot.ghostRot)],
     ["Road-edge snap", snapText(snapshot)],
     [
       "Cursor on lattice (LDU)",
       snapshot.hover ? `${snapshot.hover.x}, ${snapshot.hover.z}` : "off the ground",
     ],
+    ["Plan origin (chunks)", plan ? `${plan.originChunkX}, ${plan.originChunkZ}` : "no plan"],
+    ["Plan road edge joins", plan ? integer.format(plans.joinedRoadCells(plan.id)) : "no plan"],
     [
       "Lands at (plates)",
       snapshot.hover && snapshot.mode === "place" ? String(snapshot.hover.yPlates) : "–",
@@ -768,6 +932,7 @@ export function EditorHud({
     ],
     ["Last edit latency", latencyText(snapshot.lastLatency, snapshot)],
     ["Rebuilt for it", rebuildText(snapshot.lastLatency)],
+    ["Last edit split", splitText(snapshot.lastLatency)],
   );
   if (snapshot.studs) {
     rows.push(
@@ -834,8 +999,13 @@ export function EditorHud({
           </div>
         ))}
       </dl>
+      <section className="stats-section" aria-label="Go to">
+        <h3>Go to a lattice point</h3>
+        <GoTo editor={editor} />
+      </section>
+      <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
-      <RoadJoins editor={editor} snapshot={snapshot} />
+      <RoadJoins snapshot={snapshot} />
     </details>
   );
 }
@@ -843,7 +1013,9 @@ export function EditorHud({
 export function EditorFooter({ disclaimer }: { readonly disclaimer: string }) {
   return (
     <footer className="editor-footer">
-      {disclaimer} <CreditLinks />
+      <p className="status-legal">
+        {disclaimer} <CreditLinks />
+      </p>
     </footer>
   );
 }

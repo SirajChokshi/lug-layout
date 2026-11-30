@@ -31,12 +31,6 @@ export interface HoverMateCount {
   readonly jointIds: ReadonlySet<number>;
   readonly partners: ReadonlyArray<PlacedModelView>;
   readonly inferred: number;
-  readonly unverified: number;
-}
-
-export interface HoverWait {
-  readonly placed: PlacedModelView;
-  readonly failed: boolean;
 }
 
 export interface HoverRefusalHit {
@@ -74,6 +68,7 @@ export interface PlacementHover {
   readonly joints: number;
   readonly lifted: boolean;
   readonly restsOn: ReadonlyArray<PlacedModelView>;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly turnBlocksSnap: boolean;
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
@@ -83,7 +78,6 @@ export interface PlacementHover {
   readonly assistNeighbourhood: AssistNeighbourhood;
   readonly settled: boolean;
   readonly turnSettled: boolean;
-  readonly waitingOn: HoverWait | null;
 }
 
 export function distinctJoints(

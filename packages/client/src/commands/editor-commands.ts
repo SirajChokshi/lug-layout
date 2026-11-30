@@ -1,11 +1,12 @@
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
-import { TRACK_ITEM_ID } from "../edit/track-edit-session.ts";
+import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { ITrainPlay, PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
+import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -13,9 +14,12 @@ export type EditorActionId =
   | "cancel"
   | "select-tool"
   | "draw-track"
-  | "draw-road"
   | "measure"
   | "draw-tables"
+  | "zone-tool"
+  | "label-tool"
+  | "ruler-tool"
+  | "close-zone"
   | "cycle-fill-grid"
   | "rotate"
   | "rotate-back"
@@ -27,6 +31,7 @@ export type EditorActionId =
   | "extend-preview"
   | "next-track-choice"
   | "previous-track-choice"
+  | "close-track-loop"
   | "raise-track"
   | "lower-track"
   | "raise-track-brick"
@@ -35,6 +40,8 @@ export type EditorActionId =
   | "duplicate"
   | "copy"
   | "paste"
+  | "group"
+  | "ungroup"
   | "undo"
   | "redo"
   | NudgeId
@@ -54,12 +61,13 @@ export type EditorActionId =
   | "zoom-out"
   | "toggle-joins"
   | "toggle-grid"
-  | "toggle-road-snap"
   | "toggle-placement-mode"
   | "cycle-tier"
   | "measure-frames";
 
-export type ShellCommandId = "show-shortcuts" | "open-palette";
+export type ShellModeCommandId = `${ShellMode}-mode`;
+
+export type ShellCommandId = "show-shortcuts" | "open-palette" | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
@@ -100,21 +108,21 @@ const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "cancel",
-    title: "Cancel the drag or the paste in hand",
+    title: "Cancel",
     group: "Tools",
     keys: [{ key: "Escape" }],
-    keywords: "abort escape drop undo",
+    keywords: "abort escape drop undo drag paste",
   },
   {
     id: "select-tool",
-    title: "Select tool: stop placing, clear the selection",
+    title: "Select tool",
     group: "Tools",
     keys: [{ key: "Escape" }],
-    keywords: "cancel stop escape deselect pointer",
+    keywords: "cancel stop escape deselect pointer placing clear",
   },
   {
     id: "pick-slot",
-    title: "Pick up the part in a hotbar slot",
+    title: "Hotbar slot",
     group: "Tools",
     keys: KEY_FOR_SLOT,
   },
@@ -126,29 +134,43 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "rail train lay 9v",
   },
   {
-    id: "draw-road",
-    title: "Draw road",
-    group: "Tools",
-    keys: [{ key: "g" }],
-    keywords: "street lay plates",
-  },
-  {
     id: "measure",
-    title: "Measure: drag a ruler in studs and cm",
+    title: "Measure",
     group: "Tools",
     keys: [{ key: "u" }],
-    keywords: "ruler distance length dimension tape size",
+    keywords: "ruler distance length dimension tape size studs cm",
   },
   {
     id: "draw-tables",
-    title: "Draw tables: drag to draw, drag an edge or corner to resize",
+    title: "Draw tables",
     group: "Tools",
     keys: [{ key: "b" }],
-    keywords: "table board room plan size studs cm",
+    keywords: "table board room plan size studs cm resize edge corner",
+  },
+  {
+    id: "zone-tool",
+    title: "Zones",
+    group: "Tools",
+    keys: [{ key: "z" }],
+    keywords: "area region reserve paint mark note polygon outline rectangle corners",
+  },
+  {
+    id: "label-tool",
+    title: "Labels",
+    group: "Tools",
+    keys: [{ key: "n" }],
+    keywords: "text note name caption annotate write",
+  },
+  {
+    id: "ruler-tool",
+    title: "Rulers",
+    group: "Tools",
+    keys: [{ key: "u", shift: true }],
+    keywords: "dimension distance measure saved attach note snap",
   },
   {
     id: "cycle-fill-grid",
-    title: "Fill grid: 8, 16 or 32 studs, for dragging an area or filling the tables",
+    title: "Fill grid (8, 16, 32 studs)",
     group: "Edit",
     keys: [{ key: "g", shift: true }],
     keywords: "fill area tile repeat paint grid step pitch",
@@ -169,63 +191,77 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "flip-switch",
-    title: "Swap the held switch between left and right",
+    title: "Swap switch hand",
     group: "Edit",
     keys: [{ key: "x" }],
     keywords: "mirror flip turnout points hand",
   },
   {
     id: "next-connector",
-    title: "Attach the held track piece by its next end",
+    title: "Next end",
     group: "Edit",
     keys: [{ key: "q" }],
-    keywords: "cycle swing connector reverse curve",
+    keywords: "cycle swing connector reverse curve hand attach track piece",
   },
   {
     id: "extend-straight",
-    title: "Lay a straight on the track end",
+    title: "Lay straight",
     group: "Edit",
     keys: [{ key: "w" }],
     keywords: "append extend next piece forward rail",
   },
   {
     id: "extend-left",
-    title: "Lay a left curve on the track end",
+    title: "Lay left curve",
     group: "Edit",
     keys: [{ key: "a" }],
     keywords: "append extend next piece turn bend rail",
   },
   {
     id: "extend-right",
-    title: "Lay a right curve on the track end",
+    title: "Lay right curve",
     group: "Edit",
     keys: [{ key: "d" }],
     keywords: "append extend next piece turn bend rail",
   },
   {
     id: "extend-preview",
-    title: "Lay the piece or join previewed on the track end",
+    title: "Lay previewed piece",
     group: "Edit",
     keys: [{ key: "Enter" }],
     keywords: "append extend again repeat close loop join complete",
   },
   {
+    id: "close-zone",
+    title: "Close zone",
+    group: "Edit",
+    keys: [{ key: "Enter" }],
+    keywords: "finish polygon complete corners",
+  },
+  {
     id: "next-track-choice",
-    title: "Preview the next choice on the track end",
+    title: "Next track choice",
     group: "Edit",
     keys: [{ key: "." }],
     keywords: "cycle option piece join",
   },
   {
     id: "previous-track-choice",
-    title: "Preview the previous choice on the track end",
+    title: "Previous track choice",
     group: "Edit",
     keys: [{ key: "," }],
     keywords: "cycle option piece join back",
   },
   {
+    id: "close-track-loop",
+    title: "Close nearest gap",
+    group: "Edit",
+    keys: [{ key: "o" }],
+    keywords: "close loop gap join complete oval circuit ends",
+  },
+  {
     id: "raise-track",
-    title: "Draw track one plate higher",
+    title: "Raise track a plate",
     group: "Edit",
     keys: [{ key: "PageUp" }],
     keywords: "height elevation raise bridge viaduct ramp up",
@@ -233,7 +269,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "lower-track",
-    title: "Draw track one plate lower",
+    title: "Lower track a plate",
     group: "Edit",
     keys: [{ key: "PageDown" }],
     keywords: "height elevation lower ramp down",
@@ -241,7 +277,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "raise-track-brick",
-    title: "Draw track one brick higher",
+    title: "Raise track a brick",
     group: "Edit",
     keys: [{ key: "PageUp", shift: true }],
     keywords: "height elevation raise bridge viaduct",
@@ -249,7 +285,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "lower-track-brick",
-    title: "Draw track one brick lower",
+    title: "Lower track a brick",
     group: "Edit",
     keys: [{ key: "PageDown", shift: true }],
     keywords: "height elevation lower",
@@ -278,10 +314,24 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "paste",
-    title: "Paste the copied selection on the cursor",
+    title: "Paste",
     group: "Edit",
     keys: [{ key: "v", mod: true }],
     keywords: "clipboard group insert",
+  },
+  {
+    id: "group",
+    title: "Group",
+    group: "Edit",
+    keys: [{ key: "g", mod: true }],
+    keywords: "group combine join nest bundle together selection",
+  },
+  {
+    id: "ungroup",
+    title: "Ungroup",
+    group: "Edit",
+    keys: [{ key: "g", mod: true, shift: true }],
+    keywords: "ungroup split break apart separate",
   },
   {
     id: "undo",
@@ -304,7 +354,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "nudge-left",
-    title: "Move the selection a stud left",
+    title: "Nudge left",
     group: "Edit",
     keys: [{ key: "ArrowLeft" }],
     keywords: "nudge step shift arrow",
@@ -312,7 +362,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "nudge-right",
-    title: "Move the selection a stud right",
+    title: "Nudge right",
     group: "Edit",
     keys: [{ key: "ArrowRight" }],
     keywords: "nudge step shift arrow",
@@ -320,7 +370,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "nudge-forward",
-    title: "Move the selection a stud up the screen",
+    title: "Nudge up",
     group: "Edit",
     keys: [{ key: "ArrowUp" }],
     keywords: "nudge step shift arrow",
@@ -328,11 +378,32 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "nudge-back",
-    title: "Move the selection a stud down the screen",
+    title: "Nudge down",
     group: "Edit",
     keys: [{ key: "ArrowDown" }],
     keywords: "nudge step shift arrow",
     repeats: true,
+  },
+  {
+    id: "build-mode",
+    title: "Build mode",
+    group: "View",
+    keys: [],
+    keywords: "mode edit lay place parts library tools inspector 3d",
+  },
+  {
+    id: "plan-mode",
+    title: "Plan mode",
+    group: "View",
+    keys: [],
+    keywords: "mode check issues event print shopping bom tables sheets parts list 2d",
+  },
+  {
+    id: "play-mode",
+    title: "Play mode",
+    group: "View",
+    keys: [],
+    keywords: "mode drive throttle train run cab",
   },
   {
     id: "focus",
@@ -343,21 +414,21 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "fit-all",
-    title: "Fit everything in view",
+    title: "Fit all",
     group: "View",
     keys: [{ key: "Home" }, { key: "f", shift: true }],
     keywords: "zoom extents home whole layout overview",
   },
   {
     id: "toggle-plan-view",
-    title: "Switch between the 3D view and the true-scale 2D plan",
+    title: "Toggle 2D plan",
     group: "View",
     keys: [{ key: "p" }],
-    keywords: "plan top down 2d orthographic overhead",
+    keywords: "plan top down 2d 3d orthographic overhead switch view",
   },
   {
     id: "centre",
-    title: "Centre on the cursor",
+    title: "Centre on cursor",
     group: "View",
     keys: [{ key: "c" }],
     keywords: "center look at",
@@ -394,14 +465,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "tilt-down",
-    title: "Tilt to look down from above",
+    title: "Tilt down",
     group: "View",
     keys: [{ key: "ArrowUp", shift: true }],
     repeats: true,
   },
   {
     id: "tilt-up",
-    title: "Tilt toward the horizon",
+    title: "Tilt up",
     group: "View",
     keys: [{ key: "ArrowDown", shift: true }],
     repeats: true,
@@ -416,43 +487,35 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   { id: "zoom-out", title: "Zoom out", group: "View", keys: [{ key: "-" }], repeats: true },
   {
     id: "toggle-joins",
-    title: "Show road join markers",
+    title: "Show road joins",
     group: "View",
     keys: [{ key: "j" }],
     keywords: "toggle edges open mismatch",
   },
   {
     id: "toggle-grid",
-    title: "Show the stud grid on the ground",
+    title: "Show stud grid",
     group: "View",
     keys: [{ key: "#" }],
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
-    id: "toggle-road-snap",
-    title: "Snap road pieces to matching edges",
-    group: "Edit",
-    keys: [{ key: "s" }],
-    keywords: "toggle magnet align",
-  },
-  {
     id: "toggle-placement-mode",
-    title:
-      "Switch between magnetic and precise placement (at an open track end, A lays a left curve)",
+    title: "Precise placement",
     group: "Edit",
     keys: [{ key: "a" }],
-    keywords: "snap magnet magnetic assist precise exact free toggle",
+    keywords: "snap magnet magnetic assist precise exact free toggle switch",
   },
   {
     id: "cycle-tier",
-    title: "Cycle the detail tier: auto, near, mid, far",
+    title: "Cycle detail tier",
     group: "View",
     keys: [{ key: "l" }],
     keywords: "lod level of detail near mid far voxel",
   },
   {
     id: "measure-frames",
-    title: "Measure 60 GPU-synced frames of this view",
+    title: "Measure frame time",
     group: "View",
     keys: [{ key: "m" }],
     keywords: "frame time performance benchmark gpu",
@@ -474,46 +537,31 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "play",
-    title: "Run a train, or leave play",
+    title: "Run or leave play",
     group: "Play",
     keys: [{ key: "p", shift: true }],
   },
   { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
   { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
   { id: "stop-train", title: "Stop the train", group: "Play", keys: [{ key: " " }] },
-  { id: "rerail", title: "Rerail a derailed train", group: "Play", keys: [{ key: "e" }] },
+  { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
 
 export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
-  { gesture: "Click", action: "Place the part in hand, or select a model or track piece" },
-  { gesture: "Shift-click", action: "Add a model or track piece to the selection, or take it out" },
-  {
-    gesture: "Drag",
-    action: "Lay a run of track or road while drawing it, or fill an area with the part in hand",
-  },
-  {
-    gesture: "Drag from outside the selection",
-    action:
-      "Box-select every model and track piece inside the box (Ctrl or Cmd adds to the selection)",
-  },
-  {
-    gesture: "Drag a selected model or track piece",
-    action: "Move the whole selection (Esc cancels)",
-  },
-  { gesture: "Right-drag", action: "Orbit (pan in the 2D plan)" },
-  {
-    gesture: "Shift-, Space- or middle-drag",
-    action: "Pan, keeping the grabbed point under the cursor (Space also stops a moving train)",
-  },
-  { gesture: "Wheel or pinch", action: "Zoom at the cursor" },
-  { gesture: "Two-finger scroll", action: "Pan on a trackpad (Alt orbits)" },
-  {
-    gesture: "Hold Alt (⌥ on a Mac)",
-    action:
-      "Switch between magnetic and precise placement while held (with a two-finger scroll it still orbits)",
-  },
-  { gesture: "Double-click", action: "Frame the selection" },
-  { gesture: "Click a switch", action: "Throw it while a train runs" },
+  { gesture: "Click", action: "Place or select" },
+  { gesture: "Shift-click", action: "Add to or remove from selection" },
+  { gesture: "Drag", action: "Lay track, or fill an area" },
+  { gesture: "Drag from outside the selection", action: "Box select (Ctrl or Cmd adds)" },
+  { gesture: "Drag a selected model or track piece", action: "Move the selection" },
+  { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
+  { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
+  { gesture: "Wheel or pinch", action: "Zoom" },
+  { gesture: "Two-finger scroll", action: "Pan (Alt orbits)" },
+  { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
+  { gesture: "Double-click a track piece", action: "Select its run" },
+  { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
+  { gesture: "Double-click a model or train", action: "Frame it" },
+  { gesture: "Click a switch", action: "Throw it" },
 ];
 
 const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
@@ -558,8 +606,34 @@ export function commandForKey(
   return bound.find((match) => enabled(match.id)) ?? bound[0] ?? null;
 }
 
+export function shellModeCommand(id: ShellCommandId): ShellMode | null {
+  switch (id) {
+    case "build-mode":
+      return "build";
+    case "plan-mode":
+      return "plan";
+    case "play-mode":
+      return "play";
+    case "show-shortcuts":
+    case "open-palette":
+      return null;
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled shell command ${String(unhandled)}`);
+    }
+  }
+}
+
+const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
+  "show-shortcuts",
+  "open-palette",
+  "build-mode",
+  "plan-mode",
+  "play-mode",
+]);
+
 export function isShellCommand(id: CommandId): id is ShellCommandId {
-  return id === "show-shortcuts" || id === "open-palette";
+  return SHELL_COMMANDS.has(id);
 }
 
 export function isPlayCommand(id: CommandId): id is PlayCommandId {
@@ -579,12 +653,13 @@ export function isHotbarCommand(id: CommandId): id is "pick-slot" {
 export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean {
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
-  if (id === "draw-road") return snapshot.mode === "road";
   if (id === "measure") return snapshot.mode === "measure";
   if (id === "draw-tables") return snapshot.mode === "table";
+  if (id === "zone-tool") return snapshot.mode === "zone";
+  if (id === "label-tool") return snapshot.mode === "text";
+  if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-grid") return snapshot.showGrid;
-  if (id === "toggle-road-snap") return snapshot.snapRoads;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
   return false;
 }
@@ -638,18 +713,45 @@ export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undef
   }
 }
 
+function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
+  const extend = snapshot.track?.extend;
+  return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
+}
+
+function selectionUnits(selection: EditorSnapshot["selection"]): number {
+  return selection ? selection.groups.length + selection.loose : 0;
+}
+
+function groupingEnabled(snapshot: EditorSnapshot): boolean {
+  return (
+    snapshot.selection?.movable === true &&
+    snapshot.mode === "select" &&
+    snapshot.gesture === null &&
+    !snapshot.readOnly
+  );
+}
+
 export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
 ): boolean {
-  if (isShellCommand(id)) return true;
+  if (isShellCommand(id)) {
+    const mode = shellModeCommand(id);
+    return mode === null || shellModeOffered(mode, play);
+  }
   if (snapshot.status !== "ready") return false;
   if (isPlayCommand(id)) return playCommandEnabled(id, play);
   if (play?.status === "running" && !runsDuringPlay(id)) return false;
   switch (id) {
     case "cancel":
-      return snapshot.gesture !== null || snapshot.fillDraft !== null;
+      return (
+        snapshot.gesture !== null ||
+        snapshot.fillDraft !== null ||
+        snapshot.armedTable !== null ||
+        snapshot.noteTool?.draft != null ||
+        snapshot.noteTool?.selected != null
+      );
     case "toggle-placement-mode":
       return placementModeSwitchEnabled(snapshot, play);
     case "rotate":
@@ -657,7 +759,9 @@ export function commandEnabled(
       return (
         !snapshot.readOnly &&
         (snapshot.mode === "place" ||
-          snapshot.mode === "road" ||
+          (snapshot.mode === "table" &&
+            (snapshot.armedTable !== null || snapshot.hoveredTable !== null)) ||
+          snapshot.noteTool?.selected?.note.kind === "text" ||
           snapshot.selection?.movable === true ||
           (snapshot.gesture !== null && snapshot.gesture.kind !== "box") ||
           snapshot.track?.held != null)
@@ -665,17 +769,31 @@ export function commandEnabled(
     case "flip-switch":
       return snapshot.track?.held?.mirror != null;
     case "next-connector":
-      return snapshot.track?.held != null;
+      return snapshot.track?.held != null || previewsLibraryPiece(snapshot);
     case "extend-straight":
     case "extend-left":
     case "extend-right":
     case "extend-preview":
+      return snapshot.track?.extend != null && !snapshot.readOnly;
     case "next-track-choice":
     case "previous-track-choice":
-      return snapshot.track?.extend != null && !snapshot.readOnly;
+      return (
+        (snapshot.track?.extend != null || snapshot.track?.held?.resizable === true) &&
+        !snapshot.readOnly
+      );
+    case "close-track-loop":
+      return (
+        snapshot.mode === "track" &&
+        !snapshot.readOnly &&
+        snapshot.track?.held === null &&
+        snapshot.track.loops.closures.length > 0
+      );
     case "delete":
       if (snapshot.mode === "measure") return snapshot.rulers > 0 || snapshot.rulerDraft;
       if (snapshot.mode === "table") return snapshot.hoveredTable !== null;
+      if (snapshot.noteTool) {
+        return snapshot.noteTool.selected !== null || snapshot.noteTool.draft === "polygon";
+      }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
     case "duplicate":
       return snapshot.selection?.members.length === 1 && !snapshot.readOnly;
@@ -683,6 +801,10 @@ export function commandEnabled(
       return !snapshot.readOnly;
     case "copy":
       return snapshot.selection?.movable === true;
+    case "group":
+      return groupingEnabled(snapshot) && selectionUnits(snapshot.selection) > 1;
+    case "ungroup":
+      return groupingEnabled(snapshot) && (snapshot.selection?.groups.length ?? 0) > 0;
     case "paste":
       return (
         snapshot.clipboard > 0 &&
@@ -703,21 +825,19 @@ export function commandEnabled(
     case "focus":
       return snapshot.selection !== null;
     case "undo":
-      return (
-        snapshot.history.undo === "plan" || (snapshot.history.undo !== null && !snapshot.readOnly)
-      );
+      return snapshot.history.undo !== null && !snapshot.readOnly;
     case "redo":
-      return (
-        snapshot.history.redo === "plan" || (snapshot.history.redo !== null && !snapshot.readOnly)
-      );
+      return snapshot.history.redo !== null && !snapshot.readOnly;
+    case "draw-tables":
+      return !snapshot.readOnly;
     case "centre":
       return snapshot.hover !== null;
     case "draw-track":
-      return !snapshot.readOnly && snapshot.catalog.some((item) => item.id === TRACK_ITEM_ID);
-    case "draw-road":
-      return snapshot.roadKit !== null && !snapshot.readOnly;
+      return !snapshot.readOnly && defaultTrackTool(snapshot.trackTools) !== null;
     case "cycle-fill-grid":
       return snapshot.mode === "place" && !snapshot.readOnly;
+    case "close-zone":
+      return snapshot.noteTool?.draft === "polygon";
     case "raise-track":
     case "raise-track-brick":
       return snapshot.mode === "track" && !snapshot.readOnly;
@@ -742,10 +862,11 @@ export function commandEnabled(
     case "zoom-in":
     case "zoom-out":
     case "measure":
-    case "draw-tables":
+    case "zone-tool":
+    case "label-tool":
+    case "ruler-tool":
     case "toggle-joins":
     case "toggle-grid":
-    case "toggle-road-snap":
     case "cycle-tier":
     case "measure-frames":
       return true;
@@ -790,19 +911,19 @@ export function runEditorAction(
     case "cancel":
       editor.cancelGesture();
       return;
-    case "select-tool":
+    case "select-tool": {
       if (editor.dropTrackEnd()) return;
-      editor.chooseItem(editor.snapshot().track?.held ? TRACK_ITEM_ID : null);
+      const snapshot = editor.snapshot();
+      const active = snapshot.trackTools.find((candidate) => candidate.active)?.item ?? null;
+      editor.chooseItem(snapshot.track?.held ? active : null);
       return;
+    }
     case "draw-track": {
       const snapshot = editor.snapshot();
       const tool = snapshot.trackTools.find((candidate) => candidate.active)?.item;
-      editor.chooseItem(snapshot.mode === "track" ? null : (tool ?? TRACK_ITEM_ID));
-      return;
-    }
-    case "draw-road": {
-      const snapshot = editor.snapshot();
-      editor.chooseItem(snapshot.mode === "road" ? null : snapshot.roadKit);
+      editor.chooseItem(
+        snapshot.mode === "track" ? null : (tool ?? defaultTrackTool(snapshot.trackTools)),
+      );
       return;
     }
     case "rotate":
@@ -835,6 +956,9 @@ export function runEditorAction(
     case "previous-track-choice":
       editor.cycleTrackChoice(-1);
       return;
+    case "close-track-loop":
+      editor.closeTrackLoop(null, eventTimeMs);
+      return;
     case "raise-track":
       editor.raiseTrack(1);
       return;
@@ -858,6 +982,12 @@ export function runEditorAction(
       return;
     case "paste":
       editor.pasteClipboard();
+      return;
+    case "group":
+      editor.groupSelection(eventTimeMs);
+      return;
+    case "ungroup":
+      editor.ungroupSelection(eventTimeMs);
       return;
     case "nudge-left":
     case "nudge-right":
@@ -923,6 +1053,18 @@ export function runEditorAction(
     case "draw-tables":
       editor.setTableTool(editor.snapshot().mode !== "table");
       return;
+    case "zone-tool":
+      editor.setNoteTool(editor.snapshot().mode === "zone" ? null : "zone");
+      return;
+    case "label-tool":
+      editor.setNoteTool(editor.snapshot().mode === "text" ? null : "text");
+      return;
+    case "ruler-tool":
+      editor.setNoteTool(editor.snapshot().mode === "ruler" ? null : "ruler");
+      return;
+    case "close-zone":
+      editor.finishNote();
+      return;
     case "cycle-fill-grid":
       editor.cycleFillGrid();
       return;
@@ -931,9 +1073,6 @@ export function runEditorAction(
       return;
     case "toggle-grid":
       editor.setShowGrid(!editor.snapshot().showGrid);
-      return;
-    case "toggle-road-snap":
-      editor.setSnapRoads(!editor.snapshot().snapRoads);
       return;
     case "toggle-placement-mode":
       togglePlacementMode(editor);

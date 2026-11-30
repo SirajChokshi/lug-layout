@@ -58,7 +58,7 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function downloadUrl(source: CatalogLocation, path: string): string {
+export function downloadUrl(source: CatalogLocation, path: string): string {
   const { repo, commit, root } = source;
   if (source.kind === "github-archive")
     return `https://codeload.github.com/${repo}/tar.gz/${commit}`;
@@ -67,7 +67,7 @@ function downloadUrl(source: CatalogLocation, path: string): string {
     .join("/");
 }
 
-async function download(
+export async function download(
   source: CatalogLocation,
   path: string,
   network: RetryingFetch = NETWORK,

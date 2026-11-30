@@ -1,4 +1,4 @@
-import type { HoverMateCount, PlacementHover, PlacementMode } from "@brr/client";
+import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
-export const TRACK_ITEM = "track:lego-9v";
+export const TRACK_ITEM = "track:ldraw:74746";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
@@ -99,6 +99,12 @@ export interface TrackChoice {
   readonly joins: boolean;
 }
 
+export interface LoopOffer {
+  readonly pieces: number;
+  readonly label: string;
+  readonly text: string;
+}
+
 export interface ModelTrack {
   readonly pieces: number;
   readonly runFrame: number;
@@ -137,6 +143,15 @@ export interface CatalogEntry {
   readonly id: string;
   readonly label: string;
   readonly section: string;
+}
+
+interface CameraView {
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetZ: number;
+  readonly distance: number;
+  readonly yaw: number;
+  readonly pitch: number;
 }
 
 interface PlacementColumns {
@@ -215,21 +230,28 @@ export interface PlanRegion {
   readonly originChunkX: number;
   readonly originChunkZ: number;
   readonly maxOverhangMm: number;
+  readonly maxReachMm: number;
   readonly footprint: {
     readonly roomWidthMm: number;
     readonly roomDepthMm: number;
     readonly tables: ReadonlyArray<{
       readonly id: string;
+      readonly number: number;
       readonly name: string;
       readonly rect: PlanRect;
       readonly heightMm: number;
+      readonly typeId?: number;
     }>;
-    readonly obstacles: ReadonlyArray<{
-      readonly id: string;
-      readonly name: string;
-      readonly rect: PlanRect;
-    }>;
+    readonly rooms: ReadonlyArray<PlanArea>;
+    readonly obstacles: ReadonlyArray<PlanArea & { readonly kind: string }>;
+    readonly aisles: ReadonlyArray<PlanArea & { readonly side: string }>;
   };
+}
+
+interface PlanArea {
+  readonly id: string;
+  readonly name: string;
+  readonly rect: PlanRect;
 }
 
 export interface PlanRow {
@@ -264,6 +286,11 @@ export async function startEmpty(page: Page): Promise<void> {
   if ((await welcome.count()) === 0) return;
   await welcome.locator('[data-action="start-empty"]').click();
   await expect(welcome).toHaveCount(0);
+}
+
+export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void> {
+  await page.locator(`.mode-switch [data-action="${mode}-mode"]`).click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
 const Z_COEFFICIENT = 4;
@@ -314,7 +341,7 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=webgl2&state=1${query}`);
+    await page.goto(`/?api=webgl2&state=1&dev=1${query}`);
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -334,6 +361,19 @@ export class EditorPage {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
+  }
+
+  async saved(): Promise<void> {
+    await expect(this.root).toHaveAttribute("data-unsaved", "0");
+    await expect(this.root).toHaveAttribute("data-save", "saved");
+  }
+
+  async reload(): Promise<void> {
+    await this.page.reload();
+    await expect(this.root).toHaveAttribute("data-status", SETTLED_STATUS, {
+      timeout: READY_TIMEOUT_MS,
+    });
+    expect(await this.root.getAttribute("data-status")).toBe("ready");
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
@@ -377,6 +417,20 @@ export class EditorPage {
     return this.page.evaluate(
       ({ sx, sy }) => document.elementFromPoint(sx, sy)?.matches("canvas.scene") ?? false,
       point,
+    );
+  }
+
+  async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    const view: CameraView = JSON.parse(
+      (await this.page.locator("#camera-state").textContent()) ?? "",
+    );
+    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
+    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
+    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
+    const toGround = eyeY / (eyeY - y);
+    return (await this.groundMap()).screenOf(
+      eyeX + (x - eyeX) * toGround,
+      eyeZ + (z - eyeZ) * toGround,
     );
   }
 
@@ -456,7 +510,21 @@ export class EditorPage {
       .toBe(true);
   }
 
+  async openStats(): Promise<Locator> {
+    const stats = this.page.locator(".editor-hud");
+    if ((await stats.getAttribute("open")) === null) await stats.locator("> summary").click();
+    await expect(stats).toHaveAttribute("open", "");
+    return stats;
+  }
+
+  async chooseMode(mode: ShellMode): Promise<void> {
+    await chooseShellMode(this.page, mode);
+    await this.viewAtRest();
+    this.forgetView();
+  }
+
   async goTo(target: LatticePoint): Promise<void> {
+    await this.openStats();
     await this.page.getByLabel("Go to x (LDU)").fill(String(target.x));
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
@@ -670,6 +738,21 @@ export class EditorPage {
     await this.settle();
   }
 
+  async doubleClickAt(target: LatticePoint, modifier: "Shift" | null = null): Promise<void> {
+    const point = await this.screenOf(target);
+    const view = await this.cameraView();
+    if (modifier) await this.page.keyboard.down(modifier);
+    await this.page.mouse.dblclick(point.sx, point.sy);
+    if (modifier) await this.page.keyboard.up(modifier);
+    await this.settle();
+    await this.viewAtRest();
+    if ((await this.cameraView()) !== view) this.forgetView();
+  }
+
+  async cameraView(): Promise<string> {
+    return (await this.page.locator("#camera-state").textContent()) ?? "";
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }
@@ -694,6 +777,41 @@ export class EditorPage {
       pieces: Number(await strip.getAttribute("data-choice-pieces")),
       joins: (await strip.getAttribute("data-choice-joins")) === "true",
     };
+  }
+
+  private loopsPanel(): Locator {
+    return this.page.locator("section.track-loops-panel");
+  }
+
+  async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {
+    const panel = this.loopsPanel();
+    await expect
+      .poll(
+        async () => [
+          await panel.getAttribute("data-scanning"),
+          await panel.getAttribute("data-waiting"),
+        ],
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toEqual(["false", "0"]);
+    return panel.locator("li").evaluateAll((rows) =>
+      rows.map((row) => ({
+        pieces: Number(row.getAttribute("data-pieces")),
+        label: row.querySelector("button")?.textContent ?? "",
+        text: row.querySelector("button")?.getAttribute("title") ?? "",
+      })),
+    );
+  }
+
+  async previewLoop(index: number): Promise<void> {
+    await this.loopsPanel().locator("li button").nth(index).hover();
+    await this.settle();
+  }
+
+  async closeLoop(index: number): Promise<TrackCounts> {
+    await this.loopsPanel().locator("li button").nth(index).click();
+    await this.settle();
+    return this.trackCounts();
   }
 
   async modelTrack(): Promise<ModelTrack> {
@@ -776,6 +894,12 @@ export class EditorPage {
     return this.importOutcome(basename(file));
   }
 
+  async importLayout(file: string): Promise<ModelImport> {
+    await UsersOwnParts.of(this.page.context()).learn(file);
+    await this.page.locator("input.layout-file-import").setInputFiles(file);
+    return this.importOutcome(basename(file));
+  }
+
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
@@ -817,6 +941,31 @@ export class EditorPage {
     if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
     await swatch.click();
     return this.importOutcome(`${part} ${partInColor}.ldr`);
+  }
+
+  async searchSets(query: string): Promise<Locator> {
+    await this.page.locator(".palette-search").fill(query);
+    const sets = this.page.locator(".palette-more-sets");
+    await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
+    return sets;
+  }
+
+  async pickOmrModel(file: string): Promise<string | null> {
+    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    await model.click();
+    await expect(model).not.toHaveAttribute("aria-busy", "true", {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
+    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    return (await refused.count()) > 0 ? await refused.textContent() : null;
+  }
+
+  async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
+    await UsersOwnParts.of(this.page.context()).learn(file);
+    await this.page
+      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .setInputFiles(file);
+    return this.importOutcome(basename(file));
   }
 
   async refs(): Promise<ReadonlyArray<string>> {
@@ -964,6 +1113,16 @@ export class EditorPage {
     }));
   }
 
+  async showPlanIssue(rule: string, text: string | RegExp): Promise<void> {
+    await this.page
+      .locator(`.plan-checks > li[data-check="${rule}"] .plan-issue`)
+      .filter({ hasText: text })
+      .click();
+    await this.settle();
+    await this.viewAtRest();
+    this.forgetView();
+  }
+
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {
     await this.escape();
     await this.press("b");
@@ -990,6 +1149,28 @@ export function routeMiddle(route: TrackRoute): LatticePoint {
     x: Math.round((route.from.xLdu + route.to.xLdu) / 2 / STUD) * STUD,
     z: Math.round((route.from.zLdu + route.to.zLdu) / 2 / STUD) * STUD,
   };
+}
+
+const TRACK_HEADINGS = 16;
+
+export function isCurve(route: TrackRoute): boolean {
+  return (
+    (route.to.heading - route.from.heading + TRACK_HEADINGS) % TRACK_HEADINGS !== TRACK_HEADINGS / 2
+  );
+}
+
+export function curveFarthestFrom(
+  routes: ReadonlyArray<TrackRoute>,
+  taken: ReadonlyArray<LatticePoint>,
+): LatticePoint {
+  const clearance = (point: LatticePoint) =>
+    Math.min(...taken.map((other) => Math.hypot(point.x - other.x, point.z - other.z)));
+  const farthest = routes
+    .filter(isCurve)
+    .map(routeMiddle)
+    .toSorted((a, b) => clearance(b) - clearance(a))[0];
+  if (!farthest) throw new Error("the track has no curve");
+  return farthest;
 }
 
 export function nearestLattice(end: TrackEnd): LatticePoint {

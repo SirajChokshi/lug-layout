@@ -1,6 +1,6 @@
 import { rigidLift } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
-import { RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
 import { inject, injectable } from "inversify";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
@@ -24,6 +24,7 @@ export interface PlaySwitchView {
   readonly label: string;
   readonly diverging: boolean;
   readonly x: number;
+  readonly y: number;
   readonly z: number;
 }
 
@@ -74,11 +75,11 @@ export interface ITrainPlay {
   rerail(): void;
   follow(camera: FollowCamera | null): void;
   click(ndcX: number, ndcY: number): boolean;
+  projectSwitches(out: Float64Array): void;
 }
 
-export const NO_TRACK_LAID = "Lay some track first, then set a train on it.";
-export const NO_TRAIN_PLACED =
-  "No train stands on the rails. Hold a train over laid track to set it on them.";
+export const NO_TRACK_LAID = "No track laid";
+export const NO_TRAIN_PLACED = "No train on the rails";
 
 export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string | null {
   if (!yard.rails()) return NO_TRACK_LAID;
@@ -86,6 +87,7 @@ export function playRefusal(yard: Pick<IRailYard, "rails" | "trains">): string |
 }
 
 const MAX_SPEED_LDU_PER_S = 400;
+const START_SPEED_LDU_PER_S = 10 * STUD_LDU;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
@@ -171,7 +173,7 @@ export class TrainPlay implements ITrainPlay {
       await this.load();
       this.looping = true;
       this.sim.run(true);
-      this.update({ status: "running", targetLduPerS: 0 });
+      this.update({ status: "running", targetLduPerS: START_SPEED_LDU_PER_S });
       this.followTrain();
       requestAnimationFrame(this.step);
     } catch (error) {
@@ -249,6 +251,13 @@ export class TrainPlay implements ITrainPlay {
         await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
       }
     }
+    for (let t = 0; t < loads.length; t++) {
+      await this.sim.command({
+        kind: "drive",
+        train: t,
+        signedSpeedLduPerS: START_SPEED_LDU_PER_S,
+      });
+    }
     this.layout = loaded.layout;
     this.rails = rails;
     this.clearTrains();
@@ -267,7 +276,7 @@ export class TrainPlay implements ITrainPlay {
         }),
         firstVehicle: first,
         lengthLdu: vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
-        targetLduPerS: 0,
+        targetLduPerS: START_SPEED_LDU_PER_S,
         blockedBy: NOT_BLOCKED,
       };
     });
@@ -316,9 +325,7 @@ export class TrainPlay implements ITrainPlay {
     const state = current.diverging ? STRAIGHT : DIVERGING;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
       this.update({
-        notice: accepted
-          ? null
-          : `${current.label} is locked: a train is on it or has it reserved ahead.`,
+        notice: accepted ? null : `${current.label} is locked`,
       });
     });
   }
@@ -365,6 +372,15 @@ export class TrainPlay implements ITrainPlay {
     const first = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
     const last = first + (vehicles - 1) * layout.vehiclePoseFloats;
     return ((data[first + axis] ?? 0) + (data[last + axis] ?? 0)) / 2;
+  }
+
+  projectSwitches(out: Float64Array): void {
+    const switches = this.state.switches;
+    const count = Math.min(switches.length, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let s = 0; s < count; s++) {
+      const view = switches[s];
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+    }
   }
 
   click(ndcX: number, ndcY: number): boolean {
@@ -465,7 +481,7 @@ export class TrainPlay implements ITrainPlay {
       train.targetLduPerS = 0;
       if (t !== this.state.driven) continue;
       const model = this.obstacleLabels[blockedBy - 1] ?? "a model";
-      notice = `${train.label} stopped: it would run into ${model}.`;
+      notice = `${train.label} stopped at ${model}`;
     }
     return notice;
   }
@@ -476,6 +492,7 @@ export class TrainPlay implements ITrainPlay {
       label: site.label,
       diverging: (states[index] ?? 0) === DIVERGING,
       x: site.x,
+      y: site.y,
       z: site.z,
     }));
   }

@@ -1,10 +1,15 @@
 import {
+  ANNOTATION_SERVICE,
+  NOTE_EDIT_SESSION,
   BOM_SERVICE,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
+  EVENT_DETAILS,
   HOTBAR,
+  NOTICES,
   IMPORT_SCENE,
+  LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
   OWNED_PARTS,
@@ -19,9 +24,10 @@ import {
   type IImportScene,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  SHEET_SETS,
   type IViewerScene,
 } from "@brr/client";
-import { AboutPage, CreditsPage, EditorApp } from "@brr/ui";
+import { AboutPage, CreditsPage, EditorApp, IconSheetPage } from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -36,15 +42,12 @@ if (!rootElement) throw new Error("Missing #root element");
 const container = new Container();
 const bundleBaseUrl = new URL(import.meta.env.VITE_BUNDLE_BASE_URL ?? "bundle/", document.baseURI)
   .href;
-const libraryBakeBaseUrl =
-  import.meta.env.VITE_LIBRARY_BAKE_BASE_URL ??
-  (import.meta.env.VITE_BUNDLE_BASE_URL === undefined
-    ? new URL("library-bake/", document.baseURI).href
-    : null);
 const bundleBucketUrl =
   import.meta.env.VITE_BUNDLE_BASE_URL === undefined
     ? document.baseURI
     : new URL(import.meta.env.VITE_BUNDLE_BASE_URL.replace(/\/?$/u, "/"), document.baseURI).href;
+const libraryBakeBaseUrl =
+  import.meta.env.VITE_LIBRARY_BAKE_BASE_URL ?? new URL("library-bake/", bundleBucketUrl).href;
 const libraryConnectorsBaseUrl =
   import.meta.env.VITE_LIBRARY_CONNECTORS_BASE_URL ??
   new URL("library-connectors/", bundleBucketUrl).href;
@@ -84,7 +87,7 @@ container.load(
     ...(import.meta.env.VITE_LDRAW_LIBRARY_BASE_URL
       ? { ldrawLibraryBaseUrl: import.meta.env.VITE_LDRAW_LIBRARY_BASE_URL }
       : {}),
-    ...(libraryBakeBaseUrl === null ? {} : { libraryBakeBaseUrl }),
+    libraryBakeBaseUrl,
     libraryConnectorsBaseUrl,
     shadowLibraryBaseUrl,
     ...(import.meta.env.VITE_CATALOG_API_BASE_URL
@@ -135,6 +138,8 @@ function root(): ReactNode {
       return <CreditsPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
     case "about":
       return <AboutPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
+    case "icons":
+      return <IconSheetPage disclaimer={TRADEMARK_DISCLAIMER} />;
     case "app":
       break;
     default: {
@@ -149,13 +154,19 @@ function root(): ReactNode {
         camera={container.get(EDITOR_CAMERA)}
         scaleBar={container.get(SCALE_BAR)}
         plans={container.get(PLAN_SERVICE)}
+        annotations={container.get(ANNOTATION_SERVICE)}
+        notes={container.get(NOTE_EDIT_SESSION)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
+        sheetSets={container.get(SHEET_SETS)}
+        events={container.get(EVENT_DETAILS)}
+        layoutSize={container.get(LAYOUT_SIZE)}
         bomService={container.get(BOM_SERVICE)}
         ownedParts={container.get(OWNED_PARTS)}
         play={container.get(TRAIN_PLAY)}
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
+        notices={container.get(NOTICES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
         options={{
@@ -166,6 +177,7 @@ function root(): ReactNode {
         }}
         disclaimer={TRADEMARK_DISCLAIMER}
         showState={params.showEditState}
+        devReadouts={params.devReadouts}
       />
     );
   }

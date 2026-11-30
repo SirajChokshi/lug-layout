@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
 
-const PALETTE_MODULE = "generated:mils-plain";
-const MODULE_AIM: LatticePoint = { x: 380, z: 420 };
+const PALETTE_MODEL = "omr:7936-1";
+const PALETTE_AIM: LatticePoint = { x: 380, z: 420 };
 const COMPILED_AIM: LatticePoint = { x: -320, z: 420 };
 const DIAGNOSTICS = /\/rolling-diagnostics[./]/u;
 const BUNDLE_DIAGNOSTICS = /\/rolling-diagnostics\.[0-9a-f]{16}\.json$/u;
@@ -22,7 +22,7 @@ function pillarModel(): string {
   ].join("\n");
 }
 
-test("the selection panel alone loads rolling diagnostics: a placement session and an import compiled at import fetch none, and asking shows the bundle's rows or names a part compiled at import", async ({
+test("the Stats drawer alone loads the selection's rolling diagnostics: a placement session and an import compiled at import fetch none, and asking shows the bundle's rows or names a part compiled at import", async ({
   page,
 }) => {
   const requested: string[] = [];
@@ -33,7 +33,7 @@ test("the selection panel alone loads rolling diagnostics: a placement session a
   const raw = await editor.serveLdrawLibrary();
 
   await editor.zoom(400);
-  await editor.placeAt(PALETTE_MODULE, MODULE_AIM);
+  await editor.placeAt(PALETTE_MODEL, PALETTE_AIM);
   await editor.escape();
   expect(diagnosticsRequests(), "a placement session").toEqual([]);
 
@@ -54,7 +54,7 @@ test("the selection panel alone loads rolling diagnostics: a placement session a
   await editor.escape();
   expect(diagnosticsRequests(), "an import compiled at import").toEqual([]);
 
-  const panel = page.getByRole("region", { name: "Selection" });
+  const panel = (await editor.openStats()).getByRole("region", { name: "Selection rolling bands" });
   const showBands = async (): Promise<ReadonlyArray<string>> => {
     const before = diagnosticsRequests().length;
     await panel.getByRole("button", { name: "Show unread rolling bands" }).click();
@@ -62,11 +62,11 @@ test("the selection panel alone loads rolling diagnostics: a placement session a
     return diagnosticsRequests().slice(before);
   };
 
-  expect(await editor.select(MODULE_AIM)).toBe(PALETTE_MODULE);
+  expect(await editor.select(PALETTE_AIM)).toBe(PALETTE_MODEL);
   const bundleAsked = await showBands();
   expect(bundleAsked).toHaveLength(1);
   expect(bundleAsked.every((path) => BUNDLE_DIAGNOSTICS.test(path))).toBe(true);
-  await panel.screenshot({ path: test.info().outputPath("selection-panel-module.png") });
+  await panel.screenshot({ path: test.info().outputPath("rolling-bands-palette-model.png") });
 
   expect(await editor.select(COMPILED_AIM)).toBe(imported.item);
   expect(await showBands()).toEqual([]);
@@ -76,6 +76,6 @@ test("the selection panel alone loads rolling diagnostics: a placement session a
   await expect(pillar).toContainText(NOT_KEPT);
   await expect(pillar.locator("li")).toHaveCount(0);
   await panel.screenshot({
-    path: test.info().outputPath("selection-panel-compiled-at-import.png"),
+    path: test.info().outputPath("rolling-bands-compiled-at-import.png"),
   });
 });

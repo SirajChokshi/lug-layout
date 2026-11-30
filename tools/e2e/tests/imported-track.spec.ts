@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   STUD,
@@ -22,12 +23,15 @@ const TRAIN_WITHOUT_TRACK = "omr:10014-1";
 const LAP_DEADLINE_MS = 90_000;
 const SAMPLE_MS = 150;
 const STRAIGHT_FILE = "74746.dat";
+const RENUMBERED_STRAIGHT_FILE = "2865.dat";
 const RUN_OFFSET_LDU = -960;
 const RUN_HALF_SPAN_LDU = 160;
 const EAST = 0;
 const DRAWN_RUN_LDU = 640;
 const HALF_TURN_CURVES = 8;
-const PLAIN_MODULE = "generated:mils-plain";
+const TERRAIN_MODULE_FILE = fileURLToPath(
+  new URL("../../../packages/import/test-data/terrain-module.ldr", import.meta.url),
+);
 const RAISED_OFFSET_LDU = 1600;
 const WEST = 8;
 const TABLE_GRID_LDU = 8 * STUD;
@@ -197,6 +201,31 @@ test("a layout of circles, a figure-eight and switches turned in 22.5° steps fa
     { scene: "passing-loop", turns: 10, offset: [-2 * FAR_LDU, 0] },
   ]);
   const file = test.info().outputPath("turned-layouts.ldr");
+  await writeFile(file, text);
+
+  const editor = await importAndPlace(page, file);
+
+  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
+  expect(await editor.trackEnds()).toEqual([]);
+});
+
+test("a user's passing loop that places its 9V straights as 2865, the number LDraw moved to 74746, identifies every piece and joins every end", async ({
+  page,
+}) => {
+  const { text, pieces } = await layout(
+    "passing-loop-as-2865",
+    [{ scene: "passing-loop", turns: 0, offset: [0, 0] }],
+    (references) => {
+      references.forEach((reference, i) => {
+        if (reference.file === STRAIGHT_FILE) {
+          references[i] = { ...reference, file: RENUMBERED_STRAIGHT_FILE };
+        }
+      });
+    },
+    EDITOR_DECIMALS,
+  );
+  expect(text).toContain(RENUMBERED_STRAIGHT_FILE);
+  const file = test.info().outputPath("passing-loop-as-2865.ldr");
   await writeFile(file, text);
 
   const editor = await importAndPlace(page, file);
@@ -419,6 +448,65 @@ test("an imported model's open end is extended from the keyboard into a loop tha
   expect(await editor.trackEnds()).toEqual(modelEnds);
 });
 
+async function nineVoltRunWithAGap(liftLdu: number): Promise<string> {
+  const { text } = await layout(
+    "nine-volt-run-with-a-gap",
+    [{ scene: "passing-loop", turns: 0, offset: [RUN_OFFSET_LDU, 0] }],
+    (references) => {
+      const straights = references
+        .filter(({ file, position: [, , z] }) => file === STRAIGHT_FILE && z === 0)
+        .toSorted((a, b) => a.position[0] - b.position[0]);
+      const first = straights[0];
+      const last = straights.at(-1);
+      if (!first || !last || straights.length < 3) {
+        throw new Error("the passing loop has no run of straights with a middle to leave out");
+      }
+      const lifted = [first, last].map((reference): Reference => {
+        const [x, y, z] = reference.position;
+        return { ...reference, position: [x, y - liftLdu, z] };
+      });
+      references.splice(0, references.length, ...lifted);
+    },
+  );
+  const file = test.info().outputPath("nine-volt-run-with-a-gap.ldr");
+  await writeFile(file, text);
+  return file;
+}
+
+test("the gap in a user's own 9V file is offered as a one-click close that names its pieces and previews them, closes exactly, is undone as one step, and O closes it again", async ({
+  page,
+}) => {
+  const editor = await importAndPlace(
+    page,
+    await nineVoltRunWithAGap(await undersideBelowOriginLdu(STRAIGHT_FILE.replace(".dat", ""))),
+  );
+  const modelEnds = await editor.trackEnds();
+  const offers = await editor.loopOffers();
+  const [gap] = offers;
+  if (!gap) throw new Error(`nothing closes the user's gap: ${JSON.stringify(modelEnds)}`);
+  await editor.previewLoop(0);
+  await editor.waitForFarTierAndMeshesSettled();
+  await page.screenshot({ path: test.info().outputPath("loop-closer-preview.png") });
+  const closed = await editor.closeLoop(0);
+  await editor.waitForFarTierAndMeshesSettled();
+  await page.screenshot({ path: test.info().outputPath("loop-closer-closed.png") });
+  const laid = await editor.laidTrack();
+  await editor.undo();
+  const undone = { laid: await editor.laidTrack(), ends: await editor.trackEnds() };
+  await editor.loopOffers();
+  await editor.press("o");
+  const pressed = await editor.trackCounts();
+
+  expect(modelEnds).toHaveLength(4);
+  expect(gap).toMatchObject({ pieces: 2, label: "Close with 2 pieces" });
+  expect(gap.text).toMatch(/^2 × 74746 Train Track 9V Straight · /u);
+  expect(closed).toEqual({ pieces: 2, openEnds: 2, joins: 3, lastCommit: "joined" });
+  expect(laid).toHaveLength(2);
+  expect(undone).toEqual({ laid: [], ends: modelEnds });
+  expect(pressed).toEqual(closed);
+  expect(await editor.laidTrack()).toEqual(laid);
+});
+
 test("a curve turned 0.1° off the field is reported and nothing joins it", async ({ page }) => {
   const { text, pieces } = await layout(
     "off-field-curve",
@@ -467,7 +555,9 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
   expect(run).toMatchObject({ pieces: 2, joins: 3 });
   await editor.escape();
   const raised = { x: model.x, z: model.z + RAISED_OFFSET_LDU };
-  await editor.placeAt(PLAIN_MODULE, raised);
+  const terrain = await editor.importModel(TERRAIN_MODULE_FILE);
+  expect(terrain.status, terrain.text).toBe("placeable");
+  await editor.placeAt(terrain.item, raised);
   await editor.escape();
   const laid = { poses: await editor.poses(), track: await editor.laidTrack() };
 
@@ -512,7 +602,7 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
 
   await editor.dragFrom({ x: movedModel.x, z: movedModel.z }, { x: raised.x, z: raised.z + dz });
   await expect(page.locator(".tool-hud")).toContainText(
-    "would overlap Brick 2 x 2's bounds in MILS Basic Terrain Module",
+    "overlaps Brick 2 x 2 in terrain-module.ldr",
   );
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });
@@ -578,14 +668,14 @@ test("a plan lists an imported 9V run's open ends, clears them when the loop clo
   const redone = await editor.planRows();
 
   const onTheRun = expect.stringMatching(
-    /^Open track end at \(-?\d+ mm, -?\d+ mm\) on nine-volt-run\.ldr at -?\d+, -?\d+: nothing joins it\.$/u,
+    /^Open end at \(-?\d+ mm, -?\d+ mm\) on nine-volt-run\.ldr at stud -?\d+, -?\d+$/u,
   );
   expect(placed.filter((row) => row.rule === "trackOpenEnd")).toEqual([
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
   ]);
   expect(ruled(open, "trackOpenEnd")).toEqual([
-    expect.stringMatching(/ on Train Track 9V Curved #\d+: nothing joins it\.$/u),
+    expect.stringMatching(/ on Train Track 9V Curved #\d+$/u),
     onTheRun,
   ]);
   expect(ruled(closed, "trackOpenEnd")).toEqual([]);
@@ -656,15 +746,15 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(KINKED_RUN_FREE_ENDS);
   expect(ruled(placed, "trackJoin")).toEqual([
     expect.stringMatching(
-      /^Two track ends of kinked-run-and-plastic-oval\.ldr at -?\d+, -?\d+ meet at \(-?\d+ mm, -?\d+ mm\) but don't join: their headings are 90° off a straight join\.$/u,
+      /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(placed.filter((row) => row.severity === "warning")).toEqual([
+  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
     {
       rule: "trackUnverified",
       severity: "warning",
       message: expect.stringMatching(
-        /^kinked-run-and-plastic-oval\.ldr at -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, whose connector poses are unverified: they're derived from the part file but not certified/u,
+        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, poses unverified$/u,
       ),
     },
   ]);

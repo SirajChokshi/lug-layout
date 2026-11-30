@@ -1,8 +1,9 @@
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
-import { MANIFEST_FILE, WorldManifestV1 } from "@brr/schema/world";
+import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { chooseShellMode } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -39,7 +40,7 @@ async function shippedStarters(): Promise<ReadonlyArray<ShippedStarter>> {
     shelf.starters.map(async ({ world }) => {
       const path = starterFilePath(world, MANIFEST_FILE);
       const manifest = decodedOrThrow(
-        decode(WorldManifestV1, await starterJson(path), path),
+        decodeWorldManifest(await starterJson(path), path),
         "a starter manifest is invalid",
       );
       return {
@@ -91,7 +92,7 @@ async function runATrain(page: Page): Promise<PlayOffer> {
 
 export async function walkEveryStarter(page: Page): Promise<void> {
   const shipped = await shippedStarters();
-  await page.goto("/?api=webgl2&state=1");
+  await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
@@ -115,7 +116,9 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     await expect(worldName).toHaveText(starter.name);
     await expect(welcome).toHaveCount(0);
     opened.push(await openedWorld(page));
+    await chooseShellMode(page, "play");
     play.push(await runATrain(page));
+    await chooseShellMode(page, "build");
   }
 
   const cardOnScreen =

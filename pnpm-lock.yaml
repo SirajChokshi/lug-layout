@@ -229,6 +229,9 @@ importers:
       '@brr/domain':
         specifier: workspace:*
         version: link:../domain
+      '@brr/math':
+        specifier: workspace:*
+        version: link:../math
       '@brr/schema':
         specifier: workspace:*
         version: link:../schema
@@ -269,6 +272,9 @@ importers:
       '@brr/math':
         specifier: workspace:*
         version: link:../math
+      '@brr/schema':
+        specifier: workspace:*
+        version: link:../schema
       inversify:
         specifier: 8.3.0
         version: 8.3.0(reflect-metadata@0.2.2)

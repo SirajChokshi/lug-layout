@@ -25,8 +25,7 @@ function studsPerSecond(lduPerS: number): string {
 function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
   if (snapshot.speedLduPerS === 0) return snapshot.targetLduPerS === 0 ? "stopped" : "starting";
-  const way = snapshot.direction < 0 ? "backward" : "forward";
-  return `${studsPerSecond(snapshot.speedLduPerS)} studs/s ${way}`;
+  return `studs/s ${snapshot.direction < 0 ? "backward" : "forward"}`;
 }
 
 interface PlayPanelProps {
@@ -39,7 +38,7 @@ interface PlayPanelProps {
 }
 
 function playButtonText(busy: boolean, checkingStuds: boolean, onRails: number): string {
-  if (busy) return "Starting the trains…";
+  if (busy) return "Starting…";
   if (checkingStuds) return "Checking studs";
   return `Run ${onRails > 1 ? `${onRails} trains` : "the train"} (${shortcutText("play")})`;
 }
@@ -104,9 +103,7 @@ export function PlayPanel({
               ))}
             </ul>
           ) : (
-            <p className="toolbar-hint">
-              Hold a train over laid track: it sets itself on the rails there. R turns it round.
-            </p>
+            <p className="toolbar-hint">No trains on the rails</p>
           )}
           <button
             type="button"
@@ -123,10 +120,6 @@ export function PlayPanel({
             </p>
           )}
           {snapshot.error && <p className="play-error">{snapshot.error}</p>}
-          <p className="toolbar-hint">
-            Every train starts where it stands on the rails. Open ends are live: run off one and the
-            train derails.
-          </p>
         </div>
       )}
       {running && (
@@ -146,15 +139,13 @@ export function PlayPanel({
               </select>
             </label>
           )}
-          <p className="play-motion" aria-live="polite">
-            {motionText(snapshot)}
+          <p className="play-speedometer" aria-live="polite">
+            <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
+            <span className="play-motion">{motionText(snapshot)}</span>
           </p>
           {snapshot.derailSpeedLduPerS > 0 && (
             <div className="play-derailed" role="alert">
-              <span>
-                Derailed: ran off an open end at {studsPerSecond(snapshot.derailSpeedLduPerS)}{" "}
-                studs/s.
-              </span>
+              <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
               <button type="button" data-action="rerail" onClick={() => play.rerail()}>
                 Rerail ({shortcutText("rerail")})
               </button>
@@ -172,50 +163,34 @@ export function PlayPanel({
               onChange={(event) => play.drive(Number(event.target.value))}
             />
           </label>
+          <div className="play-drive">
+            <button type="button" disabled={derailed} onClick={() => play.drive(-max / 2)}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="play-stop"
+              disabled={derailed || !moving}
+              onClick={() => play.drive(0)}
+            >
+              Stop ({shortcutText("stop-train")})
+            </button>
+            <button type="button" disabled={derailed} onClick={() => play.drive(max / 2)}>
+              Forward
+            </button>
+          </div>
+          <button type="button" data-action="stop-play" onClick={() => play.stop()}>
+            Leave play ({shortcutText("play")})
+          </button>
           <label className="play-follow">
             <input
               type="checkbox"
               checked={snapshot.following}
               onChange={(event) => followWith(camera, play, event.target.checked)}
             />
-            Follow the train
+            Follow
           </label>
-          <div className="toolbar">
-            <button type="button" disabled={derailed} onClick={() => play.drive(-max / 2)}>
-              Back
-            </button>
-            <button type="button" disabled={derailed} onClick={() => play.drive(max / 2)}>
-              Forward
-            </button>
-            <button type="button" disabled={derailed || !moving} onClick={() => play.drive(0)}>
-              Stop ({shortcutText("stop-train")})
-            </button>
-            <button type="button" data-action="stop-play" onClick={() => play.stop()}>
-              Leave play ({shortcutText("play")})
-            </button>
-          </div>
-          {snapshot.switches.length > 0 && (
-            <ul className="play-switches" aria-label="Switches">
-              {snapshot.switches.map((view) => (
-                <li key={view.index}>
-                  <span>{view.label}</span>
-                  <button
-                    type="button"
-                    aria-pressed={view.diverging}
-                    onClick={() => play.throwSwitch(view.index)}
-                  >
-                    {view.diverging ? "diverging" : "straight"}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
           {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
-          <p className="toolbar-hint">
-            {shortcutText("throttle-up")}/{shortcutText("throttle-down")} throttle,{" "}
-            {shortcutText("stop-train")} stops, {shortcutText("rerail")} rerails. Going the other
-            way brakes, stops and reverses. Click a switch on the layout to throw it.
-          </p>
           <RunningGearPanel gear={runningGear} />
         </div>
       )}

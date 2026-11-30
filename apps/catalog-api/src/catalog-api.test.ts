@@ -466,7 +466,6 @@ function bundleModel(
     file: `model-${name}.0123456789abcdef.json`,
     origin,
     set: set === null ? null : { ...set, source: "Rebrickable database export sets.csv.gz" },
-    ...(name.startsWith("mils-") ? { role: "mils-module" } : {}),
     source: "fixture",
     authors: [],
     licenses: [],
@@ -480,7 +479,7 @@ function bundleModel(
   };
 }
 
-function trackPiece(number: string, title: string, system: "lego-9v" | "lego-plastic") {
+function trackPiece(number: string, title: string, system: `ldraw:${string}`) {
   return {
     id: `ldraw:${number}`,
     part: `ldraw:${number}`,
@@ -528,15 +527,13 @@ const bundleIndex = {
     bundleModel("10264-1", "omr", "main", { name: "Corner Garage", year: 2019 }),
     bundleModel("10016-1", "omr", "main", null),
     bundleModel("garden-shed", "generated", "Garden Shed", null),
-    bundleModel("mils-plain", "generated", "MILS Basic Terrain Module", null),
-    bundleModel("mils-road-straight", "generated", "MILS Paved Road Straight", null),
   ],
   trackCatalog: {
     n: 16,
     pieces: [
-      trackPiece("53401", "Train Track 6 Studs Wide Straight", "lego-plastic"),
-      trackPiece("74746", "Train Track 9V Straight", "lego-9v"),
-      trackPiece("74747", "Train Track 9V Curved", "lego-9v"),
+      trackPiece("53401", "Train Track 6 Studs Wide Straight", "ldraw:53401"),
+      trackPiece("74746", "Train Track 9V Straight", "ldraw:74746"),
+      trackPiece("74747", "Train Track 9V Curved", "ldraw:74746"),
     ],
   },
 };
@@ -574,7 +571,7 @@ async function hitIds(q: string): Promise<ReadonlyArray<string>> {
 }
 
 describe("part search over a published bundle manifest", () => {
-  it("answers with the editor's item ids for numbers, element ids, sets, modules, track and colours", async () => {
+  it("answers with the editor's item ids for numbers, element ids, sets, models, track and colours", async () => {
     expect(
       Object.fromEntries(
         await Promise.all(
@@ -584,7 +581,6 @@ describe("part search over a published bundle manifest", () => {
             "10264",
             "corner gar",
             "tan",
-            "mils road",
             "9v cur",
             "garden shed",
             "crossroads gree",
@@ -600,8 +596,7 @@ describe("part search over a published bundle manifest", () => {
       "10264": ["omr:10264-1"],
       "corner gar": ["omr:10264-1"],
       tan: ["ldraw:3811@19"],
-      "mils road": ["generated:mils-road-straight"],
-      "9v cur": ["track:lego-9v"],
+      "9v cur": ["track:ldraw:74746"],
       "garden shed": ["generated:garden-shed"],
       "crossroads gree": ["ldraw:44343p01@2"],
       "crossroads gr": [],

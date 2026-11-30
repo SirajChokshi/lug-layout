@@ -17,7 +17,7 @@ interface Sample {
 }
 
 const MISS_LIMITS = { first: 20, last: 50 } as const;
-const defaultQueries = ["3811", "10264", "crossroads", "tan", "mils road", "4219692"];
+const defaultQueries = ["3811", "10264", "crossroads", "tan", "level crossing", "4219692"];
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
