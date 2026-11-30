@@ -31,6 +31,8 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  placedCatalogSubParts,
+  withPlacedTrackParts,
   type ModelTrackEnds,
   type TrackInstances,
 } from "./model-track-ends.ts";
@@ -268,6 +270,27 @@ describe("modelTrackEnds", () => {
     expect(turned.unidentified).toEqual([
       { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
     ]);
+  });
+
+  it("reads a part the catalog already names as a piece, under a number LDraw moved, once, and never again through the catalog track its own file places", () => {
+    const own = asModel(cornerRun());
+    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
+    const placesTrack = (bundle.trackCatalog.placedBy ?? []).map(({ part }) => part);
+    const expected = modelTrackEnds(own, bundle.parts, bundle.trackCatalog);
+    const placed = withPlacedTrackParts(
+      old,
+      bundle.parts,
+      placedCatalogSubParts(bundle.trackCatalog),
+    );
+    const ends = modelTrackEnds(placed, bundle.parts, bundle.trackCatalog);
+    expect(placesTrack).toContain(RENUMBERED_STRAIGHT_PART);
+    expect({ uncertified: ends.uncertified, pieces: ends.pieces, openEnds: ends.openEnds }).toEqual(
+      {
+        uncertified: [],
+        pieces: expected.pieces,
+        openEnds: expected.openEnds,
+      },
+    );
   });
 
   it("reports a curve turned 0.1° off the field and joins nothing to it", () => {

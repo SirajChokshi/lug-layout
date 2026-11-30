@@ -2,6 +2,7 @@ import type {
   PieceKind,
   ThirdPartySourceId,
   TrackCatalog,
+  TrackInterlock,
   TrackPathSegment,
   TrackPiece,
 } from "@brr/schema/bundle";
@@ -99,6 +100,7 @@ export interface TrackCatalogReport {
   readonly pieces: v.InferInput<typeof TrackCatalog>["pieces"];
   readonly checks: ReadonlyArray<PieceChecks>;
   readonly systems: TrackSystemsReport;
+  readonly interlock: v.InferInput<typeof TrackInterlock>;
   readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
 }
 
@@ -240,6 +242,15 @@ interface NativeSystems {
   readonly unreadFaces: ReadonlyArray<NativeEndName & { readonly reason: string }>;
 }
 
+interface NativeInterlock {
+  readonly faces: ReadonlyArray<ReadonlyArray<ReadonlyArray<readonly [unknown, unknown]>>>;
+  readonly ends: ReadonlyArray<{
+    readonly system: string;
+    readonly face: number;
+    readonly bands: ReadonlyArray<{ readonly from: unknown; readonly to: unknown }>;
+  }>;
+}
+
 interface NativeCatalog {
   readonly rails: ReadonlyArray<RailProfile>;
   readonly pieces: ReadonlyArray<NativePiece>;
@@ -253,6 +264,34 @@ interface NativeCatalog {
     }>;
   }>;
   readonly systems: NativeSystems;
+  readonly interlock: NativeInterlock;
+}
+
+function facePoint([across, height]: readonly [unknown, unknown]): [
+  ExactRationalText,
+  ExactRationalText,
+] {
+  return [rationalText(across), rationalText(height)];
+}
+
+function interlockReport(native: NativeInterlock): v.InferInput<typeof TrackInterlock> {
+  return {
+    faces: native.faces.map((face) =>
+      face.map((triangle) => {
+        const [a, b, c] = triangle;
+        if (!a || !b || !c) throw new Error("a face triangle has three points");
+        return [facePoint(a), facePoint(b), facePoint(c)];
+      }),
+    ),
+    ends: native.ends.map((end) => ({
+      system: bundlePartId(end.system),
+      face: end.face,
+      bands: end.bands.map((band) => ({
+        from: rationalText(band.from),
+        to: rationalText(band.to),
+      })),
+    })),
+  };
 }
 
 const SYSTEM_RULE =
@@ -584,6 +623,7 @@ export function buildTrackCatalog(
     pieces: [...built, ...offered].map(({ piece }) => piece),
     checks: [...built, ...offered].map(({ checks }) => checks),
     systems: systemsReport(native.systems),
+    interlock: interlockReport(native.interlock),
     thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

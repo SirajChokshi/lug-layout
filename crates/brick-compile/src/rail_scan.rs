@@ -7,7 +7,7 @@ use crate::exact_tree::{FlatPolygon, PlanPoint};
 
 const SCAN_INWARD_LDU: i64 = 20;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interval {
     pub from: ExactRational,
     pub to: ExactRational,

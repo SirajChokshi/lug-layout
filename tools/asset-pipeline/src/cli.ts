@@ -3,6 +3,7 @@ import {
   BundleLod,
   BundleManifest,
   LevelCrossingFacts,
+  LibraryEndFaces,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -682,7 +683,27 @@ async function addVerifiedFacts(directory: string): Promise<void> {
   if (missing.length > 0) {
     throw new Error(`track catalog pieces missing from the bundle: ${missing}`);
   }
-  const bundledCatalog = { n: catalog["n"], pieces: catalog["pieces"] };
+  const endFacesPath = join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces);
+  const endFaces = decodedOrThrow(
+    decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
+    endFacesPath,
+  );
+  const bundledCatalog = {
+    n: catalog["n"],
+    pieces: catalog["pieces"],
+    interlock: catalog["interlock"],
+    placedBy: endFaces.placed,
+  };
+  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
+  const gate = decodedOrThrow(
+    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
+    gatePath,
+  );
+  const trackGate = {
+    railwayWheelsets: gate.pool.railway.map(railwayWheelset),
+    endFaceParts: endFaces.parts,
+    unsurveyedParts: endFaces.unreadable.map(({ part }) => part),
+  };
   const geometryPath = join(repoRoot, BUNDLE_DATA_FILES.geometry);
   const geometry: Record<string, unknown> = JSON.parse(await readFile(geometryPath, "utf8"));
   const tablePlane = decodedOrThrow(decode(TablePlane, geometry["tablePlane"]), geometryPath);
@@ -694,8 +715,20 @@ async function addVerifiedFacts(directory: string): Promise<void> {
   const levelCrossing = { systems: crossing.systems, ramps: crossing.ramps };
   await writeFile(
     manifestPath,
-    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, tablePlane, levelCrossing }, null, 2)}\n`,
+    `${JSON.stringify({ ...manifest, trackCatalog: bundledCatalog, trackGate, tablePlane, levelCrossing }, null, 2)}\n`,
   );
+}
+
+const TrackGateReport = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
+const WHEELSET_MARK = "#";
+
+function railwayWheelset(entry: string): { readonly part: string; readonly wheelset: number } {
+  const at = entry.lastIndexOf(WHEELSET_MARK);
+  const wheelset = Number(entry.slice(at + 1));
+  if (at < 0 || !Number.isInteger(wheelset)) {
+    throw new Error(`${entry} names no wheelset of a part`);
+  }
+  return { part: entry.slice(0, at), wheelset };
 }
 
 async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> {

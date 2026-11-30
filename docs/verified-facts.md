@@ -86,7 +86,7 @@ A face across more than one rail pair, as when parallel tracks in one file end i
 
 Relative poses are measured from the end with the least x, rotated so that its inward direction is +x. They're written in studs as ℤ[ζ₁₆] coefficients (c₀…c₇) of Σ cₖζᵏ, with x → Re and z → Im. A pose is **certified** under the project rule (decided by the project, delegated by the owner, 2026-11-16): certified iff residual ≤ 0.0005 LDU per coordinate (read per coordinate, approved 2026-11-18), half the last decimal of 3-decimal LDraw data. The residual is measured against a candidate, which must be the only coefficient vector within one unit of the file's last printed decimal in the search box |c₀|, |c₄| ≤ 64 and |cₖ ± c₈₋ₖ| ≤ 64 (k = 1…3). With no candidate, or more than one, there is nothing to certify. `geometry.json` records coefficients only for certified ends; for the others it records the search result and `null`.
 
-The face rule, the field search, the rail profiles, each end's rail bands, the catalog piece builder and the measured curves are computed once, in `brick_compile` (`track_geometry`). The pipeline calls them through the native `track-geometry` command (a JSON request on stdin, the reply on stdout), which it builds on first use, and the shipped WASM compiler answers the same requests through its `trackGeometry` op (`BrickCompiler.trackGeometry` in `@brr/import`), first asking for every file the parts reach that it doesn't hold. `pnpm --filter @brr/e2e track-geometry-parity` runs the face rule over every part of the pinned library natively, then compares each face-end part's ends, gate candidates and rail profile, and the catalog's library pieces, with the WASM compiler. At the pin, 394 of the 24,985 parts have face ends, 2 can't be read (93606dyf and 93606dyg reference files the library doesn't hold), and every answer is identical. Trigonometry goes through `brick_compile::trig` (libm) on both targets; the TypeScript implementation used V8's `Math.cos`, which differed by one ulp on 74747's inward scan direction, so 74747 connector 1's `railResidualLdu` moved by one ulp, and nothing it decides changed. The field search counts its candidates in 64 bits and keeps only the least one, never the list: a coarse end can have hundreds of billions (car track 42938's far end, 7.6 LDU uncertain, has 222,041,748,932), and none of them certifies.
+The face rule, the field search, the rail profiles, each end's rail bands, the catalog piece builder and the measured curves are computed once, in `brick_compile` (`track_geometry`). The pipeline calls them through the native `track-geometry` command (a JSON request on stdin, the reply on stdout), which it builds on first use, and the shipped WASM compiler answers the same requests through its `trackGeometry` op (`BrickCompiler.trackGeometry` in `@brr/import`), first asking for every file the parts reach that it doesn't hold. `pnpm --filter @brr/e2e track-geometry-parity` runs the face rule over every part of the pinned library natively, then compares each face-end part's ends, gate candidates and rail profile, every part's `library-survey` row, the `import-pieces` reading of every surveyed part outside the catalog (in the same batches both ways, against the bundle's pool wheelsets read from the library bake's GLBs), and the catalog's library pieces, with the WASM compiler. At the pin, 394 of the 24,985 parts have face ends, 2 can't be read (93606dyf and 93606dyg reference files the library doesn't hold), and every answer is identical. Trigonometry goes through `brick_compile::trig` (libm) on both targets; the TypeScript implementation used V8's `Math.cos`, which differed by one ulp on 74747's inward scan direction, so 74747 connector 1's `railResidualLdu` moved by one ulp, and nothing it decides changed. The field search counts its candidates in 64 bits and keeps only the least one, never the list: a coarse end can have hundreds of billions (car track 42938's far end, 7.6 LDU uncertain, has 222,041,748,932), and none of them certifies.
 
 The same command writes two LDraw scenes. `docs/verified-facts/scenes/switch-then-reversed-curve.ldr` places its parts from the measured track-end poses, with placement rotations snapped to the 11.25° grid. `docs/verified-facts/scenes/road-baseplates.ldr` abuts the plates edge to edge using their measured body extents (`baseplates[].zExtent`), `scenes/road-plates.ldr` does the same for the recessed-stud road plates 69958 and 71772, and `scenes/baseplate-row.ldr` for a 3811 beside a 44336. `scenes/r40-circle-9v.ldr` and `scenes/oval-passing-siding-9v.ldr` place every part from its exact ℤ[ζ₁₆] frame, composed with `@brr/math`; floats appear only in the written matrices. All four are listed under `palette.json` `models`, so the bundle build bakes them like any model, and the app renders them at `/?model=<scene name>`. The screenshots in `docs/verified-facts/evidence/` were taken there with the WebGL2 backend. Parts use colour 16 (LDConfig main colour), because no produced colour is claimed.
 
@@ -138,7 +138,7 @@ Which parts are track comes from their geometry, never from a role in `palette.j
     - u9236c02 and u9236c03 (windup motors): qualifying would need bands merged within a residual, which the rules don't allow.
     - Leaving them out classifies nothing less: every end they ride, a railway wheelset rides too.
   - **12V and 4.5V track:** the face rule reads a sleeper insert's own geometry. On 12V inserts that's the centre conductor rails at ±(8, 16) LDU, and on the 4.5V curves the centre slot. Their running rails are separate parts, such as 3228b with 767 and 4166a joiners. No train wheel rides those bands.
-  - **Classification at import:** track in a user's file is classified at import in a follow-up (3b), which reads ends per referenced part.
+  - **Classification at import:** a model's parts are read as track by their own geometry, palette and imported alike (*Track read from a part's own geometry*, below). Against the bundle's pool none of the nine above derives a piece at import: the pool rides only 37316c01, and the builder refuses it (one end, which matches no piece kind). 42938 is refused twice over: its end 1 has no certified or derivable pose, and no railway wheelset of the pool rides either end.
   - **Train Track coverage:** of the library's 189 Train Track parts, 22 are classified. 88 have face-rule ends, and 101 have none.
 
 ## Track catalog
@@ -247,6 +247,65 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 - **Chord:** the printed three-decimal ends put the chord 0.0038 off a whole-stud arc.
 
 Without a radius the plastic system would have no curve, so no kit and no track tool. So `arc_from_help` (`track_piece.rs`) is kept for this one derivation (coordinator decision 2026-11-28, pending owner review). It reads LDraw data from the part's own file, it's no list, memory or category, and 53400 stays `unverified`.
+
+## Track read from a part's own geometry
+
+A model is read as track part by part, from each part's own geometry, the same way for a palette model and for any imported file (coordinator decision 2026-11-28, pending owner review). It's the part-level recognition `model-track-ends` does for catalog pieces, one level down.
+
+**Placed catalog track comes first.** A part whose own file places catalog track pieces is read as those pieces, exactly as a file that placed them directly would be.
+- Each placement is the part's exact y-up matrix composed with the instance's, then identified by the existing 0.0005 LDU per coordinate rule.
+- A placement that doesn't identify is reported (off the field, so it has no ends) and never snapped.
+- The builder never runs on such a part.
+
+For library parts the table comes from the survey (below) and ships as `trackCatalog.placedBy`. For a part from the user's own file, the import reads it with the same native op (`track_geometry` `import-pieces`).
+
+**Otherwise the builder runs:**
+1. The face rule finds the part's end faces.
+2. The gate keeps the part only if a railway wheelset of the bundle's pool (`trackGate.railwayWheelsets`) rides an end's heads.
+3. The catalog piece builder makes a piece from it, or refuses it with the reason.
+4. The piece takes the system of the published catalog end it interlocks with (`trackCatalog.interlock`, the same rule as *Track systems*).
+5. Failing that, it takes a system of its own, named after the first straight, or else the first piece, among the import's own pieces that interlock with it.
+
+Such a piece is badged derived at import. It and its connectors are `unverified`, it is never written to any published file, and it joins only by the existing exact rules.
+
+**The survey.** `library-connectors` runs `track_geometry`'s `library-survey` op over every file in the pinned library's `parts/` and `parts/s/`, reading each placement tree once. It writes `tools/asset-pipeline/library-end-faces.json`, which `--check` keeps pinned.
+- At the pin it covers 34,306 files in 75 s on 8 shards.
+- 450 files have end faces, and an import tries those as track (`trackGate.endFaceParts`), along with every custom part.
+- 2 can't be read, and an import tries those too (`trackGate.unsurveyedParts`): 93606dyf and 93606dyg reference 6177973fc01 and 6177973hc01, which the library doesn't hold.
+- 16 place catalog track:
+
+| Parts | Read as |
+|---|---|
+| 2859c01, 2859c03, 75541c01-f1 | 75541-f1 |
+| 2859c02, 2859c04, 75541c01-f2 | 75541-f2 |
+| 2861c01, 2861c03, 75542c01-f1 | 75542-f1 |
+| 2861c02, 2861c04, 75542c01-f2 | 75542-f2 |
+| 2865 | 74746 |
+| 2867 | 74747 |
+| 53400c04 | four 53400 |
+| 74747c04 | four 74747 |
+
+**Library parts the builder derives.** Over the 385 surveyed parts outside the catalog with the bundle's pool:
+- 2859c00 and 2861c00 derive switches in system 74746.
+- 2865a, 74746's sleeper body without its metal rails, derives a straight, and 2867a, 74747's body, a curve. Their ends interlock with no published end, so they form a class of their own, named `ldraw:2865a`.
+- Every other part is not track, and the import report says why for each one.
+
+**Palette models.** The 18 OMR models reference 751 distinct library parts. Under this reading exactly one changes: 2865, an LDraw "~Moved to 74746" alias whose whole file is one 74746 at identity.
+- 10128-1 holds three 2865 in a run, one plate up. 4555-1 holds two, 320 LDU apart and turned a half-turn, seven plates up.
+- Both now have 9V straight ends, the same as when the same file is imported.
+- The others are tried and aren't track:
+
+| Part | In | Why not |
+|---|---|---|
+| 2878c01 | 9 train models | the gate: no railway wheelset of the pool rides its heads |
+| 2878c02 | 4555-1 | the gate: no railway wheelset of the pool rides its heads |
+| 61780 | 10185-1 | the gate: no railway wheelset of the pool rides its heads |
+| 61485 | 7936-1 | the builder refuses it: no path family keeps both rails on rail heads |
+| 6567c01 | 10020-1 and 10264-1 | the builder refuses it: no path family keeps both rails on rail heads |
+
+No palette model derives a piece. `import-bundle-models` fails if one would, since the model bake doesn't carry derived pieces.
+
+**Next:** publish the derived library pieces and the pool's rolling surfaces with the bundle, so an import runs the builder only for custom parts.
 
 ## Level crossings
 

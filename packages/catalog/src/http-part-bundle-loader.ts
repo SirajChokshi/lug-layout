@@ -36,6 +36,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { inject, injectable } from "inversify";
 import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
+import { importTrackContext } from "./import-track-context.ts";
 import { modelPartCells } from "./model-part-cells.ts";
 import {
   parseFarMeshGlb,
@@ -559,6 +560,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: importTrackContext(manifest),
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,

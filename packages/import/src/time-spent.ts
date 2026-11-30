@@ -1,4 +1,4 @@
-export type SpentOn = "recordFetchMs" | "compileMs" | "ldrawFetchMs" | "shadowFetchMs";
+export type SpentOn = "recordFetchMs" | "compileMs" | "ldrawFetchMs" | "shadowFetchMs" | "trackMs";
 
 export type SpentTotals = Readonly<Record<SpentOn, number>>;
 
@@ -8,6 +8,7 @@ export class TimeSpent {
     compileMs: 0,
     ldrawFetchMs: 0,
     shadowFetchMs: 0,
+    trackMs: 0,
   };
 
   constructor(private readonly now: () => number) {}

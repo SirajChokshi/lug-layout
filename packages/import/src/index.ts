@@ -94,6 +94,15 @@ export {
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
 export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
+export {
+  NO_IMPORTED_TRACK,
+  type ImportedTrack,
+  type ImportedTrackRow,
+  type ImportTrackInputs,
+  type PlacedTrackPart,
+  type TrackPartOutcome,
+  type TrackPartReport,
+} from "./import-track.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,

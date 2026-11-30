@@ -1,3 +1,6 @@
+#[path = "support/wheel_profiles.rs"]
+mod wheel_profiles;
+
 use std::collections::HashMap;
 
 use brick_compile::end_faces::end_faces_of;
@@ -10,9 +13,13 @@ use brick_compile::flatten::Library;
 use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
 use brick_compile::rail_profile::measure_rail_profile;
 use brick_compile::rail_scan::{on_rail_head, rail_heads_at_end, rail_section, RailHeads};
+use brick_compile::rolling::RollingSurface;
 use brick_compile::track_ends::{relative_to_entry, EndPose};
+use brick_compile::track_geometry::track_geometry;
 use brick_compile::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use brick_compile::track_piece::{no_path_message, scan_line_for};
+use serde_json::{json, Value};
+use wheel_profiles::{mirrored, TRAIN_WHEELSET};
 
 struct MemoryLibrary {
     files: HashMap<String, String>,
@@ -451,4 +458,268 @@ fn ends_cut_from_one_mould_interlock_though_the_half_turn_never_lays_a_clip_face
     assert_eq!(classes.shapes.len(), 2);
     assert_eq!(classes.shapes[0].mirror_difference, integer(300));
     assert_eq!(classes.differences, vec![(0, 1, integer(25))]);
+}
+
+const NINE_VOLT_INNER: f64 = 47.375;
+const NINE_VOLT_OUTER: f64 = 53.625;
+const CLIP_NOTCH: f64 = 30.0;
+
+fn placed_straight(x: &str, y: &str) -> String {
+    format!("1 16 {x} {y} 0 1 0 0 0 1 0 0 0 1 rail-straight.dat")
+}
+
+fn import_fixtures() -> MemoryLibrary {
+    library(&[
+        (
+            "rail-straight",
+            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
+        ),
+        (
+            "my-straight",
+            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
+        ),
+        (
+            "my-narrow-notch-straight",
+            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, 35.0),
+        ),
+        ("my-close-rails", clip_straight(20.0, 26.0, CLIP_NOTCH)),
+        (
+            "my-raised-shortcut",
+            vec![placed_straight("0", "0"), placed_straight("320", "-8")],
+        ),
+        (
+            "my-shortcut-off-the-lattice",
+            vec![placed_straight("0", "0"), placed_straight("320.001", "0")],
+        ),
+        (
+            "my-nested-shortcut",
+            vec!["1 16 640 0 0 0 0 1 0 1 0 -1 0 0 my-raised-shortcut.dat".to_string()],
+        ),
+        (
+            "my-brick",
+            lines(&["4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10"]),
+        ),
+    ])
+}
+
+fn no_vendor_sources(_: &Value) -> Result<MemoryLibrary, String> {
+    Err("no vendor sources".to_string())
+}
+
+fn surfaces_json(surfaces: &[RollingSurface]) -> Value {
+    json!(surfaces
+        .iter()
+        .map(|surface| json!({
+            "axis": surface.axis,
+            "at": surface.at,
+            "from": surface.from,
+            "to": surface.to,
+            "radii": surface.radii,
+        }))
+        .collect::<Vec<_>>())
+}
+
+fn imported_rows(library: &MemoryLibrary, parts: &[&str]) -> Vec<Value> {
+    let catalog = track_geometry(
+        &json!({ "op": "catalog", "parts": ["rail-straight"] }),
+        library,
+        &no_vendor_sources,
+    )
+    .expect("the fixture catalog builds");
+    let inner = NINE_VOLT_INNER.to_string();
+    let outer = NINE_VOLT_OUTER.to_string();
+    let request = json!({
+        "op": "import-pieces",
+        "parts": parts,
+        "catalogParts": ["rail-straight"],
+        "rails": [{
+            "part": "rail-straight",
+            "heads": [[format!("-{outer}"), format!("-{inner}")], [inner, outer]],
+        }],
+        "wheelsets": [{
+            "surfaces": surfaces_json(&mirrored(0, [-544, 0], &TRAIN_WHEELSET)),
+            "wheelset": 0,
+        }],
+        "interlock": catalog["interlock"],
+    });
+    let rows =
+        track_geometry(&request, library, &no_vendor_sources).expect("import-pieces answers");
+    rows.as_array().expect("one row a part").clone()
+}
+
+fn gate_reasons(row: &Value) -> Vec<Value> {
+    row["gate"]
+        .as_array()
+        .expect("a gate verdict an end")
+        .iter()
+        .map(|end| end["reason"].clone())
+        .collect()
+}
+
+fn placed_matrices(row: &Value) -> Vec<(String, Vec<String>)> {
+    row["placed"]
+        .as_array()
+        .expect("the catalog parts the part places")
+        .iter()
+        .map(|placed| {
+            let matrix = placed["matrix"]
+                .as_array()
+                .expect("twelve entries")
+                .iter()
+                .map(|entry| entry.as_str().expect("an exact decimal").to_string())
+                .collect();
+            (placed["part"].as_str().expect("a part").to_string(), matrix)
+        })
+        .collect()
+}
+
+fn row_matrix(entries: [&str; 12]) -> Vec<String> {
+    entries.iter().map(|entry| (*entry).to_string()).collect()
+}
+
+#[test]
+fn a_user_made_straight_whose_ends_interlock_with_the_catalogs_takes_its_system() {
+    let rows = imported_rows(&import_fixtures(), &["my-straight"]);
+    let row = &rows[0];
+    assert_eq!(row["faceEnds"], json!(2));
+    assert_eq!(gate_reasons(row), [Value::Null, Value::Null]);
+    assert_eq!(row["piece"]["kind"], json!("straight"));
+    assert_eq!(row["piece"]["status"], json!("unverified"));
+    assert!(row["piece"]["connectors"]
+        .as_array()
+        .expect("two ends")
+        .iter()
+        .all(|connector| connector["status"] == json!("unverified")));
+    assert_eq!(row["system"], json!({ "catalog": "rail-straight" }));
+}
+
+#[test]
+fn a_user_made_straight_whose_ends_interlock_with_nothing_published_names_its_own_system() {
+    let rows = imported_rows(
+        &import_fixtures(),
+        &["my-narrow-notch-straight", "my-straight"],
+    );
+    assert_eq!(
+        rows[0]["system"],
+        json!({ "own": "my-narrow-notch-straight" })
+    );
+    assert_eq!(rows[1]["system"], json!({ "catalog": "rail-straight" }));
+}
+
+#[test]
+fn rails_too_close_for_any_railway_wheelset_of_the_pool_are_built_but_given_no_system() {
+    let rows = imported_rows(&import_fixtures(), &["my-close-rails"]);
+    let row = &rows[0];
+    let refused = json!("no railway wheelset of the pool rides its rail heads");
+    assert_eq!(gate_reasons(row), [refused.clone(), refused]);
+    assert!(row["gate"]
+        .as_array()
+        .expect("two ends")
+        .iter()
+        .all(|end| end["riders"] == json!([])));
+    assert_eq!(row.get("system"), None);
+}
+
+#[test]
+fn a_part_with_no_end_faces_gets_no_gate_and_no_piece() {
+    let rows = imported_rows(&import_fixtures(), &["my-brick"]);
+    assert_eq!(rows[0]["faceEnds"], json!(0));
+    assert_eq!(rows[0]["placed"], json!([]));
+    assert_eq!(rows[0].get("piece"), None);
+}
+
+#[test]
+fn a_part_that_places_catalog_track_is_read_as_those_pieces_and_never_built_or_gated() {
+    let rows = imported_rows(
+        &import_fixtures(),
+        &["my-raised-shortcut", "my-shortcut-off-the-lattice"],
+    );
+    for row in &rows {
+        assert_eq!(row["gate"], json!([]));
+        assert_eq!(row.get("piece"), None);
+        assert_eq!(row.get("refusal"), None);
+        assert_eq!(row.get("system"), None);
+        assert_eq!(placed_matrices(row).len(), 2);
+    }
+}
+
+#[test]
+fn the_library_survey_lists_parts_with_end_faces_or_placed_catalog_track_and_nothing_else() {
+    let library = import_fixtures();
+    let rows = track_geometry(
+        &json!({
+            "op": "library-survey",
+            "parts": ["rail-straight", "my-brick", "my-nested-shortcut", "missing-part"],
+            "catalogParts": ["rail-straight"],
+        }),
+        &library,
+        &no_vendor_sources,
+    )
+    .expect("the survey answers");
+    let rows = rows.as_array().expect("one row a listed part");
+    let summary: Vec<(String, Value, usize)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["part"].as_str().expect("a part").to_string(),
+                row["faceEnds"].clone(),
+                row["placed"].as_array().map_or(0, Vec::len),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("rail-straight".to_string(), json!(2), 0),
+            ("my-nested-shortcut".to_string(), json!(2), 2),
+            ("missing-part".to_string(), Value::Null, 0),
+        ]
+    );
+    assert!(rows[2]["error"].is_string());
+}
+
+#[test]
+fn the_catalog_parts_a_part_places_are_listed_at_their_exact_y_up_poses() {
+    let rows = imported_rows(
+        &import_fixtures(),
+        &[
+            "my-raised-shortcut",
+            "my-shortcut-off-the-lattice",
+            "my-nested-shortcut",
+        ],
+    );
+    let straight = "rail-straight".to_string();
+    assert_eq!(
+        placed_matrices(&rows[0]),
+        [
+            (
+                straight.clone(),
+                row_matrix(["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"])
+            ),
+            (
+                straight.clone(),
+                row_matrix(["1", "0", "0", "320", "0", "1", "0", "8", "0", "0", "1", "0"])
+            ),
+        ]
+    );
+    assert_eq!(
+        placed_matrices(&rows[1])[1],
+        (
+            straight.clone(),
+            row_matrix(["1", "0", "0", "320.001", "0", "1", "0", "0", "0", "0", "1", "0"])
+        )
+    );
+    assert_eq!(
+        placed_matrices(&rows[2]),
+        [
+            (
+                straight.clone(),
+                row_matrix(["0", "0", "-1", "640", "0", "1", "0", "0", "1", "0", "0", "0"])
+            ),
+            (
+                straight,
+                row_matrix(["0", "0", "-1", "640", "0", "1", "0", "8", "1", "0", "0", "320"])
+            ),
+        ]
+    );
 }

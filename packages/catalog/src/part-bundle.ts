@@ -25,12 +25,14 @@ import {
   type PartRolling,
   type PartTechnic,
   type PartTopSurface,
+  type PlacedCatalogTrack,
   type PlanOutline,
   type ProducedColors,
   type PrimitiveConnectorTable,
   type RollingDiagnosticsFile,
   type SectionVocabulary,
   type TrackEnd,
+  type TrackInterlock,
   type Vec3,
 } from "@brr/schema/bundle";
 
@@ -198,6 +200,23 @@ export interface PinnedSectionVocabulary {
   readonly vocabulary: SectionVocabulary;
 }
 
+export interface ImportTrackRail {
+  readonly part: string;
+  readonly heads: ReadonlyArray<readonly [string, string]>;
+}
+
+export interface ImportTrackContext {
+  readonly catalogParts: ReadonlyArray<string>;
+  readonly rails: ReadonlyArray<ImportTrackRail>;
+  readonly railwayWheelsets: ReadonlyArray<{
+    readonly reference: string;
+    readonly wheelset: number;
+  }>;
+  readonly interlock: TrackInterlock;
+  readonly endFaceParts: ReadonlyArray<string>;
+  readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
+}
+
 export interface ImportContext {
   readonly bundleVersion: string;
   readonly source: BundleSource;
@@ -213,6 +232,7 @@ export interface ImportContext {
   readonly translucentCodes: ReadonlyArray<number>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
+  readonly track: ImportTrackContext | null;
   readonly libraryBake: LibraryBakeIndexRef | null;
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;

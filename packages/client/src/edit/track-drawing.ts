@@ -763,7 +763,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly framedScratch = new Map<number, Float64Array>();
   readonly pieceSet: TrackPieceSet;
   private readonly layout: TrackLayout;
-  private readonly pieces: ReadonlyArray<TrackPiece>;
+  private pieces: ReadonlyArray<TrackPiece>;
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
   private heldCarrier = new Int32Array(0);
@@ -1218,6 +1218,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     return routes;
+  }
+
+  adoptPieces(pieces: ReadonlyArray<TrackPiece>): void {
+    if (pieces.length > 0) this.pieces = [...this.pieces, ...pieces];
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {

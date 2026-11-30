@@ -5,6 +5,7 @@ export { catalogModule } from "./catalog.module.ts";
 export { DIRECT_COLOR_ALPHA, directColorSrgb, isDirectColor } from "./colors.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
 export { DEFAULT_LINK_SILENCE_LIMIT_MS } from "./http-part-bundle-loader.ts";
+export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
 export {
   reportingFetch,
@@ -41,6 +42,8 @@ export type {
   FilterablePart,
   IAssetFetcher,
   ImportContext,
+  ImportTrackContext,
+  ImportTrackRail,
   IPartBundleLoader,
   MeshArrays,
   ModelBundle,

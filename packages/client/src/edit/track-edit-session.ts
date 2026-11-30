@@ -86,6 +86,7 @@ export interface TrackPieceView {
 export interface TrackView {
   readonly pieces: number;
   readonly modelPieces: number;
+  readonly derivedPieces: number;
   readonly runFramePieces: number;
   readonly offField: number;
   readonly unanchored: number;
@@ -1390,6 +1391,7 @@ export class TrackEditSession implements ITrackEditSession {
     const view: TrackView = {
       pieces: track.pieceCount,
       modelPieces: counts.pieces,
+      derivedPieces: counts.derived,
       runFramePieces: counts.runFrame,
       offField: counts.offField,
       unanchored: counts.unanchored,

@@ -14,6 +14,7 @@ import {
 import type { PlacementTarget } from "@brr/domain";
 import type {
   CompiledSource,
+  ImportedTrack,
   ImportReport,
   ImportResult,
   LayoutPart,
@@ -168,6 +169,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   addImported(file: ImportedFile): Promise<ImportOutcome>;
+  importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
@@ -387,6 +389,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
+  private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
   private readonly requests = new RequestOrder();
@@ -706,6 +709,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return { item: itemId, parts: diagnosed.map((part) => diagnosedPart(part, bundle, bake)) };
   }
 
+  importedTrack(placeable: Placeable): ImportedTrack | null {
+    return this.importedTracks.get(placeable) ?? null;
+  }
+
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
@@ -820,6 +827,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
     const added = await this.addPlaceable(file, model, result, label);
+    this.importedTracks.set(added.placeable, result.track);
     this.customPartsById.set(added.placeable.id, customPartCredits(result.report));
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
   }
@@ -904,6 +912,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const covered = withGlyph({ ...model, studCover: bake.studCover }, bake);
     const checked = this.importedPlaceable(pending.id, pending.label, covered, credit);
+    this.importedTracks.set(checked, result.track);
     this.placeablesByRefId[refId] = checked;
     this.bakes.set(checked.id, withGlyph(model, bake));
     return { ...reports, kind: "checked", placeable: checked };

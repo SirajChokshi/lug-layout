@@ -728,6 +728,12 @@ fn rides_reply(
     json!({ "wheelsets": wheelsets })
 }
 
+pub fn surfaces_from_json(value: &Value) -> Result<Vec<RollingSurface>, String> {
+    let texts: Vec<SurfaceText> =
+        serde_json::from_value(value.clone()).map_err(|e| format!("rolling surfaces: {e}"))?;
+    read_surfaces(&texts)
+}
+
 fn rides_request(request: Value) -> Result<RidesRequest, String> {
     serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))
 }

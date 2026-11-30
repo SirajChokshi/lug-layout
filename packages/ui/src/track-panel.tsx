@@ -219,6 +219,10 @@ export function TrackPanel({ snapshot }: { readonly snapshot: EditorSnapshot }) 
     ["Model pieces on the ζ₁₆ field", integer.format(track.modelPieces)],
     ["Model pieces in a run frame, joined only inside it", integer.format(track.runFramePieces)],
     [
+      "Model pieces derived at import from the part's own geometry, connectors unverified",
+      integer.format(track.derivedPieces),
+    ],
+    [
       "Model pieces off the field or unanchored, not joined",
       integer.format(track.offField + track.unanchored),
     ],
@@ -250,6 +254,7 @@ export function TrackPanel({ snapshot }: { readonly snapshot: EditorSnapshot }) 
       aria-label="Track"
       data-track-pieces={track.pieces}
       data-model-pieces={track.modelPieces}
+      data-derived-pieces={track.derivedPieces}
       data-run-frame-pieces={track.runFramePieces}
       data-off-field={track.offField}
       data-unanchored={track.unanchored}

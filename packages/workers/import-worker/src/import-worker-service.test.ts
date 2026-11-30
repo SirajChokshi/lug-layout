@@ -271,6 +271,7 @@ it("gives a bundle part the same connector table from the catalog loader as when
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   });
@@ -360,6 +361,7 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -537,6 +539,7 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -674,6 +677,7 @@ it("reads a custom part's shadow files through the shadow library the request na
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   };
@@ -800,6 +804,7 @@ it("imports with the compiler and LDraw library the request names and the worker
           .filter((color) => color.alpha < OPAQUE_ALPHA)
           .map((color) => color.code),
         vehicles: manifest.compiler.vehicles ?? null,
+        track: null,
         tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
         primitives: manifest.compiler.primitives ?? null,
         sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },

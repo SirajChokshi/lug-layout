@@ -144,6 +144,7 @@ export class WorkerModelImporter implements IModelImporter {
       translucentColors: context.translucentCodes,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
+      track: context.track,
     };
   }
 
