@@ -9,7 +9,7 @@ import {
   PlanDelta,
   World,
   type AppliedEdit,
-  type PlacementPose,
+  type TaggedPose,
   type PlacementRef,
   type PlacementRequest,
 } from "@brr/domain";
@@ -31,6 +31,7 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GROUND_PARTS = ["ldraw:3811", "ldraw:30225b"];
@@ -94,7 +95,11 @@ function withRegions(plans: PlanService): PlanService {
     rect: { x: 400, z: 300, width: 1200, depth: 900 },
     heightMm: 750,
   });
-  plans.addObstacle(planId, { name: "Pillar", rect: { x: 1700, z: 1500, width: 200, depth: 200 } });
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: { x: 1700, z: 1500, width: 200, depth: 200 },
+    kind: "pillar",
+  });
   plans.updatePlan(planId, { maxOverhangMm: 40 });
   return plans;
 }
@@ -102,7 +107,7 @@ function withRegions(plans: PlanService): PlanService {
 class Sequence {
   readonly next: () => number;
   readonly history = new EditHistory(new World());
-  readonly placed = new PlacedChunks(new RecordingBackend());
+  readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
   readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
   readonly plansBackend = new RecordingBackend();
   readonly plans = withRegions(new PlanService(this.plansBackend));
@@ -118,7 +123,7 @@ class Sequence {
     return Math.floor(this.next() * n);
   }
 
-  pose(taken: Set<string> = new Set()): PlacementPose {
+  pose(taken: Set<string> = new Set()): TaggedPose {
     const occupied = new Set(taken);
     for (const ref of this.refs) {
       const handle = ref.handle;
@@ -140,6 +145,8 @@ class Sequence {
       z,
       yPlates: 0,
       rot: this.int(4),
+      layer: 0,
+      group: null,
     };
   }
 
@@ -196,7 +203,7 @@ class Sequence {
           { placement: null, to: this.pose(taken) },
           { placement: null, to: this.pose(taken) },
         ];
-        this.show(this.history.commit("road", requests));
+        this.show(this.history.commit("fill", requests));
         return;
       }
       case 6:
@@ -221,8 +228,8 @@ class Sequence {
       case 9: {
         const part = this.drawing.pieceParts().find((p) => p.piece.id === RIGHT_SWITCH);
         if (part) {
-          const change = this.drawing.pieceChange(
-            part.catalogIndex,
+          const change = this.drawing.arrangementChange(
+            this.drawing.arrangementOfPiece(part.catalogIndex),
             this.studPose(this.int(4) * 4),
             0,
           );

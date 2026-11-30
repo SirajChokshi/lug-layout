@@ -1,0 +1,614 @@
+{
+  "pool": {
+    "parts": 883,
+    "failed": [],
+    "wheelsets": 4,
+    "railway": [
+      "ldraw:2878c01#0",
+      "ldraw:2878c02#0",
+      "ldraw:57877c01#0",
+      "ldraw:70720c01#0"
+    ]
+  },
+  "parts": [
+    {
+      "part": "ldraw:3811",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3857",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3867",
+      "ends": []
+    },
+    {
+      "part": "ldraw:4186",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3334",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3497",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3865",
+      "ends": []
+    },
+    {
+      "part": "ldraw:4187",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44336p04",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44336p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44341p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44342p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44343p03",
+      "ends": []
+    },
+    {
+      "part": "ldraw:30225b",
+      "ends": []
+    },
+    {
+      "part": "ldraw:69958",
+      "ends": []
+    },
+    {
+      "part": "ldraw:71772",
+      "ends": []
+    },
+    {
+      "part": "ldraw:71772p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:2358p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:80547",
+      "ends": []
+    },
+    {
+      "part": "ldraw:2359p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:2359p03",
+      "ends": []
+    },
+    {
+      "part": "ldraw:309p03",
+      "ends": []
+    },
+    {
+      "part": "ldraw:425p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:4478p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44336p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44336p03",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44341p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44342p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44343p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:44343p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:51595",
+      "ends": []
+    },
+    {
+      "part": "ldraw:51595p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:51595p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:51595p03",
+      "ends": []
+    },
+    {
+      "part": "ldraw:608p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:6099p02",
+      "ends": []
+    },
+    {
+      "part": "ldraw:611p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:612p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:613p01",
+      "ends": []
+    },
+    {
+      "part": "ldraw:74746",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:74747",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:75541-f1",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:75541-f2",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:75542-f1",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:75542-f2",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:53401",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:53400",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:32087",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:4515",
+      "ends": []
+    },
+    {
+      "part": "ldraw:3297",
+      "ends": []
+    },
+    {
+      "part": "fxbricks:FxTrackR56",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "fxbricks:FxTrackR64P",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "fxbricks:FxTrackR72",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "fxbricks:FxTrackR88",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "fxbricks:FxTrackR104",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "fxbricks:FxTrackR120",
+      "ends": [
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 4,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    }
+  ]
+}

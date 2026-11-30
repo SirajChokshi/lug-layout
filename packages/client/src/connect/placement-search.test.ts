@@ -22,7 +22,6 @@ import {
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
-  STATUS_UNVERIFIED,
   STATUS_VERIFIED,
   type LatticePose,
   type TrackEnd,
@@ -449,10 +448,10 @@ function world(f: Fixture): Piece {
   };
 }
 
-function bore(fromZ: number): PartTechnic {
+function bore(fromZ: number, lineX = LINE_X): PartTechnic {
   return {
     stepsPerLdu: STEPS,
-    holes: [{ axis: Z, at: [LINE_X, LINE_Y], from: fromZ, radii: BORE_RADII }],
+    holes: [{ axis: Z, at: [lineX, LINE_Y], from: fromZ, radii: BORE_RADII }],
     shaft: null,
   };
 }
@@ -500,6 +499,39 @@ function pinnedBlock(f: Fixture, pinLength: number, extra: ReadonlyArray<Box> = 
     ]),
     volumes: boxVolumes(0, -1, 2, 2, [ownBlock, pin, ...extra]),
     parts: partsOf([ownBlock, pin, ...extra], [bore(-STUD_LDU), PIN]),
+  };
+}
+
+const TRACK_STUDS = 16;
+const TRACK_TAB_LDU = 4;
+const TRACK_WIDTH_STUDS = 8;
+
+function laidTrackAndNext(f: Fixture): Piece {
+  const laid = [
+    0,
+    0,
+    0,
+    TRACK_STUDS * STUD_LDU + TRACK_TAB_LDU,
+    PLATE_LDU,
+    TRACK_WIDTH_STUDS * STUD_LDU,
+  ];
+  place(f, LAID, {
+    connectors: f.connectors([null], [straightEnd(TRACK_STUDS, 0)]),
+    volumes: boxVolumes(0, 0, TRACK_STUDS + 1, TRACK_WIDTH_STUDS, [laid]),
+    parts: partsOf([laid]),
+  });
+  const next = [
+    -TRACK_TAB_LDU,
+    0,
+    0,
+    TRACK_STUDS * STUD_LDU,
+    PLATE_LDU,
+    TRACK_WIDTH_STUDS * STUD_LDU,
+  ];
+  return {
+    connectors: f.connectors([null], [straightEnd(0, 8)]),
+    volumes: boxVolumes(-1, 0, TRACK_STUDS + 1, TRACK_WIDTH_STUDS, [next]),
+    parts: partsOf([next]),
   };
 }
 
@@ -921,16 +953,6 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
-  it("names a placed pair's overlap while a placement beside them still reads its connector tables", () => {
-    const f = fixture();
-    const plate = world(f);
-    const at = { x: 2 * STUD_LDU, z: 2 * STUD_LDU, yPlates: 1, rot: 0 };
-    place(f, PLATE, plate, at);
-    place(f, OTHER, plate, at);
-    f.search.awaitTables(LAID, plate.volumes, { ...at, x: 4 * STUD_LDU });
-    expect([f.search.overlapOf(PLATE), f.search.overlapOf(OTHER)]).toEqual([OTHER, PLATE]);
-  });
-
   it("scopes a mate's exemption to the mated pair: another part of the model, or another placement in the same cells, still collides", () => {
     const f = fixture();
     place(f, BORED, boredBlock(f));
@@ -1070,36 +1092,78 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
+  it("joins the next track piece a stud from the cursor, where only the mated ends excuse the overlap", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const short = (TRACK_STUDS - 1) * STUD_LDU;
+    const atTheCursor = choose(f, next, window(short, 0, 0, 0, 0));
+    const walked = choose(f, next, window(short, 0, 1, 0, 0));
+    expect({
+      atTheCursor: atTheCursor.accepted,
+      walked: [walked.accepted, walked.x, walked.z, walked.votes],
+    }).toEqual({
+      atTheCursor: false,
+      walked: [true, TRACK_STUDS * STUD_LDU, 0, 1],
+    });
+  });
+
+  it("names the later cell's overlap at the cursor when the first overlap sits inside another part's zone of the same placement", () => {
+    const f = fixture();
+    const lineX = HALF;
+    place(f, BORED, {
+      connectors: f.connectors([
+        table([
+          [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, 0, AXIS_NEG_Z],
+          [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, STUD_LDU, AXIS_POS_Z],
+        ]),
+      ]),
+      volumes: columns(2, 1, 0, BRICK_LDU),
+      parts: partsOf([BLOCK], [bore(0, lineX)]),
+    });
+    const overBlock = [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU];
+    const freePin = [lineX - 6, LINE_Y - 6, -HALF, lineX + 6, LINE_Y + 6, STUD_LDU + HALF];
+    const choice = choose(
+      f,
+      {
+        connectors: f.connectors([
+          null,
+          table([
+            [f.freePin, GENDER_MALE, lineX, LINE_Y, -HALF, AXIS_POS_Z],
+            [f.freePin, GENDER_MALE, lineX, LINE_Y, STUD_LDU + HALF, AXIS_NEG_Z],
+          ]),
+        ]),
+        volumes: boxVolumes(0, -1, 2, 3, [overBlock, freePin]),
+        parts: partsOf([overBlock, freePin]),
+      },
+      window(0, 0, 0, 0, 0),
+    );
+    expect([
+      choice.accepted,
+      choice.votes > 0,
+      choice.overlap.owner,
+      choice.overlap.cellX,
+      choice.overlap.cellZ,
+    ]).toEqual([false, true, BORED, 1, 0]);
+  });
+
   it("excuses two track pieces' overlap only where their mated ends join them", () => {
     const f = fixture();
-    const length = 16;
-    const tab = 4;
-    const width = 8;
-    const laid = [0, 0, 0, length * STUD_LDU + tab, PLATE_LDU, width * STUD_LDU];
-    place(f, LAID, {
-      connectors: f.connectors([null], [straightEnd(length, 0)]),
-      volumes: boxVolumes(0, 0, length + 1, width, [laid]),
-      parts: partsOf([laid]),
-    });
-    const nextPiece = [-tab, 0, 0, length * STUD_LDU, PLATE_LDU, width * STUD_LDU];
-    const next: Piece = {
-      connectors: f.connectors([null], [straightEnd(0, 8)]),
-      volumes: boxVolumes(-1, 0, length + 1, width, [nextPiece]),
-      parts: partsOf([nextPiece]),
-    };
-    const atTheEnd = window(length * STUD_LDU, 0, 0, 0, 0);
+    const next = laidTrackAndNext(f);
+    const atTheEnd = window(TRACK_STUDS * STUD_LDU, 0, 0, 0, 0);
     const joinedAtTheEnd = choose(f, next, atTheEnd);
     place(f, OTHER, {
       connectors: f.connectors([null]),
-      volumes: columns(1, 1, 0, PLATE_LDU, length - 1, 0),
-      parts: partsOf([[(length - 1) * STUD_LDU, 0, 0, length * STUD_LDU, PLATE_LDU, STUD_LDU]]),
+      volumes: columns(1, 1, 0, PLATE_LDU, TRACK_STUDS - 1, 0),
+      parts: partsOf([
+        [(TRACK_STUDS - 1) * STUD_LDU, 0, 0, TRACK_STUDS * STUD_LDU, PLATE_LDU, STUD_LDU],
+      ]),
     });
     const notTheMatedPiece = choose(f, next, atTheEnd);
     expect({
       joinedAtTheEnd: [joinedAtTheEnd.accepted, joinedAtTheEnd.x, joinedAtTheEnd.votes],
       notTheMatedPiece: [notTheMatedPiece.accepted, notTheMatedPiece.overlap.owner],
     }).toEqual({
-      joinedAtTheEnd: [true, length * STUD_LDU, 1],
+      joinedAtTheEnd: [true, TRACK_STUDS * STUD_LDU, 1],
       notTheMatedPiece: [false, OTHER],
     });
   });
@@ -1115,6 +1179,18 @@ function brickWithStudAndReceptor(f: Fixture): Piece {
     ]),
     volumes: columns(1, 1, 0, BRICK_LDU),
     parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
+  };
+}
+
+const SIDE_STUD_LDU = PLATE_LDU / 2;
+
+function plateWithSideStud(f: Fixture): Piece {
+  return {
+    connectors: f.connectors([
+      table([[f.stud, GENDER_MALE, STUD_LDU, SIDE_STUD_LDU, HALF, AXIS_POS_X]]),
+    ]),
+    volumes: columns(1, 1, 0, PLATE_LDU),
+    parts: partsOf([[0, 0, 0, STUD_LDU, PLATE_LDU, STUD_LDU]]),
   };
 }
 
@@ -1138,12 +1214,13 @@ describe("PlacementSearch assist support", () => {
   const CEILING = 8;
   const FLOOR = 9;
   const PILLAR = 10;
+  const SOCKET = 11;
   const CEILING_UNDERSIDE_PLATES = 4;
   const PILLAR_TOP_LDU = 4 * PLATE_LDU;
   const HELD_PLATES = 1;
   const NO_HIT = -1;
 
-  type Neighbour = "wall" | "ceiling" | "floor" | "pillar";
+  type Neighbour = "wall" | "ceiling" | "floor" | "pillar" | "socket";
 
   function scene(neighbours: ReadonlyArray<Neighbour>): Fixture {
     const f = fixture();
@@ -1174,6 +1251,29 @@ describe("PlacementSearch assist support", () => {
           break;
         case "pillar":
           place(f, PILLAR, studAt(PILLAR_TOP_LDU), { x: 2 * STUD_LDU, z: 0, yPlates: 0, rot: 0 });
+          break;
+        case "socket":
+          place(
+            f,
+            SOCKET,
+            {
+              connectors: f.connectors([
+                table([
+                  [
+                    f.receptor(BRICK_LDU - 4),
+                    GENDER_FEMALE,
+                    0,
+                    HELD_PLATES * PLATE_LDU + SIDE_STUD_LDU,
+                    HALF,
+                    AXIS_NEG_X,
+                  ],
+                ]),
+              ]),
+              volumes: columns(1, 1, 0, BRICK_LDU),
+              parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
+            },
+            { x: STUD_LDU, z: 0, yPlates: 0, rot: 0 },
+          );
           break;
         default: {
           const unknown: never = neighbour;
@@ -1253,6 +1353,15 @@ describe("PlacementSearch assist support", () => {
       atCursor: [false, 0, HELD_PLATES, WALL],
     },
     {
+      name: "the only mated pose in reach holds the part off the floor by a stud pushed sideways into a socket, so assist takes it",
+      f: () => scene(["socket"]),
+      held: plateWithSideStud,
+      cursorX: -STUD_LDU,
+      cells: 1,
+      chosen: [true, 0, HELD_PLATES, NO_HIT],
+      atCursor: [false, -STUD_LDU, HELD_PLATES, NO_HIT],
+    },
+    {
       name: "a mated cursor pose that only hangs, which assist keeps as precise does",
       f: () => scene(["ceiling"]),
       held: brickWithStudAndReceptor,
@@ -1262,7 +1371,7 @@ describe("PlacementSearch assist support", () => {
       atCursor: [true, STUD_LDU, HELD_PLATES, NO_HIT],
     },
   ])(
-    "takes the nearest mated pose that rests on its lowest layer with nothing pressed up into a partner, and otherwise precise's verdict at the cursor: $name",
+    "takes the nearest mated pose that rests on its lowest layer or on a joint across a level axis, with nothing pressed up into a partner, and otherwise precise's verdict at the cursor: $name",
     ({ f: build, held, cursorX, cells, chosen, atCursor }) => {
       const f = build();
       const piece = held(f);
@@ -1864,19 +1973,6 @@ describe("PlacementSearch stranding by removal", () => {
     const first = live.stranded(new Set([50]));
     live.replace(55);
     expect([first, live.stranded(new Set([50]))]).toEqual([stranded(55), stranded(53)]);
-  });
-
-  it("still answers waiting first, for a removed placement that waits and for one that waits beside a removed one, before checking any neighbour", () => {
-    const f = fixture();
-    const live = new LiveWorld(f.search);
-    live.place(60, block(f, 2, 1, BRICK_LDU), ORIGIN);
-    live.place(61, block(f, 1, 1, BRICK_LDU), { ...ORIGIN, yPlates: 3 });
-    const beside = block(f, 1, 1, BRICK_LDU);
-    f.search.awaitTables(62, beside.volumes, { ...ORIGIN, x: 2 * STUD_LDU });
-    expect([live.stranded(new Set([60])), live.stranded(new Set([62, 60]))]).toEqual([
-      { kind: "waiting", placement: 62, failed: false },
-      { kind: "waiting", placement: 62, failed: false },
-    ]);
   });
 
   it("refuses to check a removal while other placements are withdrawn", () => {
@@ -2698,7 +2794,6 @@ function specifiedMateCounts(
       joints: Set<number>;
       partners: Map<number, PlacedModelView>;
       inferred: number;
-      unverified: number;
     }
   >();
   for (const k of rows) {
@@ -2712,7 +2807,6 @@ function specifiedMateCounts(
       joints: new Set<number>(),
       partners: new Map(),
       inferred: 0,
-      unverified: 0,
     };
     tallies.set(shape * 2 + gender, tally);
     tally.connectors++;
@@ -2728,7 +2822,6 @@ function specifiedMateCounts(
     const view = views[k] ?? null;
     if (view) tally.partners.set(report.partner[k] ?? NO_PARTNER, view);
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
-    if (report.status[k] === STATUS_UNVERIFIED) tally.unverified++;
   }
   return [...tallies.values()].map((tally) => ({
     kind: tally.kind,
@@ -2738,7 +2831,6 @@ function specifiedMateCounts(
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
     inferred: tally.inferred,
-    unverified: tally.unverified,
   }));
 }
 

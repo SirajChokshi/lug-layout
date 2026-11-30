@@ -163,12 +163,15 @@ const SOURCE_TEXT: Readonly<Record<(typeof SOURCE_ORDER)[number], string>> = {
 };
 
 function connectorText(connectors: ConnectorCounts | null): string {
-  if (connectors === null) return "no connector table, for the reason listed above";
-  if (connectors.total === 0) return "no connectors found at import";
-  const tiers = SOURCE_ORDER.map(
+  if (connectors === null) return "no connectors";
+  return `${integer.format(connectors.total)} connectors`;
+}
+
+function connectorTiers(connectors: ConnectorCounts | null): string | undefined {
+  if (connectors === null || connectors.total === 0) return undefined;
+  return SOURCE_ORDER.map(
     (source) => `${integer.format(connectors.bySource[source])} ${SOURCE_TEXT[source]}`,
-  );
-  return `${integer.format(connectors.total)} connectors read at import (${tiers.join(", ")}), ${integer.format(connectors.unverified)} unverified`;
+  ).join(", ");
 }
 
 function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
@@ -188,9 +191,9 @@ function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
             {part.header.author || "no author given"}, {part.header.license ?? "no licence"}
             {part.header.ldrawOrg ? `, ${part.header.ldrawOrg}` : ""};{" "}
             {CUSTOM_ORIGIN_TEXT[part.origin]}.{" "}
-            {part.difference ? `${differenceText(part.difference, part.official)} ` : ""}Drawn on
-            this device only; the parts list shows it as custom, never as a buyable part.{" "}
+            {part.difference ? `${differenceText(part.difference, part.official)} ` : ""}
             <span
+              title={connectorTiers(part.connectors)}
               data-kind="inferredConnectors"
               data-total={part.connectors?.total ?? 0}
               data-shadow={part.connectors?.bySource.shadow ?? 0}
@@ -200,6 +203,66 @@ function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
             >
               {connectorText(part.connectors)}.
             </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+type TrackPart = ImportReport["track"][number];
+
+function placedText(placed: TrackPart["placed"]): string {
+  const counts = new Map<string, number>();
+  for (const part of placed) counts.set(part, (counts.get(part) ?? 0) + 1);
+  return [...counts].map(([part, count]) => `${count} × ${part}`).join(", ");
+}
+
+function gateText(gate: TrackPart["gate"]): string {
+  const ridden = gate.filter((reason) => reason === null).length;
+  const refused = gate.flatMap((reason, end) =>
+    reason === null ? [] : [`end ${end + 1}: ${reason}`],
+  );
+  return [
+    `a railway wheelset of the bundle's pool rides ${ridden} of its ${gate.length} end faces`,
+    ...refused,
+  ].join("; ");
+}
+
+function trackPartText(part: TrackPart): string {
+  if (part.unreadable !== null) return `its own geometry can't be read: ${part.unreadable}.`;
+  switch (part.outcome) {
+    case "derived":
+      return `a ${part.kind ?? "track"} piece derived at import from its own geometry, system ${part.system ?? "none"}, connectors unverified.`;
+    case "placed":
+      return `read as the catalog track its own file places, ${placedText(part.placed)}, each identified like a piece placed directly${part.refusal === null ? "" : `; not built as one piece: ${part.refusal}`}.`;
+    case "none":
+      return `not track: ${[part.refusal, part.gate.length > 0 ? gateText(part.gate) : null]
+        .filter((text): text is string => text !== null)
+        .join("; ")}.`;
+    default: {
+      const unknown: never = part.outcome;
+      return unknown;
+    }
+  }
+}
+
+function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
+  return (
+    <>
+      <h3>
+        Track read from the parts' own geometry: {parts.length}{" "}
+        {parts.length === 1 ? "part" : "parts"}
+      </h3>
+      <ul className="track-parts">
+        {parts.map((part) => (
+          <li
+            key={part.partId}
+            data-kind="track"
+            data-part={part.partId}
+            data-outcome={part.outcome}
+          >
+            <code>{part.partId}</code>: {trackPartText(part)}
           </li>
         ))}
       </ul>
@@ -298,6 +361,7 @@ export function ImportReportDetails({
         </div>
       </dl>
       {custom.length > 0 && <CustomParts parts={custom} />}
+      {report.track.length > 0 && <TrackParts parts={report.track} />}
       {(notDrawn.length > 0 || report.unknownColors.length > 0 || hasLooseGeometry) && (
         <>
           <h3>

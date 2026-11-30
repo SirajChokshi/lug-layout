@@ -9,9 +9,12 @@ use brick_compile::connect::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape,
     CAP_FAR, ROUND,
 };
+use brick_compile::exact::Exact;
+use brick_compile::flatten::Flattener;
 use brick_compile::lattice::LatticeReceptor;
 use brick_compile::model::bake_model;
-use brick_compile::Library;
+use brick_compile::table::{table_footing, TableFooting};
+use brick_compile::{Library, Lod};
 
 struct Pinned(HashMap<String, String>);
 
@@ -102,12 +105,8 @@ impl Bench {
         self.lattice_with(text, |receptors| receptors)
     }
 
-    fn lattice_with(
-        &self,
-        text: &str,
-        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
-    ) -> Option<([u32; 2], f64)> {
-        let mut extractor = ConnectorExtractor::new(
+    fn extractor(&self) -> ConnectorExtractor<'_, Pinned, Pinned> {
+        ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
@@ -118,7 +117,26 @@ impl Bench {
             ),
             InferredFeatures::new(&self.library, self.vocabulary.clone(), &self.probe)
                 .expect("the cavity probe measures"),
-        );
+        )
+    }
+
+    fn footing(&self, part: &str) -> TableFooting {
+        let studs = stud_primitives_from_table(&self.table).expect("stud primitives");
+        let path = format!("parts/{part}");
+        let flattened = Flattener::new(&self.library, Lod::Standard, &studs)
+            .exact_geometry_and_stud_origins()
+            .flatten(&path)
+            .unwrap_or_else(|e| panic!("{part} flattens: {e:?}"));
+        let receptors = lattice_receptors(&self.extractor().extract(&path));
+        table_footing(&flattened, &receptors).unwrap_or_else(|e| panic!("{part} is exact: {e}"))
+    }
+
+    fn lattice_with(
+        &self,
+        text: &str,
+        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
+    ) -> Option<([u32; 2], f64)> {
+        let mut extractor = self.extractor();
         let model = bake_model(text).expect("the model reads");
         let mut baker = ModelBaker::new(
             &self.library,
@@ -303,5 +321,41 @@ fn a_receptor_too_narrow_for_the_stud_still_votes_but_never_vouches_for_its_part
     assert_eq!(
         bench.lattice_with(&one("3069b.dat"), narrowed),
         Some(([10, 0], -8.0))
+    );
+}
+
+#[test]
+fn a_shipped_part_stands_only_on_the_table_where_its_receptorless_underside_covers_its_plan_and_its_studs_sit_off_the_plate_lattice_above_it(
+) {
+    let bench = Bench::new();
+    let h = |ldu: i64| Exact::integer(ldu);
+    let footings = [
+        "3811.dat",
+        "44336p01.dat",
+        "30225b.dat",
+        "3001.dat",
+        "69958.dat",
+        "99781.dat",
+        "6019.dat",
+        "44728.dat",
+        "74746.dat",
+        "3068b.dat",
+    ]
+    .map(|part| (part, bench.footing(part)));
+
+    assert_eq!(
+        footings,
+        [
+            ("3811.dat", TableFooting::TableOnly { phase: h(4) }),
+            ("44336p01.dat", TableFooting::TableOnly { phase: h(4) }),
+            ("30225b.dat", TableFooting::TableOnly { phase: h(4) }),
+            ("3001.dat", TableFooting::StandsOnReceptors),
+            ("69958.dat", TableFooting::StandsOnReceptors),
+            ("99781.dat", TableFooting::PartlyFlat { phase: h(4) }),
+            ("6019.dat", TableFooting::PartlyFlat { phase: h(2) }),
+            ("44728.dat", TableFooting::OnPlateLattice),
+            ("74746.dat", TableFooting::StandsOnReceptors),
+            ("3068b.dat", TableFooting::NoUprightStuds),
+        ]
     );
 }

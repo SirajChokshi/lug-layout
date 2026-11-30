@@ -10,6 +10,10 @@ import {
   exactUncovered,
 } from "./exact-rect.ts";
 import {
+  blockingObstacles,
+  crewAisleRects,
+  floorRects,
+  isMarker,
   mmRectInWorld,
   rectContains,
   rectsOverlap,
@@ -60,6 +64,7 @@ export type PlanRuleId =
   | "trackJoin"
   | "trackUnverified"
   | "trackUnidentified"
+  | "trackReversing"
   | "trackOffTable"
   | "trackSeam";
 export type IssueSeverity = "error" | "warning";
@@ -67,6 +72,10 @@ export type IssueSeverity = "error" | "warning";
 export interface PlacementKey {
   readonly chunkKey: number;
   readonly slot: number;
+}
+
+export function placementKeyText(key: PlacementKey): string {
+  return `${key.chunkKey}:${key.slot}`;
 }
 
 export interface PlateClearance {
@@ -108,8 +117,10 @@ export interface PlanIssue {
 
 export interface TableTop {
   readonly id: string;
+  readonly number: number;
   readonly name: string;
   readonly heightMm: number;
+  readonly typeId?: number;
   readonly surface: LduRect;
   readonly studs: StudRect;
 }
@@ -168,8 +179,10 @@ function rectProblem(rect: MmRect): string | null {
   return null;
 }
 
-function footprintIssues(region: PlanRegion, room: LduRect): PlanIssue[] {
+function footprintIssues(region: PlanRegion): PlanIssue[] {
   const { footprint } = region;
+  const floor = floorRects(region);
+  const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
   if (
     !isWholeMm(footprint.roomWidthMm) ||
@@ -185,6 +198,10 @@ function footprintIssues(region: PlanRegion, room: LduRect): PlanIssue[] {
   if (!reachLimitValid(region)) {
     issues.push(issue("footprint", [], "The reach limit must be zero or more whole mm."));
   }
+  footprint.rooms.forEach((room) => {
+    const problem = rectProblem(room.rect);
+    if (problem) issues.push(issue("footprint", [], `Room "${room.name}" ${problem}.`));
+  });
   const datum = footprint.tables[0];
   footprint.tables.forEach((table, i) => {
     const problem = rectProblem(table.rect);
@@ -193,7 +210,7 @@ function footprintIssues(region: PlanRegion, room: LduRect): PlanIssue[] {
       issues.push(issue("footprint", [], `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
-    if (!rectContains(room, surface)) {
+    if (!fitsExactly(surface, floor, 0)) {
       issues.push(issue("footprint", [], `Table "${table.name}" is not inside the room.`));
     }
     if (datum && table.heightMm !== datum.heightMm) {
@@ -210,10 +227,17 @@ function footprintIssues(region: PlanRegion, room: LduRect): PlanIssue[] {
         issues.push(issue("footprint", [], `Tables "${table.name}" and "${other.name}" overlap.`));
       }
     });
-    footprint.obstacles.forEach((obstacle) => {
+    blocking.forEach((obstacle) => {
       if (rectsOverlap(surface, mmRectInWorld(region, obstacle.rect))) {
         issues.push(
           issue("footprint", [], `Table "${table.name}" overlaps obstacle "${obstacle.name}".`),
+        );
+      }
+    });
+    footprint.aisles.forEach((aisle) => {
+      if (rectsOverlap(surface, mmRectInWorld(region, aisle.rect))) {
+        issues.push(
+          issue("footprint", [], `Table "${table.name}" stands in aisle "${aisle.name}".`),
         );
       }
     });
@@ -221,6 +245,13 @@ function footprintIssues(region: PlanRegion, room: LduRect): PlanIssue[] {
   footprint.obstacles.forEach((obstacle) => {
     const problem = rectProblem(obstacle.rect);
     if (problem) issues.push(issue("footprint", [], `Obstacle "${obstacle.name}" ${problem}.`));
+  });
+  footprint.aisles.forEach((aisle) => {
+    const problem = rectProblem(aisle.rect);
+    if (problem) issues.push(issue("footprint", [], `Aisle "${aisle.name}" ${problem}.`));
+    else if (!fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0)) {
+      issues.push(issue("footprint", [], `Aisle "${aisle.name}" is not inside the room.`));
+    }
   });
   return issues;
 }
@@ -300,8 +331,10 @@ export function placementInRegion(region: PlanRegion, box: LduRect): boolean {
 function tableTops(region: PlanRegion): TableTop[] {
   return region.footprint.tables.map((table) => ({
     id: table.id,
+    number: table.number,
     name: table.name,
     heightMm: table.heightMm,
+    ...(table.typeId === undefined ? {} : { typeId: table.typeId }),
     surface: mmRectInWorld(region, table.rect),
     studs: studsInside(region, table.rect),
   }));
@@ -369,21 +402,24 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const room = roomRect(region);
   const tables = tableTops(region);
   const obstacles = region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect));
+  const blocking = blockingObstacles(region).map((o) => mmRectInWorld(region, o.rect));
+  const crewAisles = crewAisleRects(region);
   const surfaces = tables.map((table) => table.surface);
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
+  const standing = crewAisles.length > 0 ? crewAisles : surfaces;
   return {
     region,
     room,
     tables,
     obstacles,
-    obstacleEdges: rectEdges(obstacles),
-    footprintIssues: footprintIssues(region, room),
+    obstacleEdges: rectEdges(blocking),
+    footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
     reach:
       measurable && reachLimitValid(region)
-        ? reachContext(freeTableEdges(surfaces, obstacles), lduFromMm(region.maxReachMm))
+        ? reachContext(freeTableEdges(standing, blocking), lduFromMm(region.maxReachMm))
         : null,
   };
 }
@@ -818,6 +854,12 @@ function placedShapeRects(
   return placedRects(rects, Float64Array.of(anchor.x), Float64Array.of(anchor.z), 0, into);
 }
 
+function reachSource(region: PlanRegion): string {
+  return region.footprint.aisles.some((aisle) => aisle.side === "crew")
+    ? "every crew aisle"
+    : "every table edge you can stand at";
+}
+
 export function placementIssues(
   ctx: PlanRegionContext,
   placement: PlanPlacement,
@@ -851,7 +893,7 @@ export function placementIssues(
       issue(
         "clearance",
         [key],
-        `${label} is too low for the tallest train: ${train} needs ${needPlates} plates, this bridge has ${hasPlates}.`,
+        `${label} is too low: ${train} needs ${needPlates} plates, has ${hasPlates}`,
       ),
     );
   }
@@ -860,7 +902,7 @@ export function placementIssues(
   }
   region.footprint.obstacles.forEach((obstacle, i) => {
     const rect = obstacles[i];
-    if (rect && rectsOverlap(rect, placement.box)) {
+    if (rect && !isMarker(obstacle) && rectsOverlap(rect, placement.box)) {
       out.push(issue("fit", [key], `${label} stands over obstacle "${obstacle.name}".`));
     }
   });
@@ -934,7 +976,7 @@ export function placementIssues(
         issue(
           "reach",
           [key],
-          `${label} is out of reach: part of it is more than ${region.maxReachMm} mm from every table edge you can stand at.`,
+          `${label} is out of reach: part of it is more than ${region.maxReachMm} mm from ${reachSource(region)}.`,
         ),
       );
     }
@@ -963,13 +1005,14 @@ export function bomMappingIssues(rebrickable: number, brickLink: number, out: Pl
   [rebrickable, brickLink].forEach((parts, i) => {
     if (parts <= 0) return;
     const one = parts === 1;
-    out.push(
-      issue(
+    out.push({
+      ...issue(
         "bomMapping",
         [],
         `${parts} ${one ? "part" : "parts"} in this plan ${one ? "has" : "have"} no ${BOM_CATALOGS[i] ?? ""} part or colour id; the parts list names them.`,
       ),
-    );
+      severity: "warning",
+    });
   });
 }
 

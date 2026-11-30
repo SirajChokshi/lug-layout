@@ -1,81 +1,30 @@
-import {
-  decodeZeta16,
-  encodeZeta16,
-  type PieceKind,
-  type PoseStatus,
-  type TrackEnd,
-  type TrackPathSegment,
-  type TrackCatalog,
-  type TrackPiece,
-  type TrackSystem,
+import type {
+  PieceKind,
+  ThirdPartySourceId,
+  TrackCatalog,
+  TrackInterlock,
+  TrackPathSegment,
+  TrackPiece,
 } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import {
-  addExactRational,
-  compareExactRational,
-  conjugateZeta16,
-  exactRationalFromDecimal,
-  exactRationalFromFloat64,
+  CERTIFIED_RESIDUAL_LIMIT_LDU,
   exactRationalToFloat64,
-  formatExactDecimal,
   formatExactRational,
-  HALF_TURN_16,
-  multiplyExactRational,
-  normalizeHeading16,
-  rotateZeta16,
-  subtractExactRational,
-  subtractZeta16,
+  parseExactRational,
   ZETA16_ORDER,
-  ZETA16_ZERO,
-  zeta16,
-  zeta16Direction,
-  zeta16ToStuds,
-  type ExactDecimalText,
-  type ExactRational,
   type ExactRationalText,
-  type Zeta16,
 } from "@brr/math";
-import { exactPlacements, type ExactPlacement } from "../ldraw/exact-walk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { metaValues } from "../ldraw/parse.ts";
-import {
-  flatPolygons,
-  railHeadsAtEnd,
-  railSection,
-  scanEndAt,
-  type PlanPoint,
-  type ScanEnd,
-} from "./rail-heads.ts";
-import {
-  findTrackEnds,
-  LDU_PER_STUD,
-  PART_FRAME_HEADING_GRID,
-  relativeToEntry,
-  type MarkerEnd,
-  type TrackEndMarker,
-} from "./track-ends.ts";
-import { fitRoutePath, type FittedPath, type RoutePose } from "./track-paths.ts";
+import { nativeTrack, rootsOf } from "./native-track.ts";
+import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
 
-const STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
-const HALF_STEPS_PER_TURN = 2 * ZETA16_ORDER;
-const HELP_ROTATION_POINT = /rotation point is at (\S+)\/(\S+)\/(\S+)/i;
-const SYSTEM_BY_TITLE: ReadonlyArray<readonly [RegExp, TrackSystem]> = [
-  [/\b9V\b/u, "lego-9v"],
-  [/\b6 Studs Wide\b/u, "lego-plastic"],
-];
-const ROUTE_HEADING_DIFFERENCES: ReadonlySet<number> = new Set([
-  HALF_TURN_16 - 1,
-  HALF_TURN_16,
-  HALF_TURN_16 + 1,
-]);
-
-interface ExactEnd {
-  readonly position: Zeta16;
-  readonly heading: number;
-  readonly status: PoseStatus;
-  readonly derivation: string;
-  readonly residualLdu: number;
-}
+export type PathFamily =
+  | "straight"
+  | "arc"
+  | "arc-then-straight"
+  | "straight-then-arc"
+  | "reversed-arcs";
 
 export interface ConnectorCheck {
   readonly connector: number;
@@ -84,21 +33,65 @@ export interface ConnectorCheck {
   readonly markerResidualLdu: number;
   readonly railCentreOffsetLdu: ExactRationalText | null;
   readonly railHalfSpacingLdu: ExactRationalText | null;
+  readonly railPart: string | null;
+  readonly railResidualLdu: number | null;
+  readonly rail: string;
 }
 
 export interface RouteCheck {
   readonly from: number;
   readonly to: number;
-  readonly family: FittedPath["family"];
-  readonly railCoverage: FittedPath["railCoverage"];
-  readonly rejected: FittedPath["rejected"];
+  readonly family: PathFamily;
+  readonly railCoverage: readonly [ExactRationalText, ExactRationalText];
+  readonly rejected: ReadonlyArray<{
+    readonly family: PathFamily;
+    readonly worseRailCoverage: ExactRationalText;
+  }>;
 }
 
 export interface PieceChecks {
   readonly id: string;
-  readonly railTopY: ExactDecimalText;
+  readonly railTopY: string;
   readonly connectors: ReadonlyArray<ConnectorCheck>;
   readonly routes: ReadonlyArray<RouteCheck>;
+}
+
+export interface MeasuredCurveReport {
+  readonly part: string;
+  readonly centreLdu: readonly [number, number] | null;
+  readonly cleanRings: number;
+  readonly centrelineRadiusLdu: number | null;
+  readonly radiusStuds: number | null;
+  readonly turnDegrees: number | null;
+  readonly endFaceOffsetsLdu: readonly [number, number] | null;
+  readonly offered: boolean;
+  readonly reason: string;
+  readonly system: string;
+}
+
+export interface ThirdPartyTrackReport {
+  readonly source: string;
+  readonly curves: ReadonlyArray<MeasuredCurveReport>;
+}
+
+export interface TrackSystemsReport {
+  readonly rule: string;
+  readonly classes: ReadonlyArray<{
+    readonly system: string;
+    readonly namedAfter: string;
+    readonly pieces: ReadonlyArray<string>;
+  }>;
+  readonly faces: ReadonlyArray<{
+    readonly holders: ReadonlyArray<string>;
+    readonly areaLdu2: number;
+    readonly mirrorDifferenceLdu2: number;
+    readonly ends: ReadonlyArray<string>;
+  }>;
+  readonly faceDifferences: ReadonlyArray<{
+    readonly faces: readonly [number, number];
+    readonly ldu2: number;
+  }>;
+  readonly unreadFaces: ReadonlyArray<{ readonly end: string; readonly reason: string }>;
 }
 
 export interface TrackCatalogReport {
@@ -106,11 +99,250 @@ export interface TrackCatalogReport {
   readonly n: v.InferInput<typeof TrackCatalog>["n"];
   readonly pieces: v.InferInput<typeof TrackCatalog>["pieces"];
   readonly checks: ReadonlyArray<PieceChecks>;
+  readonly systems: TrackSystemsReport;
+  readonly interlock: v.InferInput<typeof TrackInterlock>;
+  readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
+}
+
+export interface MeasuredCurveSource {
+  readonly id: ThirdPartySourceId;
+  readonly namespace: string;
+  readonly vendor: string;
+  readonly library: LdrawLibrary;
+  readonly parts: ReadonlyArray<string>;
+}
+
+interface NativeRailReason {
+  readonly kind: "no-rail-head" | "band-count" | "identified" | "ambiguous" | "unmatched";
+  readonly count?: number;
+  readonly nearest?: { readonly part: string; readonly deviation: unknown } | null;
+}
+
+interface NativeRail {
+  readonly railPart: string | null;
+  readonly deviation: unknown;
+  readonly reason: NativeRailReason;
+}
+
+interface NativeSection {
+  readonly railCentreOffsetLdu: unknown;
+  readonly railHalfSpacingLdu: unknown;
+}
+
+interface NativePath {
+  readonly family: PathFamily;
+  readonly segments: ReadonlyArray<TrackPathSegment>;
+  readonly lengthLdu: number;
+  readonly railCoverage: readonly [unknown, unknown];
+  readonly rejected: ReadonlyArray<{
+    readonly family: PathFamily;
+    readonly worseRailCoverage: unknown;
+  }>;
+}
+
+interface NativeDerivation {
+  readonly kind: "field-test" | "reference" | "arc-from-help";
+  readonly radiusStuds?: number;
+  readonly pivotX?: number;
+  readonly pivotZ?: number;
+  readonly turn?: number;
+}
+
+interface NativePartFrame {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly headingHalfSteps: number;
+}
+
+interface NativePiece {
+  readonly part: string;
+  readonly title: string;
+  readonly kind: PieceKind;
+  readonly system: string;
+  readonly certified: boolean;
+  readonly connectors: ReadonlyArray<{
+    readonly coefficients: ReadonlyArray<string>;
+    readonly heading: number;
+    readonly certified: boolean;
+    readonly residualLdu: number;
+    readonly railPart: string | null;
+  }>;
+  readonly routes: ReadonlyArray<{
+    readonly from: number;
+    readonly to: number;
+    readonly path: NativePath;
+  }>;
+  readonly partFrame: NativePartFrame;
+  readonly railTopY: string;
+  readonly checks: ReadonlyArray<{
+    readonly marker: string;
+    readonly derivation: NativeDerivation;
+    readonly markerResidualLdu: number;
+    readonly section: NativeSection | null;
+    readonly rail: NativeRail;
+  }>;
+}
+
+interface NativeCurve {
+  readonly centre: readonly [number, number];
+  readonly rings: number;
+  readonly centrelineRadiusLdu: number;
+  readonly mirroredRingPairs: number;
+  readonly endFaceOffsetsLdu: readonly [number, number];
+}
+
+interface NativeMeasuredEnd {
+  readonly coefficients: ReadonlyArray<string>;
+  readonly heading: number;
+  readonly residualLdu: number;
+  readonly rail: NativeRail;
+  readonly section: NativeSection | null;
+}
+
+interface NativeOutcome {
+  readonly radiusStuds: number | null;
+  readonly turn: number | null;
+  readonly reason: { readonly kind: string; readonly halfSteps?: number };
+  readonly piece: {
+    readonly exitTurn: number;
+    readonly faceOffsetsLdu: readonly [number, number];
+    readonly ends: readonly [NativeMeasuredEnd, NativeMeasuredEnd];
+    readonly path: NativePath;
+    readonly partFrame: NativePartFrame;
+    readonly railTopY: string;
+  } | null;
+}
+
+interface NativeInterlock {
+  readonly face: string;
+  readonly bandsIdentify: boolean;
+}
+
+interface NativeEndName {
+  readonly part: string;
+  readonly end: number;
+}
+
+interface NativeSystems {
+  readonly classes: ReadonlyArray<{
+    readonly system: string;
+    readonly namedAfter: string;
+    readonly pieces: ReadonlyArray<string>;
+  }>;
+  readonly faces: ReadonlyArray<{
+    readonly holders: ReadonlyArray<string>;
+    readonly areaLdu2: number;
+    readonly mirrorDifferenceLdu2: number;
+    readonly ends: ReadonlyArray<NativeEndName>;
+  }>;
+  readonly faceDifferences: ReadonlyArray<{
+    readonly faces: readonly [number, number];
+    readonly ldu2: number;
+  }>;
+  readonly unreadFaces: ReadonlyArray<NativeEndName & { readonly reason: string }>;
+}
+
+interface NativeInterlock {
+  readonly faces: ReadonlyArray<ReadonlyArray<ReadonlyArray<readonly [unknown, unknown]>>>;
+  readonly ends: ReadonlyArray<{
+    readonly system: string;
+    readonly face: number;
+    readonly bands: ReadonlyArray<{ readonly from: unknown; readonly to: unknown }>;
+  }>;
+}
+
+interface NativeCatalog {
+  readonly rails: ReadonlyArray<RailProfile>;
+  readonly pieces: ReadonlyArray<NativePiece>;
+  readonly curves: ReadonlyArray<{
+    readonly id: string;
+    readonly parts: ReadonlyArray<{
+      readonly part: string;
+      readonly curve: NativeCurve | null;
+      readonly outcome: NativeOutcome;
+      readonly interlock: NativeInterlock;
+    }>;
+  }>;
+  readonly systems: NativeSystems;
+  readonly interlock: NativeInterlock;
+}
+
+function facePoint([across, height]: readonly [unknown, unknown]): [
+  ExactRationalText,
+  ExactRationalText,
+] {
+  return [rationalText(across), rationalText(height)];
+}
+
+function interlockReport(native: NativeInterlock): v.InferInput<typeof TrackInterlock> {
+  return {
+    faces: native.faces.map((face) =>
+      face.map((triangle) => {
+        const [a, b, c] = triangle;
+        if (!a || !b || !c) throw new Error("a face triangle has three points");
+        return [facePoint(a), facePoint(b), facePoint(c)];
+      }),
+    ),
+    ends: native.ends.map((end) => ({
+      system: bundlePartId(end.system),
+      face: end.face,
+      bands: end.bands.map((band) => ({
+        from: rationalText(band.from),
+        to: rationalText(band.to),
+      })),
+    })),
+  };
+}
+
+const SYSTEM_RULE =
+  "two ends interlock when their end faces are the same exact region, each read across its own end looking outward in the frame of the sub-file that holds it, and their rail bands identify within 0.0005 LDU per coordinate; a system is a class of pieces joined by interlocking ends, named after its first straight in palette order, or its first piece when it has none (coordinator decision 2026-11-28, pending owner review)";
+
+function endName({ part, end }: NativeEndName): string {
+  return `${bundlePartId(part)} end ${end}`;
+}
+
+function systemsReport(native: NativeSystems): TrackSystemsReport {
+  return {
+    rule: SYSTEM_RULE,
+    classes: native.classes.map((entry) => ({
+      system: bundlePartId(entry.system),
+      namedAfter: entry.namedAfter,
+      pieces: entry.pieces.map(bundlePartId),
+    })),
+    faces: native.faces.map((face) => ({
+      holders: [...face.holders],
+      areaLdu2: face.areaLdu2,
+      mirrorDifferenceLdu2: face.mirrorDifferenceLdu2,
+      ends: face.ends.map(endName),
+    })),
+    faceDifferences: native.faceDifferences.map((difference) => ({
+      faces: [difference.faces[0], difference.faces[1]],
+      ldu2: difference.ldu2,
+    })),
+    unreadFaces: native.unreadFaces.map((unread) => ({
+      end: endName(unread),
+      reason: unread.reason,
+    })),
+  };
+}
+
+function vendorSystem(source: MeasuredCurveSource, interlock: NativeInterlock): string {
+  const bands = interlock.bandsIdentify
+    ? ""
+    : ", and its rail bands identify with no official end's";
+  return `${source.id}: it keeps its source's profile, because ${interlock.face}${bands}`;
 }
 
 const BUNDLE_PART_PREFIX = "ldraw:";
+const DEGREES_PER_RADIAN = 180 / Math.PI;
+const FIELD_TEST = "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate";
+const REFERENCE_END = "reference end";
+const MEASURED_REFERENCE =
+  "reference end: the radial joint plane at the identified centreline radius";
+const RADIAL_JOINT = "radial joint plane";
+const BANDS_PER_PAIR = 2;
 
-export function bundlePartId(part: string): string {
+export function bundlePartId(part: string): `${typeof BUNDLE_PART_PREFIX}${string}` {
   return `${BUNDLE_PART_PREFIX}${part}`;
 }
 
@@ -120,331 +352,236 @@ export function ldrawPartOf(bundleId: string): string {
   return bundleId.slice(BUNDLE_PART_PREFIX.length);
 }
 
-function unit(steps: number): Zeta16 {
-  return rotateZeta16(zeta16([1n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), steps);
+function rationalText(value: unknown): ExactRationalText {
+  return formatExactRational(parseExactRational(value));
 }
 
-function scale(value: Zeta16, factor: bigint): Zeta16 {
-  return zeta16(value.map((coefficient) => coefficient * factor));
+function ldu(value: unknown): string {
+  return exactRationalToFloat64(parseExactRational(value)).toPrecision(3);
 }
 
-function residualLdu(position: Zeta16, end: TrackEnd): number {
-  const exact = zeta16ToStuds(position);
-  return Math.max(Math.abs(exact.x - end.xStuds), Math.abs(exact.z - end.zStuds)) * LDU_PER_STUD;
-}
-
-function signedTurn(heading: number): number {
-  return heading > HALF_TURN_16 ? heading - ZETA16_ORDER : heading;
-}
-
-function helpRotationPoint(library: LdrawLibrary, part: string): PlanPoint | null {
-  const file = library.load(`${part}.dat`);
-  for (const line of file === undefined ? [] : metaValues(file, "!HELP")) {
-    const match = HELP_ROTATION_POINT.exec(line);
-    if (match !== null) return { x: Number(match[1]), z: Number(match[3]) };
+function railReason(rail: NativeRail): string {
+  const { reason } = rail;
+  switch (reason.kind) {
+    case "no-rail-head":
+      return "its end face carries no rail head";
+    case "band-count":
+      return `its end face's rail heads, closed under the joint's half-turn, make ${reason.count} bands, not ${BANDS_PER_PAIR}`;
+    case "identified":
+      return `identified to the rail measured on ${rail.railPart}, ${ldu(rail.deviation)} LDU per coordinate at most`;
+    case "ambiguous":
+      return `${reason.count} measured rails lie within ${CERTIFIED_RESIDUAL_LIMIT_LDU} LDU of its bands`;
+    case "unmatched":
+      return `no measured rail lies within ${CERTIFIED_RESIDUAL_LIMIT_LDU} LDU of its bands${
+        reason.nearest === null || reason.nearest === undefined
+          ? ""
+          : `; the nearest, ${reason.nearest.part}, is ${ldu(reason.nearest.deviation)} LDU off`
+      }`;
+    default: {
+      const unknown: never = reason.kind;
+      throw new Error(`unknown rail reason ${String(unknown)}`);
+    }
   }
-  return null;
 }
 
-function arcFromHelp(
-  library: LdrawLibrary,
-  part: string,
-  ends: ReadonlyArray<MarkerEnd>,
-  exit: TrackEnd,
-): ExactEnd | null {
-  const pivot = helpRotationPoint(library, part);
-  const turn = signedTurn(exit.headingSteps);
-  if (pivot === null || ends.length !== 2 || Math.abs(turn) !== 1) return null;
-  const distances = ends.map((end) => Math.hypot(end.x - pivot.x, end.z - pivot.z));
-  const radiusStuds = Math.round((distances[0] ?? 0) / LDU_PER_STUD);
-  const fits = distances.every(
-    (distance, index) =>
-      Math.abs(distance - radiusStuds * LDU_PER_STUD) <= (ends[index]?.toleranceLdu ?? 0),
-  );
-  if (!fits) return null;
-  const quarter = ZETA16_ORDER / 4;
-  const chord = subtractZeta16(unit(quarter), unit(quarter + turn));
-  const position = scale(chord, BigInt(turn * radiusStuds));
+function railPartId(rail: NativeRail): string | null {
+  return rail.railPart === null ? null : bundlePartId(rail.railPart);
+}
+
+function railChecks(rail: NativeRail, section: NativeSection | null) {
+  const identified = rail.railPart !== null;
   return {
-    position,
-    heading: exit.headingSteps,
-    status: "unverified",
-    derivation: `arc: radius ${radiusStuds} studs from the file's !HELP rotation point (${pivot.x}/${pivot.z}), turn ${turn} step from the end markers; not certified (no unique field candidate within the file's precision)`,
-    residualLdu: residualLdu(position, exit),
+    railCentreOffsetLdu:
+      identified && section !== null ? rationalText(section.railCentreOffsetLdu) : null,
+    railHalfSpacingLdu:
+      identified && section !== null ? rationalText(section.railHalfSpacingLdu) : null,
+    railPart: railPartId(rail),
+    railResidualLdu:
+      rail.reason.kind === "identified"
+        ? exactRationalToFloat64(parseExactRational(rail.deviation))
+        : null,
+    rail: railReason(rail),
   };
 }
 
-function exactEnd(
-  library: LdrawLibrary,
-  part: string,
-  ends: ReadonlyArray<MarkerEnd>,
-  end: TrackEnd,
-  index: number,
-): ExactEnd {
-  if (end.fieldCertified && end.coefficients !== null) {
-    const position = decodeZeta16(end.coefficients);
-    return {
-      position,
-      heading: end.headingSteps,
-      status: "certified",
-      derivation: "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
-      residualLdu: residualLdu(position, end),
-    };
+function derivationText(derivation: NativeDerivation): string {
+  switch (derivation.kind) {
+    case "field-test":
+      return FIELD_TEST;
+    case "reference":
+      return REFERENCE_END;
+    case "arc-from-help":
+      return `arc: radius ${derivation.radiusStuds} studs from the file's !HELP rotation point (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified (no unique field candidate within the file's precision)`;
+    default: {
+      const unknown: never = derivation.kind;
+      throw new Error(`unknown derivation ${String(unknown)}`);
+    }
   }
-  if (index === 0) {
-    return {
-      position: ZETA16_ZERO,
-      heading: end.headingSteps,
-      status: "unverified",
-      derivation: "reference end",
-      residualLdu: 0,
-    };
-  }
-  const derived = arcFromHelp(library, part, ends, end);
-  if (derived === null) {
-    throw new Error(
-      `${part}: track end ${index} (${end.marker}) has no certified or derivable pose`,
-    );
-  }
-  return derived;
 }
 
-function headingDifference(a: number, b: number): number {
-  return normalizeHeading16(a - b);
+function segment(value: TrackPathSegment): TrackPathSegment {
+  return value.kind === "straight"
+    ? { kind: "straight", lengthLdu: value.lengthLdu }
+    : { kind: "arc", radiusLdu: value.radiusLdu, sweepRadians: value.sweepRadians };
 }
 
-function orderConnectors(ends: ReadonlyArray<ExactEnd>): ReadonlyArray<number> {
-  const [, ...others] = ends.map((_end, index) => index);
-  const entry = ends[0];
-  if (entry === undefined) return [];
-  const opposite = others.filter(
-    (index) => headingDifference(ends[index]?.heading ?? 0, entry.heading) === HALF_TURN_16,
-  );
-  const rest = others.filter((index) => !opposite.includes(index));
-  return [0, ...opposite, ...rest];
+function partFrame(frame: NativePartFrame): NativePartFrame {
+  return { xLdu: frame.xLdu, zLdu: frame.zLdu, headingHalfSteps: frame.headingHalfSteps };
 }
 
-function routesOf(ends: ReadonlyArray<ExactEnd>): ReadonlyArray<readonly [number, number]> {
-  const pairs: Array<readonly [number, number]> = [];
-  ends.forEach((a, i) => {
-    ends.forEach((b, j) => {
-      if (j > i && ROUTE_HEADING_DIFFERENCES.has(headingDifference(a.heading, b.heading))) {
-        pairs.push([i, j]);
-      }
-    });
-  });
-  return pairs;
-}
-
-function kindOf(
-  part: string,
-  ends: ReadonlyArray<ExactEnd>,
-  routes: ReadonlyArray<readonly [number, number]>,
-): PieceKind {
-  const shape = routes.map(([a, b]) => `${a}-${b}`).join(",");
-  const exit = ends[1];
-  if (ends.length === 2 && shape === "0-1" && exit !== undefined) {
-    return exit.heading === 0 ? "straight" : "curve";
-  }
-  if (ends.length === 3 && shape === "0-1,0-2") return "switch";
-  if (ends.length === 4 && shape === "0-1,2-3") return "crossing";
-  throw new Error(`${part}: ${ends.length} ends with routes ${shape} match no track piece kind`);
-}
-
-function systemOf(part: string, title: string): TrackSystem {
-  const match = SYSTEM_BY_TITLE.find(([pattern]) => pattern.test(title));
-  if (match === undefined) throw new Error(`${part}: title "${title}" names no known track system`);
-  return match[1];
-}
-
-interface EntryFrame {
-  readonly origin: PlanPoint;
-  readonly inward: number;
-}
-
-function entryFrame(entry: MarkerEnd): EntryFrame {
-  const inward =
-    Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID) * PART_FRAME_HEADING_GRID;
-  return { origin: { x: entry.x, z: entry.z }, inward };
-}
-
-function toPartFrame(frame: EntryFrame, point: PlanPoint): PlanPoint {
-  const cos = Math.cos(frame.inward);
-  const sin = Math.sin(frame.inward);
+function routeCheck(from: number, to: number, path: NativePath): RouteCheck {
   return {
-    x: frame.origin.x + point.x * cos - point.z * sin,
-    z: frame.origin.z + point.x * sin + point.z * cos,
-  };
-}
-
-function poseInEntryFrame(end: ExactEnd): RoutePose {
-  const studs = zeta16ToStuds(end.position);
-  return {
-    x: studs.x * LDU_PER_STUD,
-    z: studs.z * LDU_PER_STUD,
-    heading: end.heading * STEP_RADIANS,
-  };
-}
-
-function mirrorSegment(segment: TrackPathSegment): TrackPathSegment {
-  return segment.kind === "straight"
-    ? segment
-    : { ...segment, sweepRadians: -segment.sweepRadians };
-}
-
-function halfStepRotation(halfSteps: number): { readonly cos: number; readonly sin: number } {
-  const whole = zeta16Direction(Math.floor(halfSteps / 2));
-  if (halfSteps % 2 === 0) return { cos: whole.x, sin: whole.z };
-  const cosHalf = Math.cos(PART_FRAME_HEADING_GRID);
-  const sinHalf = Math.sin(PART_FRAME_HEADING_GRID);
-  return {
-    cos: whole.x * cosHalf - whole.z * sinHalf,
-    sin: whole.z * cosHalf + whole.x * sinHalf,
-  };
-}
-
-function partFrameInBundle(frame: EntryFrame): v.InferInput<typeof TrackPiece>["partFrame"] {
-  const rounded = Math.round(frame.inward / PART_FRAME_HEADING_GRID);
-  const halfSteps = ((rounded % HALF_STEPS_PER_TURN) + HALF_STEPS_PER_TURN) % HALF_STEPS_PER_TURN;
-  const { cos, sin } = halfStepRotation(HALF_STEPS_PER_TURN - halfSteps);
-  const x = -frame.origin.x * cos + frame.origin.z * sin;
-  const z = -frame.origin.x * sin - frame.origin.z * cos;
-  return { xLdu: x, zLdu: -z, headingHalfSteps: halfSteps };
-}
-
-function squaredPlanDistance(placement: ExactPlacement, point: PlanPoint): ExactRational {
-  const [x, , z] = placement.origin;
-  const dx = subtractExactRational(exactRationalFromDecimal(x), exactRationalFromFloat64(point.x));
-  const dz = subtractExactRational(exactRationalFromDecimal(z), exactRationalFromFloat64(point.z));
-  return addExactRational(multiplyExactRational(dx, dx), multiplyExactRational(dz, dz));
-}
-
-function nearestEndSleeper(
-  endSleepers: ReadonlyArray<ExactPlacement>,
-  point: PlanPoint,
-): ExactPlacement {
-  const [first, ...rest] = endSleepers;
-  if (first === undefined) throw new Error("a track part has no end sleepers");
-  return rest.reduce(
-    (nearest, candidate) =>
-      compareExactRational(
-        squaredPlanDistance(candidate, point),
-        squaredPlanDistance(nearest, point),
-      ) < 0
-        ? candidate
-        : nearest,
-    first,
-  );
-}
-
-function endInPart(
-  frame: EntryFrame,
-  end: ExactEnd,
-  endSleepers: ReadonlyArray<ExactPlacement>,
-): ScanEnd {
-  const pose = poseInEntryFrame(end);
-  const origin = toPartFrame(frame, pose);
-  const heading = pose.heading + Math.PI + frame.inward;
-  return scanEndAt(origin, heading, nearestEndSleeper(endSleepers, origin));
-}
-
-function exactRationalText(value: ExactRational | undefined): ExactRationalText | null {
-  return value === undefined ? null : formatExactRational(value);
-}
-
-export function buildTrackPiece(
-  library: LdrawLibrary,
-  part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
-): { readonly piece: v.InferInput<typeof TrackPiece>; readonly checks: PieceChecks } {
-  const ends = findTrackEnds(library, part, markers);
-  const relative = relativeToEntry(ends);
-  const measured = relative.map((end, index) => exactEnd(library, part, ends, end, index));
-  const order = orderConnectors(measured);
-  const ordered = order.map((index) => {
-    const end = measured[index];
-    if (end === undefined) throw new Error(`${part}: lost track end ${index}`);
-    return end;
-  });
-  const routes = routesOf(ordered);
-  const kind = kindOf(part, ordered, routes);
-  const title = library.load(`${part}.dat`)?.header.title ?? "";
-  const firstEnd = ends[0];
-  if (firstEnd === undefined) throw new Error(`${part}: no track ends`);
-  const frame = entryFrame(firstEnd);
-  const endSleepers = exactPlacements(library, part, new Set(markers.map((marker) => marker.file)));
-  const scanEnds = ordered.map((end) => endInPart(frame, end, endSleepers));
-  const [referenceScan] = scanEnds;
-  if (referenceScan === undefined) throw new Error(`${part}: no reference end`);
-  const heads = railHeadsAtEnd(flatPolygons(library, part), referenceScan);
-  if (heads === null) throw new Error(`${part}: no rail pair at the reference end`);
-  const sections = scanEnds.map((scan) => railSection(heads, scan));
-  const referenceSection = sections[0];
-  if (!referenceSection) throw new Error(`${part}: no rail pair at the reference end`);
-  const halfSpacing = exactRationalToFloat64(referenceSection.railHalfSpacingLdu);
-  const fitted = routes.map(([from, to]) => {
-    const start = ordered[from];
-    const finish = ordered[to];
-    if (start === undefined || finish === undefined) throw new Error(`${part}: bad route`);
-    const startPose = poseInEntryFrame(start);
-    return {
-      from,
-      to,
-      path: fitRoutePath(
-        heads,
-        (point) => toPartFrame(frame, point),
-        { ...startPose, heading: startPose.heading + Math.PI },
-        poseInEntryFrame(finish),
-        halfSpacing,
-        `${part} route ${from}→${to}`,
-      ),
-    };
-  });
-  const status: PoseStatus = ordered.every(
-    (end, index) => index === 0 || end.status === "certified",
-  )
-    ? "certified"
-    : "unverified";
-  const piece: v.InferInput<typeof TrackPiece> = {
-    id: bundlePartId(part),
-    part: bundlePartId(part),
-    title,
-    kind,
-    system: systemOf(part, title),
-    joinClass: "lego-train",
-    status,
-    connectors: ordered.map((end, index) => ({
-      coefficients: encodeZeta16(conjugateZeta16(end.position)),
-      heading: normalizeHeading16(-end.heading),
-      status: index === 0 ? status : end.status,
-      residualLdu: end.residualLdu,
+    from,
+    to,
+    family: path.family,
+    railCoverage: [rationalText(path.railCoverage[0]), rationalText(path.railCoverage[1])],
+    rejected: path.rejected.map((rejected) => ({
+      family: rejected.family,
+      worseRailCoverage: rationalText(rejected.worseRailCoverage),
     })),
-    routes: fitted.map(({ from, to, path }) => ({
+  };
+}
+
+function officialPiece(native: NativePiece): {
+  readonly piece: v.InferInput<typeof TrackPiece>;
+  readonly checks: PieceChecks;
+} {
+  const id = bundlePartId(native.part);
+  const piece: v.InferInput<typeof TrackPiece> = {
+    id,
+    part: id,
+    title: native.title,
+    kind: native.kind,
+    system: bundlePartId(native.system),
+    joinClass: "lego-train",
+    status: native.certified ? "certified" : "unverified",
+    connectors: native.connectors.map((connector) => ({
+      coefficients: [...connector.coefficients],
+      heading: connector.heading,
+      status: connector.certified ? "certified" : "unverified",
+      residualLdu: connector.residualLdu,
+      railPart: connector.railPart === null ? null : bundlePartId(connector.railPart),
+    })),
+    routes: native.routes.map(({ from, to, path }) => ({
       from,
       to,
       lengthLdu: path.lengthLdu,
-      segments: path.segments.map(mirrorSegment),
+      segments: path.segments.map(segment),
     })),
-    partFrame: partFrameInBundle(frame),
+    partFrame: partFrame(native.partFrame),
   };
   const checks: PieceChecks = {
-    id: piece.id,
-    railTopY: formatExactDecimal(heads.topY),
-    connectors: order.map((index, connector) => ({
+    id,
+    railTopY: native.railTopY,
+    connectors: native.checks.map((check, connector) => ({
       connector,
-      marker: relative[index]?.marker ?? "",
-      derivation: ordered[connector]?.derivation ?? "",
-      markerResidualLdu: ordered[connector]?.residualLdu ?? Number.NaN,
-      railCentreOffsetLdu: exactRationalText(sections[connector]?.railCentreOffsetLdu),
-      railHalfSpacingLdu: exactRationalText(sections[connector]?.railHalfSpacingLdu),
+      marker: check.marker,
+      derivation: derivationText(check.derivation),
+      markerResidualLdu: check.markerResidualLdu,
+      ...railChecks(check.rail, check.section),
     })),
-    routes: fitted.map(({ from, to, path }) => ({
-      from,
-      to,
-      family: path.family,
-      railCoverage: path.railCoverage,
-      rejected: path.rejected,
+    routes: native.routes.map(({ from, to, path }) => routeCheck(from, to, path)),
+  };
+  return { piece, checks };
+}
+
+function measuredReason(curve: NativeCurve | null, outcome: NativeOutcome): string {
+  const { reason } = outcome;
+  const turn = outcome.turn ?? 0;
+  switch (reason.kind) {
+    case "no-centre":
+      return "no centre of curvature measured";
+    case "radius-not-whole":
+      return `its centreline radius ${curve?.centrelineRadiusLdu} LDU is no whole number of studs within 0.0005 LDU`;
+    case "unstepped-turn":
+      return `it turns ${(turn * DEGREES_PER_RADIAN).toFixed(4)}°, which is no 22.5° or 11.25° step`;
+    case "needs-32":
+      return `it turns ${(reason.halfSteps ?? 0) * 11.25}°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic`;
+    case "no-rail-pair-at-entry":
+      return "no rail pair at its entry end";
+    case "no-rail-pair-across-entry":
+      return "no rail pair across its entry";
+    default:
+      return measuredDerivation(curve, outcome);
+  }
+}
+
+function measuredDerivation(curve: NativeCurve | null, outcome: NativeOutcome): string {
+  const piece = outcome.piece;
+  if (curve === null || piece === null) throw new Error("an offered curve has a measurement");
+  const [entryOffset, exitOffset] = piece.faceOffsetsLdu;
+  return `arc: radius ${outcome.radiusStuds} studs (centreline ${curve.centrelineRadiusLdu} LDU, the radius ${curve.mirroredRingPairs} pairs of its ${curve.rings} clean vertex rings mirror about), turn ${piece.exitTurn} step from the end faces' directions; not certified: its end faces lie ${entryOffset.toFixed(4)} and ${exitOffset.toFixed(4)} LDU inside the radial joint planes`;
+}
+
+function measuredReport(
+  source: MeasuredCurveSource,
+  part: string,
+  curve: NativeCurve | null,
+  outcome: NativeOutcome,
+  interlock: NativeInterlock,
+): MeasuredCurveReport {
+  return {
+    part,
+    centreLdu: curve === null ? null : [curve.centre[0], curve.centre[1]],
+    cleanRings: curve?.rings ?? 0,
+    centrelineRadiusLdu: curve?.centrelineRadiusLdu ?? null,
+    radiusStuds: outcome.radiusStuds,
+    turnDegrees: outcome.turn === null ? null : outcome.turn * DEGREES_PER_RADIAN,
+    endFaceOffsetsLdu:
+      curve === null ? null : [curve.endFaceOffsetsLdu[0], curve.endFaceOffsetsLdu[1]],
+    offered: outcome.piece !== null,
+    reason: measuredReason(curve, outcome),
+    system: vendorSystem(source, interlock),
+  };
+}
+
+function measuredPiece(
+  source: MeasuredCurveSource,
+  part: string,
+  curve: NativeCurve | null,
+  outcome: NativeOutcome,
+): { readonly piece: v.InferInput<typeof TrackPiece>; readonly checks: PieceChecks } | null {
+  const native = outcome.piece;
+  if (native === null) return null;
+  const id = `${source.namespace}:${part}`;
+  const derivation = measuredDerivation(curve, outcome);
+  const piece: v.InferInput<typeof TrackPiece> = {
+    id,
+    part: id,
+    title: `${source.vendor} Curve R${outcome.radiusStuds}`,
+    kind: "curve",
+    system: source.id,
+    joinClass: "lego-train",
+    status: "unverified",
+    thirdParty: { source: source.id, vendor: source.vendor },
+    connectors: native.ends.map((end) => ({
+      coefficients: [...end.coefficients],
+      heading: end.heading,
+      status: "unverified" as const,
+      residualLdu: end.residualLdu,
+      railPart: railPartId(end.rail),
     })),
+    routes: [
+      {
+        from: 0,
+        to: 1,
+        lengthLdu: native.path.lengthLdu,
+        segments: native.path.segments.map(segment),
+      },
+    ],
+    partFrame: partFrame(native.partFrame),
+  };
+  const checks: PieceChecks = {
+    id,
+    railTopY: native.railTopY,
+    connectors: native.ends.map((end, connector) => ({
+      connector,
+      marker: RADIAL_JOINT,
+      derivation: connector === 0 ? MEASURED_REFERENCE : derivation,
+      markerResidualLdu: end.residualLdu,
+      ...railChecks(end.rail, end.section),
+    })),
+    routes: [routeCheck(0, 1, native.path)],
   };
   return { piece, checks };
 }
@@ -452,13 +589,41 @@ export function buildTrackPiece(
 export function buildTrackCatalog(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
-  markers: ReadonlyArray<TrackEndMarker>,
+  thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
 ): TrackCatalogReport {
-  const built = parts.map((part) => buildTrackPiece(library, part, markers));
+  const native = nativeTrack({
+    op: "catalog",
+    roots: rootsOf(library),
+    parts,
+    curves: thirdParty.map((source) => ({
+      id: source.id,
+      namespace: source.namespace,
+      roots: rootsOf(source.library),
+      parts: source.parts,
+    })),
+  }) as NativeCatalog;
+  rememberRailProfiles(library, parts, native.rails.map(railProfile));
+  const built = native.pieces.map(officialPiece);
+  const measured = thirdParty.map((source, index) => {
+    const curves = native.curves[index]?.parts ?? [];
+    return {
+      source: source.id,
+      reports: curves.map(({ part, curve, outcome, interlock }) =>
+        measuredReport(source, part, curve, outcome, interlock),
+      ),
+      offered: curves.flatMap(
+        ({ part, curve, outcome }) => measuredPiece(source, part, curve, outcome) ?? [],
+      ),
+    };
+  });
+  const offered = measured.flatMap(({ offered: pieces }) => pieces);
   return {
     frame: "bundle +Y up (z = −z_LDraw); x → Re, z → Im; connector 0 at the origin facing −x",
     n: ZETA16_ORDER,
-    pieces: built.map(({ piece }) => piece),
-    checks: built.map(({ checks }) => checks),
+    pieces: [...built, ...offered].map(({ piece }) => piece),
+    checks: [...built, ...offered].map(({ checks }) => checks),
+    systems: systemsReport(native.systems),
+    interlock: interlockReport(native.interlock),
+    thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

@@ -1,31 +1,44 @@
 import {
+  AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   MM_PER_CM,
   MM_PER_STUD,
-  UNCHECKED_PLAN_RULES,
+  OBSTACLE_KINDS,
+  UNSTATED_OBSTACLE_KIND,
   buildableAsPlanned,
   cmText,
   lduFromMm,
+  lowestFreeTableNumber,
+  placedTableCounts,
   studsText,
+  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
   type IPlanSheetService,
+  type ISheetSets,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
   type PlanRuleId,
   type PlanTable,
   type TableTop,
+  type TableType,
+  type TableTypeInput,
+  type VenueInput,
+  type VenueItems,
+  type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
+import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
+const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 
 function CommitInput({
   value,
@@ -183,26 +196,30 @@ function positive(mm: number): boolean {
 
 function TableFields({
   table,
+  typed,
   onChange,
 }: {
   readonly table: PlanTable;
+  readonly typed: boolean;
   readonly onChange: (patch: Partial<Pick<PlanTable, "rect" | "heightMm">>) => void;
 }) {
   const { rect } = table;
   return (
     <div className="table-fields">
-      <StudCmFields
-        label="Width"
-        name={`${table.id}-width`}
-        mm={rect.width}
-        onCommit={(width) => positive(width) && onChange({ rect: { ...rect, width } })}
-      />
-      <StudCmFields
-        label="Depth"
-        name={`${table.id}-depth`}
-        mm={rect.depth}
-        onCommit={(depth) => positive(depth) && onChange({ rect: { ...rect, depth } })}
-      />
+      <fieldset className="plan-edits" disabled={typed}>
+        <StudCmFields
+          label="Width"
+          name={`${table.id}-width`}
+          mm={rect.width}
+          onCommit={(width) => positive(width) && onChange({ rect: { ...rect, width } })}
+        />
+        <StudCmFields
+          label="Depth"
+          name={`${table.id}-depth`}
+          mm={rect.depth}
+          onCommit={(depth) => positive(depth) && onChange({ rect: { ...rect, depth } })}
+        />
+      </fieldset>
       <StudCmFields
         label="From left wall"
         name={`${table.id}-x`}
@@ -215,17 +232,19 @@ function TableFields({
         mm={rect.z}
         onCommit={(z) => onChange({ rect: { ...rect, z } })}
       />
-      <div className="stud-cm">
-        <span className="stud-cm-label">Height</span>
-        <ScaledField
-          label="Height"
-          unit="cm"
-          text={cmText(lduFromMm(table.heightMm))}
-          name={`${table.id}-height`}
-          mmPerUnit={MM_PER_CM}
-          onCommit={(heightMm) => positive(heightMm) && onChange({ heightMm })}
-        />
-      </div>
+      <fieldset className="plan-edits" disabled={typed}>
+        <div className="stud-cm">
+          <span className="stud-cm-label">Height</span>
+          <ScaledField
+            label="Height"
+            unit="cm"
+            text={cmText(lduFromMm(table.heightMm))}
+            name={`${table.id}-height`}
+            mmPerUnit={MM_PER_CM}
+            onCommit={(heightMm) => positive(heightMm) && onChange({ heightMm })}
+          />
+        </div>
+      </fieldset>
     </div>
   );
 }
@@ -358,13 +377,13 @@ function NewPlanForm({
 function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   const top = tables.find((t) => t.id === tableId);
   if (!top) return "";
-  return `${top.studs.studsWide} × ${top.studs.studsDeep} studs (${top.studs.studsWide * MM_PER_STUD} × ${top.studs.studsDeep * MM_PER_STUD} mm on the lattice)`;
+  return `${top.studs.studsWide} × ${top.studs.studsDeep} studs`;
 }
 
 function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
-  if (held === null) return "Pick a part to fill the tables with";
-  if (held.tables === "loading") return "Loading the part in hand…";
-  return `Fill the tables with the part in hand, on the ${fillGridStuds}-stud grid`;
+  if (held === null) return "Fill tables";
+  if (held.tables === "loading") return "Loading…";
+  return `Fill tables (${fillGridStuds}-stud grid)`;
 }
 
 function FillTablesButton({
@@ -411,10 +430,6 @@ function TablesEditor({
   return (
     <section className="plan-section">
       <h3>Tables</h3>
-      <p className="plan-meta">
-        Draw a table on the canvas, or drag its edges and corners to resize it. Drawn edges land on
-        the 8-stud grid; type any size in studs or cm below.
-      </p>
       <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables (B)" />
       <FillTablesButton
         editor={editor}
@@ -422,29 +437,44 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
-      {plan.footprint.tables.map((table) => (
-        <div className="plan-item" key={table.id} data-table={table.id}>
-          <div className="plan-item-head">
-            <strong>{table.name}</strong>
-            <button type="button" onClick={() => plans.removeTable(plan.id, table.id)}>
-              Remove
-            </button>
+      {plan.footprint.tables.map((table) => {
+        const type = plans.tableTypes().find((t) => t.id === table.typeId);
+        return (
+          <div className="plan-item" key={table.id} data-table={table.id}>
+            <div className="plan-item-head">
+              <strong data-table-number={table.number}>
+                {type && <span className="table-swatch" style={{ background: type.color }} />}
+                {table.number} · {table.name}
+              </strong>
+              <button
+                type="button"
+                data-action="turn-table"
+                title="Turn 90°"
+                onClick={() => plans.turnTable(plan.id, table.id)}
+              >
+                Turn
+              </button>
+              <button type="button" onClick={() => plans.removeTable(plan.id, table.id)}>
+                Remove
+              </button>
+            </div>
+            <TableFields
+              table={table}
+              typed={type !== undefined}
+              onChange={(patch) => plans.updateTable(plan.id, table.id, patch)}
+            />
+            <p className="plan-meta" data-table-studs={table.id}>
+              {latticeText(tops, table.id)}
+            </p>
           </div>
-          <TableFields
-            table={table}
-            onChange={(patch) => plans.updateTable(plan.id, table.id, patch)}
-          />
-          <p className="plan-meta" data-table-studs={table.id}>
-            {latticeText(tops, table.id)}
-          </p>
-        </div>
-      ))}
+        );
+      })}
       <button
         type="button"
         data-action="add-table"
         onClick={() =>
           plans.addTable(plan.id, {
-            name: `Table ${plan.footprint.tables.length + 1}`,
+            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
             rect: DEFAULT_TABLE,
             heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
           })
@@ -456,69 +486,348 @@ function TablesEditor({
   );
 }
 
-function ObstaclesEditor({
+const TABLE_TYPE_FIELDS = [
+  ["name", "Name", "text", ""],
+  ["widthMm", "Width mm", "number", ""],
+  ["depthMm", "Depth mm", "number", ""],
+  ["heightMm", "Height mm", "number", String(DEFAULT_TABLE_HEIGHT_MM)],
+  ["owned", "Owned", "number", "1"],
+  ["color", "Colour", "color", "#b58b5a"],
+] as const;
+
+function issuesText(issues: ReadonlyArray<{ readonly path: string; readonly message: string }>) {
+  return issues
+    .map((issue) => {
+      const key = issue.path.split(".").at(-1);
+      const label = TABLE_TYPE_FIELDS.find(([field]) => field === key)?.[1] ?? "The library";
+      return `${label} ${issue.message}`;
+    })
+    .join("; ");
+}
+
+function newTableType(form: HTMLFormElement): TableTypeInput {
+  const data = new FormData(form);
+  const text = (key: string): string => String(data.get(`new-table-type-${key}`) ?? "");
+  const mm = (key: string): number => (text(key).trim() === "" ? Number.NaN : Number(text(key)));
+  return {
+    name: text("name"),
+    widthMm: mm("widthMm"),
+    depthMm: mm("depthMm"),
+    heightMm: mm("heightMm"),
+    owned: mm("owned"),
+    color: text("color"),
+  };
+}
+
+function placedText(type: TableType, placed: number | null): string {
+  if (placed === null) return `${type.owned} owned`;
+  return `${placed} placed / ${type.owned} owned`;
+}
+
+function TableLibrary({
+  editor,
+  plans,
+  planId,
+  armedType,
+}: {
+  readonly editor: IEditor;
+  readonly plans: IPlanService;
+  readonly planId: string | null;
+  readonly armedType: number | null;
+}) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const report = (issues: Parameters<typeof issuesText>[0]): void =>
+    setProblem(issues.length === 0 ? null : issuesText(issues));
+  const region = plans.plans().find((plan) => plan.id === planId);
+  const counts = region ? placedTableCounts(region) : null;
+  return (
+    <section className="plan-section" aria-label="Table library">
+      <h3>Table library</h3>
+      {plans.tableTypes().map((type) => {
+        const placed = counts ? (counts.get(type.id) ?? 0) : null;
+        const armed = armedType === type.id;
+        const field = (key: string): string => `table-type-${type.id}-${key}`;
+        const update = (patch: Partial<TableTypeInput>): void =>
+          report(plans.updateTableType(type.id, patch));
+        return (
+          <div className="plan-item" key={type.id} data-table-type={type.id}>
+            <div className="plan-item-head">
+              <input
+                key={type.color}
+                type="color"
+                name={field("color")}
+                aria-label="Table type colour"
+                defaultValue={type.color}
+                onBlur={(event) =>
+                  event.target.value !== type.color && update({ color: event.target.value })
+                }
+              />
+              <input
+                key={type.name}
+                className="table-type-name"
+                name={field("name")}
+                aria-label="Table type name"
+                defaultValue={type.name}
+                onBlur={(event) =>
+                  event.target.value !== type.name && update({ name: event.target.value })
+                }
+              />
+              <button
+                type="button"
+                data-action="place-table-type"
+                aria-pressed={armed}
+                onClick={() => editor.armTableType(armed ? null : type.id)}
+              >
+                {armed ? "Placing (Esc)" : "Place"}
+              </button>
+            </div>
+            <div className="plan-grid">
+              <MmField
+                name={field("widthMm")}
+                label="Width mm"
+                value={type.widthMm}
+                onCommit={(widthMm) => update({ widthMm })}
+              />
+              <MmField
+                name={field("depthMm")}
+                label="Depth mm"
+                value={type.depthMm}
+                onCommit={(depthMm) => update({ depthMm })}
+              />
+              <MmField
+                name={field("heightMm")}
+                label="Height mm"
+                value={type.heightMm}
+                onCommit={(heightMm) => update({ heightMm })}
+              />
+              <MmField
+                name={field("owned")}
+                label="Owned"
+                value={type.owned}
+                onCommit={(owned) => update({ owned })}
+              />
+            </div>
+            <div className="plan-item-head">
+              <span
+                className={placed !== null && placed > type.owned ? "plan-warnings" : "plan-meta"}
+                data-placed={placed ?? 0}
+              >
+                {placedText(type, placed)}
+              </span>
+              <button type="button" onClick={() => plans.removeTableType(type.id)}>
+                Remove
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <form
+        className="table-type-new"
+        aria-label="New table type"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const added = plans.addTableType(newTableType(form));
+          report(added.ok ? [] : added.issues);
+          if (added.ok) form.reset();
+        }}
+      >
+        {TABLE_TYPE_FIELDS.map(([key, label, type, initial]) => (
+          <label className="mm-field" key={key}>
+            <span>{label}</span>
+            <input type={type} name={`new-table-type-${key}`} defaultValue={initial} />
+          </label>
+        ))}
+        <button type="submit" data-action="add-table-type">
+          Add table type
+        </button>
+      </form>
+      {problem && (
+        <p className="plan-errors" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Choice<T extends string>({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  readonly name: string;
+  readonly label: string;
+  readonly value: T;
+  readonly options: ReadonlyArray<T>;
+  readonly onChange: (value: T) => void;
+}) {
+  return (
+    <label className="mm-field">
+      <span>{label}</span>
+      <select
+        name={name}
+        value={value}
+        onChange={(event) => {
+          const picked = options.find((option) => option === event.target.value);
+          if (picked !== undefined) onChange(picked);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+interface VenueChoice<L extends VenueList, T extends string> {
+  readonly label: string;
+  readonly options: ReadonlyArray<T>;
+  readonly of: (item: VenueItems[L]) => T;
+  readonly patch: (value: T) => Partial<VenueInput<L>>;
+}
+
+function VenueSection<L extends VenueList, T extends string>({
   plan,
   plans,
+  list,
+  items,
+  title,
+  noun,
+  newItem,
+  choice,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
+  readonly list: L;
+  readonly items: ReadonlyArray<VenueItems[L]>;
+  readonly title: string;
+  readonly noun: string;
+  readonly newItem: (name: string) => VenueInput<L>;
+  readonly choice?: VenueChoice<L, T>;
 }) {
   return (
-    <section className="plan-section">
-      <h3>Obstacles</h3>
-      {plan.footprint.obstacles.map((obstacle) => (
-        <div className="plan-item" key={obstacle.id} data-obstacle={obstacle.id}>
+    <section className="plan-section" aria-label={title}>
+      <h3>{title}</h3>
+      {items.map((item) => (
+        <div className="plan-item" key={item.id} data-venue={list} data-venue-item={item.id}>
           <div className="plan-item-head">
-            <strong>{obstacle.name}</strong>
-            <button type="button" onClick={() => plans.removeObstacle(plan.id, obstacle.id)}>
+            <strong>{item.name}</strong>
+            <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
               Remove
             </button>
           </div>
           <div className="plan-grid">
+            {choice && (
+              <Choice
+                name={`${item.id}-${choice.label.toLowerCase()}`}
+                label={choice.label}
+                value={choice.of(item)}
+                options={choice.options}
+                onChange={(value) =>
+                  plans.updateVenueItem(plan.id, list, item.id, choice.patch(value))
+                }
+              />
+            )}
             <RectFields
-              prefix={obstacle.id}
-              rect={obstacle.rect}
-              onChange={(rect) => plans.updateObstacle(plan.id, obstacle.id, { rect })}
+              prefix={item.id}
+              rect={item.rect}
+              onChange={(rect) =>
+                plans.updateVenueItem<VenueList>(plan.id, list, item.id, { rect })
+              }
             />
           </div>
         </div>
       ))}
       <button
         type="button"
-        data-action="add-obstacle"
-        onClick={() =>
-          plans.addObstacle(plan.id, {
-            name: `Obstacle ${plan.footprint.obstacles.length + 1}`,
-            rect: DEFAULT_OBSTACLE,
-          })
-        }
+        data-action={`add-${list}`}
+        onClick={() => plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))}
       >
-        Add obstacle
+        Add {noun.toLowerCase()}
       </button>
     </section>
+  );
+}
+
+function VenueEditors({
+  plan,
+  plans,
+}: {
+  readonly plan: PlanRegion;
+  readonly plans: IPlanService;
+}) {
+  const { rooms, obstacles, aisles, roomWidthMm, roomDepthMm } = plan.footprint;
+  return (
+    <>
+      <VenueSection
+        plan={plan}
+        plans={plans}
+        list="rooms"
+        items={rooms}
+        title="Rooms"
+        noun="Room"
+        newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
+      />
+      <VenueSection
+        plan={plan}
+        plans={plans}
+        list="obstacles"
+        items={obstacles}
+        title="Obstacles"
+        noun="Obstacle"
+        newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
+        choice={{
+          label: "Kind",
+          options: OBSTACLE_KINDS,
+          of: (obstacle) => obstacle.kind,
+          patch: (kind) => ({ kind }),
+        }}
+      />
+      <VenueSection
+        plan={plan}
+        plans={plans}
+        list="aisles"
+        items={aisles}
+        title="Aisles"
+        noun="Aisle"
+        newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
+        choice={{
+          label: "Side",
+          options: AISLE_SIDES,
+          of: (aisle) => aisle.side,
+          patch: (side) => ({ side }),
+        }}
+      />
+    </>
   );
 }
 
 type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
 const PLAN_CHECKS = {
-  footprint: "Room, tables and obstacles are well formed",
-  crossesRegion: "Placements stay inside the plan",
-  fit: "Placements stand on the tables, clear of obstacles",
-  unsupported: "Placements are held: on studs or on the table",
-  clearance: "Bridges leave room for the tallest train",
-  seam: "No placement stands across a table seam",
-  reach: "Every part is within reach of a table edge",
-  overlap: "Placements don't overlap",
-  roadJoin: "Roads continue into their neighbours",
-  bomMapping: "Every part has a Rebrickable and BrickLink id",
-  trackOpenEnd: "Every track end joins another",
-  trackJoin: "Track ends that meet join exactly",
-  trackUnverified: "Every track part's connector poses are verified",
-  trackUnidentified: "Every model's track sits on exact track poses",
-  trackOffTable: "Track, laid or a model's own, stands on the tables, by its outline",
-  trackSeam:
-    "No track piece's body, laid or a model's own, spans a table seam; a joint may sit on one",
+  footprint: "Room and tables",
+  crossesRegion: "Inside the plan",
+  fit: "On the tables",
+  unsupported: "Supported",
+  clearance: "Bridge clearance",
+  seam: "Clear of seams",
+  reach: "Within reach",
+  overlap: "No overlaps",
+  roadJoin: "Roads join",
+  bomMapping: "Parts have catalog ids",
+  trackOpenEnd: "No open track ends",
+  trackJoin: "Track joins exactly",
+  trackUnverified: "Track poses verified",
+  trackUnidentified: "Model track on exact poses",
+  trackReversing: "No reversing loops",
+  trackOffTable: "Track on the tables",
+  trackSeam: "Track clear of seams",
 } satisfies Record<CheckedRule, string>;
 
 function isCheckedRule(rule: string): rule is CheckedRule {
@@ -527,30 +836,76 @@ function isCheckedRule(rule: string): rule is CheckedRule {
 
 const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS).filter(isCheckedRule);
 
-const NO_ISSUES: IssueTally = { errors: 0, warnings: 0 };
+const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
-function talliesByRule(issues: ReadonlyArray<PlanIssue>): ReadonlyMap<PlanRuleId, IssueTally> {
-  const byRule = new Map<PlanRuleId, IssueTally>();
-  for (const issue of issues) {
-    const { errors, warnings } = byRule.get(issue.rule) ?? NO_ISSUES;
-    const warning = issue.severity === "warning" ? 1 : 0;
-    byRule.set(issue.rule, { errors: errors + 1 - warning, warnings: warnings + warning });
-  }
-  return byRule;
+type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
+
+function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
+  const rank = (rule: CheckedRule): number => {
+    const { errors, warnings } = tallyOf(byRule.get(rule) ?? NO_ISSUES);
+    if (errors > 0) return 0;
+    return warnings > 0 ? 1 : 2;
+  };
+  return CHECKED_RULES.toSorted((a, b) => rank(a) - rank(b));
 }
 
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
   if (buildableAsPlanned(plans, planId)) return "Buildable as planned";
-  if (tally.errors + tally.warnings === 0) return "No errors in the checks so far";
+  if (tally.errors + tally.warnings === 0) return "No errors yet";
   return tallyText(tally);
 }
 
-function PlanChecks({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
+function IssueRows({
+  issues,
+  onShow,
+}: {
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly onShow: (issue: PlanIssue) => void;
+}) {
+  if (issues.length === 0) return null;
+  return (
+    <ul className="plan-issues">
+      {issues.map((issue, i) => (
+        <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
+          {issue.placements.length === 0 ? (
+            <span className="plan-issue">{issue.message}</span>
+          ) : (
+            <button
+              type="button"
+              className="plan-issue"
+              title="Select and frame"
+              onClick={() => onShow(issue)}
+            >
+              {issue.message}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PlanChecks({
+  camera,
+  editor,
+  plans,
+  planId,
+}: {
+  readonly camera: IEditorCamera;
+  readonly editor: IEditor;
+  readonly plans: IPlanService;
+  readonly planId: string;
+}) {
   const issues = plans.issues(planId);
   const tally = tallyOf(issues);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
-  const byRule = talliesByRule(issues);
+  const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const show = (issue: PlanIssue): void => {
+    editor.selectPlacements(issue.placements);
+    const selection = editor.snapshot().selection;
+    if (selection) camera.focus(selection.box);
+  };
   return (
     <section className="plan-section" aria-label="Plan issues">
       <h3>
@@ -563,9 +918,11 @@ function PlanChecks({ plans, planId }: { readonly plans: IPlanService; readonly 
           {verdictText(plans, planId, tally)}
         </span>
       </h3>
+      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
       <ul className="plan-checks">
-        {CHECKED_RULES.map((rule) => {
-          const counts = byRule.get(rule) ?? NO_ISSUES;
+        {failingFirst(byRule).map((rule) => {
+          const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
+          const counts = tallyOf(ruleIssues);
           return (
             <li
               key={rule}
@@ -574,50 +931,36 @@ function PlanChecks({ plans, planId }: { readonly plans: IPlanService; readonly 
               data-check-warnings={counts.warnings}
             >
               <span className={tallyClass(counts)}>{tallyText(counts)}</span> {PLAN_CHECKS[rule]}
+              <IssueRows issues={ruleIssues} onShow={show} />
             </li>
           );
         })}
-        <li className="plan-note" data-custom-parts={customParts}>
-          {customParts} custom {customParts === 1 ? "part isn't" : "parts aren't"} buyable; that's
-          not an error
-        </li>
+        {customParts > 0 && (
+          <li className="plan-note" data-custom-parts={customParts}>
+            {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
       </ul>
-      <p className="plan-meta" data-joined-road-cells={plans.joinedRoadCells(planId)}>
-        {plans.joinedRoadCells(planId)} road edge cells join their neighbours.
-      </p>
       {unmeasured > 0 && (
         <p className="plan-errors" data-unmeasured={unmeasured}>
-          {unmeasured} {unmeasured === 1 ? "placement isn't" : "placements aren't"} fully checked
-          yet: their connector records or part mappings are loading or didn't load.
+          {unmeasured} not checked yet
         </p>
       )}
-      <ul className="plan-issues">
-        {issues.map((issue, i) => (
-          <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-            {issue.message}
-          </li>
-        ))}
-      </ul>
-      <details className="plan-unchecked">
-        <summary>Not checked yet ({UNCHECKED_PLAN_RULES.length})</summary>
-        <ul>
-          {UNCHECKED_PLAN_RULES.map((rule) => (
-            <li key={rule.id} data-unchecked={rule.id}>
-              {rule.text} ({rule.owner})
-            </li>
-          ))}
-        </ul>
-      </details>
     </section>
   );
 }
 
-const FILE_NAME_UNSAFE = /[^A-Za-z0-9-]+/gu;
-
-function savePlanSheet(svg: string, planName: string): void {
-  downloadBlob(
-    `${planName.trim().replaceAll(FILE_NAME_UNSAFE, "-")}.plan.svg`,
-    new Blob([svg], { type: "image/svg+xml" }),
+function PlanEdits({
+  readOnly,
+  children,
+}: {
+  readonly readOnly: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <fieldset className="plan-edits" disabled={readOnly}>
+      {children}
+    </fieldset>
   );
 }
 
@@ -629,7 +972,10 @@ function ActivePlan({
   fillGridStuds,
   plans,
   sheets,
+  sheetSets,
   plan,
+  readOnly,
+  armedType,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -638,67 +984,68 @@ function ActivePlan({
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
   readonly sheets: IPlanSheetService;
+  readonly sheetSets: ISheetSets;
   readonly plan: PlanRegion;
+  readonly readOnly: boolean;
+  readonly armedType: number | null;
 }) {
   return (
     <>
-      <div className="plan-grid">
-        <MmField
-          name="room-width"
-          label="Room width mm"
-          value={plan.footprint.roomWidthMm}
-          onCommit={(roomWidthMm) => plans.updatePlan(plan.id, { roomWidthMm })}
-        />
-        <MmField
-          name="room-depth"
-          label="Room depth mm"
-          value={plan.footprint.roomDepthMm}
-          onCommit={(roomDepthMm) => plans.updatePlan(plan.id, { roomDepthMm })}
-        />
-        <MmField
-          name="max-overhang"
-          label="Overhang limit mm"
-          value={plan.maxOverhangMm}
-          onCommit={(maxOverhangMm) => plans.updatePlan(plan.id, { maxOverhangMm })}
-        />
-        <MmField
-          name="max-reach"
-          label="Reach limit mm"
-          value={plan.maxReachMm}
-          onCommit={(maxReachMm) => plans.updatePlan(plan.id, { maxReachMm })}
-        />
-      </div>
+      <PlanEdits readOnly={readOnly}>
+        <div className="plan-grid">
+          <MmField
+            name="room-width"
+            label="Room width mm"
+            value={plan.footprint.roomWidthMm}
+            onCommit={(roomWidthMm) => plans.updatePlan(plan.id, { roomWidthMm })}
+          />
+          <MmField
+            name="room-depth"
+            label="Room depth mm"
+            value={plan.footprint.roomDepthMm}
+            onCommit={(roomDepthMm) => plans.updatePlan(plan.id, { roomDepthMm })}
+          />
+          <MmField
+            name="max-overhang"
+            label="Overhang limit mm"
+            value={plan.maxOverhangMm}
+            onCommit={(maxOverhangMm) => plans.updatePlan(plan.id, { maxOverhangMm })}
+          />
+          <MmField
+            name="max-reach"
+            label="Reach limit mm"
+            value={plan.maxReachMm}
+            onCommit={(maxReachMm) => plans.updatePlan(plan.id, { maxReachMm })}
+          />
+        </div>
+      </PlanEdits>
       <p className="plan-meta">
-        Origin chunk {plan.originChunkX}, {plan.originChunkZ} · {plans.insideCount(plan.id)}{" "}
-        placements in this plan · {plans.sandboxCount()} in the sandbox
+        {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
+        {plans.sandboxCount()} in the sandbox
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
         </button>
-        <button
-          type="button"
-          data-action="printable-plan"
-          title="Download a true-scale top view (SVG) to print at 100%"
-          onClick={() => savePlanSheet(sheets.printable(editor, plan.id), plan.name)}
-        >
-          Printable plan (SVG)
-        </button>
-        <button type="button" onClick={() => plans.removePlan(plan.id)}>
+        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan
         </button>
       </div>
-      <TablesEditor
-        editor={editor}
-        drawing={drawing}
-        held={held}
-        fillGridStuds={fillGridStuds}
-        plan={plan}
-        tops={plans.regionView(plan.id).tables}
-        plans={plans}
-      />
-      <ObstaclesEditor plan={plan} plans={plans} />
-      <PlanChecks plans={plans} planId={plan.id} />
+      <PlanEdits readOnly={readOnly}>
+        <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
+        <TablesEditor
+          editor={editor}
+          drawing={drawing}
+          held={held}
+          fillGridStuds={fillGridStuds}
+          plan={plan}
+          tops={plans.regionView(plan.id).tables}
+          plans={plans}
+        />
+        <VenueEditors plan={plan} plans={plans} />
+      </PlanEdits>
+      <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
+      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
     </>
   );
 }
@@ -773,8 +1120,10 @@ export function PlanPanel({
   fillGridStuds,
   plans,
   sheets,
+  sheetSets,
   ready,
   readOnly,
+  armedType,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -783,8 +1132,10 @@ export function PlanPanel({
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
   readonly sheets: IPlanSheetService;
+  readonly sheetSets: ISheetSets;
   readonly ready: boolean;
   readonly readOnly: boolean;
+  readonly armedType: number | null;
 }) {
   usePlanVersion(plans);
   const regions = plans.plans();
@@ -805,8 +1156,8 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary title={open ? "Fold the plan away" : "Plan a real table layout in millimetres"}>
-        <h2>Plan (mm, true scale)</h2>
+      <summary>
+        <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
       {regions.length > 1 && (
@@ -830,19 +1181,31 @@ export function PlanPanel({
           fillGridStuds={fillGridStuds}
           plans={plans}
           sheets={sheets}
+          sheetSets={sheetSets}
           plan={active}
+          readOnly={readOnly}
+          armedType={armedType}
         />
       ) : (
         <>
-          <p className="plan-meta">
-            No plan yet. Outside plans the world is a sandbox and plan rules don't apply. Draw a
-            table to start one around it.
-          </p>
-          <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
+          <PlanEdits readOnly={readOnly}>
+            <button
+              type="button"
+              data-action="check-layout"
+              disabled={!ready || plans.placementCount() === 0}
+              onClick={() => editor.checkLayout()}
+            >
+              Check this layout
+            </button>
+            <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
+            <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
+          </PlanEdits>
         </>
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
-      <NewPlanForm camera={camera} plans={plans} />
+      <PlanEdits readOnly={readOnly}>
+        <NewPlanForm camera={camera} plans={plans} />
+      </PlanEdits>
     </details>
   );
 }

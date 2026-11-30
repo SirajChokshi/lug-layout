@@ -7,150 +7,17 @@
   },
   "trackEnds": [
     {
-      "part": "53401",
-      "ends": [
-        {
-          "marker": "s/53401s02.dat",
-          "x": -160,
-          "z": 0,
-          "outward": -3.141592653589793,
-          "toleranceLdu": 0.000001
-        },
-        {
-          "marker": "s/53401s02.dat",
-          "x": 160,
-          "z": 0,
-          "outward": 0,
-          "toleranceLdu": 0.000001
-        }
-      ],
-      "relative": [
-        {
-          "marker": "s/53401s02.dat",
-          "xStuds": 0,
-          "zStuds": 0,
-          "headingSteps": 8,
-          "headingResidualDegrees": 0,
-          "toleranceLdu": 0.000001,
-          "fieldSearch": {
-            "bestResidualLdu": 0,
-            "solutionCount": 1
-          },
-          "fieldCertified": true,
-          "coefficients": [
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0"
-          ]
-        },
-        {
-          "marker": "s/53401s02.dat",
-          "xStuds": 16,
-          "zStuds": 0,
-          "headingSteps": 0,
-          "headingResidualDegrees": 0,
-          "toleranceLdu": 0.000001,
-          "fieldSearch": {
-            "bestResidualLdu": 0,
-            "solutionCount": 1
-          },
-          "fieldCertified": true,
-          "coefficients": [
-            "16",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0"
-          ]
-        }
-      ],
-      "outwardPointsAwayFromCentre": true,
-      "arc": null
-    },
-    {
-      "part": "53400",
-      "ends": [
-        {
-          "marker": "s/53400s03.dat",
-          "x": -156.073,
-          "z": -15.372,
-          "outward": -2.9452433738652415,
-          "toleranceLdu": 0.001
-        },
-        {
-          "marker": "s/53400s04.dat",
-          "x": 156.073,
-          "z": -15.372,
-          "outward": -0.1963502551799944,
-          "toleranceLdu": 0.001
-        }
-      ],
-      "relative": [
-        {
-          "marker": "s/53400s03.dat",
-          "xStuds": 0,
-          "zStuds": 0,
-          "headingSteps": 8,
-          "headingResidualDegrees": -0.000014961349579234453,
-          "toleranceLdu": 0.001,
-          "fieldSearch": {
-            "bestResidualLdu": 0,
-            "solutionCount": 4225
-          },
-          "fieldCertified": false,
-          "coefficients": null
-        },
-        {
-          "marker": "s/53400s04.dat",
-          "xStuds": 15.307410106837338,
-          "zStuds": -3.0448331828023187,
-          "headingSteps": 15,
-          "headingResidualDegrees": -0.000040928130404793706,
-          "toleranceLdu": 0.001,
-          "fieldSearch": {
-            "bestResidualLdu": 0.00047123763746270697,
-            "solutionCount": 3781
-          },
-          "fieldCertified": false,
-          "coefficients": null
-        }
-      ],
-      "outwardPointsAwayFromCentre": true,
-      "arc": {
-        "chordLdu": 312.146,
-        "turnSteps": -1,
-        "radiusFromChordLdu": 800.0038053507203,
-        "helpRotationPoint": [
-          0,
-          0,
-          -800
-        ],
-        "endDistancesToHelpRotationPointLdu": [
-          799.9999248206216,
-          799.9999248206216
-        ]
-      }
-    },
-    {
       "part": "74746",
       "ends": [
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": -160,
           "z": 0,
           "outward": 3.141592653589793,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 160,
           "z": 0,
           "outward": 0,
@@ -159,7 +26,7 @@
       ],
       "relative": [
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
@@ -182,14 +49,14 @@
           ]
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 16,
-          "zStuds": 3.91886975727153e-15,
+          "zStuds": 0,
           "headingSteps": 0,
           "headingResidualDegrees": 0,
           "toleranceLdu": 0.000001,
           "fieldSearch": {
-            "bestResidualLdu": 7.837739514543061e-14,
+            "bestResidualLdu": 0,
             "solutionCount": 1
           },
           "fieldCertified": true,
@@ -212,14 +79,14 @@
       "part": "74747",
       "ends": [
         {
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": -156.072258,
           "z": -15.371776,
           "outward": -2.945244349311117,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 156.072258,
           "z": -15.371776,
           "outward": -0.19634830427867614,
@@ -228,7 +95,7 @@
       ],
       "relative": [
         {
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
@@ -251,7 +118,7 @@
           ]
         },
         {
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 15.307337332569535,
           "zStuds": -3.0448187071004247,
           "headingSteps": 15,
@@ -287,21 +154,21 @@
       "part": "75541-f1",
       "ends": [
         {
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": -320,
           "z": 0,
-          "outward": -3.141592653589793,
+          "outward": 3.141592653589793,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 320,
           "z": 0,
           "outward": 0,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 333.853255,
           "z": -259.103626,
           "outward": -0.39270012692920675,
@@ -310,7 +177,7 @@
       ],
       "relative": [
         {
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
@@ -333,7 +200,7 @@
           ]
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 32,
           "zStuds": 0,
           "headingSteps": 0,
@@ -356,7 +223,106 @@
           ]
         },
         {
-          "marker": "s/2867as04.dat",
+          "marker": "end face in s/2867as05.dat",
+          "xStuds": 32.69266275,
+          "zStuds": -12.955181300000001,
+          "headingSteps": 15,
+          "headingResidualDegrees": -0.00005988729524286641,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 8.920717675664491e-7,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "48",
+            "0",
+            "0",
+            "-40",
+            "24",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
+      "part": "75541-f2",
+      "ends": [
+        {
+          "marker": "end face in s/2867as05.dat",
+          "x": -320,
+          "z": 0,
+          "outward": 3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
+          "x": 320,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
+          "x": 333.853255,
+          "z": -259.103626,
+          "outward": -0.39270012692920675,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/2867as05.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
+          "xStuds": 32,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "32",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 32.69266275,
           "zStuds": -12.955181300000001,
           "headingSteps": 15,
@@ -386,21 +352,21 @@
       "part": "75542-f1",
       "ends": [
         {
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": -320,
           "z": 0,
-          "outward": -3.141592653589793,
+          "outward": 3.141592653589793,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 320,
           "z": 0,
           "outward": 0,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "x": 333.853255,
           "z": 259.103626,
           "outward": 0.39270012692920675,
@@ -409,7 +375,7 @@
       ],
       "relative": [
         {
-          "marker": "s/2859s02.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
@@ -432,7 +398,7 @@
           ]
         },
         {
-          "marker": "s/2865as01.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 32,
           "zStuds": 0,
           "headingSteps": 0,
@@ -455,7 +421,7 @@
           ]
         },
         {
-          "marker": "s/2867as03.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 32.69266275,
           "zStuds": 12.955181300000001,
           "headingSteps": 1,
@@ -482,40 +448,33 @@
       "arc": null
     },
     {
-      "part": "32087",
+      "part": "75542-f2",
       "ends": [
         {
-          "marker": "s/2865s04.dat",
-          "x": -160,
+          "marker": "end face in s/2867as05.dat",
+          "x": -320,
           "z": 0,
-          "outward": -3.141592653589793,
+          "outward": 3.141592653589793,
           "toleranceLdu": 0.000001
         },
         {
-          "marker": "s/2865s04.dat",
-          "x": 0,
-          "z": -160,
-          "outward": -1.5707963267948966,
-          "toleranceLdu": 0.000001
-        },
-        {
-          "marker": "s/2865s04.dat",
-          "x": 0,
-          "z": 160,
-          "outward": 1.5707963267948966,
-          "toleranceLdu": 0.000001
-        },
-        {
-          "marker": "s/2865s04.dat",
-          "x": 160,
+          "marker": "end face in s/2867as05.dat",
+          "x": 320,
           "z": 0,
           "outward": 0,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
+          "x": 333.853255,
+          "z": 259.103626,
+          "outward": 0.39270012692920675,
           "toleranceLdu": 0.000001
         }
       ],
       "relative": [
         {
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2867as05.dat",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
@@ -538,7 +497,246 @@
           ]
         },
         {
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2867as05.dat",
+          "xStuds": 32,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "32",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/2867as05.dat",
+          "xStuds": 32.69266275,
+          "zStuds": 12.955181300000001,
+          "headingSteps": 1,
+          "headingResidualDegrees": 0.000059887295247862404,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 8.920717675664491e-7,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "48",
+            "0",
+            "0",
+            "0",
+            "-24",
+            "40",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
+      "part": "53401",
+      "ends": [
+        {
+          "marker": "end face in s/53401s02.dat",
+          "x": -160,
+          "z": 0,
+          "outward": -3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/53401s02.dat",
+          "x": 160,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/53401s02.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/53401s02.dat",
+          "xStuds": 16,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
+      "part": "53400",
+      "ends": [
+        {
+          "marker": "end face in s/53400s02.dat",
+          "x": -156.073,
+          "z": -15.372,
+          "outward": -2.9452433738652415,
+          "toleranceLdu": 0.001
+        },
+        {
+          "marker": "end face in s/53400s02.dat",
+          "x": 156.073,
+          "z": -15.372,
+          "outward": -0.1963502551799944,
+          "toleranceLdu": 0.001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/53400s02.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": -0.000014961349579234453,
+          "toleranceLdu": 0.001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 4225
+          },
+          "fieldCertified": false,
+          "coefficients": null
+        },
+        {
+          "marker": "end face in s/53400s02.dat",
+          "xStuds": 15.307410106837338,
+          "zStuds": -3.0448331828023187,
+          "headingSteps": 15,
+          "headingResidualDegrees": -0.000040928130404793706,
+          "toleranceLdu": 0.001,
+          "fieldSearch": {
+            "bestResidualLdu": 0.00047123763746270697,
+            "solutionCount": 3781
+          },
+          "fieldCertified": false,
+          "coefficients": null
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": {
+        "chordLdu": 312.146,
+        "turnSteps": -1,
+        "radiusFromChordLdu": 800.0038053507203,
+        "helpRotationPoint": [
+          0,
+          0,
+          -800
+        ],
+        "endDistancesToHelpRotationPointLdu": [
+          799.9999248206216,
+          799.9999248206216
+        ]
+      }
+    },
+    {
+      "part": "32087",
+      "ends": [
+        {
+          "marker": "end face in s/2865s04.dat",
+          "x": -160,
+          "z": 0,
+          "outward": -3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2865s04.dat",
+          "x": 0,
+          "z": -160,
+          "outward": -1.5707963267948966,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2865s04.dat",
+          "x": 0,
+          "z": 160,
+          "outward": 1.5707963267948966,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/2865s04.dat",
+          "x": 160,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/2865s04.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/2865s04.dat",
           "xStuds": 8,
           "zStuds": -8,
           "headingSteps": 12,
@@ -561,7 +759,7 @@
           ]
         },
         {
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "xStuds": 8,
           "zStuds": 8,
           "headingSteps": 4,
@@ -584,7 +782,7 @@
           ]
         },
         {
-          "marker": "s/2865s04.dat",
+          "marker": "end face in s/2865s04.dat",
           "xStuds": 16,
           "zStuds": 0,
           "headingSteps": 0,
@@ -647,6 +845,27 @@
     },
     {
       "via": [
+        "75541-f2",
+        "74747"
+      ],
+      "headingSteps": 0,
+      "exactCoefficients": [
+        "48",
+        "0",
+        "0",
+        "0",
+        "-16",
+        "0",
+        "0",
+        "0"
+      ],
+      "exactDerivation": "75541-f2 diverging + ζ^15 · mirror(74747 exit), both certified",
+      "measuredXStuds": 48.00000008256953,
+      "measuredZStuds": -16.00000000710044,
+      "measuredResidualToExactLdu": 0.0000016513905620740843
+    },
+    {
+      "via": [
         "75542-f1",
         "74747"
       ],
@@ -665,12 +884,137 @@
       "measuredXStuds": 48.00000008256953,
       "measuredZStuds": 16.00000000710043,
       "measuredResidualToExactLdu": 0.0000016513905620740843
+    },
+    {
+      "via": [
+        "75542-f2",
+        "74747"
+      ],
+      "headingSteps": 0,
+      "exactCoefficients": [
+        "48",
+        "0",
+        "0",
+        "0",
+        "16",
+        "0",
+        "0",
+        "0"
+      ],
+      "exactDerivation": "75542-f2 diverging + ζ^1 · (74747 exit), both certified",
+      "measuredXStuds": 48.00000008256953,
+      "measuredZStuds": 16.00000000710043,
+      "measuredResidualToExactLdu": 0.0000016513905620740843
     }
   ],
   "rails": [
     {
       "part": "74746",
-      "sectionX": 20,
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "-16",
+      "railHeads": [
+        {
+          "from": "-53.625",
+          "to": "-47.375"
+        },
+        {
+          "from": "47.375",
+          "to": "53.625"
+        }
+      ],
+      "railCentreSpacingLdu": "101",
+      "innerGaugeLdu": "94.75",
+      "innerGaugeMm": "37.9",
+      "railHeadWidthLdu": "6.25",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24"
+    },
+    {
+      "part": "75541-f1",
+      "section": {
+        "x": "300",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "-16",
+      "railHeads": [
+        {
+          "from": "-53.625",
+          "to": "-47.375"
+        },
+        {
+          "from": "47.375",
+          "to": "53.625"
+        }
+      ],
+      "railCentreSpacingLdu": "101",
+      "innerGaugeLdu": "94.75",
+      "innerGaugeMm": "37.9",
+      "railHeadWidthLdu": "6.25",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24"
+    },
+    {
+      "part": "75541-f2",
+      "section": {
+        "x": "300",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "-16",
+      "railHeads": [
+        {
+          "from": "-53.625",
+          "to": "-47.375"
+        },
+        {
+          "from": "47.375",
+          "to": "53.625"
+        }
+      ],
+      "railCentreSpacingLdu": "101",
+      "innerGaugeLdu": "94.75",
+      "innerGaugeMm": "37.9",
+      "railHeadWidthLdu": "6.25",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24"
+    },
+    {
+      "part": "75542-f1",
+      "section": {
+        "x": "300",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "-16",
+      "railHeads": [
+        {
+          "from": "-53.625",
+          "to": "-47.375"
+        },
+        {
+          "from": "47.375",
+          "to": "53.625"
+        }
+      ],
+      "railCentreSpacingLdu": "101",
+      "innerGaugeLdu": "94.75",
+      "innerGaugeMm": "37.9",
+      "railHeadWidthLdu": "6.25",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24"
+    },
+    {
+      "part": "75542-f2",
+      "section": {
+        "x": "300",
+        "z": "0",
+        "across": "z"
+      },
       "railTopY": "-16",
       "railHeads": [
         {
@@ -691,7 +1035,11 @@
     },
     {
       "part": "53401",
-      "sectionX": 20,
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
       "railTopY": "-16",
       "railHeads": [
         {
@@ -709,6 +1057,31 @@
       "railHeadWidthLdu": "6.2",
       "trackWidthLdu": "160",
       "railTopAboveUndersideLdu": "24"
+    },
+    {
+      "part": "32087",
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "-16.05",
+      "railHeads": [
+        {
+          "from": "-53.75",
+          "to": "-46.75"
+        },
+        {
+          "from": "46.75",
+          "to": "53.75"
+        }
+      ],
+      "railCentreSpacingLdu": "100.5",
+      "innerGaugeLdu": "93.5",
+      "innerGaugeMm": "37.4",
+      "railHeadWidthLdu": "7",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24.05"
     }
   ],
   "baseplates": [
@@ -884,8 +1257,46 @@
     }
   ],
   "tablePlane": {
-    "part": "3811",
-    "depthBelowTopLdu": 4
+    "depthBelowTopLdu": 4,
+    "derivation": "h = (lowest upright stud layer at whole-LDU x and z − underside) mod 8 LDU, read from the exact LDraw decimals of every part the bundle ships. A part counts when it can stand only on the table: no receptor from any connector tier sits at its underside, the faces lying at its underside cover the plan of every face it draws (compared exactly), and h ≠ 0. A part with h = 0 lands on the plate lattice with its underside on it, so it never needs the table. Every counted part must share one h, which is the depth; any disagreement fails the pipeline.",
+    "parts": [
+      "ldraw:2358p02",
+      "ldraw:2359p02",
+      "ldraw:2359p03",
+      "ldraw:30225b",
+      "ldraw:309p03",
+      "ldraw:3334",
+      "ldraw:3497",
+      "ldraw:3811",
+      "ldraw:3857",
+      "ldraw:3865",
+      "ldraw:3867",
+      "ldraw:4186",
+      "ldraw:4187",
+      "ldraw:425p01",
+      "ldraw:44336p01",
+      "ldraw:44336p02",
+      "ldraw:44336p03",
+      "ldraw:44336p04",
+      "ldraw:44341p01",
+      "ldraw:44341p02",
+      "ldraw:44342p01",
+      "ldraw:44342p02",
+      "ldraw:44343p01",
+      "ldraw:44343p02",
+      "ldraw:44343p03",
+      "ldraw:4478p01",
+      "ldraw:51595",
+      "ldraw:51595p01",
+      "ldraw:51595p02",
+      "ldraw:51595p03",
+      "ldraw:608p02",
+      "ldraw:6099p02",
+      "ldraw:611p01",
+      "ldraw:612p01",
+      "ldraw:613p01",
+      "ldraw:80547"
+    ]
   },
   "roadStudZones": [
     {
