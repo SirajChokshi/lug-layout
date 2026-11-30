@@ -770,12 +770,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly pieceSet: TrackPieceSet;
   private readonly layout: TrackLayout;
   private pieces: ReadonlyArray<TrackPiece>;
+  private pieceSpecs: ReadonlyArray<TrackPieceSpec>;
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
   private heldCarrier = new Int32Array(0);
   private combined: TrackLayout;
   private readonly placements = new TrackPlacements();
-  private readonly placementEnds: PlacementEnds;
+  private readonly placementEnds = new PlacementEnds();
   private readonly placementBands = new PlacementBands((entry) => this.measureBand(entry));
   private readonly supportReach = new SupportReach((entry, support) =>
     this.measureReach(entry, support),
@@ -894,8 +895,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.pieces = catalog.pieces;
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
+    this.pieceSpecs = this.layout.pieces;
     this.combined = this.layout;
-    this.placementEnds = new PlacementEnds(this.layout.pieces);
     this.graph = TrackGraph.of(this.layout);
     const placeable: Array<readonly [number, TrackPiece]> = [];
     catalog.pieces.forEach((piece, catalogIndex) => {
@@ -1240,7 +1241,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   adoptPieces(pieces: ReadonlyArray<TrackPiece>): void {
-    if (pieces.length > 0) this.pieces = [...this.pieces, ...pieces];
+    if (pieces.length === 0) return;
+    this.pieces = [...this.pieces, ...pieces];
+    this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {
@@ -2928,7 +2931,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   private combine(): TrackLayout {
     if (this.held.length === 0) return this.layout;
-    const combined = new TrackLayout(this.layout.pieces);
+    const combined = new TrackLayout(this.pieceSpecs);
     for (let p = 0; p < this.layout.count; p++) {
       combined.place(
         this.layout.piece(p),
@@ -2953,7 +2956,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.crossingOutlines = new Map();
     this.crossingPieceList = null;
     const ends = Array.from({ length: this.combined.count }, (_, p) =>
-      this.placementEnds.of(this.placements.at(p)),
+      this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
     const world: TrackEnd[] = [];
