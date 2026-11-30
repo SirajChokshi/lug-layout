@@ -67,7 +67,7 @@ export class SlotBuffer extends InstancedInterleavedBuffer {
 }
 
 export class OverlaySlotMaterial extends MeshBasicNodeMaterial {
-  constructor(parameters?: Pick<MeshBasicNodeMaterialParameters, "depthTest">) {
+  constructor(parameters?: Pick<MeshBasicNodeMaterialParameters, "depthTest" | "transparent">) {
     super(parameters);
     this.colorNode = varying(attribute(SLOT_COLOR, "vec3")).setInterpolation(
       InterpolationSamplingType.FLAT,

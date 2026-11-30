@@ -1,5 +1,12 @@
+import { retryingFetch } from "@brr/catalog/asset-retry";
+import {
+  LINK_PROGRESS,
+  LINK_PROGRESS_SHARE,
+  linkProgressModule,
+  reportingFetch,
+} from "@brr/catalog/link-progress";
 import { LdrawMirror, ModelImportEngine } from "@brr/import";
-import type { RpcPort } from "@brr/rpc";
+import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { assetCacheModule } from "@brr/storage";
 import { ContainerModule } from "inversify";
 import { BakeHelperRegistry } from "./bake-helper-registry.ts";
@@ -21,7 +28,12 @@ import {
 function importWorkerModule(port: RpcPort): ContainerModule {
   return new ContainerModule(({ bind }) => {
     bind(IMPORT_PORT).toConstantValue(port);
-    bind(IMPORT_FETCH).toConstantValue((url) => fetch(url));
+    bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
+    bind(IMPORT_FETCH)
+      .toDynamicValue((context) =>
+        retryingFetch(reportingFetch((url) => fetch(url), context.get(LINK_PROGRESS))),
+      )
+      .inSingletonScope();
     bind(IMPORT_CLOCK).toConstantValue(() => performance.now());
     bind(COMPILER_LOADER).to(CompilerLoader).inSingletonScope();
     bind(LDRAW_MIRROR_FACTORY)
@@ -33,8 +45,17 @@ function importWorkerModule(port: RpcPort): ContainerModule {
     bind(MODEL_IMPORT_ENGINE_FACTORY)
       .toDynamicValue((context) => {
         const now = context.get(IMPORT_CLOCK);
-        return (compiler, mirror, connectors, records, helpers, shadowLibrary) =>
-          new ModelImportEngine(compiler, mirror, connectors, records, now, helpers, shadowLibrary);
+        return (compiler, mirror, connectors, records, helpers, shadowLibrary, glyphs) =>
+          new ModelImportEngine(
+            compiler,
+            mirror,
+            connectors,
+            records,
+            now,
+            helpers,
+            shadowLibrary,
+            glyphs,
+          );
       })
       .inSingletonScope();
     bind(BAKE_HELPER_REGISTRY).to(BakeHelperRegistry).inSingletonScope();
@@ -44,5 +65,5 @@ function importWorkerModule(port: RpcPort): ContainerModule {
 }
 
 export function importWorkerModules(port: RpcPort): ContainerModule[] {
-  return [importWorkerModule(port), assetCacheModule];
+  return [importWorkerModule(port), assetCacheModule, linkProgressModule];
 }

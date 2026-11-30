@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Palette, PartRole } from "@brr/schema/bundle";
+import { PartRole, type Palette } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 import { LDRAW_NAMESPACE, movedTarget, type LdrawPartFacts } from "./crosswalk.ts";
@@ -30,7 +30,7 @@ const ROAD_WORDS = ["road", "roadplate", "street", "driveway"];
 const ROLE_RULES: Readonly<Record<PartRole, RoleRule | null>> = {
   ground: { categories: ["Baseplate"], needsOneOf: [], refusesAll: ROAD_WORDS },
   road: { categories: ["Baseplate", "Plate"], needsOneOf: ROAD_WORDS, refusesAll: [] },
-  track: { categories: ["Train"], needsOneOf: ["track"], refusesAll: [] },
+  track: { categories: ["Train"], needsOneOf: [], refusesAll: [] },
   wall: { categories: ["Brick"], needsOneOf: [], refusesAll: [] },
   roof: { categories: ["Plate"], needsOneOf: [], refusesAll: [] },
   detail: { categories: ["Brick", "Plate", "Tile", "Slope"], needsOneOf: [], refusesAll: [] },
@@ -170,11 +170,14 @@ function rulesProblems(categories: LdrawCategories): string[] {
 
 export function paletteCategoryProblems(
   palette: Palette,
+  roles: ReadonlyMap<string, PartRole>,
   ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
   categories: LdrawCategories,
 ): string[] {
-  const parts = palette.parts.flatMap(({ id, role }) => {
-    const label = `${LDRAW_NAMESPACE}${id} (${role})`;
+  const parts = palette.parts.flatMap(({ id }) => {
+    const role = roles.get(`${LDRAW_NAMESPACE}${id}`);
+    const label = `${LDRAW_NAMESPACE}${id} (${role ?? "no derived role"})`;
+    if (role === undefined) return [`${label} has no role derived from its geometry`];
     const facts = ldrawParts.get(id.toLowerCase());
     if (!facts) return [`${label} is not a part of the pinned LDraw library`];
     const problem = fileProblem(facts);
@@ -188,11 +191,20 @@ export function paletteCategoryProblems(
     return misfiled === null ? [] : [`${label} ${misfiled}`];
   });
   const models = palette.models
-    .filter((model) => model.origin === "omr" && model.set === undefined)
-    .map(
-      (model) =>
-        `${model.name} is an OMR set with no Rebrickable set name, so the palette would list it by file name`,
-    );
+    .filter((model) => model.origin === "omr")
+    .flatMap((model) => {
+      if (model.set === undefined) {
+        return [
+          `${model.name} is an OMR set with no Rebrickable set name, so the palette would list it by file name`,
+        ];
+      }
+      if (model.set.theme === undefined) {
+        return [
+          `${model.name} is an OMR set with no Rebrickable theme, so the library can't shelve it`,
+        ];
+      }
+      return [];
+    });
   return [...rulesProblems(categories), ...parts, ...models];
 }
 
@@ -208,8 +220,15 @@ export function partCategory(
 }
 
 const CompiledParts = v.looseObject({
-  parts: v.array(v.looseObject({ id: v.string() })),
+  parts: v.array(
+    v.looseObject({ id: v.string(), role: PartRole, thirdParty: v.optional(v.unknown()) }),
+  ),
 });
+
+function roleCategory(role: PartRole): PartCategory | null {
+  const category = ROLE_RULES[role]?.categories[0];
+  return category === undefined ? null : { ldrawCategory: category, keywords: [] };
+}
 
 export async function attachPartCategories(
   manifestPath: string,
@@ -222,7 +241,10 @@ export async function attachPartCategories(
   );
   const uncategorized: string[] = [];
   const parts = manifest.parts.map((part) => {
-    const category = partCategory(part.id.replace(LDRAW_NAMESPACE, ""), ldrawParts, categories);
+    const category =
+      part.thirdParty === undefined
+        ? partCategory(part.id.replace(LDRAW_NAMESPACE, ""), ldrawParts, categories)
+        : roleCategory(part.role);
     if (category === null) uncategorized.push(part.id);
     return { ...part, ...category };
   });

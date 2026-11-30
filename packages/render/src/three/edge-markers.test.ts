@@ -13,13 +13,14 @@ import {
   StandardDrawingPipeline,
   type BufferGeometry,
   type Camera,
+  type Material,
   type Object3D,
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { EdgeMarker, MarkerKind, WorldBox } from "../scene-backend.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { GROUND_RENDER_ORDER, SELECTION_RENDER_ORDER } from "./render-orders.ts";
-import { opaqueSort, type RenderSortKey } from "./tie-order.ts";
+import { opaqueSort, transparentSort, type RenderSortKey } from "./tie-order.ts";
 import { TrackEndArrows } from "./track-end-arrows.ts";
 
 const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
@@ -168,15 +169,22 @@ it("gives every marker, in marker order and after a rebase too, the world matrix
 });
 
 function drawOrder(scene: Scene, camera: Camera): string[] {
-  const pushed: Array<RenderSortKey & { readonly name: string }> = [];
+  const opaque: Array<RenderSortKey & { readonly name: string }> = [];
+  const transparent: Array<RenderSortKey & { readonly name: string }> = [];
   const renderList = {
     push: (
       object: Object3D,
       _geometry: unknown,
-      _material: unknown,
+      material: Material,
       groupOrder: number,
       z: number,
-    ) => pushed.push({ name: object.name, groupOrder, renderOrder: object.renderOrder, z }),
+    ) =>
+      (material.transparent ? transparent : opaque).push({
+        name: object.name,
+        groupOrder,
+        renderOrder: object.renderOrder,
+        z,
+      }),
   };
   const pipeline = new StandardDrawingPipeline();
   Object.assign(pipeline, { renderer: { sortObjects: true } });
@@ -193,7 +201,9 @@ function drawOrder(scene: Scene, camera: Camera): string[] {
   ) => void;
   begin(camera, {});
   project(scene, camera, 0, renderList, null);
-  return pushed.toSorted(opaqueSort).map(({ name }) => name);
+  return [...opaque.toSorted(opaqueSort), ...transparent.toSorted(transparentSort)].map(
+    ({ name }) => name,
+  );
 }
 
 function named<T extends Object3D>(object: T, name: string, renderOrder?: number): T {
@@ -230,7 +240,7 @@ it("draws every marker in one item after every part, nearer or farther, before t
     marker("open", box(8000, 8000, 8160, 8006)),
   ]);
   markerMesh(edgeMarkers).name = "edge markers";
-  const arrows = new TrackEndArrows();
+  const arrows = new TrackEndArrows(() => 1);
   arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
   arrows.group.children.forEach((child) => (child.name = "arrows"));
   scene.add(ground, parts, edgeMarkers.group, outline, arrows.group);

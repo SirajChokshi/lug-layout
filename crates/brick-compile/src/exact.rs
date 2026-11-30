@@ -287,6 +287,28 @@ impl Exact {
         }
     }
 
+    pub fn rem_euclid(&self, modulus: u32) -> Exact {
+        let divisor = BigInt::from(modulus) * power_of_ten(self.places);
+        let remainder = self.coefficient.big() % &divisor;
+        let remainder = if remainder.sign() == num_bigint::Sign::Minus {
+            remainder + divisor
+        } else {
+            remainder
+        };
+        Exact {
+            coefficient: Coefficient::from_big(remainder),
+            places: self.places,
+        }
+    }
+
+    pub fn abs(&self) -> Exact {
+        if self.sign() == Ordering::Less {
+            self.neg()
+        } else {
+            self.clone()
+        }
+    }
+
     pub fn sign(&self) -> Ordering {
         self.coefficient.sign()
     }
@@ -394,6 +416,134 @@ impl Exact {
 impl PartialEq for Exact {
     fn eq(&self, other: &Exact) -> bool {
         self.compare(other) == Ordering::Equal
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExactRational {
+    numerator: BigInt,
+    denominator: BigInt,
+}
+
+fn greatest_common_divisor(a: &BigInt, b: &BigInt) -> BigInt {
+    let (mut a, mut b) = (a.magnitude().clone(), b.magnitude().clone());
+    while b != num_bigint::BigUint::from(0u32) {
+        let remainder = &a % &b;
+        a = b;
+        b = remainder;
+    }
+    BigInt::from(a)
+}
+
+impl ExactRational {
+    pub fn new(numerator: BigInt, denominator: BigInt) -> Option<ExactRational> {
+        let zero = BigInt::from(0u32);
+        if denominator == zero {
+            return None;
+        }
+        let (numerator, denominator) = if denominator < zero {
+            (-numerator, -denominator)
+        } else {
+            (numerator, denominator)
+        };
+        let common = greatest_common_divisor(&numerator, &denominator);
+        Some(ExactRational {
+            numerator: numerator / &common,
+            denominator: denominator / common,
+        })
+    }
+
+    pub fn integer(value: i64) -> ExactRational {
+        ExactRational {
+            numerator: BigInt::from(value),
+            denominator: BigInt::from(1u32),
+        }
+    }
+
+    pub fn ratio(numerator: i64, denominator: i64) -> Option<ExactRational> {
+        ExactRational::new(BigInt::from(numerator), BigInt::from(denominator))
+    }
+
+    pub fn from_exact(value: &Exact) -> ExactRational {
+        let (units, places) = value.units_and_places();
+        ExactRational::new(units, power_of_ten(places)).expect("a power of ten is never zero")
+    }
+
+    pub fn parse(numerator: &str, denominator: &str) -> Option<ExactRational> {
+        let integer = |text: &str| {
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            (!digits.is_empty() && digits.len() <= MAX_DIGITS && all_digits(digits))
+                .then(|| text.parse::<BigInt>().ok())
+                .flatten()
+        };
+        ExactRational::new(integer(numerator)?, integer(denominator)?)
+    }
+
+    pub fn numerator(&self) -> &BigInt {
+        &self.numerator
+    }
+
+    pub fn denominator(&self) -> &BigInt {
+        &self.denominator
+    }
+
+    pub fn add(&self, other: &ExactRational) -> ExactRational {
+        ExactRational::new(
+            &self.numerator * &other.denominator + &other.numerator * &self.denominator,
+            &self.denominator * &other.denominator,
+        )
+        .expect("a product of positive denominators is positive")
+    }
+
+    pub fn sub(&self, other: &ExactRational) -> ExactRational {
+        self.add(&other.neg())
+    }
+
+    pub fn mul(&self, other: &ExactRational) -> ExactRational {
+        ExactRational::new(
+            &self.numerator * &other.numerator,
+            &self.denominator * &other.denominator,
+        )
+        .expect("a product of positive denominators is positive")
+    }
+
+    pub fn div(&self, other: &ExactRational) -> Option<ExactRational> {
+        ExactRational::new(
+            &self.numerator * &other.denominator,
+            &self.denominator * &other.numerator,
+        )
+    }
+
+    pub fn neg(&self) -> ExactRational {
+        ExactRational {
+            numerator: -&self.numerator,
+            denominator: self.denominator.clone(),
+        }
+    }
+
+    pub fn sign(&self) -> Ordering {
+        self.numerator.sign().cmp(&num_bigint::Sign::NoSign)
+    }
+
+    pub fn compare(&self, other: &ExactRational) -> Ordering {
+        (&self.numerator * &other.denominator).cmp(&(&other.numerator * &self.denominator))
+    }
+
+    pub fn parts_f64(&self) -> [f64; 2] {
+        [part_f64(&self.numerator), part_f64(&self.denominator)]
+    }
+
+    pub fn to_f64(&self) -> f64 {
+        let [numerator, denominator] = self.parts_f64();
+        numerator / denominator
+    }
+}
+
+fn part_f64(value: &BigInt) -> f64 {
+    const EXACT_INTEGER_LIMIT: u64 = 1 << 53;
+    match i64::try_from(value) {
+        Ok(small) if small.unsigned_abs() < EXACT_INTEGER_LIMIT => small as f64,
+        _ => value.to_string().parse().unwrap_or(f64::NAN),
     }
 }
 

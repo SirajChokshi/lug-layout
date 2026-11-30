@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, startEmpty } from "./editor-page.ts";
+import { EditorPage, chooseShellMode, startEmpty } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
@@ -10,12 +10,13 @@ const VIEWPORTS = [
   { width: 1440, height: 900 },
 ] as const;
 
-const MODES = ["select", "place", "track", "road", "plan"] as const;
+const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
 
 const READY_TIMEOUT_MS = 150_000;
 const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
+const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
 
 interface Viewport {
@@ -33,7 +34,7 @@ interface OverlayBox {
   readonly clicksCaughtBy: ReadonlyArray<string>;
 }
 
-async function openEditor(page: Page): Promise<void> {
+async function openEditor(page: Page, starter: string | null = null): Promise<void> {
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("requestfailed", (request) =>
@@ -48,7 +49,12 @@ async function openEditor(page: Page): Promise<void> {
     const shown = await editor.locator(".error").allTextContents();
     throw new Error(`the editor couldn't start: ${[...shown, ...pageErrors].join(" | ")}`);
   }
-  await startEmpty(page);
+  if (starter === null) {
+    await startEmpty(page);
+    return;
+  }
+  await page.locator(`.welcome [data-starter="${starter}"]`).click();
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
 }
 
 async function enterMode(page: Page, mode: Mode): Promise<void> {
@@ -68,18 +74,19 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
     case "road": {
       await page.locator('.palette [data-section="road"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
-      await page.locator(".editor-hud > summary").click();
-      const roadJoins = page.locator(".road-joins");
-      await roadJoins.locator("> summary").click();
-      await expect(roadJoins).toHaveAttribute("open", "");
       return;
     }
     case "plan":
+      await chooseShellMode(page, "plan");
       await page.locator(".plan-panel > summary").click();
       await page.locator('[data-action="new-plan"]').click();
       await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
       await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
       await expect(page.locator(".scale-bar")).toBeVisible();
+      return;
+    case "notes":
+      await page.locator('.toolbar [data-action="zone-tool"]').click();
+      await expect(page.locator(".note-panel")).toHaveAttribute("data-note-tool", "zone");
       return;
     default: {
       const unhandled: never = mode;
@@ -166,6 +173,35 @@ async function expectLibraryListInView(page: Page, viewport: Viewport): Promise<
   expect(list.height / viewport.height).toBeGreaterThan(MIN_LIBRARY_LIST_SHARE);
 }
 
+function coveredLibraryControls(stepPx: number): string[] {
+  const controls = document.querySelectorAll(
+    ".library .library-bar button, .library .palette-head button",
+  );
+  const found: string[] = [];
+  for (const control of controls) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const covers = new Set<string>();
+    for (let y = rect.top + 1; y < rect.bottom - 1; y += stepPx) {
+      for (let x = rect.left + 1; x < rect.right - 1; x += stepPx) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && hit !== control && !control.contains(hit)) {
+          const cover = hit.closest("button, input, select, a, summary") ?? hit;
+          covers.add([cover.tagName.toLowerCase(), ...cover.classList].join("."));
+        }
+      }
+    }
+    const name = [control.tagName.toLowerCase(), ...control.classList].join(".");
+    for (const cover of covers) found.push(`${cover} covers ${name}`);
+  }
+  return found;
+}
+
+async function expectLibraryHeadClickable(page: Page): Promise<void> {
+  await settle(page);
+  expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
+}
+
 async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void> {
   await settle(page);
   const boxes = await page.evaluate(measureOverlays, CLICK_SAMPLE_STEP_PX);
@@ -217,14 +253,13 @@ for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
     for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, stats folded or open, library shown or folded`, async ({
+      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, and nothing covers the library's own header controls`, async ({
         page,
       }) => {
         await openEditor(page);
         await enterMode(page, mode);
         await expectLibraryListInView(page, viewport);
-        await expectOverlaysApart(page, viewport);
-        await page.locator(".editor-hud > summary").click();
+        await expectLibraryHeadClickable(page);
         await expectOverlaysApart(page, viewport);
         const toggle = page.locator('[data-action="toggle-library"]');
         await toggle.click();
@@ -232,6 +267,20 @@ for (const viewport of VIEWPORTS) {
         await expectOverlaysApart(page, viewport);
       });
     }
+
+    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      await chooseShellMode(page, "play");
+      const cab = page.locator("section.play-panel");
+      await expect(cab).toBeVisible();
+      await expect(page.locator(".library")).toBeHidden();
+      await expectOverlaysApart(page, viewport);
+      await cab.locator('[data-action="play"]').click();
+      await expect(cab).toHaveAttribute("data-play-status", "running");
+      await expectOverlaysApart(page, viewport);
+    });
 
     test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
       page,

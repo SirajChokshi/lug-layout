@@ -15,8 +15,10 @@ function isDirectory(path: string): boolean {
 export class LdrawLibrary {
   private readonly index = new Map<string, string>();
   private readonly cache = new Map<string, LdrawFile>();
+  readonly roots: ReadonlyArray<string>;
 
   constructor(roots: ReadonlyArray<string>) {
+    this.roots = [...roots];
     for (const root of roots) {
       for (const folder of SEARCH_FOLDERS) {
         const base = join(root, folder);

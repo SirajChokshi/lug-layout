@@ -12,51 +12,90 @@ export {
   type RoadEdgeSegment,
   type RoadFitSource,
   type RoadJoinReport,
-  type RoadPlacementJoin,
   type RoadPlacement,
   type RoadSide,
   type RoadSurface,
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
-  ARM_BITS,
-  armToward,
-  extendRoadPath,
-  planRoadErase,
-  planRoadTiles,
-  roadKits,
-  roadPieceChoices,
-  roadShape,
-  rotateArms,
-  type ExistingRoadTile,
-  type PlannedRoadTile,
-  type RoadEdgeRun,
-  type RoadKit,
-  type RoadKitCandidate,
-  type RoadKitPiece,
-  type RoadPieceChoice,
-  type RoadShape,
-  type RoadTile,
-  type RoadTileRefusal,
-} from "./road-tiles.ts";
-export { SLOT_LIVE, World, type ChunkView, type PlacementHandle } from "./world.ts";
+  SLOT_LIVE,
+  World,
+  groupAt,
+  isLayerId,
+  type ChunkView,
+  type PlacementHandle,
+} from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  layOnLayer,
   type AppliedChange,
   type AppliedConsistChange,
   type AppliedEdit,
+  type AppliedGroupChange,
   type ConsistRef,
   type EditKind,
   type EditSummary,
+  type EventChange,
   type HistoryStep,
+  type LayerLocks,
   type PlanChange,
+  type PlacementFollower,
   type PlacementPose,
   type PlacementRef,
   type PlacementRequest,
+  type PoseChange,
+  type PlacementTags,
+  type TaggedPose,
   type TrackChange,
   type TrackPieceAt,
 } from "./edit-history.ts";
+export {
+  attachedEnds,
+  followPlacements,
+  modelEnd,
+  namesPlacement,
+  noteAt,
+  rulerEndPoint,
+  rulerSpan,
+  sameRulerEnd,
+  withNote,
+  withReplacedNote,
+  withoutNote,
+  type NoteBody,
+  type NoteChange,
+  type NoteEntry,
+  type NotePoint,
+  type NoteSpan,
+  type NoteState,
+  type PlacementMove,
+} from "./notes/note-state.ts";
+export { SavedNoteShards, type NoteShardChange } from "./notes/saved-note-shards.ts";
+export {
+  NO_SNAP_MODEL,
+  snapRulerEnd,
+  type RulerSnap,
+  type RulerSnapKind,
+  type SnapModel,
+} from "./notes/ruler-snap.ts";
+export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
+export {
+  LayerTable,
+  type CreatedLayer,
+  type LayerAction,
+  type LayerChange,
+  type LayerPatch,
+} from "./layers/layer-table.ts";
+export {
+  GroupTable,
+  groupingChange,
+  ungroupingChange,
+  type GroupAction,
+  type GroupMembers,
+  type GroupRetag,
+  type GroupTableChange,
+  type GroupTagged,
+} from "./groups/group-table.ts";
 export {
   ConsistHandle,
   ConsistLayout,
@@ -120,7 +159,8 @@ export {
   type PathSampler,
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
-export { pierCourses, type PierCourses } from "./track/pier-courses.ts";
+export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
+export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export {
   INT8_MAX,
@@ -137,6 +177,32 @@ export {
   type CoincidentEndsIssue,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
+export { TrackPaths } from "./track/track-paths.ts";
+export {
+  trackInsertions,
+  type InsertionEnds,
+  type TrackInsertion,
+} from "./track/track-insertion.ts";
+export {
+  arranged,
+  pieceArrangement,
+  type ArrangedPiece,
+  type TrackArrangement,
+} from "./track/track-arrangement.ts";
+export {
+  crossoverBlueprint,
+  ovalBlueprint,
+  passingSidingBlueprint,
+  reversingLoopBlueprint,
+  turnoutOf,
+  type Turnout,
+} from "./track/track-blueprints.ts";
+export {
+  NO_REVERSING_SECTIONS,
+  ReversingSectionFinder,
+  ReversingSections,
+  type ReversingTopology,
+} from "./track/reversing-sections.ts";
 export {
   NEAR_MISS_RADIUS_LDU,
   WORLD_TRACK_FRAME,
@@ -147,24 +213,44 @@ export {
   type TrackFrame,
 } from "./track/end-gaps.ts";
 export {
+  floorRects,
+  isMarker,
   mmRectFromWorld,
   mmRectInWorld,
   rectContains,
   rectsOverlap,
   regionAround,
+  regionAroundEach,
   regionOriginX,
   regionOriginZ,
   roomRect,
   studsInside,
   type LduRect,
   type MmRect,
+  type PlanAisle,
+  type PlanArea,
   type PlanFootprint,
   type PlanObstacle,
   type PlanRegion,
   type PlanState,
   type PlanTable,
+  type PlanVenue,
   type StudRect,
+  type TableType,
+  type VenueItems,
+  type VenueList,
 } from "./plan/plan-region.ts";
+export {
+  lowestFreeTableNumber,
+  placedTableCounts,
+  retypedRegion,
+  tableName,
+  tableTypeRect,
+  tableTypeSize,
+  turnedTable,
+  withTypeKept,
+  type TableTurn,
+} from "./plan/table-library.ts";
 export {
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -181,6 +267,7 @@ export {
   placementInside,
   placementIssueCount,
   placementIssues,
+  placementKeyText,
   regionContext,
   regionOf,
   uncheckedPlan,
@@ -234,6 +321,7 @@ export {
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
   TRACK_LAID_UNVERIFIED,
+  TRACK_REVERSING,
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
@@ -248,6 +336,8 @@ export {
 export {
   advance,
   connectorPose,
+  continuingExit,
+  continuingMove,
   freePlacement,
   layMoves,
   seatsOnStuds,
@@ -337,6 +427,7 @@ export {
   type PartComponent,
   type PartCrosswalkEntry,
   type ResolvedLine,
+  type ThirdPartyLine,
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
 export {

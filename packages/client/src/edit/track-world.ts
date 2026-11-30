@@ -9,10 +9,15 @@ import {
   type TrackChange,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
-import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
-import type { BundleIndex, TrackCatalog } from "@brr/schema/bundle";
+import {
+  PLAN_SCENE_BACKEND,
+  SCENE_BACKEND,
+  type IPlanSceneBackend,
+  type ISceneBackend,
+} from "@brr/render";
+import type { BundleIndex, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
 import type { Issue } from "@brr/schema/decode";
-import type { TrackRecordV1 } from "@brr/schema/world";
+import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IConnectorTables } from "../connect/connector-tables.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -21,6 +26,9 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  placedCatalogSubParts,
+  withPlacedTrackParts,
+  type PlacedTrackSubPart,
   type FramedTrackPiece,
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
@@ -49,6 +57,7 @@ import {
   type UnsupportedPiece,
 } from "./track-drawing.ts";
 import { ModelBands } from "./model-bands.ts";
+import { planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
@@ -76,6 +85,7 @@ export interface ModelTrackCounts {
   readonly runFrame: number;
   readonly offField: number;
   readonly unanchored: number;
+  readonly derived: number;
 }
 
 export interface CrossingRampView {
@@ -140,9 +150,9 @@ export interface ITrackWorld extends PlanTrackSource {
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
-  restore(records: ReadonlyArray<TrackRecordV1>): ReadonlyArray<Issue>;
+  restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
   adoptRestored(): void;
-  records(): TrackRecordV1[];
+  records(): TrackRecordV2[];
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
 }
@@ -161,9 +171,12 @@ export class TrackWorld implements ITrackWorld {
   private roads: ReadonlyArray<RoadPlacement> = [];
   private track: TrackDrawing | null = null;
   private pendingRestored: TrackDrawing | null = null;
-  private readonly modelTracks = new Map<Placeable, ModelTrackEnds>();
+  private readonly modelTracks = new WeakMap<Placeable, ModelTrackEnds>();
+  private derived: ReadonlyArray<TrackPiece> = [];
+  private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
+  private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
-  private readonly exactTrackParts = new Map<Placeable, ReadonlySet<number>>();
+  private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
   private layoutVersion = 0;
@@ -188,17 +201,26 @@ export class TrackWorld implements ITrackWorld {
     @inject(SCENE_BACKEND)
     private readonly backend: Pick<ISceneBackend, "setChunk" | "deleteChunk">,
     @inject(PLACEABLE_CATALOG)
-    private readonly catalog: Pick<IPlaceableCatalog, "parts" | "colors" | "requestMeshes">,
+    private readonly catalog: Pick<
+      IPlaceableCatalog,
+      "parts" | "colors" | "requestMeshes" | "importedTrack"
+    >,
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
+    @inject(PLAN_SCENE_BACKEND) private readonly plan: Pick<IPlanSceneBackend, "setPartLines">,
   ) {}
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
     this.bundle = bundle;
     this.trackCatalog = bundle.trackCatalog;
+    this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
+    this.catalog.parts().forEach((part, index) => {
+      const lines = planPartLines(part, bundle.trackCatalog.pieces);
+      if (lines) this.plan.setPartLines(index, lines);
+    });
     this.crossingRamps = new CrossingRamps(
       bundle.levelCrossing,
       this.catalog.parts(),
@@ -327,10 +349,32 @@ export class TrackWorld implements ITrackWorld {
     if (!catalog) return null;
     let track = this.modelTracks.get(placeable);
     if (!track) {
-      track = modelTrackEnds(placeable.partTransforms, this.catalog.parts(), catalog);
+      const imported = this.catalog.importedTrack(placeable);
+      if (imported) this.adoptDerived(imported.pieces);
+      const parts = this.catalog.parts();
+      const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
+      const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
+      track = modelTrackEnds(instances, parts, this.withDerived(catalog), catalog.pieces.length);
       this.modelTracks.set(placeable, track);
     }
     return track;
+  }
+
+  private adoptDerived(pieces: ReadonlyArray<TrackPiece>): void {
+    const fresh = pieces.filter(
+      (piece) => !this.derived.some((known) => known.part === piece.part),
+    );
+    if (fresh.length === 0) return;
+    this.derived = [...this.derived, ...fresh];
+    this.derivedCatalog = null;
+    this.track?.adoptPieces(fresh);
+    this.pendingRestored?.adoptPieces(fresh);
+  }
+
+  private withDerived(catalog: TrackCatalog): TrackCatalog {
+    if (this.derived.length === 0) return catalog;
+    this.derivedCatalog ??= { ...catalog, pieces: [...catalog.pieces, ...this.derived] };
+    return this.derivedCatalog;
   }
 
   carriedParts(placeable: Placeable): ReadonlySet<number> {
@@ -348,17 +392,20 @@ export class TrackWorld implements ITrackWorld {
     const drawing = this.track;
     const carried = this.modelTrack(placeable);
     const frame = latticeFrame(handle.x, handle.z, handle.rot);
-    if (!drawing || !carried || !frame || carried.pieces.length === 0) return null;
-    let instances = this.exactTrackParts.get(placeable);
+    if (!drawing || !carried || !frame) return null;
+    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const outlined = heldPieces(carried, frame, 0).filter(
+      (piece) => piece.catalogIndex < catalogSize,
+    );
+    if (outlined.length === 0) return null;
+    let instances = this.exactTrackParts.get(placeable.id);
     if (!instances) {
-      instances = new Set(carried.pieces.map((piece) => piece.instance));
-      this.exactTrackParts.set(placeable, instances);
+      instances = new Set(outlined.map((piece) => piece.instance));
+      this.exactTrackParts.set(placeable.id, instances);
     }
     return {
       instances,
-      outlines: heldPieces(carried, frame, 0).map((piece) =>
-        drawing.outlineAt(piece.catalogIndex, piece.placement),
-      ),
+      outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
     };
   }
 
@@ -399,16 +446,18 @@ export class TrackWorld implements ITrackWorld {
     let runFrame = 0;
     let offField = 0;
     let unanchored = 0;
+    let derived = 0;
     for (const model of this.placed.models()) {
       const track = this.modelTrack(model.placeable);
       pieces += track?.pieces.length ?? 0;
+      derived += track?.derived ?? 0;
       for (const run of track?.runs ?? []) runFrame += run.pieces.length;
       for (const piece of track?.uncertified ?? []) {
         if (piece.reason === "noAnchor") unanchored++;
         else offField++;
       }
     }
-    return { pieces, runFrame, offField, unanchored };
+    return { pieces, runFrame, offField, unanchored, derived };
   }
 
   playRails(): PlayRails {
@@ -586,7 +635,7 @@ export class TrackWorld implements ITrackWorld {
     return this.crossingRamps?.outlines(this.suggested) ?? [];
   }
 
-  restore(records: ReadonlyArray<TrackRecordV1>): ReadonlyArray<Issue> {
+  restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue> {
     const bundle = this.bundle;
     const track = bundle ? this.newDrawing(bundle) : null;
     this.pendingRestored = track;
@@ -612,7 +661,7 @@ export class TrackWorld implements ITrackWorld {
     this.lowTrack = null;
   }
 
-  records(): TrackRecordV1[] {
+  records(): TrackRecordV2[] {
     return this.track?.records() ?? [];
   }
 
@@ -637,7 +686,9 @@ export class TrackWorld implements ITrackWorld {
   }
 
   private newDrawing(bundle: TrackBundle): TrackDrawing {
-    return new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
+    const drawing = new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
+    drawing.adoptPieces(this.derived);
+    return drawing;
   }
 
   private supportBand(

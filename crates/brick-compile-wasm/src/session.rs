@@ -4,21 +4,29 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use brick_compile::bake::{KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::cover::{CoverShard, ModelCover};
-use brick_compile::flatten::Flattener;
+use brick_compile::flatten::{Flattener, Library};
+use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::BakeRecord;
 use brick_compile::studio::read_io;
-use brick_compile::vehicle::{part_bounds, Vehicle};
+use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
+use brick_compile::vehicle::{
+    measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
+};
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
 
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
+const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
+const PIPELINE_ONLY_SOURCES: &str =
+    "third-party curve sources are measured only by the asset pipeline";
 const MS_PER_SECOND: f64 = 1000.0;
 
 fn ms(elapsed: Duration) -> f64 {
@@ -27,13 +35,13 @@ fn ms(elapsed: Duration) -> f64 {
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
 
 use crate::connectors::ConnectorInference;
+use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
-use crate::receptors::DrawnReceptors;
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, PartOutcome, Reply, Section, VehicleHeader,
 };
-use crate::request::{InlineCheck, Operation, Range, VehicleInputs};
+use crate::request::{GlyphInputs, InlineCheck, Operation, Range, VehicleInputs};
 use crate::tracking::TrackingLibrary;
 
 #[derive(Default)]
@@ -76,7 +84,45 @@ struct BakeInputs<'a> {
     table_depth: f64,
     vehicles: Option<&'a VehicleInputs>,
     shard: CoverShard,
-    receptors: Option<DrawnReceptors>,
+    faces: Option<DrawnFaces>,
+    glyph: bool,
+}
+
+struct PartGlyphs {
+    studs: StudMeshes,
+    translucent: HashSet<u32>,
+}
+
+impl PartGlyphs {
+    fn compile(
+        library: &TrackingLibrary,
+        stud_primitives: &[String],
+        unofficial_allowlist: &[String],
+        inputs: &GlyphInputs,
+    ) -> Result<Self, CompileError> {
+        Ok(PartGlyphs {
+            studs: StudMeshes::compile(library, stud_primitives, unofficial_allowlist)?,
+            translucent: inputs.translucent_colors.iter().copied().collect(),
+        })
+    }
+
+    fn encoded(&self, part: &CompiledPart) -> Result<Vec<u8>, String> {
+        GlyphBaker::new(&self.studs, &self.translucent)
+            .part(&part.mesh, &part.studs)
+            .map(|glyph| glyph.encode())
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn placed_glyph(
+    body: &mut Body,
+    encoded: Option<Result<Vec<u8>, String>>,
+) -> (Option<Range>, Option<String>) {
+    match encoded {
+        None => (None, None),
+        Some(Ok(bytes)) => (Some(body.bytes(&bytes)), None),
+        Some(Err(issue)) => (None, Some(issue)),
+    }
 }
 
 impl Session {
@@ -106,6 +152,35 @@ impl Session {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
             }),
+            Operation::ReadBlueBrick => Ok(match read_bbm(request.segment("bbm")?) {
+                Ok(map) => Reply::BlueBrickRead { map },
+                Err(error) => Reply::from(error),
+            }),
+            Operation::WheelsetRides { surfaces, heads } => Ok(
+                match wheelset_rides_json(
+                    serde_json::json!({ "surfaces": surfaces, "heads": heads }),
+                ) {
+                    Ok(mut reply) => Reply::WheelsetRides {
+                        wheelsets: reply["wheelsets"].take(),
+                    },
+                    Err(message) => Reply::Error { message },
+                },
+            ),
+            Operation::TrackGeometry { query } => {
+                reach_track_geometry(query, &self.library);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                let result = track_geometry(query, &self.library, &|_| {
+                    Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::Compile {
                 lod,
                 stud_primitives,
@@ -114,12 +189,34 @@ impl Session {
                 parts,
                 inline_checks,
                 records,
+                glyphs,
             } => {
                 if *records && Lod::from(*lod) != Lod::Standard {
                     return Err(BAKE_RECORD_LOD.to_string());
                 }
+                if glyphs.is_some() && Lod::from(*lod) != Lod::Standard {
+                    return Err(GLYPH_LOD.to_string());
+                }
                 let rolling_mode = rolling_mode_from_studs(&self.library, stud_primitives);
+                let part_glyphs = glyphs.as_ref().map(|inputs| {
+                    PartGlyphs::compile(
+                        &self.library,
+                        stud_primitives,
+                        unofficial_allowlist,
+                        inputs,
+                    )
+                });
                 let stud_needs = self.library.take_requested();
+                let part_glyphs = match part_glyphs {
+                    None => None,
+                    Some(Ok(glyphs)) => Some(glyphs),
+                    Some(Err(_)) if !stud_needs.is_empty() => None,
+                    Some(Err(error)) => {
+                        return Err(format!(
+                            "the stud primitives don't compile for glyphs: {error}"
+                        ))
+                    }
+                };
                 let options = CompileOptions {
                     lod: Lod::from(*lod),
                     stud_primitives: stud_primitives.clone(),
@@ -141,6 +238,7 @@ impl Session {
                         stud_needs: &stud_needs,
                         inference: &inference,
                         records: *records,
+                        glyphs: part_glyphs.as_ref(),
                     },
                     &model,
                     body,
@@ -155,12 +253,15 @@ impl Session {
                     request.segment("drawn")?,
                     BakeOptions::default(),
                 )?;
+                let faces = DrawnFaces::read(&request, drawn.len())?;
                 let closure = BakeClosure {
                     stud_primitives,
                     records: self.offered(),
-                    vehicles: vehicles.as_ref(),
+                    vehicles: vehicles
+                        .as_ref()
+                        .map(|inputs| (inputs, faces.of_instances())),
                 };
-                let paths = missing_bake_files(&self.library, &drawn, &closure);
+                let paths = missing_bake_files(&self.library, &drawn, &closure)?;
                 Ok(if paths.is_empty() {
                     Reply::Complete
                 } else {
@@ -176,6 +277,7 @@ impl Session {
                 shard,
                 keep_parts,
                 omr_authoring_identification,
+                glyph,
             } => {
                 let drawn = drawn_instances(
                     &request.text("source")?,
@@ -185,10 +287,10 @@ impl Session {
                     },
                 )?;
                 let visibility_only = shard.is_some_and(|shard| shard.visibility_only);
-                let receptors = if visibility_only {
+                let faces = if visibility_only {
                     None
                 } else {
-                    Some(DrawnReceptors::read(&request, drawn.len())?)
+                    Some(DrawnFaces::read(&request, drawn.len())?)
                 };
                 let inputs = BakeInputs {
                     stud_primitives,
@@ -197,7 +299,8 @@ impl Session {
                     table_depth: *table_depth_ldu,
                     vehicles: vehicles.as_ref(),
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
-                    receptors,
+                    faces,
+                    glyph: *glyph,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -359,6 +462,7 @@ struct CompileWork<'a> {
     stud_needs: &'a [String],
     inference: &'a ConnectorInference<'a>,
     records: bool,
+    glyphs: Option<&'a PartGlyphs>,
 }
 
 fn compiled_part(
@@ -389,6 +493,7 @@ fn compile(
         stud_needs,
         inference,
         records,
+        glyphs,
     } = work;
     let mut parts = Vec::with_capacity(references.len());
     for reference in references {
@@ -415,20 +520,26 @@ fn compile(
                 reference,
                 paths: requested,
             },
-            Ok((compiled, record)) => PartOutcome::Compiled {
-                glb: body.bytes(&compiled.to_glb()),
-                record: match record {
-                    Some(record) => {
-                        Some(body.bytes(&record.encode().map_err(|e| format!("{reference}: {e}"))?))
-                    }
-                    None => None,
-                },
-                reference,
-                file: compiled.path.clone(),
-                header: Section::from(&compiled.flattened_files[0].header),
-                files: compiled.flattened_files.len(),
-                connectors,
-            },
+            Ok((compiled, record)) => {
+                let (glyph, glyph_issue) =
+                    placed_glyph(body, glyphs.map(|glyphs| glyphs.encoded(&compiled)));
+                PartOutcome::Compiled {
+                    glb: body.bytes(&compiled.to_glb()),
+                    record: match record {
+                        Some(record) => Some(
+                            body.bytes(&record.encode().map_err(|e| format!("{reference}: {e}"))?),
+                        ),
+                        None => None,
+                    },
+                    glyph,
+                    glyph_issue,
+                    reference,
+                    file: compiled.path.clone(),
+                    header: Section::from(&compiled.flattened_files[0].header),
+                    files: compiled.flattened_files.len(),
+                    connectors,
+                }
+            }
             Err(error) => PartOutcome::Failed {
                 reference,
                 failure: Failure::from(&error),
@@ -487,15 +598,20 @@ fn drawn_instances(
 struct BakeClosure<'a> {
     stud_primitives: &'a [String],
     records: &'a RecordShelf,
-    vehicles: Option<&'a VehicleInputs>,
+    vehicles: Option<(&'a VehicleInputs, Vec<&'a [PartFace]>)>,
 }
 
-impl BakeClosure<'_> {
-    fn reads_library(&self, reference: &str, signatures: &[&[String]]) -> bool {
-        !self.records.contains_key(reference)
-            || signatures
-                .iter()
-                .any(|names| names.iter().any(|name| name == reference))
+fn scan_closures<'r, L: Library>(
+    library: &L,
+    lod: Lod,
+    references: impl IntoIterator<Item = &'r str>,
+) {
+    let mut scan = Flattener::new(library, lod, &[]);
+    let mut scanned: HashSet<&str> = HashSet::new();
+    for reference in references {
+        if scanned.insert(reference) {
+            scan.closure(reference);
+        }
     }
 }
 
@@ -503,28 +619,51 @@ fn missing_bake_files(
     library: &TrackingLibrary,
     drawn: &[ModelInstance],
     closure: &BakeClosure,
-) -> Vec<String> {
-    let signatures = closure.vehicles.map(VehicleInputs::signatures);
-    let analysed: Vec<&[String]> = signatures.as_ref().map_or_else(Vec::new, |s| {
-        vec![
-            s.wheelsets.as_slice(),
-            s.bogie_pivots.as_slice(),
-            s.couplers.as_slice(),
-        ]
-    });
-    let mut scan = Flattener::new(library, Lod::Standard, &[]);
-    let mut scanned: HashSet<&str> = HashSet::new();
-    for reference in drawn
-        .iter()
-        .map(|instance| instance.part.as_str())
-        .filter(|reference| closure.reads_library(reference, &analysed))
-        .chain(closure.stud_primitives.iter().map(String::as_str))
-    {
-        if scanned.insert(reference) {
-            scan.closure(reference);
+) -> Result<Vec<String>, String> {
+    scan_closures(
+        library,
+        Lod::Standard,
+        drawn
+            .iter()
+            .map(|instance| instance.part.as_str())
+            .filter(|reference| !closure.records.contains_key(*reference))
+            .chain(closure.stud_primitives.iter().map(String::as_str)),
+    );
+    if let Some((vehicles, faces)) = &closure.vehicles {
+        scan_closures(
+            library,
+            Lod::Low,
+            closure.stud_primitives.iter().map(String::as_str),
+        );
+        let recorded: Vec<usize> = (0..drawn.len())
+            .filter(|&i| closure.records.contains_key(drawn[i].part.as_str()))
+            .collect();
+        let instances: Vec<ModelInstance> = recorded.iter().map(|&i| drawn[i].clone()).collect();
+        let recorded_faces: Vec<&[PartFace]> = recorded
+            .iter()
+            .map(|&i| faces.get(i).copied().unwrap_or_default())
+            .collect();
+        let gear = RunningGear {
+            rails: &vehicles.rails()?,
+            stud_primitives: closure.stud_primitives,
+        };
+        if let Ok(members) = measured_members(
+            library,
+            &instances,
+            &recorded_faces,
+            gear,
+            known_parts(closure.records),
+        ) {
+            scan_closures(
+                library,
+                Lod::Standard,
+                members
+                    .iter()
+                    .map(|&member| instances[member].part.as_str()),
+            );
         }
     }
-    library.take_requested()
+    Ok(library.take_requested())
 }
 
 fn bake(
@@ -539,9 +678,12 @@ fn bake(
     let closure = BakeClosure {
         stud_primitives: inputs.stud_primitives,
         records,
-        vehicles: inputs.vehicles,
+        vehicles: None,
     };
-    let requested = missing_bake_files(library, drawn, &closure);
+    let requested = match missing_bake_files(library, drawn, &closure) {
+        Ok(requested) => requested,
+        Err(message) => return (Reply::BakeFailed { message }, None),
+    };
     if !requested.is_empty() {
         return (Reply::Need { paths: requested }, None);
     }
@@ -584,14 +726,11 @@ fn bake_drawn(
     let mut baker = baker.with_records(records);
     let mut shapes: HashMap<&str, (Option<usize>, LatticeShape)> = HashMap::new();
     for (index, instance) in drawn.iter().enumerate() {
-        let part = inputs
-            .receptors
-            .as_ref()
-            .map(|receptors| receptors.part_of(index));
+        let part = inputs.faces.as_ref().map(|faces| faces.part_of(index));
         if let Some((first, _)) = shapes.get(instance.part.as_str()) {
             if *first != part {
                 return Err(format!(
-                    "instances of {} name different receptor parts",
+                    "instances of {} name different connector face parts",
                     instance.part
                 ));
             }
@@ -601,8 +740,8 @@ fn bake_drawn(
         let shape = baker
             .lattice_shape(&instance.part)
             .map_err(|e| format!("{}: {e}", instance.part))?;
-        let receptors = match (&inputs.receptors, part) {
-            (Some(receptors), Some(part)) => receptors.of_part(part).to_vec(),
+        let receptors = match (&inputs.faces, part) {
+            (Some(faces), Some(part)) => faces.receptors_of_part(part),
             _ => Vec::new(),
         };
         let resolved = ms(resolving.elapsed());
@@ -617,7 +756,16 @@ fn bake_drawn(
         .iter()
         .map(|instance| &shapes[instance.part.as_str()].1)
         .collect();
-    if inputs.receptors.is_none() {
+    let (glyph, glyph_issue) = placed_glyph(
+        body,
+        inputs.glyph.then(|| {
+            baker
+                .glyph(drawn)
+                .map(|glyph| glyph.encode())
+                .map_err(|e| e.to_string())
+        }),
+    );
+    let Some(faces) = &inputs.faces else {
         let covering = Instant::now();
         let cover = baker
             .cover(drawn, None, inputs.shard)
@@ -633,11 +781,13 @@ fn bake_drawn(
             cover: Cover::from(&cover),
             vehicles: None,
             vehicle_issue: None,
+            glyph,
+            glyph_issue,
             phases,
             blobs: body.take_blobs(),
         };
         return Ok((reply, baker.keep()));
-    }
+    };
     let latticing = Instant::now();
     let (lattice, lattice_issue) = match baker.lattice(drawn, &drawn_shapes) {
         Ok(lattice) => (lattice, None),
@@ -653,7 +803,7 @@ fn bake_drawn(
     let detecting = Instant::now();
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => match baker.vehicles(drawn, &vehicles.signatures(), &vehicles.rails()?) {
+        Some(vehicles) => match baker.vehicles(drawn, &faces.of_instances(), &vehicles.rails()?) {
             Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
             Err(error) => (None, Some(error.to_string())),
         },
@@ -668,6 +818,8 @@ fn bake_drawn(
         cover: Cover::from(&cover),
         vehicles,
         vehicle_issue,
+        glyph,
+        glyph_issue,
         phases,
         blobs: body.take_blobs(),
     };

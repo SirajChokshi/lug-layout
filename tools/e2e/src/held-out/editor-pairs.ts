@@ -4,7 +4,6 @@ import type {
   ConnectorKindView,
   HoverMateCount,
   HoverRefusalHit,
-  HoverWait,
   IEditor,
   PlacementHover,
   PlacementMode,
@@ -39,6 +38,8 @@ const LOAD_POLL_MS = 10;
 const LOAD_TIMEOUT_MS = 60_000;
 const NO_TIME = 0;
 const SETTLE_FRAME_LIMIT = 1_000;
+const WAIT_FRAME_LIMIT = 30_000;
+const DRAG_STEP_LDU = 160;
 
 export interface Pose {
   readonly x: number;
@@ -153,14 +154,6 @@ function describeMates(mates: ReadonlyArray<HoverMateCount>): string {
     .join("; ");
 }
 
-function describeWait(wait: HoverWait | null): string {
-  if (!wait) return "";
-  const placed = `${wait.placed.label} at ${describePose(wait.placed.pose)}`;
-  return wait.failed
-    ? `, ${placed} failed to load its connector data`
-    : `, waiting on ${placed} to load its connector data`;
-}
-
 function describeHover(hover: PlacementHover | null): string {
   if (!hover) return "no placement hover";
   const verdict = hover.accepted ? "accepted" : "refused";
@@ -171,7 +164,7 @@ function describeHover(hover: PlacementHover | null): string {
     ? `, magnetised by (${hover.magnet.dxLdu}, ${hover.magnet.dzLdu}) LDU`
     : "";
   const unsettled = unsettledFlags(settleFlags(hover));
-  return `${hover.mode} ${verdict}${unsettled.length === 0 ? "" : ` (${unsettled.join(" and ")} false)`} at ${describePose(hover.pose)}${magnet}${hover.lifted ? ", lifted" : ""}${hit}${describeWait(hover.waitingOn)}; ${describeMates(hover.mates)}`;
+  return `${hover.mode} ${verdict}${unsettled.length === 0 ? "" : ` (${unsettled.join(" and ")} false)`} at ${describePose(hover.pose)}${magnet}${hover.lifted ? ", lifted" : ""}${hit}; ${describeMates(hover.mates)}`;
 }
 
 function settleFlags(hover: PlacementHover | null): SettleFlags | null {
@@ -185,11 +178,36 @@ function unsettledFlags(flags: SettleFlags | null): ReadonlyArray<string> {
 
 export class EditorPath {
   constructor(
-    private readonly editor: IEditor,
+    readonly editor: IEditor,
     private readonly backend: AimedBackend,
     private readonly frame: () => Promise<void>,
     private readonly clock: SliceClock,
   ) {}
+
+  drag(fromX: number, fromZ: number, toX: number, toZ: number): void {
+    this.backend.aim(fromX, fromZ);
+    this.editor.pointerMove(0, 0);
+    this.editor.dragStart(0, 0);
+    const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / DRAG_STEP_LDU));
+    for (let step = 1; step <= steps; step++) {
+      this.backend.aim(
+        fromX + ((toX - fromX) * step) / steps,
+        fromZ + ((toZ - fromZ) * step) / steps,
+      );
+      this.editor.dragMove(0, 0);
+    }
+    this.editor.dragEnd(0, 0, NO_TIME);
+  }
+
+  async waitFor(done: () => boolean, what: string): Promise<void> {
+    for (let frames = 0; !done(); frames++) {
+      if (frames >= WAIT_FRAME_LIMIT) {
+        throw new Error(`${what} didn't happen within ${WAIT_FRAME_LIMIT} frames`);
+      }
+      await this.frame();
+      await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
+    }
+  }
 
   async importModel(model: ModelInput): Promise<string> {
     const imported = await this.editor.importModelFile({
@@ -218,6 +236,7 @@ export class EditorPath {
 
   async hold(item: string, turns = 0): Promise<void> {
     this.editor.pointerLeave();
+    this.editor.dropTrackEnd();
     this.editor.chooseItem(item);
     const deadline = performance.now() + LOAD_TIMEOUT_MS;
     while (
@@ -239,6 +258,10 @@ export class EditorPath {
 
   setMode(mode: PlacementMode): void {
     this.editor.setPlacementMode(mode);
+  }
+
+  snapRoads(snap: boolean): void {
+    this.editor.setSnapRoads(snap);
   }
 
   viewHalfWidth(ldu: number): void {
@@ -456,13 +479,6 @@ function overlapsHit(part: AssemblyPart, origin: Vec3, box: HitBox): boolean {
   );
 }
 
-function columnOverlapsHit(posedParts: PosedAssembly, box: HitBox): boolean {
-  const inCell = posedParts.parts.filter((part) => coversCell(part, posedParts.origin, box));
-  const bottom = Math.min(...inCell.map((part) => posedParts.origin[1] - part.max[1]));
-  const top = Math.max(...inCell.map((part) => posedParts.origin[1] - part.min[1]));
-  return inCell.length > 0 && bottom < box.topLdu && top > box.bottomLdu;
-}
-
 export interface PosedPair {
   readonly placed: PosedAssembly;
   readonly held: PosedAssembly;
@@ -497,7 +513,7 @@ export function hitIsReal(
   return (
     named.parts.some(
       (part) => namesPart(hit.part, [part]) && overlapsHit(part, named.origin, box),
-    ) && columnOverlapsHit(held, box)
+    ) && held.parts.some((part) => overlapsHit(part, held.origin, box))
   );
 }
 
@@ -722,7 +738,7 @@ function connectorsOf(step: Step): number {
   return (step.hover?.mates ?? []).reduce((sum, mate) => sum + mate.connectors, 0);
 }
 
-function seamSpan(neighbourhood: AssistNeighbourhood): number {
+function neighbourhoodSpan(neighbourhood: AssistNeighbourhood): number {
   return 2 * (neighbourhood.cells + 1);
 }
 
@@ -738,7 +754,7 @@ async function matedPoses(
   log: StepLog,
   neighbourhood: AssistNeighbourhood,
 ): Promise<ReadonlyArray<MatedPose>> {
-  return (await seamPoses(log, seamSpan(neighbourhood))).filter(
+  return (await seamPoses(log, neighbourhoodSpan(neighbourhood))).filter(
     ({ step }) => step.hover?.accepted === true && step.hover.mates.length > 0,
   );
 }
@@ -914,10 +930,12 @@ export async function pinnedPairChecks(
   const reach = await reachAcrossScales(path, log);
   const probe = await log.at("assist", AT_FLUSH, false);
   const neighbourhood = probe.hover?.assistNeighbourhood ?? NO_NEIGHBOURHOOD;
-  const span = seamSpan(neighbourhood);
-  const precisely = await seamPoses(log, span);
-  const predictions = seamPredictions(pair, span);
-  const predictedMates: ReadonlyArray<PredictedMate> = predictions
+  const assistSpan = neighbourhoodSpan(neighbourhood);
+  const seamSpan = pair.seamCells - 1;
+  const precisely = await seamPoses(log, seamSpan);
+  const predictions = seamPredictions(pair, seamSpan);
+  const assistPredictions = predictions.filter(({ along }) => Math.abs(along) <= assistSpan);
+  const predictedMates: ReadonlyArray<PredictedMate> = assistPredictions
     .filter(({ fit }) => fit === "mated")
     .map(({ along, joints }) => ({ along, joints, pose: offset(poses.flush, poses.along, along) }));
   const snapped: PredictedSnap[] = [];
@@ -1005,7 +1023,7 @@ export async function pinnedPairChecks(
       ({ step, target }) => snapsToPredicted(step, target),
       ({ at, step, target }) =>
         `${describeOffset(at)}: expected the mate at ${describeOffset({ along: target.along, across: 0 })} with ${target.joints} joints; ${outcome(step)}`,
-      `${snapped.length} offsets: ${toFlush} snap flush with ${pins} pin/hole joints, ${snapped.length - toFlush} to a nearer partial mate along the seam; predicted mates: ${describePredictions(predictions)}`,
+      `${snapped.length} offsets: ${toFlush} snap flush with ${pins} pin/hole joints, ${snapped.length - toFlush} to a nearer partial mate along the seam; predicted mates: ${describePredictions(assistPredictions)}`,
     ),
     sweepCheck(
       "Assist sweep: beyond the neighbourhood of every predicted mate, assist gives exactly the precise result at the same cursor pose (pose, verdict, hit and mates; the turn hint is assist's own), and every refusal names a part and cell where the two models overlap",
@@ -1082,6 +1100,59 @@ export async function holesAgainstHolesCheck(
       samePose(step.committed, poses.flush) &&
       settledOnFirstFrame(step),
     detail: `expected ${describePose(poses.flush)} with no pin/hole joint; ${outcome(step)}; ${firstFrameNote(step)}`,
+  };
+}
+
+interface RoadSnapCompared {
+  readonly at: SweepOffset;
+  readonly roadsOff: Step;
+  readonly roadsOn: Step;
+}
+
+function roadSnapMoved({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
+  return !samePose(roadsOff.hover?.pose, roadsOn.hover?.pose);
+}
+
+function keepsJoins({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
+  if (stepVerdict(roadsOn) === stepVerdict(roadsOff)) return true;
+  if (roadsOn.hover?.accepted !== true) return false;
+  return roadsOff.hover?.accepted !== true || jointsOf(roadsOn) >= jointsOf(roadsOff);
+}
+
+export async function roadSnapCheck(
+  path: EditorPath,
+  seam: Seam,
+  heldItem: string,
+  placedLabel: string,
+  full: boolean,
+): Promise<EditorCheck> {
+  const log = new StepLog(path, heldItem, seam);
+  const probe = await log.at("assist", AT_FLUSH, false);
+  const neighbourhood = probe.hover?.assistNeighbourhood ?? NO_NEIGHBOURHOOD;
+  const withRoadsOff: Array<Omit<RoadSnapCompared, "roadsOn">> = [];
+  for (const at of sweepOffsets(neighbourhood.cells, full)) {
+    withRoadsOff.push({ at, roadsOff: await log.at("assist", at, false) });
+  }
+  path.snapRoads(true);
+  const compared: RoadSnapCompared[] = [];
+  for (const { at, roadsOff } of withRoadsOff) {
+    compared.push({ at, roadsOff, roadsOn: await log.at("assist", at, false) });
+  }
+  path.snapRoads(false);
+  const moved = compared.filter(roadSnapMoved).length;
+  const sweep = sweepCheck(
+    "",
+    compared,
+    keepsJoins,
+    ({ at, roadsOff, roadsOn }) =>
+      `${describeOffset(at)}: road snap off ${outcome(roadsOff)}; on ${outcome(roadsOn)}`,
+    `${compared.length} offsets: road snap moved ${moved} poses, each to one the solver accepts and never with fewer joints than an accepted pose had, and left the rest as they were`,
+  );
+  const settled = settledCheck(log.steps);
+  return {
+    label: `Road snap beside the ${placedLabel} module moves a pose only onto one the solver accepts, and an accepted one only with at least as many joints; every hover settles on the first frame`,
+    passed: sweep.passed && settled.passed,
+    detail: `${sweep.detail}; ${settled.detail}`,
   };
 }
 

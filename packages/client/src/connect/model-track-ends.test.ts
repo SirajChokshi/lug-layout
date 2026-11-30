@@ -31,6 +31,8 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  placedCatalogSubParts,
+  withPlacedTrackParts,
   type ModelTrackEnds,
   type TrackInstances,
 } from "./model-track-ends.ts";
@@ -50,6 +52,7 @@ const QUARTER_TURN_CURVES = CIRCLE_CURVES / 4;
 const TURNED_A_STEP = 1;
 const CURVE_PART = "ldraw:74747";
 const STRAIGHT_PART = "ldraw:74746";
+const RENUMBERED_STRAIGHT_PART = "ldraw:2865";
 const NEAREST_ELEMENT_TO_A_STUD_POINT = zeta16([-21n, -20n, 59n, -20n, -21n, 10n, 0n, -10n]);
 const STUD_POINT = zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const TWENTY_STUDS_OUT = zeta16([20n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
@@ -74,7 +77,11 @@ function laid(partIds: ReadonlyArray<string>, start = pose16(STUD_POINT, 0)): Tr
   const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
   for (const [partId, placement] of chain(start, partIds)) {
     drawing.applyTrack(
-      drawing.pieceChange(bundle.trackCatalog.pieces.indexOf(catalogPiece(partId)), placement, 0),
+      drawing.arrangementChange(
+        drawing.arrangementOfPiece(bundle.trackCatalog.pieces.indexOf(catalogPiece(partId))),
+        placement,
+        0,
+      ),
     );
   }
   return drawing;
@@ -125,6 +132,21 @@ function chain(start: Pose16, partIds: ReadonlyArray<string>): Array<readonly [s
   return chainedPoses(bundle, start, partIds);
 }
 
+function partIndexOf(partId: string): number {
+  const index = bundle.parts.findIndex((part) => part.id === partId);
+  if (index < 0) throw new Error(`${partId} is not in the bundle`);
+  return index;
+}
+
+function underAnotherNumber(instances: TrackInstances, from: string, to: string): TrackInstances {
+  const written = partIndexOf(from);
+  const renumbered = partIndexOf(to);
+  return {
+    ...instances,
+    partIndex: Array.from(instances.partIndex, (part) => (part === written ? renumbered : part)),
+  };
+}
+
 function printed(instances: TrackInstances): TrackInstances {
   return {
     ...instances,
@@ -173,7 +195,10 @@ beforeAll(async () => {
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const catalogOnly = await loader.load("standard", () => false);
-  const trackParts = new Set(catalogOnly.trackCatalog.pieces.map((piece) => piece.part));
+  const trackParts = new Set([
+    ...catalogOnly.trackCatalog.pieces.map((piece) => piece.part),
+    RENUMBERED_STRAIGHT_PART,
+  ]);
   bundle = await loader.load("standard", (part) => trackParts.has(part.id));
 });
 
@@ -226,6 +251,58 @@ describe("modelTrackEnds", () => {
       const twin = exact.pieces[i];
       expect(twin && pose16Equals(piece.placement, twin.placement)).toBe(true);
     });
+  });
+
+  it("identifies straights a model places as 2865, which LDraw moved to 74746, exactly as 74746 joined to the curves beside them, and reports one turned off the field as an unidentified straight", () => {
+    const own = asModel(cornerRun());
+    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
+    const expected = modelTrackEnds(own, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(
+      withPlacedTrackParts(old, bundle.parts, placedCatalogSubParts(bundle.trackCatalog)),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    expect(ends.uncertified).toEqual([]);
+    expect(ends.pieces).toEqual(expected.pieces);
+    expect(ends.openEnds).toEqual(expected.openEnds);
+
+    const straight = Array.from(old.partIndex).indexOf(partIndexOf(RENUMBERED_STRAIGHT_PART));
+    const matrices = Float64Array.from(old.matrices);
+    turnedAboutItsOrigin(matrices, straight, OFF_FIELD_RADIANS);
+    const turned = modelTrackEnds(
+      withPlacedTrackParts(
+        { ...old, matrices },
+        bundle.parts,
+        placedCatalogSubParts(bundle.trackCatalog),
+      ),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    expect(turned.uncertified).toEqual([{ partId: STRAIGHT_PART, reason: "overLimit" }]);
+    expect(turned.unidentified).toEqual([
+      { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
+    ]);
+  });
+
+  it("a library part whose geometry places a catalog piece at identity reads as exactly one of that piece", () => {
+    const own = asModel(cornerRun());
+    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
+    const placesTrack = (bundle.trackCatalog.placedBy ?? []).map(({ part }) => part);
+    const expected = modelTrackEnds(own, bundle.parts, bundle.trackCatalog);
+    const placed = withPlacedTrackParts(
+      old,
+      bundle.parts,
+      placedCatalogSubParts(bundle.trackCatalog),
+    );
+    const ends = modelTrackEnds(placed, bundle.parts, bundle.trackCatalog);
+    expect(placesTrack).toContain(RENUMBERED_STRAIGHT_PART);
+    expect({ uncertified: ends.uncertified, pieces: ends.pieces, openEnds: ends.openEnds }).toEqual(
+      {
+        uncertified: [],
+        pieces: expected.pieces,
+        openEnds: expected.openEnds,
+      },
+    );
   });
 
   it("reports a curve turned 0.1° off the field and joins nothing to it", () => {
@@ -400,8 +477,8 @@ describe("modelTrackEnds", () => {
     const exit = straight.connectors[1]?.pose;
     if (!exit) throw new Error("the straight has no exit");
     drawing.applyTrack(
-      drawing.pieceChange(
-        bundle.trackCatalog.pieces.indexOf(straight),
+      drawing.arrangementChange(
+        drawing.arrangementOfPiece(bundle.trackCatalog.pieces.indexOf(straight)),
         attachPose16(exit, runEnd),
         0,
       ),

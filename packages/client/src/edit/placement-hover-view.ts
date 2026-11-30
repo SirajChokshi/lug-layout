@@ -10,7 +10,6 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  STATUS_UNVERIFIED,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
@@ -22,6 +21,7 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
+import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
 
 function sectionProfile(code: number): SectionProfile {
   switch (code) {
@@ -46,7 +46,7 @@ export function connectorKind(
   shapes: SnapShapes,
   shape: number,
   gender: number,
-  studShapes: ReadonlySet<number>,
+  studShapes: Pick<ReadonlySet<number>, "has">,
 ): ConnectorKindView {
   const male = gender === GENDER_MALE;
   const first = shapes.firstSection(shape);
@@ -73,7 +73,6 @@ interface MateTally {
   readonly joints: Set<number>;
   readonly partners: Map<number, PlacedModelView>;
   inferred: number;
-  unverified: number;
 }
 
 type PlacedView = (owner: number) => PlacedModelView | null;
@@ -269,7 +268,7 @@ const canonicalRows = new CanonicalRows();
 export function mateCounts(
   report: MateReport,
   shapes: SnapShapes,
-  studShapes: ReadonlySet<number>,
+  studShapes: Pick<ReadonlySet<number>, "has">,
   placedView: PlacedView,
 ): ReadonlyArray<HoverMateCount> {
   const rows = canonicalRows;
@@ -290,7 +289,6 @@ export function mateCounts(
         joints: new Set(),
         partners: new Map(),
         inferred: 0,
-        unverified: 0,
       };
       tallies.set(key, tally);
     }
@@ -308,7 +306,6 @@ export function mateCounts(
     const partner = rows.views[k] ?? null;
     if (partner) tally.partners.set(report.partner[k] ?? NO_PARTNER, partner);
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
-    if (report.status[k] === STATUS_UNVERIFIED) tally.unverified++;
   }
   rows.views.fill(null, 0, report.count);
   return hoverCounts(tallies);
@@ -323,19 +320,16 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
     inferred: tally.inferred,
-    unverified: tally.unverified,
   }));
 }
 
 export function refusalText(heldLabel: string, hit: HoverRefusalHit | null): string {
-  if (!hit) {
-    return `${heldLabel} has nothing to rest on here: none of its connectors mate, and it isn't on the table`;
-  }
+  if (!hit) return `${heldLabel}: nothing to rest on`;
   const part = hit.partLabel || hit.part;
   const model = hit.placed.label || hit.placed.item;
-  return `${heldLabel} would overlap ${part}'s bounds in ${model} at cell ${hit.cellX}, ${hit.cellZ}`;
+  return `${heldLabel} overlaps ${part} in ${model}`;
 }
 
-export function failedLoadText(subject: string, neighbour: string, place: string): string {
-  return `${subject} can't be placed ${place}: ${neighbour}'s connector data didn't load.`;
+export function blockRefusalText(label: string, block: TrackBlockView): string {
+  return `${label} would ${trackBlockText(block)}`;
 }

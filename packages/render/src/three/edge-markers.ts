@@ -11,7 +11,7 @@ import {
   Vector3,
   type TypedArray,
 } from "three/webgpu";
-import type { EdgeMarker, MarkerKind } from "../scene-backend.ts";
+import { MARKER_COLORS, type EdgeMarker, type MarkerKind } from "../scene-backend.ts";
 import {
   addSlotAttributes,
   OVERLAY_SLOT_FLOATS,
@@ -23,11 +23,6 @@ import {
 } from "./overlay-slots.ts";
 import { EDGE_MARKER_RENDER_ORDER } from "./render-orders.ts";
 
-const EDGE_MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
-  joined: 0x1fbf4a,
-  open: 0xffb000,
-  mismatch: 0xe0202a,
-};
 const UNTURNED = new Quaternion();
 
 interface BoxTemplate {
@@ -60,9 +55,9 @@ export class EdgeMarkers {
   private readonly mesh: Mesh<InstancedBufferGeometry, OverlaySlotMaterial>;
   private readonly template = unitBox();
   private readonly kindColors: Readonly<Record<MarkerKind, Color>> = {
-    joined: new Color(EDGE_MARKER_COLORS.joined),
-    open: new Color(EDGE_MARKER_COLORS.open),
-    mismatch: new Color(EDGE_MARKER_COLORS.mismatch),
+    joined: new Color(MARKER_COLORS.joined),
+    open: new Color(MARKER_COLORS.open),
+    mismatch: new Color(MARKER_COLORS.mismatch),
   };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;

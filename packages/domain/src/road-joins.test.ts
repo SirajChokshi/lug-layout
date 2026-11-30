@@ -12,7 +12,6 @@ import {
   roadwayCells,
   type RoadJoinReport,
   type RoadPlacement,
-  type RoadPlacementJoin,
   type RoadSide,
   type RoadSurface,
 } from "./road-joins.ts";
@@ -963,7 +962,6 @@ describe("road joins on seeded layouts", () => {
   });
 });
 
-const NETWORKS = 2000;
 const DIFFERENTIAL_TIMEOUT_MS = 30_000;
 const MAX_STEPS = 12;
 const HALF_STUD_LDU = STUD / 2;
@@ -1020,43 +1018,6 @@ function strokeNetwork(
   }
   return placements.map((placement, k) => ({ ...placement, id: ids[k] ?? 0 }));
 }
-
-function joinFromReport(report: RoadJoinReport, id: number): RoadPlacementJoin {
-  const overlap = report.overlaps.find(([a, b]) => a === id || b === id);
-  return {
-    mismatched: report.segments.some((s) => s.placement === id && s.status === "mismatch"),
-    overlapPartner: overlap ? (overlap[0] === id ? overlap[1] : overlap[0]) : null,
-  };
-}
-
-describe("placementJoin", () => {
-  it(
-    "equals a fresh report's mismatch and first overlap for every placement of 2,000 generated road strokes, from one refilled network",
-    () => {
-      const random = seeded(0x60ad);
-      const surfaces = everySurface();
-      const reused = new RoadNetwork([]);
-      const seen = { mismatched: 0, overlapped: 0, clean: 0 };
-      for (let n = 0; n < NETWORKS; n++) {
-        const placements = strokeNetwork(random, surfaces);
-        const report = new RoadNetwork(placements).report();
-        reused.clear();
-        for (const placement of placements) reused.add(placement);
-        for (const { id } of placements) {
-          const expected = joinFromReport(report, id);
-          expect(reused.placementJoin(id)).toEqual(expected);
-          if (expected.mismatched) seen.mismatched++;
-          if (expected.overlapPartner !== null) seen.overlapped++;
-          if (!expected.mismatched && expected.overlapPartner === null) seen.clean++;
-        }
-      }
-      expect(seen.mismatched).toBeGreaterThan(0);
-      expect(seen.overlapped).toBeGreaterThan(0);
-      expect(seen.clean).toBeGreaterThan(0);
-    },
-    DIFFERENTIAL_TIMEOUT_MS,
-  );
-});
 
 const EDIT_SEQUENCES = 300;
 const EDITS_PER_SEQUENCE = 24;
@@ -1131,8 +1092,6 @@ describe("road network kept up to date by adds and removes", () => {
           const ask = pick(random, asks);
           const pose = probeNear(random, pick(random, live.length > 0 ? live : pool));
           expect(ask(network, pose)).toEqual(ask(fresh, pose));
-          const asked = live.length > 0 ? pick(random, live).id : 0;
-          expect(network.placementJoin(asked)).toEqual(fresh.placementJoin(asked));
         }
       }
       expect(Object.values(seen).every((count) => count > 0)).toBe(true);

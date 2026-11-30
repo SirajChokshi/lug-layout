@@ -30,8 +30,12 @@ import {
   writeSlotMatrices,
   XYZ_FLOATS,
 } from "./overlay-slots.ts";
-import { ProjectedOpaqueOrder } from "./projected-opaque-order.ts";
+import { ProjectedTransparentOrder } from "./projected-transparent-order.ts";
 import { TRACK_END_GROUP_ORDER, TRACK_END_RENDER_ORDER } from "./render-orders.ts";
+
+export const TRACK_END_ARROW_LENGTH_LDU = 30;
+
+export type TrackEndScale = (marker: TrackEndMarker) => number;
 
 const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
@@ -39,7 +43,6 @@ const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   target: 0x1fbf4a,
 };
 const ARROW_RADIUS_LDU = 16;
-const ARROW_LENGTH_LDU = 30;
 const ARROW_LIFT_LDU = 44;
 const ARROW_SEGMENTS = 12;
 const POST_WIDTH_LDU = 8;
@@ -66,9 +69,9 @@ interface ArrowTemplate {
 }
 
 function headGeometry(): ConeGeometry {
-  const cone = new ConeGeometry(ARROW_RADIUS_LDU, ARROW_LENGTH_LDU, ARROW_SEGMENTS);
+  const cone = new ConeGeometry(ARROW_RADIUS_LDU, TRACK_END_ARROW_LENGTH_LDU, ARROW_SEGMENTS);
   cone.rotateZ(-Math.PI / 2);
-  cone.translate(ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU, 0);
+  cone.translate(TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU, 0);
   return cone;
 }
 
@@ -125,7 +128,7 @@ function markerAt(markers: ReadonlyArray<TrackEndMarker>, arrow: number): TrackE
 
 class TrackEndArrowMaterial extends OverlaySlotMaterial {
   constructor() {
-    super({ depthTest: false });
+    super({ depthTest: false, transparent: true });
   }
 
   override setupPositionView(): Node<"vec3"> {
@@ -138,7 +141,7 @@ export class TrackEndArrows {
   readonly group = new Group();
   private readonly mesh: Mesh<InstancedBufferGeometry, TrackEndArrowMaterial>;
   private readonly template = arrowTemplate();
-  private readonly projection = new ProjectedOpaqueOrder();
+  private readonly projection = new ProjectedTransparentOrder();
   private readonly kindColors: Readonly<Record<TrackEndKind, Color>> = {
     open: new Color(TRACK_END_COLORS.open),
     gap: new Color(TRACK_END_COLORS.gap),
@@ -152,13 +155,13 @@ export class TrackEndArrows {
   private readonly arrowPosition = new Vector3();
   private readonly arrowTurn = new Euler();
   private readonly arrowQuaternion = new Quaternion();
-  private readonly unitScale = new Vector3(1, 1, 1);
+  private readonly arrowScale = new Vector3();
   private readonly arrowLocal = new Matrix4();
   private readonly arrowWorld = new Matrix4();
   private readonly partWorld = new Matrix4();
   private readonly partNormal = new Matrix3();
 
-  constructor() {
+  constructor(private readonly scaleOf: TrackEndScale) {
     this.group.renderOrder = TRACK_END_GROUP_ORDER;
     this.group.matrixAutoUpdate = false;
     this.mesh = new Mesh(this.geometryFor(this.slots), new TrackEndArrowMaterial());
@@ -194,7 +197,8 @@ export class TrackEndArrows {
       this.arrowPosition.set(marker.xLdu - renderOriginX, marker.yLdu, marker.zLdu - renderOriginZ);
       this.arrowTurn.set(0, -marker.headingRadians, 0);
       this.arrowQuaternion.setFromEuler(this.arrowTurn);
-      this.arrowLocal.compose(this.arrowPosition, this.arrowQuaternion, this.unitScale);
+      this.arrowScale.setScalar(this.scaleOf(marker));
+      this.arrowLocal.compose(this.arrowPosition, this.arrowQuaternion, this.arrowScale);
       this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
       this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
       this.partNormal.getNormalMatrix(this.partWorld);

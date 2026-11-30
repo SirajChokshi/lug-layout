@@ -30,13 +30,15 @@ import {
   INSTANCE_MATRIX_FLOATS,
   type ChunkInstances,
   type FarModelPlacement,
+  type IPlanSceneBackend,
   type ISceneBackend,
   type WorldBox,
 } from "@brr/render";
 import { CellWindowIndex } from "./cell-window-index.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
-import { planShapeOf } from "./plan-shapes.ts";
+import { PlanChunks } from "./plan-chunks.ts";
+import { PlanShapes } from "./plan-shapes.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
@@ -474,6 +476,7 @@ class PlacedEntry implements PlacedModel {
   readonly x: number;
   readonly yLdu: number;
   readonly z: number;
+  readonly rot: number;
   readonly cos: number;
   readonly sin: number;
 
@@ -484,10 +487,12 @@ class PlacedEntry implements PlacedModel {
     readonly placeable: Placeable,
     chunkOrigins: Map<number, readonly [number, number]>,
     carriedTrack: CarriedTrackSource,
+    planShapes: PlanShapes,
   ) {
     this.pose = new LatticePose(handle.x, handle.z, handle.rot);
     this.x = handle.x;
     this.z = handle.z;
+    this.rot = handle.rot;
     this.yLdu = handle.yPlates * PLATE_LDU;
     this.cos = this.pose.cos;
     this.sin = this.pose.sin;
@@ -496,7 +501,7 @@ class PlacedEntry implements PlacedModel {
     this.markCells(chunkOrigins);
     this.box = this.worldBox();
     const carried = carriedTrack(placeable, handle);
-    this.shape = planShapeOf(placeable, handle.rot, carried?.instances ?? NO_INSTANCES);
+    this.shape = planShapes.of(placeable, handle.rot, carried?.instances ?? NO_INSTANCES);
     this.carried =
       carried === null
         ? null
@@ -1091,6 +1096,7 @@ export class PlacedChunks {
   private readonly byColumnChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
+  private readonly planShapes = new PlanShapes();
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private touchEpoch = 0;
@@ -1108,10 +1114,15 @@ export class PlacedChunks {
     entry.indexColumns(this.columns);
   };
 
+  private readonly planChunks: PlanChunks;
+
   constructor(
     private readonly backend: ISceneBackend,
+    plan: IPlanSceneBackend,
     private readonly carriedTrack: CarriedTrackSource = NO_CARRIED_TRACK,
-  ) {}
+  ) {
+    this.planChunks = new PlanChunks(plan);
+  }
 
   private farModelOf(placeable: Placeable): number | null {
     return this.farModels.get(placeable) ?? placeable.farModel;
@@ -1172,16 +1183,44 @@ export class PlacedChunks {
     this.farModels.delete(previous);
     const touched = new Set<number>();
     const removed: PlacedModel[] = [];
-    const added: PlacedModel[] = [];
-    for (const entry of this.entries.filter((placed) => placed.placeable === previous)) {
-      const detached = this.detach(entry.handle);
-      detached.addRebuildKeys(touched, this.hasAntiStudCovers);
-      removed.push(detached);
-      const replaced = this.insert(detached.placement, detached.handle, next);
-      replaced.addRebuildKeys(touched, this.hasAntiStudCovers);
+    const added: PlacedEntry[] = [];
+    for (let index = 0; index < this.entries.length; index++) {
+      const entry = this.entries[index];
+      if (entry?.placeable !== previous) continue;
+      entry.addRebuildKeys(touched, this.hasAntiStudCovers);
+      const replaced = new PlacedEntry(
+        entry.id,
+        entry.placement,
+        entry.handle,
+        next,
+        this.chunkOrigins,
+        this.carriedTrack,
+        this.planShapes,
+      );
+      this.entries[index] = replaced;
+      this.planChunks.remove(entry);
+      this.planChunks.add(replaced);
+      removed.push(entry);
       added.push(replaced);
     }
+    if (added.length === 0) return { added, removed, report: this.rebuild(touched) };
+    this.changes++;
+    this.reindex();
+    for (const entry of added) {
+      if (this.farModelOf(entry.placeable) !== null) this.showFarModel(entry);
+      entry.addRebuildKeys(touched, this.hasAntiStudCovers);
+    }
     return { added, removed, report: this.rebuild(touched) };
+  }
+
+  private reindex(): void {
+    this.live.clear();
+    this.byChunk.clear();
+    this.byFootprintChunk.clear();
+    this.byAntiStudChunk.clear();
+    this.byColumnChunk.clear();
+    this.byBoxChunk.clear();
+    for (const entry of this.entries) this.index(entry);
   }
 
   touching(box: WorldBox, out: PlacedModel[]): void {
@@ -1304,6 +1343,7 @@ export class PlacedChunks {
     this.byColumnChunk.clear();
     this.byBoxChunk.clear();
     this.chunkStuds.clear();
+    this.planChunks.clear();
     this.entries.length = 0;
     this.changes++;
     this.live.clear();
@@ -1321,11 +1361,18 @@ export class PlacedChunks {
       placeable,
       this.chunkOrigins,
       this.carriedTrack,
+      this.planShapes,
     );
     this.entries.push(entry);
     this.changes++;
-    this.live.add(entry);
     if (this.farModelOf(placeable) !== null) this.showFarModel(entry);
+    this.index(entry);
+    this.planChunks.add(entry);
+    return entry;
+  }
+
+  private index(entry: PlacedEntry): void {
+    this.live.add(entry);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
       const key = chunks.keyAt(row);
@@ -1344,7 +1391,6 @@ export class PlacedChunks {
       if (models) models.push(entry);
       else column.set(cz, [entry]);
     });
-    return entry;
   }
 
   private forBoxChunks(entry: PlacedEntry, visit: (chunkX: number, chunkZ: number) => void): void {
@@ -1363,6 +1409,7 @@ export class PlacedChunks {
     this.entries.splice(index, 1);
     this.changes++;
     this.live.delete(entry);
+    this.planChunks.remove(entry);
     this.backend.setFarModel(entry.id, null);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
@@ -1395,6 +1442,7 @@ export class PlacedChunks {
       instances += built.count;
       studs += built.studs.count;
     }
+    this.planChunks.flush();
     return { chunks, instances, studs };
   }
 

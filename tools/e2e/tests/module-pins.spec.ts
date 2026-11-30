@@ -297,14 +297,22 @@ test("a generated holed module snaps flush onto a pinned one in assist mode and 
   const beyondAcross = (neighbourhood?.cells ?? 0) + 1;
   await editor.hoverPlacementAt(partner, seam.cursorAt(0, beyondAcross));
   const assistBeyond = await editor.hoverIn("assist");
+  const roadSnappedBeyond = (await editor.snapState()) === "snapped";
   await page.keyboard.press(TOGGLE_KEY);
   const preciseBeyond = await editor.hoverIn("precise");
   await page.keyboard.press(TOGGLE_KEY);
   await editor.hoverIn("assist");
-  expect(
-    [assistBeyond.x, assistBeyond.z, placementVerdict(assistBeyond.placement)],
-    `seed ${pair.seed}: ${beyondAcross} studs in, beyond the neighbourhood, assist gives exactly the precise result`,
-  ).toEqual([preciseBeyond.x, preciseBeyond.z, placementVerdict(preciseBeyond.placement)]);
+  if (roadSnappedBeyond) {
+    expect(
+      assistBeyond.placement?.accepted,
+      `seed ${pair.seed}: ${beyondAcross} studs in, beyond the neighbourhood, road snap moves assist only onto a pose the solver accepts`,
+    ).toBe(true);
+  } else {
+    expect(
+      [assistBeyond.x, assistBeyond.z, placementVerdict(assistBeyond.placement)],
+      `seed ${pair.seed}: ${beyondAcross} studs in, beyond the neighbourhood, assist gives exactly the precise result`,
+    ).toEqual([preciseBeyond.x, preciseBeyond.z, placementVerdict(preciseBeyond.placement)]);
+  }
   expect(
     hit(preciseBeyond),
     `seed ${pair.seed}: ${beyondAcross} studs in is refused with a real hit (${JSON.stringify(preciseBeyond.placement?.hit)})`,

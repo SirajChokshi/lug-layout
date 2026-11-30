@@ -1,135 +1,114 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import type { TrackEnd } from "@brr/schema/bundle";
+import { CERTIFIED_RESIDUAL_LIMIT_LDU, ZETA16_STEP_RADIANS } from "@brr/math";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { walkPart } from "../ldraw/walk.ts";
-import { encodeZeta16, type TrackEnd } from "@brr/schema/bundle";
-import {
-  CERTIFIED_RESIDUAL_LIMIT_LDU,
-  findZeta16Representation,
-  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-  UNROUNDED_TOLERANCE_LDU,
-  ZETA16_ORDER,
-  ZETA16_STEP_RADIANS,
-  type FieldRepresentation,
-} from "@brr/math";
+import { memoized, nativeTrack, rootsOf } from "./native-track.ts";
+import { exactPlanPoint, type ExactPlanPoint, type RationalPoint } from "./plan-geometry.ts";
 
 export const LDU_PER_STUD = 20;
 export const PART_FRAME_HEADING_GRID = ZETA16_STEP_RADIANS / 2;
 export { CERTIFIED_RESIDUAL_LIMIT_LDU };
-const MARKERS_PATH = fileURLToPath(new URL("./track-end-markers.json", import.meta.url));
 
-export interface TrackEndMarker {
-  readonly file: string;
-  readonly outwardSign: 1 | -1;
-}
-
-export interface MarkerEnd {
-  readonly marker: string;
+export interface TrackEndPose {
+  readonly provenance: string;
   readonly x: number;
   readonly z: number;
   readonly outward: number;
   readonly toleranceLdu: number;
 }
 
-function summarize(field: FieldRepresentation): NonNullable<TrackEnd["fieldSearch"]> {
+export interface FaceTrackEnd extends TrackEndPose {
+  readonly face: readonly [ExactPlanPoint, ExactPlanPoint];
+  readonly outwardNormal: ExactPlanPoint;
+}
+
+export interface PartTrackEnds {
+  readonly ends: ReadonlyArray<FaceTrackEnd>;
+  readonly relative: ReadonlyArray<TrackEnd>;
+  readonly entryInward: number | null;
+}
+
+interface NativeEnd extends TrackEndPose {
+  readonly face: readonly [RationalPoint, RationalPoint];
+  readonly outwardNormal: RationalPoint;
+}
+
+interface NativeEnds {
+  readonly part: string;
+  readonly ends?: ReadonlyArray<NativeEnd>;
+  readonly relative?: ReadonlyArray<TrackEnd>;
+  readonly entryInward?: number | null;
+  readonly error?: string;
+}
+
+const endsByLibrary = new WeakMap<LdrawLibrary, Map<string, PartTrackEnds>>();
+
+function relativeEnd(end: TrackEnd): TrackEnd {
   return {
-    bestResidualLdu: field.residual * LDU_PER_STUD,
-    solutionCount: field.solutionCount,
+    marker: end.marker,
+    xStuds: end.xStuds,
+    zStuds: end.zStuds,
+    headingSteps: end.headingSteps,
+    headingResidualDegrees: end.headingResidualDegrees,
+    toleranceLdu: end.toleranceLdu,
+    fieldSearch:
+      end.fieldSearch === null || end.fieldSearch === undefined
+        ? null
+        : {
+            bestResidualLdu: end.fieldSearch.bestResidualLdu,
+            solutionCount: end.fieldSearch.solutionCount,
+          },
+    fieldCertified: end.fieldCertified,
+    coefficients: end.coefficients,
   };
 }
 
-export function loadTrackEndMarkers(): ReadonlyArray<TrackEndMarker> {
-  const parsed: unknown = JSON.parse(readFileSync(MARKERS_PATH, "utf8"));
-  if (typeof parsed !== "object" || parsed === null || !("markers" in parsed)) {
-    throw new Error("track-end-markers.json: missing markers");
-  }
-  const { markers } = parsed;
-  if (!Array.isArray(markers)) throw new Error("track-end-markers.json: markers must be an array");
-  return markers.map((value: unknown) => {
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !("file" in value) ||
-      !("outward" in value)
-    ) {
-      throw new Error("track-end-markers.json: each marker needs file and outward");
-    }
-    const { file, outward } = value;
-    if (typeof file !== "string" || (outward !== "+x" && outward !== "-x")) {
-      throw new Error(`track-end-markers.json: bad marker ${JSON.stringify(value)}`);
-    }
-    return { file, outwardSign: outward === "+x" ? 1 : -1 };
+function decoded(row: NativeEnds): PartTrackEnds {
+  if (row.error !== undefined) throw new Error(row.error);
+  return {
+    ends: (row.ends ?? []).map((end) => ({
+      provenance: end.provenance,
+      x: end.x,
+      z: end.z,
+      outward: end.outward,
+      toleranceLdu: end.toleranceLdu,
+      face: [exactPlanPoint(end.face[0]), exactPlanPoint(end.face[1])],
+      outwardNormal: exactPlanPoint(end.outwardNormal),
+    })),
+    relative: (row.relative ?? []).map(relativeEnd),
+    entryInward: row.entryInward ?? null,
+  };
+}
+
+export function prefetchTrackEnds(library: LdrawLibrary, parts: ReadonlyArray<string>): void {
+  const known = endsByLibrary.get(library);
+  const wanted = parts.filter((part) => known?.has(part) !== true);
+  if (wanted.length === 0) return;
+  const rows = nativeTrack({ op: "ends", roots: rootsOf(library), parts: wanted }) as NativeEnds[];
+  for (const row of rows) memoized(endsByLibrary, library, row.part, () => decoded(row));
+}
+
+export function partTrackEnds(library: LdrawLibrary, part: string): PartTrackEnds {
+  return memoized(endsByLibrary, library, part, () => {
+    const [row] = nativeTrack({
+      op: "ends",
+      roots: rootsOf(library),
+      parts: [part],
+    }) as NativeEnds[];
+    if (row === undefined) throw new Error(`track-geometry returned no ends for ${part}`);
+    return decoded(row);
   });
 }
 
-export function findTrackEnds(
-  library: LdrawLibrary,
-  part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
-): ReadonlyArray<MarkerEnd> {
-  const bySign = new Map(markers.map((marker) => [marker.file, marker.outwardSign]));
-  const ends: MarkerEnd[] = [];
-  walkPart(library, `${part}.dat`, {
-    reference: (placed) => {
-      const sign = bySign.get(placed.file);
-      if (sign === undefined) return "descend";
-      const [a, , , , , , g, , , x, , z] = placed.world;
-      const duplicate = ends.some(
-        (end) => Math.hypot(end.x - x, end.z - z) < UNROUNDED_TOLERANCE_LDU,
-      );
-      if (!duplicate) {
-        ends.push({
-          marker: placed.file,
-          x,
-          z,
-          outward: Math.atan2(g * sign, a * sign),
-          toleranceLdu: Math.max(placed.positionToleranceLdu, UNROUNDED_TOLERANCE_LDU),
-        });
-      }
-      return "skip";
-    },
-  });
-  return ends.toSorted((p, q) => p.x - q.x || p.z - q.z);
+export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
+  return partTrackEnds(library, part).ends;
 }
 
-function normalizeAngle(angle: number): number {
-  const turn = 2 * Math.PI;
-  return ((angle % turn) + turn) % turn;
+export function relativeTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<TrackEnd> {
+  return partTrackEnds(library, part).relative;
 }
 
-export function entryInwardAngle(entry: MarkerEnd): number {
-  return Math.round((entry.outward + Math.PI) / PART_FRAME_HEADING_GRID) * PART_FRAME_HEADING_GRID;
-}
-
-export function relativeToEntry(ends: ReadonlyArray<MarkerEnd>): ReadonlyArray<TrackEnd> {
-  const entry = ends[0];
-  if (entry === undefined) return [];
-  const inward = entryInwardAngle(entry);
-  const cos = Math.cos(-inward);
-  const sin = Math.sin(-inward);
-  return ends.map((end) => {
-    const dx = end.x - entry.x;
-    const dz = end.z - entry.z;
-    const xStuds = (dx * cos - dz * sin) / LDU_PER_STUD;
-    const zStuds = (dx * sin + dz * cos) / LDU_PER_STUD;
-    const steps = normalizeAngle(end.outward - inward) / ZETA16_STEP_RADIANS;
-    const headingSteps = Math.round(steps) % ZETA16_ORDER;
-    const toleranceLdu = Math.max(end.toleranceLdu, entry.toleranceLdu);
-    const field = findZeta16Representation({ x: xStuds, y: zStuds }, toleranceLdu / LDU_PER_STUD);
-    const certified =
-      field !== undefined &&
-      field.solutionCount === 1 &&
-      field.residual * LDU_PER_STUD <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
-    return {
-      marker: end.marker,
-      xStuds,
-      zStuds,
-      headingSteps,
-      headingResidualDegrees: ((steps - Math.round(steps)) * ZETA16_STEP_RADIANS * 180) / Math.PI,
-      toleranceLdu,
-      fieldSearch: field === undefined ? null : summarize(field),
-      fieldCertified: certified,
-      coefficients: certified ? encodeZeta16(field.coefficients) : null,
-    };
-  });
+export function entryInwardOf(library: LdrawLibrary, part: string): number {
+  const inward = partTrackEnds(library, part).entryInward;
+  if (inward === null) throw new Error(`${part} has no track end`);
+  return inward;
 }

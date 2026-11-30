@@ -16,7 +16,7 @@ import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
-import { TRACK_ITEM_ID } from "../src/edit/track-edit-session.ts";
+import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 
@@ -29,7 +29,6 @@ const TILE = 640;
 const HOVER_CALLS = Number(process.env["HOVER_CALLS"] ?? 400);
 const SETS = Number(process.env["SETS"] ?? 4);
 const SET_ITEM = "omr:10185-1";
-const STROKE_CALLS = 120;
 const GATE_WARMUP = 1000;
 const GATE_MOVES = 100;
 const GATE_WINDOWS = 5;
@@ -67,7 +66,7 @@ const TRACK_DRAWING_CALLBACKS: ReadonlyArray<string> = [
   "carriedParts",
 ];
 const HELD_TRACK: ReadonlyArray<string> = ["latticeFrame", "heldPieces", "heldRuns"];
-const CARRIED_TRACK_ITEM = "generated:mils-rail-straight";
+const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
 const WARMUP = 40;
@@ -125,6 +124,7 @@ class Backend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -436,25 +436,6 @@ for (let i = 0; i < SETS; i++) {
 }
 const setParts = editor.dump().placements.x.length - FIELD * FIELD;
 if (setParts !== SETS) throw new Error(`placed ${setParts} of ${SETS} ${SET_ITEM}`);
-const kit = editor.snapshot().roadKits.find((k) => k.label.startsWith("Dark Bluish Grey"));
-if (!kit) throw new Error("no Dark Bluish Grey road kit");
-editor.chooseItem(kit.id);
-const strokeZ = setsZ + TILE;
-move(minX - TILE, strokeZ);
-editor.dragStart(0, 0);
-await time(
-  `road stroke: 2 to ${SETS + 1} tiles along the front of ${SETS} ${SET_ITEM}`,
-  STROKE_CALLS,
-  (i) => {
-    move(minX + (i % 2 === 0 ? SETS - 1 : 0) * TILE, strokeZ);
-    editor.dragMove(0, 0);
-  },
-  () => {
-    const stroke = editor.snapshot().roadStroke;
-    return `tiles=${stroke?.tiles ?? 0} issues=${stroke?.issues.length ?? "-"}`;
-  },
-);
-editor.cancelGesture();
 
 interface ProfileNode {
   readonly id: number;
@@ -644,7 +625,7 @@ await sampledFill({
   mustRun: ["roadUnder"],
   atZero: true,
 });
-editor.chooseItem(TRACK_ITEM_ID);
+editor.chooseItem(defaultTrackTool(editor.snapshot().trackTools));
 const trackZ = minZ - 12 * TILE;
 backend.aim(minX, trackZ);
 editor.pointerMove(0, 0);
@@ -663,7 +644,7 @@ await sampledFill({
   atZero: true,
 });
 await sampledFill({
-  name: "fill move: 4 x 4 MILS rail straights, which carry track, on empty ground, with track laid",
+  name: "fill move: 4 x 4 7936-1 level crossings, which carry track, on empty ground, with track laid",
   item: CARRIED_TRACK_ITEM,
   side: 4,
   ...emptyGround,
