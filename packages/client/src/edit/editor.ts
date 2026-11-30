@@ -182,18 +182,12 @@ import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type {
   HoverRefusalHit,
-  HoverWait,
   PlacedModelView,
   PlacementHover,
   PlacementMode,
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
-import {
-  blockRefusalText,
-  failedLoadText,
-  mateCounts,
-  refusalText,
-} from "./placement-hover-view.ts";
+import { blockRefusalText, mateCounts, refusalText } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import {
@@ -205,7 +199,6 @@ import {
   clashOut,
 } from "../trains/part-clash.ts";
 import {
-  NOT_WAITING,
   placementChoice,
   type IPlacementSearch,
   type PlacementChoice,
@@ -843,7 +836,6 @@ interface ScopedBom {
 interface PlacementCheck {
   aim: RailAim | null;
   yPlates: number;
-  waitingOn: number;
   refusal: string | null;
   trackBlock: TrackBlockView | null;
 }
@@ -892,7 +884,6 @@ function placementRefused(check: PlacementCheck, seat: SeatOnRails): boolean {
   return (
     kind === "refused" ||
     kind === "waiting" ||
-    check.waitingOn !== NOT_WAITING ||
     (seat === "refused" && kind === "seat") ||
     check.refusal !== null ||
     check.trackBlock !== null
@@ -1058,8 +1049,7 @@ interface Copied {
 
 type ModelStranding =
   | { readonly kind: "none" }
-  | { readonly kind: "stranded"; readonly model: PlacedModel }
-  | { readonly kind: "waiting"; readonly model: PlacedModel; readonly failed: boolean };
+  | { readonly kind: "stranded"; readonly model: PlacedModel };
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
 
@@ -1273,10 +1263,6 @@ function refusedAt(
 
 function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
-}
-
-function waitingText(subject: string, neighbour: string, checked: string): string {
-  return `${subject}: ${neighbour} beside it is still reading its connectors, so ${checked} can't be checked yet.`;
 }
 
 function remedy(action: GroupAction, other: string): string {
@@ -1578,7 +1564,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly check: PlacementCheck = {
     aim: null,
     yPlates: 0,
-    waitingOn: NOT_WAITING,
     refusal: null,
     trackBlock: null,
   };
@@ -1668,7 +1653,6 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsPreview: ReadonlyArray<LabelView> = NO_LABELS;
   private lastLabels: ReadonlyArray<LabelView> = NO_LABELS;
   private readonly searchIds = new Map<number, number>();
-  private readonly awaitingIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly connected = new Map<string, Connected>();
   private studShapeFlags = new Uint8Array(0);
@@ -1677,11 +1661,6 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly frozenVolumes = new Map<string, FrozenVolumes>();
   private replayReachLdu: number | null = null;
-  private waitingFill: {
-    readonly placeable: Placeable;
-    readonly rot: number;
-    readonly eventTimeMs: number;
-  } | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
   private nextSearchId = 1;
@@ -2183,7 +2162,7 @@ export class Editor implements IEditor, IEditedWorld {
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
       if (!replaced) return;
-      const id = this.searchIds.get(replaced.id) ?? this.awaitingIds.get(replaced.id);
+      const id = this.searchIds.get(replaced.id);
       if (id !== undefined) this.searchModels.set(id, replaced);
       if (this.selection.swap(model, replaced)) swapped = true;
     });
@@ -2524,7 +2503,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   dragStart(ndcX: number, ndcY: number): boolean {
     this.cancelFill();
-    this.waitingFill = null;
     this.fillTool?.end();
     if (noteToolOf(this.state.mode) !== null) return this.noteDragStart(ndcX, ndcY);
     if (this.state.mode === "measure") return this.rulerDragStart(ndcX, ndcY);
@@ -2796,7 +2774,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode === "measure") this.setMeasuring(false);
     if (this.state.mode === "table") this.setTableTool(false);
     this.cancelFill();
-    this.waitingFill = null;
     if (id !== null && this.state.readOnly) return;
     const refusedPiece =
       id === null || this.state.allowThirdParty ? null : this.thirdPartyPiece(id);
@@ -3043,7 +3020,6 @@ export class Editor implements IEditor, IEditedWorld {
     const train = this.activeTrain;
     check.aim = train ? this.aimTrain(train, aimRay, rot % 2 === 1) : null;
     check.yPlates = RESTS_ON_TABLE_Y_PLATES;
-    check.waitingOn = NOT_WAITING;
     check.refusal = null;
     check.trackBlock = null;
     if (check.aim && check.aim.kind !== "off") return check;
@@ -3057,12 +3033,6 @@ export class Editor implements IEditor, IEditedWorld {
     const choice = this.tileChoice;
     this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
-    if (choice.waitingOn !== NOT_WAITING) {
-      const neighbour = this.searchModels.get(choice.waitingOn)?.placeable.label ?? "";
-      if (choice.waitFailed) check.refusal = failedLoadText(placeable.label, neighbour);
-      else check.waitingOn = choice.waitingOn;
-      return check;
-    }
     if (!choice.accepted) {
       check.refusal = refusalText(placeable.label, this.refusalHit(choice.overlap));
       return check;
@@ -3213,14 +3183,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       showGhost: (pose) =>
         this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot),
-      hoverWait: (choice) => this.hoverWait(choice),
     };
-  }
-
-  private hoverWait(choice: PlacementChoice): HoverWait | null {
-    if (choice.waitingOn === NOT_WAITING) return null;
-    const placed = this.placedViewOf(choice.waitingOn);
-    return placed ? { placed, failed: choice.waitFailed } : null;
   }
 
   private heldPoseRefusal(
@@ -3250,7 +3213,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.search.withdrawn(new Set(lifted.keys()), () =>
         this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice),
       );
-      if (choice.accepted || choice.waitingOn !== NOT_WAITING) break;
+      if (choice.accepted) break;
       const blocker = this.searchModels.get(choice.overlap.owner);
       if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return null;
       lifted.set(choice.overlap.owner, blocker);
@@ -3741,7 +3704,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose.yPlates = this.restingYPlatesAt(snap.x, snap.z);
     const choice = this.tileChoice;
     this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
-    if (!choice.accepted || choice.waitingOn !== NOT_WAITING) return false;
+    if (!choice.accepted) return false;
     if (this.heldPoseRefusal(placeable, pose) !== null) return false;
     this.search.evaluate(model, pose, this.snapMates);
     return this.snapMates.jointCount >= joints;
@@ -3936,7 +3899,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placement = this.assist.placement;
     if (!placement) return;
     const { pose } = placement;
-    if ((placement.waitingOn && !placement.waitingOn.failed) || this.assist.waitsOnShapes) {
+    if (this.assist.waitsOnShapes) {
       this.queueClick(this.clickedPick(active.id, eventTimeMs));
       return;
     }
@@ -4891,22 +4854,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
-    const reason = this.settleFill(fill, placeable);
-    if (reason.waitingOn !== NOT_WAITING) {
-      const neighbour = this.searchModels.get(reason.waitingOn)?.placeable.label ?? "";
-      this.waitingFill = { placeable, rot: this.ghostRot, eventTimeMs };
-      this.update({
-        fillDraft: null,
-        lastFill: {
-          item: placeable.id,
-          placed: 0,
-          refused: 0,
-          alreadyThere: 0,
-          reason: waitingText(placeable.label, neighbour, "the fill"),
-        },
-      });
-      return;
-    }
+    const refusal = this.settleFill(fill, placeable);
     const layerRefusal = this.layers.activeLayerRefusal();
     if (layerRefusal !== null) {
       fill.cancel();
@@ -4929,7 +4877,7 @@ export class Editor implements IEditor, IEditedWorld {
       placed: requests.length,
       refused: fill.refused,
       alreadyThere: fill.alreadyThere,
-      reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : reason.refusal,
+      reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
     };
     fill.cancel();
     if (requests.length > 0) this.dropFill(requests, eventTimeMs);
@@ -4964,19 +4912,14 @@ export class Editor implements IEditor, IEditedWorld {
     if (fill.reframe(placeable.box, this.ghostRot, gridLdu)) this.previewFill(fill);
   }
 
-  private settleFill(
-    fill: FillTool,
-    placeable: Placeable,
-  ): { readonly refusal: string | null; readonly waitingOn: number } {
+  private settleFill(fill: FillTool, placeable: Placeable): string | null {
     const rot = this.ghostRot;
     let reason: string | null = null;
-    let waitingOn = NOT_WAITING;
     const { placedRoads } = this;
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
       const z = fill.zAt(tile);
       const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
-      if (waitingOn === NOT_WAITING) waitingOn = check.waitingOn;
       const refused = placementRefused(check, "refused");
       const there = refused && this.alreadyPlacedAt(placeable, x, z, rot);
       if (refused && !there && reason === null) {
@@ -4984,7 +4927,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
     }
-    return { refusal: reason, waitingOn };
+    return reason;
   }
 
   private alreadyPlacedAt(placeable: Placeable, x: number, z: number, rot: number): boolean {
@@ -6075,7 +6018,7 @@ export class Editor implements IEditor, IEditedWorld {
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
     const ids = new Set<number>();
     for (const model of models) {
-      const id = this.searchIds.get(model.id) ?? this.awaitingIds.get(model.id);
+      const id = this.searchIds.get(model.id);
       if (id !== undefined) ids.add(id);
     }
     return ids;
@@ -6159,13 +6102,6 @@ export class Editor implements IEditor, IEditedWorld {
       const choice = this.groupChoice;
       const { model, volumes, boxes, technic } = connected;
       this.search.check(model, volumes, boxes, technic, pose, RESTS_ON_TABLE_Y_PLATES, choice);
-      if (choice.waitingOn !== NOT_WAITING) {
-        const neighbour = this.searchModels.get(choice.waitingOn)?.placeable.label ?? "";
-        const reason = choice.waitFailed
-          ? failedLoadText(placeable.label, neighbour)
-          : waitingText(placeable.label, neighbour, "it there");
-        return refusedAt(placeable.id, pose, reason);
-      }
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
       if (hit) return refusedAt(placeable.id, pose, refusalText(placeable.label, hit));
       if (choice.accepted) supported.add(component);
@@ -6246,17 +6182,6 @@ export class Editor implements IEditor, IEditedWorld {
     const stranding = this.strandedBy(new Set(chosen));
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
-    if (stranding.kind === "waiting") {
-      const waiting = stranding.model;
-      const own = chosen.includes(waiting);
-      const neighbour = own ? "its" : `${waiting.placeable.label}'s`;
-      const reason = stranding.failed
-        ? `${only.placeable.label}: ${neighbour} connector data didn't load, so ${verb} it can't be checked.`
-        : own
-          ? `${waiting.placeable.label}: its connectors are still being read, so ${verb} it can't be checked yet.`
-          : waitingText(only.placeable.label, waiting.placeable.label, `${verb} it`);
-      return refusedAt(waiting.placeable.id, waiting.handle, reason);
-    }
     const stranded = stranding.model;
     const left = stranded.placeable.label;
     const base = this.carrierAmong(stranded, chosen);
@@ -6312,7 +6237,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private carriersOf(model: PlacedModel): ReadonlyArray<number> {
     const id = this.searchIds.get(model.id);
-    if (id === undefined || !this.connectorTables.loaded(model.placeable)) return [];
+    if (id === undefined) return [];
     return this.search.restingOn(this.connectedOf(model.placeable).volumes, poseOf(model), id);
   }
 
@@ -6433,7 +6358,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { ok: false, issues: [{ path: "selection", message: KIT_SELECTION_REFUSED }] };
     }
     const { models, pieces } = this.selection;
-    const unheld = this.readingConnectors(models, "kit") ?? this.unheldInKit(models);
+    const unheld = this.unheldInKit(models);
     if (unheld) return { ok: false, issues: [unheld] };
     return { ok: true, value: this.memberRecords(models, pieces) };
   }
@@ -6470,19 +6395,7 @@ export class Editor implements IEditor, IEditedWorld {
     return { placements, track, placed };
   }
 
-  private readingConnectors(models: ReadonlyArray<PlacedModel>, saved: string): Issue | null {
-    const reading = models.find((model) => !this.connectorTables.loaded(model.placeable));
-    return reading
-      ? {
-          path: reading.placeable.label,
-          message: `is still reading its connectors; save the ${saved} once it has`,
-        }
-      : null;
-  }
-
   private unheldInPlan(planName: string, members: ReadonlyArray<PlacedModel>): Issue | null {
-    const reading = this.readingConnectors(members, "plan");
-    if (reading) return reading;
     const around = boxAround(members.map((model) => model.box));
     if (around === null) return null;
     const inside = new Set(members);
@@ -6733,74 +6646,19 @@ export class Editor implements IEditor, IEditedWorld {
   private searchable(model: PlacedModel): void {
     if (this.searchIds.has(model.id)) return;
     const { x, z, yPlates, rot } = model.handle;
-    if (!this.connectorTables.loaded(model.placeable)) {
-      if (this.awaitingIds.has(model.id)) return;
-      const awaiting = this.nextSearchId++;
-      this.search.awaitTables(awaiting, this.volumesOf(model.placeable), { x, z, yPlates, rot });
-      this.awaitingIds.set(model.id, awaiting);
-      this.searchModels.set(awaiting, model);
-      this.connectorTables.load(model.placeable).then(
-        () => {
-          if (!this.awaitingIds.has(model.id)) return;
-          for (const waiting of this.waitingFor(model.placeable)) {
-            this.searchable(waiting);
-            this.facts.noteSearchable(waiting);
-          }
-          this.queueFactFlush();
-          this.tablesArrived();
-        },
-        (error: unknown) => {
-          if (!this.awaitingIds.has(model.id)) return;
-          for (const [, id] of this.awaitingIds) {
-            if (this.searchModels.get(id)?.placeable.id === model.placeable.id) {
-              this.search.tablesFailed(id);
-            }
-          }
-          this.update({
-            catalogError: `${model.placeable.label}'s connector records can't be read: ${errorText(error)}`,
-          });
-          this.tablesArrived();
-        },
-      );
-      return;
-    }
-    const id = this.awaitingIds.get(model.id) ?? this.nextSearchId++;
-    this.awaitingIds.delete(model.id);
+    const id = this.nextSearchId++;
     const { model: connectors, volumes, boxes, technic } = this.connectedOf(model.placeable);
     this.search.add(id, connectors, volumes, boxes, technic, { x, z, yPlates, rot });
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
   }
 
-  private waitingFor(placeable: Placeable): ReadonlyArray<PlacedModel> {
-    const waiting: PlacedModel[] = [];
-    for (const id of this.awaitingIds.values()) {
-      const model = this.searchModels.get(id);
-      if (model?.placeable.id === placeable.id) waiting.push(model);
-    }
-    return waiting;
-  }
-
   private unsearchable(model: PlacedModel): void {
-    const id = this.searchIds.get(model.id) ?? this.awaitingIds.get(model.id);
+    const id = this.searchIds.get(model.id);
     if (id === undefined) return;
     this.search.remove(id);
     this.searchIds.delete(model.id);
-    this.awaitingIds.delete(model.id);
     this.searchModels.delete(id);
-  }
-
-  private tablesArrived(): void {
-    this.rehover();
-    const queued = this.queuedClick;
-    if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
-    const waiting = this.waitingFill;
-    const fill = this.fillTool;
-    if (!waiting || !fill || this.active !== waiting.placeable || fill.drafting) return;
-    this.waitingFill = null;
-    if (this.ghostRot !== waiting.rot) return;
-    if (fill.laid > 0) this.commitFill(fill, waiting.placeable, waiting.eventTimeMs);
-    this.rehover();
   }
 
   private solidsArrived(): void {
@@ -6825,12 +6683,6 @@ export class Editor implements IEditor, IEditedWorld {
         return NOT_STRANDED;
       case "stranded":
         return { kind: "stranded", model: this.searchModel(stranding.placement) };
-      case "waiting":
-        return {
-          kind: "waiting",
-          model: this.searchModel(stranding.placement),
-          failed: stranding.failed,
-        };
       default: {
         const unhandled: never = stranding;
         throw new Error(`unhandled stranding ${String(unhandled)}`);
@@ -6995,7 +6847,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
     this.searchIds.clear();
-    this.awaitingIds.clear();
     this.searchModels.clear();
     this.tracks.clearEnds();
     this.world = world;

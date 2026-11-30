@@ -333,7 +333,3 @@ export function refusalText(heldLabel: string, hit: HoverRefusalHit | null): str
 export function blockRefusalText(label: string, block: TrackBlockView): string {
   return `${label} would ${trackBlockText(block)}`;
 }
-
-export function failedLoadText(subject: string, neighbour: string): string {
-  return `${subject}: ${neighbour} didn't load`;
-}

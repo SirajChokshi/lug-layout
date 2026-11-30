@@ -13,7 +13,6 @@ import {
   type ConnectorSectionView,
   type HoverMateCount,
   type HoverRefusalHit,
-  type HoverWait,
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
@@ -369,7 +368,6 @@ function searching(placement: PlacementHover | null): boolean {
 function placementTone(hover: PlacementHoverInput): PlacementTone {
   const { placement } = hover;
   if (hover.waiting) return "waiting";
-  if (placement?.waitingOn) return placement.waitingOn.failed ? "refused" : "waiting";
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
@@ -418,13 +416,6 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
   return feedback;
 }
 
-function waitLine({ placed, failed }: HoverWait): PlacementLine {
-  const model = placed.label || placed.item;
-  return failed
-    ? line("refusal", `${UNPLACEABLE}: ${model} didn't load`)
-    : line("waiting", `Waiting for ${model}…`);
-}
-
 export function queuedText({ x, z }: QueuedPlacementView): string {
   return `Queued at ${studsText(x)}, ${studsText(z)}`;
 }
@@ -436,7 +427,6 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
 function heldLines(hover: PlacementHoverInput, tone: PlacementTone): PlacementLine[] {
   const { placement } = hover;
   if (hover.waiting) return [line("waiting", hover.waiting)];
-  if (placement?.waitingOn) return [waitLine(placement.waitingOn)];
   if (tone === "pending") return [line("pending", FINDING_A_FIT)];
   if (placement) return placementLines(hover, placement);
   return hover.refusal === null ? [] : [line("refusal", hover.refusal)];

@@ -73,7 +73,6 @@ const REFUSED: PlacementHover = {
   assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
   settled: true,
   turnSettled: true,
-  waitingOn: null,
 };
 
 function services() {
@@ -96,6 +95,7 @@ function placing(
   editor: IEditor,
   placement: Partial<PlacementHover>,
   held: Partial<EditorSnapshot> = {},
+  waiting: string | null = null,
 ): EditorSnapshot {
   const hovered = { ...REFUSED, ...placement };
   return {
@@ -110,16 +110,23 @@ function placing(
       onRails: false,
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
-      waiting: null,
+      waiting,
       placement: hovered,
     },
   };
 }
 
-function hintScene(first: Partial<PlacementHover> = { settled: false }) {
+function hintScene(
+  first: Partial<PlacementHover> = { settled: false },
+  firstWaiting: string | null = null,
+) {
   const { editor, play, hotbar } = services();
-  const view = (placement: Partial<PlacementHover>, held: Partial<EditorSnapshot> = {}) => {
-    const snapshot = placing(editor, placement, held);
+  const view = (
+    placement: Partial<PlacementHover>,
+    held: Partial<EditorSnapshot> = {},
+    waiting: string | null = null,
+  ) => {
+    const snapshot = placing(editor, placement, held, waiting);
     return createElement(
       Fragment,
       null,
@@ -127,7 +134,7 @@ function hintScene(first: Partial<PlacementHover> = { settled: false }) {
       createElement(PlacementChip, { snapshot }),
     );
   };
-  const { container, rerender } = render(view(first));
+  const { container, rerender } = render(view(first, {}, firstWaiting));
   const hud = (): HTMLElement => {
     const found = container.querySelector<HTMLElement>(".tool-hud");
     if (!found) throw new Error("the tool hint is not mounted");
@@ -154,8 +161,11 @@ function hintScene(first: Partial<PlacementHover> = { settled: false }) {
           (line) => line.textContent ?? "",
         )
       : [];
-  const show = (placement: Partial<PlacementHover>, held: Partial<EditorSnapshot> = {}) =>
-    rerender(view(placement, held));
+  const show = (
+    placement: Partial<PlacementHover>,
+    held: Partial<EditorSnapshot> = {},
+    waiting: string | null = null,
+  ) => rerender(view(placement, held, waiting));
   return { shown, show, spoken, chipLines };
 }
 
@@ -258,30 +268,22 @@ it("speaks nothing while the pointer sweeps across models and the verdict where 
   ]);
 });
 
-const ROAD_WAIT: Partial<PlacementHover> = {
+const SHAPES_WAIT: Partial<PlacementHover> = {
   accepted: false,
   hit: null,
   settled: false,
   turnSettled: false,
-  waitingOn: {
-    placed: {
-      item: "ldraw:44336p04@72",
-      label: "Baseplate 32 x 32 Road 6-Stud Straight",
-      pose: { x: -320, z: 320, yPlates: 0, rot: 0 },
-    },
-    failed: false,
-  },
 };
-const WAITING_LINE = "Waiting for Baseplate 32 x 32 Road 6-Stud Straight…";
+const WAITING_LINE = "Waiting for part shapes to check Baseplate 32 x 32 against Market Street…";
 const QUEUED_LINE = "Queued at -16, 16";
 const QUEUED = { queuedPlacement: { item: "ldraw:3811@2", x: -320, z: 320, rot: 0 } };
 
 function waitingAt(cellX: number, rot: number): Partial<PlacementHover> {
-  return { ...ROAD_WAIT, pose: { x: cellX * 20, z: 0, yPlates: 0, rot } };
+  return { ...SHAPES_WAIT, pose: { x: cellX * 20, z: 0, yPlates: 0, rot } };
 }
 
-it("shows a wait on a neighbour's connector data after a beat, with the ghost's search unspoken, and announces it once however the pointer sweeps or turns", () => {
-  const { shown, show, spoken } = hintScene(ROAD_WAIT);
+it("shows a wait on part shapes after a beat, with the ghost's search unspoken, and announces it once however the pointer sweeps or turns", () => {
+  const { shown, show, spoken } = hintScene(SHAPES_WAIT, WAITING_LINE);
   const verdictChanges = changes(spoken("verdict"));
   const atOnce = shown();
   wait(PENDING_CUE_MS);
@@ -289,7 +291,7 @@ it("shows a wait on a neighbour's connector data after a beat, with the ghost's 
   wait(STEADY_SPEECH_MS);
   const announced = { said: shown().said, changed: verdictChanges() > 0 };
   for (let cellX = 1; cellX <= 5; cellX++) {
-    show(waitingAt(cellX, cellX % 4), { ghostRot: cellX % 4 });
+    show(waitingAt(cellX, cellX % 4), { ghostRot: cellX % 4 }, WAITING_LINE);
     wait(SWEEP_STEP_MS);
   }
   wait(STEADY_SPEECH_MS);
@@ -317,15 +319,15 @@ it("shows a wait on a neighbour's connector data after a beat, with the ghost's 
 });
 
 it("shows a queued click at once wherever the pointer goes, ahead of the wait once its beat passes, until the queue clears", () => {
-  const { show, chipLines } = hintScene(ROAD_WAIT);
+  const { show, chipLines } = hintScene(SHAPES_WAIT, WAITING_LINE);
   wait(PENDING_CUE_MS);
-  show(ROAD_WAIT, QUEUED);
+  show(SHAPES_WAIT, QUEUED, WAITING_LINE);
   const clicked = chipLines();
-  show(waitingAt(1, 0), QUEUED);
+  show(waitingAt(1, 0), QUEUED, WAITING_LINE);
   const moved = chipLines();
   wait(PENDING_CUE_MS);
   const movedAfterBeat = chipLines();
-  show(waitingAt(1, 0), { queuedPlacement: null });
+  show(waitingAt(1, 0), { queuedPlacement: null }, WAITING_LINE);
 
   expect({ clicked, moved, movedAfterBeat, cleared: chipLines() }).toEqual({
     clicked: [QUEUED_LINE, WAITING_LINE],
@@ -336,7 +338,7 @@ it("shows a queued click at once wherever the pointer goes, ahead of the wait on
 });
 
 it("shows the held item loading at the cursor once its beat passes, and a click queued meanwhile in the same words in the tool hint and the chip", () => {
-  const { show, shown, chipLines } = hintScene(ROAD_WAIT);
+  const { show, shown, chipLines } = hintScene(SHAPES_WAIT, WAITING_LINE);
   const loading = { activeItem: "ldraw:3811@2", pendingItem: "ldraw:3811@2" };
   show({}, loading);
   const picked = chipLines();

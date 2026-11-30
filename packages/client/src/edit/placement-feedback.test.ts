@@ -80,9 +80,8 @@ function model(label: string, x: number): PlacedModelView {
 const PINNED = model("custom-modular-pinned", 0);
 const HOLED = model("custom-modular-holes", 320);
 const BASEPLATE = model("Baseplate 32 x 32", 0);
-const ROAD = model("Baseplate 32 x 32 Road 6-Stud Straight", -320);
-const UNLABELLED_ROAD = { ...model("", -320), item: "custom:road-loop.mpd" };
 const WAITING = { settled: false, turnSettled: false, accepted: false, hit: null };
+const SHAPES_WAIT = "Waiting for part shapes to check Baseplate 32 x 32 against Market Street…";
 const QUEUED = { queuedPlacement: { x: -320, z: 320 } };
 const LOADING_BASEPLATE = {
   pendingItem: "ldraw:3811@2",
@@ -147,7 +146,6 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
-        waitingOn: null,
         ...placement,
       },
     },
@@ -311,23 +309,18 @@ it.each([
     lines: ["Turn it to snap here"],
   },
   {
-    name: "a wait on a neighbour's connector data, naming the neighbour and nothing else",
-    placement: { ...WAITING, waitingOn: { placed: ROAD, failed: false } },
+    name: "a wait on part shapes, naming what it waits for and nothing else",
+    placement: WAITING,
+    view: { hover: { refusal: null, waiting: SHAPES_WAIT, placement: null } },
     tone: "waiting",
-    lines: ["Waiting for Baseplate 32 x 32 Road 6-Stud Straight…"],
+    lines: [SHAPES_WAIT],
   },
   {
-    name: "a neighbour whose connector data failed to load, as a refusal that names it",
-    placement: { ...WAITING, settled: true, waitingOn: { placed: ROAD, failed: true } },
-    tone: "refused",
-    lines: ["Can't place here: Baseplate 32 x 32 Road 6-Stud Straight didn't load"],
-  },
-  {
-    name: "a click queued while waiting on a neighbour with no label, the wait last and named by the neighbour's id",
-    placement: { ...WAITING, waitingOn: { placed: UNLABELLED_ROAD, failed: false } },
-    view: QUEUED,
+    name: "a click queued while waiting on part shapes, the wait last",
+    placement: WAITING,
+    view: { ...QUEUED, hover: { refusal: null, waiting: SHAPES_WAIT, placement: null } },
     tone: "waiting",
-    lines: ["Queued at -16, 16", "Waiting for custom:road-loop.mpd…"],
+    lines: ["Queued at -16, 16", SHAPES_WAIT],
   },
   {
     name: "a click still queued after the pointer moved on to a pose that mates",
@@ -390,15 +383,16 @@ function read(view: PlacementView) {
   };
 }
 
-it("reads an unsettled assist hover or a wait on connector data as neutral, never as precise's refusal, and the settled hover or failed load as its verdict", () => {
+it("reads an unsettled assist hover or a wait on part shapes as neutral, never as precise's refusal, and the settled hover as its verdict", () => {
   const provisional = hover({ accepted: false, hit: HIT, settled: false });
   const settled = hover({ accepted: false, hit: HIT, settled: true });
-  const waiting = hover({ ...WAITING, waitingOn: { placed: ROAD, failed: false } });
-  const failed = hover({ ...WAITING, settled: true, waitingOn: { placed: ROAD, failed: true } });
+  const unsettled = hover(WAITING).hover?.placement ?? null;
+  const waiting = hover(WAITING, {
+    hover: { refusal: null, waiting: SHAPES_WAIT, placement: unsettled },
+  });
   expect({
     provisional: read(provisional),
     waiting: read(waiting).ghost,
-    failed: read(failed).ghost,
     settled: read(settled),
   }).toEqual({
     provisional: {
@@ -407,7 +401,6 @@ it("reads an unsettled assist hover or a wait on connector data as neutral, neve
       ghost: { tone: null, hit: null, precise: false },
     },
     waiting: { tone: null, hit: null, precise: false },
-    failed: { tone: "refused", hit: null, precise: false },
     settled: {
       tone: "refused",
       lines: [`${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`],
