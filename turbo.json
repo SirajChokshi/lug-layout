@@ -47,6 +47,7 @@
         "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
         "$TURBO_ROOT$/docs/verified-facts/track-gate.json",
         "$TURBO_ROOT$/docs/verified-facts/level-crossing.json",
+        "$TURBO_ROOT$/docs/verified-facts/part-roles.json",
         "$TURBO_ROOT$/packages/schema/src/bundle/**",
         "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",

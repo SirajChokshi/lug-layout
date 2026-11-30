@@ -103,7 +103,7 @@ describe("the derived track set", () => {
 
   it("holds the palette parts and vendor parts a railway wheelset rides, and leaves the rest out", () => {
     const track = derivedTrack(
-      [{ id: "user-hand-made-straight" }, { id: "3811", role: "ground" }],
+      [{ id: "user-hand-made-straight" }, { id: "3811" }],
       [vendor],
       gate([
         gated("ldraw:user-hand-made-straight", ["ldraw:w#0"]),
@@ -114,29 +114,5 @@ describe("the derived track set", () => {
     );
     expect(track.parts).toEqual(["user-hand-made-straight"]);
     expect(track.thirdParty.map((source) => source.parts)).toEqual([["Ridden"]]);
-  });
-
-  it("refuses a palette part with no role that no railway wheelset rides", () => {
-    expect(() =>
-      derivedTrack(
-        [{ id: "user-hand-made-straight" }],
-        [],
-        gate([gated("ldraw:user-hand-made-straight", [])]),
-      ),
-    ).toThrow(
-      "ldraw:user-hand-made-straight has no palette role, and no railway wheelset rides any of its end faces",
-    );
-  });
-
-  it("refuses a palette part that declares a role when a railway wheelset rides it", () => {
-    expect(() =>
-      derivedTrack(
-        [{ id: "user-hand-made-straight", role: "road" }],
-        [],
-        gate([gated("ldraw:user-hand-made-straight", ["ldraw:w#0"])]),
-      ),
-    ).toThrow(
-      "ldraw:user-hand-made-straight has palette role road, but a railway wheelset rides one of its end faces, so it is track",
-    );
   });
 });

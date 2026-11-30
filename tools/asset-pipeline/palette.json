@@ -10,7 +10,6 @@
   "parts": [
     {
       "id": "3811",
-      "role": "ground",
       "displayColor": {
         "ldraw": 2,
         "source": "3811 elements 381128, 4219692 in Green; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -71,7 +70,6 @@
     },
     {
       "id": "3857",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3857",
         "colors": [
@@ -132,7 +130,6 @@
     },
     {
       "id": "3867",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3867",
         "colors": [
@@ -197,7 +194,6 @@
     },
     {
       "id": "4186",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "4186",
         "colors": [
@@ -250,7 +246,6 @@
     },
     {
       "id": "3334",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3334",
         "colors": [
@@ -275,7 +270,6 @@
     },
     {
       "id": "3497",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3497",
         "colors": [
@@ -288,7 +282,6 @@
     },
     {
       "id": "3865",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3865",
         "colors": [
@@ -337,7 +330,6 @@
     },
     {
       "id": "4187",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "4187",
         "colors": [
@@ -362,7 +354,6 @@
     },
     {
       "id": "44336p04",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44336pr0004 element 4277471 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -379,7 +370,6 @@
     },
     {
       "id": "44336p01",
-      "role": "road",
       "displayColor": {
         "ldraw": 2,
         "source": "44336pr0001 elements 4179968, 4219946 in Green; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -396,7 +386,6 @@
     },
     {
       "id": "44341p02",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44341pr0002 element 4277472 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -413,7 +402,6 @@
     },
     {
       "id": "44342p02",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44342pr0002 element 4277476 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -430,7 +418,6 @@
     },
     {
       "id": "44343p03",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44343pr0003 element 4277477 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -447,7 +434,6 @@
     },
     {
       "id": "30225b",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "30225 element 4507668 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -464,7 +450,6 @@
     },
     {
       "id": "69958",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "69958 element 6325635 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -485,7 +470,6 @@
     },
     {
       "id": "71772",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "71772 element 6325431 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -518,7 +502,6 @@
     },
     {
       "id": "71772p01",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "71772pr0001 element 6328358 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -535,7 +518,6 @@
     },
     {
       "id": "2358p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2358pr0002",
         "colors": [
@@ -548,7 +530,6 @@
     },
     {
       "id": "80547",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2358pr0001",
         "colors": [
@@ -561,7 +542,6 @@
     },
     {
       "id": "2359p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2359pr0002",
         "colors": [
@@ -574,7 +554,6 @@
     },
     {
       "id": "2359p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2359pr0003",
         "colors": [
@@ -587,7 +566,6 @@
     },
     {
       "id": "309p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "309pr0003",
         "colors": [
@@ -600,7 +578,6 @@
     },
     {
       "id": "425p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "425pr0001",
         "colors": [
@@ -613,7 +590,6 @@
     },
     {
       "id": "4478p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "4478pr0001",
         "colors": [
@@ -626,7 +602,6 @@
     },
     {
       "id": "44336p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44336pr0002",
         "colors": [
@@ -639,7 +614,6 @@
     },
     {
       "id": "44336p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44336pr0003",
         "colors": [
@@ -652,7 +626,6 @@
     },
     {
       "id": "44341p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44341pr0001",
         "colors": [
@@ -665,7 +638,6 @@
     },
     {
       "id": "44342p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44342pr0001",
         "colors": [
@@ -678,7 +650,6 @@
     },
     {
       "id": "44343p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44343pr0001",
         "colors": [
@@ -691,7 +662,6 @@
     },
     {
       "id": "44343p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44343pr0002",
         "colors": [
@@ -704,7 +674,6 @@
     },
     {
       "id": "51595",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595",
         "colors": [
@@ -721,7 +690,6 @@
     },
     {
       "id": "51595p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0003",
         "colors": [
@@ -734,7 +702,6 @@
     },
     {
       "id": "51595p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0004",
         "colors": [
@@ -747,7 +714,6 @@
     },
     {
       "id": "51595p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0002",
         "colors": [
@@ -760,7 +726,6 @@
     },
     {
       "id": "608p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "608pr0002",
         "colors": [
@@ -773,7 +738,6 @@
     },
     {
       "id": "6099p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "6099pr0002",
         "colors": [
@@ -786,7 +750,6 @@
     },
     {
       "id": "611p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "611pr0001",
         "colors": [
@@ -799,7 +762,6 @@
     },
     {
       "id": "612p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "612pr0001",
         "colors": [
@@ -816,7 +778,6 @@
     },
     {
       "id": "613p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "613pr0001",
         "colors": [
@@ -892,7 +853,6 @@
     },
     {
       "id": "4515",
-      "role": "detail",
       "displayColor": {
         "ldraw": 72,
         "source": "4515 element 4211027 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -900,7 +860,6 @@
     },
     {
       "id": "3297",
-      "role": "detail",
       "displayColor": {
         "ldraw": 72,
         "source": "3297 element 4261715 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"

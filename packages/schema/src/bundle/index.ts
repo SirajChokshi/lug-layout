@@ -73,14 +73,6 @@ export function isCustomPartId(partId: string): boolean {
 export const PartRole = v.picklist(["ground", "road", "track", "wall", "roof", "detail", "model"]);
 export type PartRole = v.InferOutput<typeof PartRole>;
 
-export const PaletteRole = v.pipe(
-  v.picklist(["ground", "road", "wall", "roof", "detail", "model"]),
-  v.description(
-    "a palette part's declared role; track is never declared, because the track gate derives it from the part's geometry",
-  ),
-);
-export type PaletteRole = v.InferOutput<typeof PaletteRole>;
-
 export const DisplayColor = v.object({ ldraw: Integer, source: v.string() });
 export type DisplayColor = v.InferOutput<typeof DisplayColor>;
 
@@ -2240,7 +2232,6 @@ export const Palette = v.strictObject({
   parts: v.array(
     v.strictObject({
       id: v.string(),
-      role: v.optional(PaletteRole),
       displayColor: v.optional(v.strictObject(DisplayColor.entries)),
       producedColors: v.optional(
         v.strictObject({
