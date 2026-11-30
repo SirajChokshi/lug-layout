@@ -139,12 +139,14 @@ export function geometryReports(
   shadowLibrary: LdrawLibrary,
   topStudPrimitives: ReadonlyArray<string>,
   trackParts: ReadonlyArray<string>,
+  catalog: TrackCatalogReport,
   tablePlane: DerivedTablePlane,
 ): ReadonlyArray<FactReport> {
   const geometry = buildGeometryReport(
     { official: library, shadow: shadowLibrary },
     topStudPrimitives,
     trackParts,
+    catalog,
     tablePlane,
   );
   const roadPlates = ROAD_SCENE_PLATES.map((part) => {

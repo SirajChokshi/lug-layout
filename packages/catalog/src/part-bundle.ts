@@ -31,7 +31,6 @@ import {
   type PrimitiveConnectorTable,
   type RollingDiagnosticsFile,
   type SectionVocabulary,
-  type TrackEnd,
   type TrackInterlock,
   type Vec3,
 } from "@brr/schema/bundle";
@@ -66,7 +65,6 @@ export interface PartShapeAsset {
   readonly boundsMax: Vec3;
   readonly producedColor: number | undefined;
   readonly producedColors: ProducedColors | undefined;
-  readonly trackEnds: ReadonlyArray<TrackEnd> | undefined;
   readonly studPrimitiveIndex: Uint8Array;
   readonly studColors: Uint16Array;
   readonly studMatrices: Float32Array;

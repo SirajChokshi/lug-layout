@@ -2,10 +2,13 @@ import { TablePlane, type TrackEnd } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { ZETA16_ORDER } from "@brr/math";
 import { measureRailProfile } from "../track/rail-profile.ts";
+import type { TrackCatalogReport } from "../track/track-catalog.ts";
+import { libraryPartId } from "../track/track-gate.ts";
 import * as v from "valibot";
 import {
   composeDivergingWithCurve,
   crossCheckLdcadTrackSnaps,
+  hasLdcadTrackSnaps,
   measureBaseplate,
   measureFlexBend,
   measureMarkingBands,
@@ -20,8 +23,9 @@ interface GeometryLibraries {
   readonly shadow: LdrawLibrary;
 }
 
-const OFFICIAL_TRACK = ["53401", "53400", "74746", "74747", "75541-f1", "75542-f1", "32087"];
-const LDCAD_TRACK = ["53400", "32087"];
+type CatalogPiece = TrackCatalogReport["pieces"][number];
+
+const CERTIFIED = "certified";
 const ENTRY_HEADING_STEPS = ZETA16_ORDER / 2;
 const STRAIGHT_HEADING_STEPS = 0;
 const BASEPLATES = ["3811", "3857", "3867", "4186", "782", "44336", "2358", "610", "606", "30225b"];
@@ -51,6 +55,24 @@ function turningEnd(report: TrackEndReport | undefined): TrackEnd {
   return end;
 }
 
+function certified(
+  pieces: ReadonlyArray<CatalogPiece>,
+  kind: CatalogPiece["kind"],
+): ReadonlyArray<CatalogPiece> {
+  return pieces.filter((piece) => piece.kind === kind && piece.status === CERTIFIED);
+}
+
+function switchesWithTheirCurves(
+  pieces: ReadonlyArray<CatalogPiece>,
+): ReadonlyArray<readonly [string, string]> {
+  const curves = certified(pieces, "curve");
+  return certified(pieces, "switch").flatMap((switchPiece) =>
+    curves
+      .filter((curve) => curve.system === switchPiece.system)
+      .map((curve) => [switchPiece.part, curve.part] as const),
+  );
+}
+
 export const DerivedTablePlane = v.object({
   ...TablePlane.entries,
   derivation: v.string(),
@@ -62,26 +84,29 @@ export function buildGeometryReport(
   libraries: GeometryLibraries,
   topStudPrimitives: ReadonlyArray<string>,
   trackParts: ReadonlyArray<string>,
+  catalog: TrackCatalogReport,
   tablePlane: DerivedTablePlane,
 ) {
-  const official = new Map(
-    OFFICIAL_TRACK.map((part) => [part, reportTrackEnds(libraries.official, part)]),
+  const trackEnds = new Map(
+    trackParts.map((part) => [part, reportTrackEnds(libraries.official, part)]),
   );
+  const byPiece = new Map(trackParts.map((part) => [libraryPartId(part), trackEnds.get(part)]));
   const baseplates = BASEPLATES.map((part) => measureBaseplate(libraries.official, part));
   return {
-    trackEnds: [...official.values()],
-    ldcadTrackSnapCrossCheck: LDCAD_TRACK.map((part) =>
-      crossCheckLdcadTrackSnaps(
-        libraries.official,
-        libraries.shadow,
-        part,
-        official.get(part)?.ends ?? [],
+    trackEnds: [...trackEnds.values()],
+    ldcadTrackSnapCrossCheck: trackParts
+      .filter((part) => hasLdcadTrackSnaps(libraries.official, libraries.shadow, part))
+      .map((part) =>
+        crossCheckLdcadTrackSnaps(
+          libraries.official,
+          libraries.shadow,
+          part,
+          trackEnds.get(part)?.ends ?? [],
+        ),
       ),
+    switchThenReverseCurve: switchesWithTheirCurves(catalog.pieces).map(([switchPiece, curve]) =>
+      composeSwitchWithCurve(byPiece.get(switchPiece), byPiece.get(curve)),
     ),
-    switchThenReverseCurve: [
-      composeSwitchWithCurve(official.get("75541-f1"), official.get("74747")),
-      composeSwitchWithCurve(official.get("75542-f1"), official.get("74747")),
-    ],
     rails: trackParts.flatMap((part) => measureRailProfile(libraries.official, part) ?? []),
     baseplates,
     tablePlane,
