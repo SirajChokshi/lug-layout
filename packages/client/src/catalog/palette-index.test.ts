@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { LibraryQuery } from "./library-query.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import { PaletteIndex, itemInColor } from "./palette-index.ts";
 
@@ -39,6 +40,7 @@ function plate(
     toggleable: false,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   }));
 }
 
@@ -74,11 +76,12 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     toggleable: false,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   },
   {
-    id: "track:lego-9v",
+    id: "track:ldraw:74746",
     label: "Track: 9V straights and R40 curves",
-    group: "track:lego-9v",
+    group: "track:ldraw:74746",
     shortLabel: "Track",
     groupLabel: "Track: 9V straights and R40 curves",
     color: null,
@@ -94,6 +97,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     toggleable: true,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   },
 ];
 
@@ -116,19 +120,20 @@ const trackSiding: CatalogItemView = {
   toggleable: false,
   listedUnder: null,
   customParts: 0,
+  shelf: null,
 };
 
 const index = new PaletteIndex(catalog, [
-  { entryKey: "track:lego-9v", terms: ["2865", "Train Track 9V Straight", "2867"] },
+  { entryKey: "track:ldraw:74746", terms: ["2865", "Train Track 9V Straight", "2867"] },
 ]);
 
 function keys(query: string, filter: Parameters<PaletteIndex["search"]>[1] = "all") {
-  return index.search(query, filter).map((hit) => hit.entry.key);
+  return index.search(LibraryQuery.parse(query), filter).map((hit) => hit.entry.key);
 }
 
 function colorsOf(query: string, key: string) {
   return index
-    .search(query, "all")
+    .search(LibraryQuery.parse(query), "all")
     .find((hit) => hit.entry.key === key)
     ?.items.map((item) => item.color?.name);
 }
@@ -136,7 +141,7 @@ function colorsOf(query: string, key: string) {
 it("ranks an exact part number above parts that only contain it", () => {
   expect(keys("3811")[0]).toBe("ldraw:3811");
   expect(keys("44336")).toEqual(["ldraw:44336p03"]);
-  expect(keys("2865")).toEqual(["track:lego-9v"]);
+  expect(keys("2865")).toEqual(["track:ldraw:74746"]);
 });
 
 it("finds a part by its Rebrickable number and a colour by its LEGO element id, codes exactly", () => {
@@ -232,7 +237,7 @@ it("defaults a part to the current colour, else its display colour, else its sec
   expect(pick("ldraw:3811", null)).toBe("ldraw:3811@72");
   expect(pick("ldraw:3811", TAN.code)).toBe("ldraw:3811@19");
   expect(pick("ldraw:3867", TAN.code)).toBe("ldraw:3867@2");
-  const [searched] = index.search("4186", "all");
+  const [searched] = index.search(LibraryQuery.parse("4186"), "all");
   expect(searched && index.defaultItem(searched.items, null)?.id).toBe("ldraw:4186@2");
 });
 
@@ -254,8 +259,9 @@ function trackPiece(number: string, title: string): CatalogItemView {
     displayColor: false,
     draggable: false,
     toggleable: true,
-    listedUnder: "track:lego-9v",
+    listedUnder: "track:ldraw:74746",
     customParts: 0,
+    shelf: null,
   };
 }
 
@@ -265,15 +271,14 @@ it("keeps colourless parts that share a group as separate parts", () => {
     trackPiece("75541-f1", "Train Track 9V Switch Right Straight"),
   ]);
   const found = (query: string) =>
-    pieces.search(query, "all").map((hit) => hit.items.map((item) => item.id));
+    pieces.search(LibraryQuery.parse(query), "all").map((hit) => hit.items.map((item) => item.id));
   expect(found("75541")).toEqual([["track-piece:ldraw:75541-f1"]]);
   expect(found("straight")).toEqual([["track-piece:ldraw:74746"], ["track-piece:ldraw:75541-f1"]]);
 });
 
 it("ranks a part named by the word above parts that only mention it", () => {
   const withSiding = new PaletteIndex([trackSiding, ...catalog]);
-  expect(withSiding.search("track", "all").map((hit) => hit.entry.key)).toEqual([
-    "track:lego-9v",
-    "generated:station-track-siding",
-  ]);
+  expect(withSiding.search(LibraryQuery.parse("track"), "all").map((hit) => hit.entry.key)).toEqual(
+    ["track:ldraw:74746", "generated:station-track-siding"],
+  );
 });

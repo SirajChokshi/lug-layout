@@ -119,10 +119,6 @@ export class PlanFacts {
     }
   }
 
-  noteSearchable(model: PlacedModel): void {
-    this.dirtyAround(model);
-  }
-
   noteRoads(report: RoadJoinReport, roadModels: ReadonlyArray<PlacedModel>): void {
     const cells = report.placementCells;
     for (let p = 0; p < roadModels.length; p++) {

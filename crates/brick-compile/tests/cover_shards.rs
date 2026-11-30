@@ -5,7 +5,7 @@ use std::path::Path;
 
 use brick_compile::affine::Affine;
 use brick_compile::cover::{
-    model_cover, CoverInstance, CoverShard, ModelCover, Opacity, PartSolid, StudShape,
+    model_cover, CellLattice, CoverInstance, CoverShard, ModelCover, Opacity, PartSolid, StudShape,
 };
 use brick_compile::{compile_part, CompileOptions};
 use common::fixture_library;
@@ -130,7 +130,7 @@ fn baking_a_custom_pile_in_slices_hides_exactly_what_baking_it_whole_hides() {
     let opacity = Opacity::new([CLEAR]);
     let first_stud = instances[0].matrix.then(&instances[0].studs[0]);
     let phase = [first_stud.m[3], first_stud.m[11]].map(|at| at.rem_euclid(20.0) as u32);
-    let lattice = Some((phase, first_stud.m[7]));
+    let lattice = Some(CellLattice::phased(phase, first_stud.m[7]));
     let table_depth = table_depth();
     let cover = |shard| {
         model_cover(

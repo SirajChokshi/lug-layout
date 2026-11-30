@@ -19,6 +19,7 @@ import {
   trackObstacles,
   type StudSeats,
 } from "./track-obstacles.ts";
+import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const SEEDS = [21, 22, 23, 24];
 const STEPS = 90;
@@ -86,6 +87,7 @@ class NoSceneBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}
@@ -188,6 +190,8 @@ function liveHandle(
       return yPlates;
     },
     rot,
+    layer: 0,
+    group: null,
     kill() {
       live = false;
     },
@@ -195,7 +199,7 @@ function liveHandle(
 }
 
 class GeneratedWorld {
-  readonly chunks = new PlacedChunks(new NoSceneBackend());
+  readonly chunks = new PlacedChunks(new NoSceneBackend(), new RecordingPlanScene());
   readonly live: LiveHandle[] = [];
 
   constructor(private readonly placeableOf: (refId: number) => Placeable) {}
@@ -251,6 +255,8 @@ class GeneratedWorld {
               z: handle.z,
               yPlates: handle.yPlates,
               rot: handle.rot,
+              layer: handle.layer,
+              group: null,
             },
             removed: null,
             added: handle,
@@ -259,6 +265,10 @@ class GeneratedWorld {
         consists: [],
         track: NO_TRACK_CHANGE,
         plan: null,
+        notes: null,
+        event: null,
+        layers: null,
+        groups: null,
       },
       this.placeableOf,
     );

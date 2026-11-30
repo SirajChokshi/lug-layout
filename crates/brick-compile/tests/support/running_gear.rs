@@ -1,0 +1,183 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use brick_compile::bake::ModelBaker;
+use brick_compile::compile::stud_primitives_from_table;
+use brick_compile::connect::{
+    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
+    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+};
+use brick_compile::model::{bake_model, ModelInstance};
+use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle, VehicleError};
+use brick_compile::Library;
+use serde_json::Value;
+
+pub struct Files(HashMap<String, String>);
+
+impl Library for Files {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn files_under(root: &Path) -> Files {
+    let mut files = HashMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect(
+            "pinned inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+        ) {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(root)
+                .expect("under root")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            let bytes = fs::read(&path).expect("readable file");
+            files.insert(key, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Files(files)
+}
+
+fn json(path: &str) -> Value {
+    serde_json::from_slice(&fs::read(repo(path)).expect("readable repo file")).expect("JSON")
+}
+
+fn measured_rails() -> Vec<RailHeadBand> {
+    json("docs/verified-facts/geometry.json")["rails"]
+        .as_array()
+        .expect("geometry facts list the rails")
+        .iter()
+        .map(|rail| {
+            let part = rail["part"].as_str().expect("a rail part");
+            let head = rail["railHeads"]
+                .as_array()
+                .expect("rail heads")
+                .iter()
+                .find(|head| !head["from"].as_str().unwrap_or("-").starts_with('-'))
+                .expect("a rail head on the positive side");
+            RailHeadBand::from_decimals(
+                &format!("ldraw:{part}"),
+                head["from"].as_str().expect("a decimal"),
+                head["to"].as_str().expect("a decimal"),
+            )
+            .expect("the rail head reads")
+        })
+        .collect()
+}
+
+pub struct Pipeline {
+    library: Files,
+    shadow: Files,
+    patches: Files,
+    verified: HashSet<String>,
+    table: Value,
+    vocabulary: SectionVocabulary,
+    probe: String,
+    table_depth: f64,
+    rails: Vec<RailHeadBand>,
+}
+
+impl Pipeline {
+    pub fn new() -> Pipeline {
+        let inferred = json("tools/asset-pipeline/inferred-connectors.json");
+        Pipeline {
+            library: files_under(&repo(".cache/ldraw")),
+            shadow: files_under(&repo(".cache/ldcad-shadow-bundle")),
+            patches: files_under(&repo("tools/asset-pipeline/shadow-patches")),
+            verified: verified_patch_paths(&json(
+                "tools/asset-pipeline/shadow-patches/manifest.json",
+            )),
+            table: json("tools/asset-pipeline/primitive-connectors.json"),
+            vocabulary: SectionVocabulary::from_json(&json(
+                "tools/asset-pipeline/section-vocabulary.json",
+            ))
+            .expect("the section vocabulary reads"),
+            probe: inferred["cavityProbe"]
+                .as_str()
+                .expect("a cavity probe")
+                .to_string(),
+            table_depth: json("docs/verified-facts/geometry.json")["tablePlane"]
+                ["depthBelowTopLdu"]
+                .as_f64()
+                .expect("the table plane depth"),
+            rails: measured_rails(),
+        }
+    }
+
+    pub fn with_part(mut self, path: &str, text: &str) -> Pipeline {
+        self.library.0.insert(path.to_string(), text.to_string());
+        self
+    }
+
+    fn stud_primitives(&self) -> Vec<String> {
+        stud_primitives_from_table(&self.table).expect("stud primitives")
+    }
+
+    fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
+        let mut extractor = ConnectorExtractor::new(
+            ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
+                files: &self.patches,
+                verified: &self.verified,
+            }),
+            PrimitiveConnectors::new(
+                &self.library,
+                PrimitiveTable::from_json(&self.table).expect("the primitive table reads"),
+            ),
+            InferredFeatures::new(&self.library, self.vocabulary.clone(), &self.probe)
+                .expect("the cavity probe measures"),
+        );
+        let mut baker = self.baker();
+        let mut by_part: HashMap<String, Vec<PartFace>> = HashMap::new();
+        instances
+            .iter()
+            .map(|instance| {
+                by_part
+                    .entry(instance.part.clone())
+                    .or_insert_with(|| {
+                        let path = baker
+                            .standard_part(&instance.part)
+                            .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
+                            .path
+                            .clone();
+                        published_faces(&extractor.extract(&path))
+                            .iter()
+                            .filter_map(|published| PartFace::of(&published.face))
+                            .collect()
+                    })
+                    .clone()
+            })
+            .collect()
+    }
+
+    fn baker(&self) -> ModelBaker<'_, Files> {
+        ModelBaker::new(
+            &self.library,
+            self.stud_primitives(),
+            Vec::new(),
+            HashSet::new(),
+            self.table_depth,
+        )
+        .expect("the stud primitives compile")
+    }
+
+    pub fn vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehicleError> {
+        let instances = bake_model(text).expect("the model reads").instances;
+        let faces = self.faces(&instances);
+        let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
+        self.baker().vehicles(&instances, &drawn, &self.rails)
+    }
+}

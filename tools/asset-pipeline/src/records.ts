@@ -65,7 +65,6 @@ function partShape(
     studs,
     ...(part.displayColor ? { displayColor: part.displayColor } : {}),
     ...(part.producedColors ? { producedColors: part.producedColors } : {}),
-    ...(part.trackEnds ? { trackEnds: part.trackEnds } : {}),
     ...(technic ? { technic } : {}),
     ...(rolling ? { rolling } : {}),
     ...(topSurface ? { topSurface } : {}),

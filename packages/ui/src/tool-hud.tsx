@@ -2,6 +2,7 @@ import {
   altKeyName,
   commandSpec,
   hotbarView,
+  PINNED_SLOTS,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
@@ -12,6 +13,7 @@ import {
   type ToolSpeech,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
@@ -20,6 +22,7 @@ interface ToolHudProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly hotbar: IHotbar;
+  readonly hotbarShown: boolean;
 }
 
 interface HotbarSlotsProps {
@@ -153,12 +156,40 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
   );
 }
 
+function pinTitle(slot: HotbarSlotView): string {
+  if (slot.pinned) return `Unpin ${slot.label}`;
+  if (slot.pinnable) return `Pin ${slot.label}`;
+  return `${PINNED_SLOTS} slots pinned`;
+}
+
+function PinButton({
+  slot,
+  onToggle,
+}: {
+  readonly slot: HotbarSlotView;
+  readonly onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="hotbar-pin"
+      aria-pressed={slot.pinned}
+      aria-label={`Pin ${slot.label}`}
+      title={pinTitle(slot)}
+      disabled={!slot.pinnable}
+      onClick={onToggle}
+    >
+      <Icon name={slot.pinned ? "pin" : "pin-off"} />
+    </button>
+  );
+}
+
 function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   const { keys } = commandSpec("pick-slot");
   return (
     <ol className="hotbar" aria-label="Hotbar">
       {slots.map((slot, index) => (
-        <li key={slot.item}>
+        <li key={slot.item} data-pinned={slot.pinned}>
           <SlotButton
             slot={slot}
             keyLabel={keys[index]?.key ?? ""}
@@ -166,18 +197,19 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />
+          <PinButton slot={slot} onToggle={() => hotbar.togglePin(index)} />
         </li>
       ))}
     </ol>
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar }: ToolHudProps) {
+export function ToolHud({ snapshot, play, hotbar, hotbarShown }: ToolHudProps) {
   const view = toolHints(snapshot, play);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
-    () => hotbarView(hotbarSnapshot, snapshot.catalog, snapshot.roadKits),
-    [hotbarSnapshot, snapshot.catalog, snapshot.roadKits],
+    () => hotbarView(hotbarSnapshot, snapshot.catalog),
+    [hotbarSnapshot, snapshot.catalog],
   );
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
@@ -185,7 +217,9 @@ export function ToolHud({ snapshot, play, hotbar }: ToolHudProps) {
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        {slots.length > 0 && <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />}
+        {hotbarShown && slots.length > 0 && (
+          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+        )}
         <div
           className="tool-status"
           role="status"

@@ -1,0 +1,76 @@
+import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { EditorPage } from "./editor-page.ts";
+
+const STANDARD_BUNDLE = new URL("../../asset-pipeline/dist/bundle/standard/", import.meta.url);
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
+const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
+const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+
+interface ShippedSets {
+  readonly baseUrl: string;
+  readonly modelled: string;
+  readonly model: string;
+  readonly unmodelled: string;
+}
+
+async function bundleJson(file: string): Promise<unknown> {
+  return JSON.parse(await readFile(new URL(file, STANDARD_BUNDLE), "utf8"));
+}
+
+async function shippedSets(): Promise<ShippedSets> {
+  const manifest = decodedOrThrow(
+    decode(BundleIndex, await bundleJson("manifest.json")),
+    "manifest",
+  );
+  if (manifest.omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
+  const index = decodedOrThrow(
+    decode(OmrSetsFile, await bundleJson(manifest.omrSets.file)),
+    manifest.omrSets.file,
+  );
+  const withModel = new Set(index.models.set);
+  const modelled = index.sets.number[index.models.set[0] ?? -1];
+  const model = index.models.file[0];
+  const unmodelled = index.sets.number.find((_, set) => !withModel.has(set));
+  if (modelled === undefined || model === undefined || unmodelled === undefined) {
+    throw new Error("the shipped index lists no set with a model, or none without");
+  }
+  return { baseUrl: index.baseUrl, modelled, model, unmodelled };
+}
+
+test("a set the palette doesn't carry is found by its number and refused unless its download is the pinned file, and a set with no model takes the builder's own file", async ({
+  page,
+}) => {
+  const sets = await shippedSets();
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const downloads: string[] = [];
+  await page.context().route(`${sets.baseUrl}**`, async (route) => {
+    downloads.push(route.request().url());
+    await route.fulfill({ status: 200, body: NOT_THE_PINNED_FILE });
+  });
+
+  const found = await editor.searchSets(sets.modelled);
+  await expect(found.locator(`[data-omr-set="${sets.modelled}"]`)).toHaveCount(1);
+  expect(await editor.pickOmrModel(sets.model)).toContain(
+    `the downloaded ${sets.model} isn't the file its SHA-256 pins`,
+  );
+  expect(downloads).toEqual([`${sets.baseUrl}${encodeURIComponent(sets.model)}`]);
+  expect((await editor.refs()).filter((ref) => IMPORT_REF.test(ref))).toEqual([]);
+
+  const unmodelled = (await editor.searchSets(sets.unmodelled)).locator(
+    `[data-omr-set="${sets.unmodelled}"]`,
+  );
+  await expect(unmodelled.locator("[data-omr-model]")).toHaveCount(0);
+  await expect(unmodelled.locator("[data-omr-unmodelled]")).toContainText(
+    "No LDraw model of this set yet",
+  );
+  const wagons = await editor.importOwnFileOfSet(sets.unmodelled, MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  expect(wagons.item).toMatch(IMPORT_REF);
+});

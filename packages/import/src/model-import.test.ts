@@ -1,5 +1,6 @@
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
+import { importTrackContext } from "@brr/catalog/import-track-context";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import {
   BundleIndex,
@@ -10,6 +11,7 @@ import {
   rollingDiagnosticsFit,
   SectionVocabularyFile,
   ShadowLibraryPin,
+  decodePlanGlyph,
   isCustomPartId,
   type CompilerVehicles,
   type LibraryBakePart,
@@ -48,19 +50,21 @@ import {
   type PlacedImport,
   type PlacementListener,
 } from "./model-import.ts";
+import { PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
-import { NO_BYTE_CACHE } from "./verified-files.ts";
+import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
 const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
-const paletteTemplate = new URL(
-  "../../../docs/verified-facts/scenes/mils-road-straight.ldr",
+const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const myWagonInACraneYardFile = new URL(
+  "../test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
 );
-const PALETTE_TEMPLATE_MODEL = "mils-road-straight";
+const TERRAIN_MODULE_FIXTURE_MODEL = "terrain-module";
 const fixtureBundleRoot = new URL(
   "../../../tools/asset-pipeline/fixture-bundle/standard/",
   import.meta.url,
@@ -134,6 +138,7 @@ interface BundledModel {
   readonly lattice: {
     readonly phase: readonly [number, number];
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
+    readonly framed?: true;
   } | null;
   readonly cover: {
     readonly studs: number;
@@ -236,6 +241,8 @@ interface ImportOptions {
   readonly shadowLibrary?: IShadowLibrary;
   readonly customFiles?: ReadonlyArray<CustomSource>;
   readonly withoutPrimitiveTable?: boolean;
+  readonly glyphs?: PlanGlyphCache;
+  readonly track?: boolean;
 }
 
 async function importWith(
@@ -250,6 +257,8 @@ async function importWith(
     shadowLibrary,
     customFiles = [],
     withoutPrimitiveTable = false,
+    glyphs,
+    track = false,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -265,6 +274,7 @@ async function importWith(
     () => 0,
     helpers,
     shadowLibrary ?? null,
+    glyphs ?? null,
   );
   const job = {
     fileName,
@@ -283,6 +293,9 @@ async function importWith(
       .map((color) => color.code),
     tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
     vehicles: manifest.compiler.vehicles ?? null,
+    track: track
+      ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
+      : null,
   };
   return engine.importText(job, undefined, customFiles);
 }
@@ -461,13 +474,14 @@ async function importOutsideTheBundle(
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: null,
     },
     onPlaced,
   );
 }
 
 it(
-  "announces placement once, before the result, with every field the result has but the stud cover, and listening changes nothing in the result",
+  "announces placement once, before the result, with every field the result has but the stud cover, the plan glyph and the track read after the bake, and listening changes nothing in the result",
   async () => {
     const text = [
       "0 two stacked bricks beside a plate",
@@ -485,11 +499,15 @@ it(
       return result;
     });
     const quiet = await importOutsideTheBundle("stacked.ldr", text, null);
-    const { bake, report, studio: _studio, ...shape } = listened;
+    const { bake, report, studio: _studio, track: _track, ...shape } = listened;
     if (!bake) throw new Error("the stacked bricks did not bake");
-    const { studCover, ...placement } = bake;
+    const { studCover, glyph, glyphIssue, ...placement } = bake;
 
     expect(studCover.covered).toBeGreaterThan(0);
+    expect({ glyph: glyph instanceof Uint8Array, glyphIssue }).toEqual({
+      glyph: true,
+      glyphIssue: null,
+    });
     expect(comparable(listened)).toEqual(comparable(quiet));
     expect(announced).toEqual([
       {
@@ -506,17 +524,18 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
-it(
-  "a train whose pinned parts bake and draw from records imports exactly as when they compile",
-  async () => {
-    const model = paletteModels.find((entry) => entry.file === "10013-1.mpd");
-    if (!model) throw new Error("10013-1 is not a palette model");
-    const text = await readFile(new URL(model.file, omrRoot), "utf8");
+it.each([
+  ["10013-1.mpd", new URL("10013-1.mpd", omrRoot)],
+  ["my-wagon-in-a-crane-yard.ldr", myWagonInACraneYardFile],
+])(
+  "a train whose pinned parts bake and draw from records imports exactly as when they compile: %s",
+  async (file, url) => {
+    const text = await readFile(url, "utf8");
 
     const manifest = await bundleManifest();
-    const compiled = await importOutsideTheBundle(model.file, text, null);
+    const compiled = await importOutsideTheBundle(file, text, null);
     const recorded = await importOutsideTheBundle(
-      model.file,
+      file,
       text,
       new CompiledRecords(
         await bundleCompiler(),
@@ -892,7 +911,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
         pinnedMirror,
         model.file,
         withBakedErrata(await readFile(new URL(model.file, root), "utf8"), entry?.errata ?? []),
-        { compiler },
+        { compiler, track: true },
       );
       const record = JSON.parse(
         await readFile(new URL(entry?.file ?? "", bundleRoot), "utf8"),
@@ -914,7 +933,8 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
           (_, at) => shipped[Math.floor(at / MATRIX_FLOATS)],
         ),
       };
-      return { imported, record, added, custom: drawnCustomParts(result), entry };
+      const derived = result.track.pieces.map((piece) => piece.part);
+      return { imported, record, added, custom: drawnCustomParts(result), entry, derived };
     }
 
     function expectOnlyTheFilesCustomPartsAdded({
@@ -954,21 +974,8 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
       }
     }
 
-    it.each(paletteModels.filter((model) => model.origin !== "omr"))(
-      "$name imports with the sub-model tree and part transforms its bake recorded",
-      async (model) => {
-        const imports = await importedAndRecorded(model);
-        const { imported, record } = imports;
-
-        expectOnlyTheFilesCustomPartsAdded(imports);
-        expect(record.authoredIdentification).toBeUndefined();
-        expect(imported).toEqual({ ...record.submodels, partTransforms: record.partTransforms });
-      },
-      BUNDLE_MODEL_IMPORT_TIMEOUT_MS,
-    );
-
     it.each(paletteModels.filter((model) => model.origin === "omr"))(
-      "$name imports with its bake's sub-model tree and rotations, and positions within the OMR identification's reach of its identified record",
+      "$name imports with its bake's sub-model tree and rotations, positions within the OMR identification's reach of its identified record, and no track piece derived at import, which the bake doesn't carry",
       async (model) => {
         const imports = await importedAndRecorded(model);
         const { imported, record } = imports;
@@ -976,6 +983,7 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
           submodel === MODEL_ROOT ? 0 : 1 + depth(record.submodels.parent[submodel] ?? MODEL_ROOT);
 
         expectOnlyTheFilesCustomPartsAdded(imports);
+        expect(imports.derived).toEqual([]);
         expect(record.authoredIdentification).toBeDefined();
         expect({ parent: imported.parent, ofPart: imported.ofPart }).toEqual({
           parent: record.submodels.parent,
@@ -1238,6 +1246,60 @@ it("draws a Studio CustomParts file from its own sub-part as custom, under its S
   ]);
   expect(result.instanceCount).toBe(4);
 });
+
+function memoryByteCache(): IByteCache {
+  const stored = new Map<string, Uint8Array>();
+  return {
+    get: async (key) => stored.get(key),
+    put: async (key, bytes) => {
+      stored.set(key, bytes.slice());
+    },
+  };
+}
+
+function glyphSize(glyph: Uint8Array | null | undefined): ReadonlyArray<number> {
+  if (!glyph) throw new Error("the import baked no plan glyph");
+  const decoded = decodePlanGlyph(glyph);
+  if (!decoded.ok) throw new Error(decoded.issues.map((issue) => issue.message).join("; "));
+  return [decoded.value.width, decoded.value.depth];
+}
+
+it(
+  "bakes a user file's plan glyph from its own custom part's geometry, and takes it from the cache for the same content but not once the custom part changes",
+  async () => {
+    const [brick, twoByTwo] = await Promise.all([
+      pinnedGeometry("parts/3001.dat"),
+      pinnedGeometry("parts/3003.dat"),
+    ]);
+    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryByteCache());
+    const studio = (body: ReadonlyArray<string>) =>
+      importWith(pinnedMirror, "custom-brick.io", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 studiobrick.dat\n", {
+        glyphs,
+        customFiles: [studioPart("studiobrick.dat", CC_BY_4, body)],
+      });
+
+    const official = await importWith(
+      pinnedMirror,
+      "brick.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    );
+    const first = await studio(brick);
+    const again = await studio(brick);
+    const changed = await studio(twoByTwo);
+
+    expect(first.report.parts).toMatchObject([{ kind: "custom", origin: "studio" }]);
+    expect(glyphSize(official.bake?.glyph)).toEqual([32, 16]);
+    expect(first.bake?.glyph).toEqual(official.bake?.glyph);
+    expect([first, again, changed].map((result) => result.report.glyphFromCache)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(again.bake?.glyph).toEqual(first.bake?.glyph);
+    expect(glyphSize(changed.bake?.glyph)).toEqual([16, 16]);
+  },
+  BAKE_TIMEOUT_MS,
+);
 
 it("refuses a Studio custom part whose own files refer to each other in a loop, rather than closing the loop with the library part of that name", async () => {
   const result = await importWith(
@@ -1662,25 +1724,28 @@ it(
       phaseZ: bundled.lattice?.phase[1],
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
+      framed: bundled.lattice?.framed === true,
     });
   },
   BAKE_TIMEOUT_MS,
 );
 
 it.each([0, 2])(
-  "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the bundle's own bake of that file, with %i helper reactors",
+  "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the pipeline's own bake of that file, with %i helper reactors",
   async (helperReactors) => {
-    const manifest = await bundleManifest();
-    const entry = manifest.models.find((model) => model.name === PALETTE_TEMPLATE_MODEL);
-    if (!entry) throw new Error(`the bundle has no ${PALETTE_TEMPLATE_MODEL}`);
+    const manifest = JSON.parse(
+      await readFile(new URL("manifest.json", fixtureBundleRoot), "utf8"),
+    ) as Manifest;
+    const entry = manifest.models.find((model) => model.name === TERRAIN_MODULE_FIXTURE_MODEL);
+    if (!entry) throw new Error(`the fixture bundle has no ${TERRAIN_MODULE_FIXTURE_MODEL}`);
     const bundled = JSON.parse(
-      await readFile(new URL(entry.file, bundleRoot), "utf8"),
+      await readFile(new URL(entry.file, fixtureBundleRoot), "utf8"),
     ) as BundledModel;
 
     const { bake } = await importWith(
       pinnedMirror,
-      "mils-road-straight.ldr",
-      await readFile(paletteTemplate, "utf8"),
+      "terrain-module.ldr",
+      await readFile(terrainModuleFile, "utf8"),
       { helpers: await reactorHelpers(helperReactors) },
     );
 
@@ -1692,6 +1757,7 @@ it.each([0, 2])(
       phaseZ: bundled.lattice?.phase[1],
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
+      framed: bundled.lattice?.framed === true,
     });
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);
@@ -1796,8 +1862,22 @@ function band(from: number, to: number, radii: readonly [number, number]) {
   };
 }
 
+function steps(ldu: number): number {
+  return ldu * SIXTEENTHS_PER_LDU;
+}
+
+function wheel(
+  tread: readonly [number, number, readonly [number, number]],
+  flange: readonly [number, number, number],
+) {
+  return {
+    tread: { from: steps(tread[0]), to: steps(tread[1]), radii: tread[2].map(steps) },
+    flange: { from: steps(flange[0]), to: steps(flange[1]), radius: steps(flange[2]) },
+  };
+}
+
 it(
-  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it",
+  "measures the whole outward profile of a wheelset the bundle doesn't hold when the import compiles it, and finds its two flanged wheels in it",
   async () => {
     const result = await importWith(
       pinnedMirror,
@@ -1828,6 +1908,17 @@ it(
       band(53.5, 56, [2.5, 0]),
     ]);
     expect(rolling?.unread).toEqual([]);
+    expect(rolling?.wheelsets).toEqual([
+      {
+        axis: 0,
+        at: [0, 0],
+        centreHalves: 0,
+        wheels: [
+          wheel([-52, -46.5, [20.5, 21]], [-44, -42, 29]),
+          wheel([46.5, 52, [21, 20.5]], [42, 44, 29]),
+        ],
+      },
+    ]);
   },
   BAKE_TIMEOUT_MS,
 );

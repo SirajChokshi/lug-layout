@@ -475,7 +475,7 @@ fn unit(v: Vec3) -> Option<Vec3> {
     (l > 0.0).then(|| v.map(|c| c / l))
 }
 
-fn across(axis: usize) -> [usize; 2] {
+pub fn across(axis: usize) -> [usize; 2] {
     match axis {
         0 => [1, 2],
         1 => [0, 2],

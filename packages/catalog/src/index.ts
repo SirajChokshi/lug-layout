@@ -4,6 +4,7 @@ export type { ICatalogApi } from "./catalog-api-client.ts";
 export { catalogModule } from "./catalog.module.ts";
 export { DIRECT_COLOR_ALPHA, directColorSrgb, isDirectColor } from "./colors.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
+export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
 export type { ILinkProgress, ILinkProgressShare } from "./link-progress/link-progress.ts";
 export {
@@ -36,6 +37,8 @@ export type {
   FilterablePart,
   IAssetFetcher,
   ImportContext,
+  ImportTrackContext,
+  ImportTrackRail,
   IPartBundleLoader,
   MeshArrays,
   ModelBundle,

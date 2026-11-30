@@ -8,7 +8,7 @@ const straight53401 = {
   part: "ldraw:53401",
   title: "Train Track 6 Studs Wide Straight",
   kind: "straight",
-  system: "lego-plastic",
+  system: "ldraw:53401",
   joinClass: "lego-train",
   status: "certified",
   connectors: [
@@ -41,6 +41,13 @@ describe("TrackCatalog", () => {
     const far = pose16(zeta16([16n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
     expect(second !== undefined && pose16Equals(second.pose, far)).toBe(true);
     expect(first?.pose.heading).toBe(8);
+  });
+
+  it("refuses a system named after a piece outside it", () => {
+    const decoded = decode(TrackCatalog, catalogWith({ ...straight53401, system: "ldraw:74746" }));
+    expect(decoded.ok ? [] : decoded.issues.map((issue) => issue.message)).toEqual([
+      "every LDraw track system must be named after one of its own pieces",
+    ]);
   });
 
   it("refuses a route that joins a connector to itself", () => {

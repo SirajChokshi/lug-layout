@@ -17,6 +17,7 @@ export type MeasurePace = "frame" | "tight";
 export interface ViewerParams {
   readonly mode: AppMode;
   readonly showEditState: boolean;
+  readonly devReadouts: boolean;
   readonly api: GraphicsApi;
   readonly lod: BundleLod;
   readonly model: string | null;
@@ -153,6 +154,7 @@ export function readViewerParams(search: string): ViewerParams {
   return {
     mode: appMode(params),
     showEditState: params.get("state") === "1",
+    devReadouts: params.get("dev") === "1",
     api: params.get("api") === "webgl2" ? "webgl2" : "webgpu",
     lod: params.get("lod") === "low" ? "low" : "standard",
     model: params.get("model"),

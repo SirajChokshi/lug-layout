@@ -1,11 +1,18 @@
-import { BUNDLE_BASE_URL, PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
+import {
+  BUNDLE_BASE_URL,
+  PART_BUNDLE_LOADER,
+  type ImportContext,
+  type IPartBundleLoader,
+} from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
 import type {
   ImportInput,
   ImportJob,
   ImportResult,
+  LayoutPart,
   PlacementListener,
   RollingDiagnosticsRows,
+  StudioSource,
 } from "@brr/import";
 import { inject, injectable } from "inversify";
 import {
@@ -34,6 +41,9 @@ export interface IModelImporter {
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
+  warmCompiler(lod?: BundleLod): Promise<void>;
 }
 
 @injectable()
@@ -84,6 +94,40 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
+  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    const compilerUrl = this.compilerUrl(await this.loader.importContext("standard"));
+    return this.workers.layoutParts({ compilerUrl, fileName, text });
+  }
+
+  async studioSource(
+    fileName: string,
+    bytes: Uint8Array,
+    lod: BundleLod = "standard",
+  ): Promise<StudioSource> {
+    const [context, job, bricklinkParts] = await Promise.all([
+      this.loader.importContext(lod),
+      this.job(fileName, lod),
+      this.loader.loadBricklinkParts(lod),
+    ]);
+    return this.workers.studioSource({
+      compilerUrl: this.compilerUrl(context),
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      input: { kind: "studio", job, bytes, bricklinkParts },
+    });
+  }
+
+  async warmCompiler(lod: BundleLod = "standard"): Promise<void> {
+    this.workers.warmCompiler(this.compilerUrl(await this.loader.importContext(lod)));
+  }
+
+  private compilerUrl(context: ImportContext): string {
+    return new URL(context.compilerPath, this.bundleBase()).href;
+  }
+
+  private bundleBase(): URL {
+    return new URL(this.bundleBaseUrl.replace(/\/?$/u, "/"));
+  }
+
   private async job(fileName: string, lod: BundleLod): Promise<Omit<ImportJob, "text">> {
     const context = await this.loader.importContext(lod);
     return {
@@ -100,6 +144,7 @@ export class WorkerModelImporter implements IModelImporter {
       translucentColors: context.translucentCodes,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
+      track: context.track,
     };
   }
 
@@ -110,11 +155,10 @@ export class WorkerModelImporter implements IModelImporter {
     onPlaced: PlacementListener | undefined,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
-    const bundleBase = new URL(this.bundleBaseUrl.replace(/\/?$/u, "/"));
     return this.workers.run(
       {
-        compilerUrl: new URL(context.compilerPath, bundleBase).href,
-        bundleBaseUrl: bundleBase.href,
+        compilerUrl: this.compilerUrl(context),
+        bundleBaseUrl: this.bundleBase().href,
         connectorIndexes: context.connectorIndexes,
         connectorVocabulary: context.sectionVocabulary.sha256,
         ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),

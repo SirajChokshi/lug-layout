@@ -5,7 +5,7 @@ use std::path::Path;
 
 use brick_compile::affine::Affine;
 use brick_compile::cover::{
-    model_cover, CoverInstance, CoverShard, ModelCells, Opacity, PartSolid, StudShape,
+    model_cover, CellLattice, CoverInstance, CoverShard, ModelCells, Opacity, PartSolid, StudShape,
 };
 use brick_compile::{compile_part, CompileOptions};
 use common::fixture_library;
@@ -56,7 +56,7 @@ fn cells_of(part: &str) -> ModelCells {
         &instances,
         &solids,
         &Opacity::new([]),
-        Some((phase, stud_layer_y)),
+        Some(CellLattice::phased(phase, stud_layer_y)),
         STUD,
         CoverShard::WHOLE,
         table_depth(),

@@ -1,6 +1,7 @@
 import { CHUNK_LDU } from "@brr/math";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
+  BASE_LAYER_ID,
   compareSuperChunks,
   encodeTrackPosition,
   shardName,
@@ -8,13 +9,13 @@ import {
   superChunkOfChunk,
   superChunkOfTrack,
   worldShards,
-  type PlacementRecordV1,
+  type PlacementRecordV2,
   type SuperChunk,
-  type TrackRecordV1,
-  type WorldShardV1,
+  type TrackRecordV2,
+  type WorldShardV2,
 } from "@brr/schema/world";
-import type { PlacementPose, TrackPieceAt } from "./edit-history.ts";
-import { SLOT_LIVE, type PlacementHandle, type World } from "./world.ts";
+import type { TaggedPose, TrackPieceAt } from "./edit-history.ts";
+import { SLOT_LIVE, groupAt, type PlacementHandle, type World } from "./world.ts";
 
 export interface PlacementTarget {
   readonly refId: number;
@@ -25,8 +26,8 @@ export function worldPlacements(
   world: World,
   refs: ReadonlyArray<string>,
   only?: ReadonlySet<string>,
-): PlacementRecordV1[] {
-  const placements: PlacementRecordV1[] = [];
+): PlacementRecordV2[] {
+  const placements: PlacementRecordV2[] = [];
   for (const chunk of world.chunks()) {
     if (chunk.liveCount === 0) continue;
     const superChunk = superChunkOfChunk(chunk.originX / CHUNK_LDU, chunk.originZ / CHUNK_LDU);
@@ -36,6 +37,8 @@ export function worldPlacements(
       const refId = chunk.refId[slot] ?? 0;
       const ref = refs[refId];
       if (ref === undefined) throw new Error(`placement refId ${refId} has no catalog id`);
+      const layer = chunk.layer[slot] ?? BASE_LAYER_ID;
+      const group = groupAt(chunk, slot);
       placements.push({
         ref,
         color: chunk.colorId[slot] ?? 0,
@@ -43,6 +46,8 @@ export function worldPlacements(
         z: chunk.z[slot] ?? 0,
         yPlates: chunk.yPlates[slot] ?? 0,
         rot: chunk.rot[slot] ?? 0,
+        ...(layer === BASE_LAYER_ID ? {} : { layer }),
+        ...(group === null ? {} : { group }),
       });
     }
   }
@@ -50,7 +55,7 @@ export function worldPlacements(
 }
 
 export interface ShardChange {
-  readonly put: ReadonlyArray<WorldShardV1>;
+  readonly put: ReadonlyArray<WorldShardV2>;
   readonly drop: ReadonlyArray<SuperChunk>;
 }
 
@@ -75,7 +80,7 @@ export class DirtyShards {
     this.dirty.set(shardName(superChunk), superChunk);
   }
 
-  touchTrack(track: ReadonlyArray<TrackRecordV1>): void {
+  touchTrack(track: ReadonlyArray<TrackRecordV2>): void {
     for (const piece of track) {
       const superChunk = superChunkOfTrack(piece.position);
       this.dirty.set(shardName(superChunk), superChunk);
@@ -92,7 +97,7 @@ export class DirtyShards {
   take(
     world: World,
     refs: ReadonlyArray<string>,
-    track: ReadonlyArray<TrackRecordV1>,
+    track: ReadonlyArray<TrackRecordV2>,
   ): ShardChange {
     const names = new Set(this.dirty.keys());
     const put = worldShards(
@@ -110,9 +115,9 @@ export class DirtyShards {
 }
 
 export function shardPoses(
-  shards: ReadonlyArray<WorldShardV1>,
+  shards: ReadonlyArray<WorldShardV2>,
   resolve: (ref: string, color: number) => PlacementTarget | null,
-): Decoded<PlacementPose[]> {
+): Decoded<TaggedPose[]> {
   const issues: Issue[] = [];
   const unknown = new Set<string>();
   for (const shard of shards) {
@@ -128,7 +133,7 @@ export function shardPoses(
     }
   }
   if (issues.length > 0) return { ok: false, issues };
-  const poses: PlacementPose[] = [];
+  const poses: TaggedPose[] = [];
   const ordered = [...shards];
   ordered.sort((a, b) => compareSuperChunks(a.superChunk, b.superChunk));
   for (const shard of ordered) {
@@ -142,6 +147,8 @@ export function shardPoses(
         z: placement.z,
         yPlates: placement.yPlates,
         rot: placement.rot,
+        layer: placement.layer ?? BASE_LAYER_ID,
+        group: placement.group ?? null,
       });
     }
   }
@@ -150,7 +157,7 @@ export function shardPoses(
 
 export function addShards(
   world: World,
-  shards: ReadonlyArray<WorldShardV1>,
+  shards: ReadonlyArray<WorldShardV2>,
   resolve: (ref: string, color: number) => PlacementTarget | null,
 ): Decoded<PlacementHandle[]> {
   const poses = shardPoses(shards, resolve);
@@ -158,7 +165,16 @@ export function addShards(
   return {
     ok: true,
     value: poses.value.map((pose) =>
-      world.add(pose.refId, pose.colorId, pose.x, pose.z, pose.yPlates, pose.rot),
+      world.add(
+        pose.refId,
+        pose.colorId,
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+        pose.layer,
+        pose.group,
+      ),
     ),
   };
 }

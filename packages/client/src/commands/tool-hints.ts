@@ -11,6 +11,7 @@ import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
 import {
+  itemLabel,
   lineText,
   placementFeedback,
   queuedText,
@@ -28,11 +29,18 @@ import type {
   TrackRefusal,
 } from "../edit/track-drawing.ts";
 import { trackBlockText } from "../edit/track-drag.ts";
-import type { TrackChoiceView, TrackExtendView, UnjoinedEndView } from "../edit/track-extension.ts";
+import type {
+  TrackChoicePiece,
+  TrackChoiceView,
+  TrackExtendView,
+  UnjoinedEndView,
+} from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { NoteToolView } from "../notes/note-edit-session.ts";
+import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
 
-export type ToolTone = "idle" | "select" | "place" | "erase" | "track" | "play" | "warn";
+export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "warn";
 
 export type ToolHint =
   | { readonly kind: "key"; readonly command: CommandId; readonly text: string }
@@ -74,7 +82,7 @@ function gesture(name: string, text: string): ToolHint {
 }
 
 function railDetail(couples: CouplingView | null): string {
-  if (couples === null) return "it follows the rails under the cursor";
+  if (couples === null) return "follows the rails";
   return couples.end === "rear"
     ? `couples behind ${couples.train}`
     : `couples in front of ${couples.train}`;
@@ -85,11 +93,6 @@ function holdAlt(text: string, held: boolean): ToolHint {
 }
 
 const MODE_NAMES = { assist: "Magnetic", precise: "Precise" } as const;
-
-function itemName(snapshot: EditorSnapshot, id: string | null): string {
-  const label = snapshot.catalog.find((item) => item.id === id)?.label ?? id ?? "";
-  return label.replaceAll("_", " ");
-}
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -138,20 +141,20 @@ function gestureView(drag: GestureView): HintView {
   }
 }
 
-const LAYOUT_CHANGED =
-  "the layout changed while the run's piers were being built, so draw it again";
+const LAYOUT_CHANGED = "layout changed, draw again";
 
-export const TOO_STEEP =
-  "the run can't climb to that end's height: it has too few pieces at the ramp's rise per piece, a grade no source verifies";
+export const TOO_STEEP = "too steep";
+
+const NO_EXACT_JOIN = "no exact join";
+
+const SEARCH_TIMED_OUT = "search timed out";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
 }
 
 function blockedJoinText(block: TrackBlockView | null): string {
-  return block === null
-    ? "every exact join here is blocked"
-    : `every exact join here would ${trackBlockText(block)}`;
+  return block === null ? "join blocked" : `join would ${trackBlockText(block)}`;
 }
 
 function withheldJoinText(withheld: JoinWithheld, block: TrackBlockView | null): string {
@@ -159,7 +162,7 @@ function withheldJoinText(withheld: JoinWithheld, block: TrackBlockView | null):
     case "unsupported":
       return blockedJoinText(block);
     case "pending":
-      return "a model under that join was still checking its studs";
+      return "studs still checking";
     default: {
       const unhandled: never = withheld;
       throw new Error(`unhandled withheld join ${String(unhandled)}`);
@@ -167,21 +170,13 @@ function withheldJoinText(withheld: JoinWithheld, block: TrackBlockView | null):
   }
 }
 
-function unsupportedText({ pieces: count, block, tilted }: TrackUnsupportedView): string {
-  const flat = count - tilted;
-  const ramps =
-    tilted === 0
-      ? ""
-      : `${pieces(tilted)} on the ramp ${tilted === 1 ? "has an end" : "have ends"} resting on neither a pier's studs nor supported track`;
-  if (flat === 0) return `${ramps}: ${tilted === 1 ? "it isn't" : "they aren't"} supported`;
-  const rest = flat === 1 ? "rests" : "rest";
+function unsupportedText({ pieces: count, block }: TrackUnsupportedView): string {
   const where = block?.kind === "model" ? ` on ${block.label}` : "";
-  const level = `${pieces(flat)} ${rest}${where} where it has no studs, so ${flat === 1 ? "it isn't" : "they aren't"} supported`;
-  return tilted === 0 ? level : `${level}; ${ramps}`;
+  return `${pieces(count)} unsupported${where}`;
 }
 
 export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClearanceView): string {
-  return `too low for the tallest train: ${train} needs ${needPlates} plates, this bridge has ${hasPlates}`;
+  return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
 function dragView(drag: TrackDragView): Omit<HintView, "hints"> {
@@ -189,24 +184,16 @@ function dragView(drag: TrackDragView): Omit<HintView, "hints"> {
   const refused = "Nothing to lay";
   switch (drag.closure) {
     case "exact":
-      return { tone: "track", title, detail: "release to join the open end exactly" };
+      return { tone: "track", title, detail: "joins exactly" };
     case "impossible":
-      return {
-        tone: "warn",
-        title: refused,
-        detail: "no exact join reaches here, so release lays nothing",
-      };
+      return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused);
-      return {
-        tone: "warn",
-        title: refused,
-        detail: `${blockedJoinText(drag.blocked)}, so release lays nothing`,
-      };
+      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
     case "limit":
-      return { tone: "warn", title: refused, detail: "the join search ran out of time here" };
+      return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
-      return { tone: "warn", title: refused, detail: `${TOO_STEEP}, so release lays nothing` };
+      return { tone: "warn", title: refused, detail: TOO_STEEP };
     case "pending":
       return withheldDragView(drag, "pending", title, refused);
     case null:
@@ -214,14 +201,10 @@ function dragView(drag: TrackDragView): Omit<HintView, "hints"> {
         return {
           tone: "warn",
           title,
-          detail: `stops short: the next piece would ${trackBlockText(drag.blocked)}`,
+          detail: `stops short: would ${trackBlockText(drag.blocked)}`,
         };
       }
-      return {
-        tone: "track",
-        title,
-        detail: drag.pieces === 0 ? "drag away from the start" : "release to lay them",
-      };
+      return { tone: "track", title, detail: null };
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -237,27 +220,25 @@ function withheldDragView(
 ): Omit<HintView, "hints"> {
   const reason = withheldJoinText(withheld, drag.blocked);
   return drag.pieces === 0
-    ? { tone: "warn", title: refused, detail: `${reason}, so release lays nothing` }
-    : {
-        tone: "warn",
-        title,
-        detail: `${reason}, so release lays the run and leaves that end open`,
-      };
+    ? { tone: "warn", title: refused, detail: reason }
+    : { tone: "warn", title, detail: `${reason}; end left open` };
 }
 
 function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
     case "refused-impossible":
-      return { tone: "warn", title: "Nothing laid", detail: "no exact join reaches that end" };
+      return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
     case "refused-blocked":
       return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block) };
     case "refused-limit":
-      return { tone: "warn", title: "Nothing laid", detail: "the join search ran out of time" };
+      return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
     case "refused-too-steep":
       return { tone: "warn", title: "Nothing laid", detail: TOO_STEEP };
     case "refused-changed":
       return { tone: "warn", title: "Nothing laid", detail: LAYOUT_CHANGED };
+    case "refused-layer":
+      return { tone: "warn", title: "Nothing laid", detail: "layer locked or hidden" };
     case "laid":
     case "joined":
     case null:
@@ -275,15 +256,15 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
 function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlockView | null): string {
   switch (refusal) {
     case "impossible":
-      return "no exact join reaches it";
+      return NO_EXACT_JOIN;
     case "blocked":
       return blockedJoinText(blocked);
     case "limit":
-      return "the join search ran out of time";
+      return SEARCH_TIMED_OUT;
     case "too-steep":
       return TOO_STEEP;
     case "pending":
-      return "a model under it is still checking its studs";
+      return "studs still checking";
     default: {
       const unhandled: never = refusal;
       throw new Error(`unhandled refusal ${String(unhandled)}`);
@@ -293,7 +274,7 @@ function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlockView | null):
 
 export function unjoinedText(unjoined: UnjoinedEndView): string {
   const studs = Math.round(unjoined.studs);
-  return `the open end ${studs} studs ahead can't be joined: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -304,19 +285,26 @@ function extendTitle(choice: TrackChoiceView): string {
       return "Next piece: curve left";
     case "right":
       return "Next piece: curve right";
+    case "piece":
+      return `Next piece: ${choice.piece.label}`;
     case "join":
       return `Next: join, ${pieces(choice.straights + choice.curves)}`;
     default: {
-      const unhandled: never = choice.kind;
+      const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
     }
   }
 }
 
+export function libraryPieceEndText({ end, ends }: TrackChoicePiece): string {
+  return `end ${end + 1} of ${ends}`;
+}
+
 function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string | null {
   if (extend.unjoined) return unjoinedText(extend.unjoined);
-  if (choice.blocked) return `the piece would ${trackBlockText(choice.blocked)}`;
-  return choice.joinsEnd ? "joins the open end exactly" : null;
+  if (choice.blocked) return `would ${trackBlockText(choice.blocked)}`;
+  if (choice.joinsEnd) return "joins exactly";
+  return choice.kind === "piece" ? libraryPieceEndText(choice.piece) : null;
 }
 
 function extendView(extend: TrackExtendView, released: Omit<HintView, "hints"> | null): HintView {
@@ -337,6 +325,7 @@ function extendView(extend: TrackExtendView, released: Omit<HintView, "hints"> |
       key("extend-left", "left"),
       key("extend-right", "right"),
       key("extend-preview", choice?.joinsEnd ? "join" : "lay it"),
+      key("next-connector", "next end"),
       key("next-track-choice", "other choices"),
       key("undo", "undo"),
       key("select-tool", extend.continuing ? "let go of the end" : "done"),
@@ -353,14 +342,19 @@ function heldPieceView(track: TrackView): HintView | null {
     title: `Holding ${held.label}`,
     detail: blocked
       ? `would ${trackBlockText(blocked)}`
-      : held.snapped
-        ? "attaches to the open end exactly"
-        : "free on the stud grid",
+      : held.replaces > 0
+        ? `replaces ${pieces(held.replaces)}`
+        : held.snapped
+          ? "attaches exactly"
+          : null,
     hints: [
       gesture("Click", blocked ? "refused here" : "lay it"),
-      key("next-connector", "next end"),
+      ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
       key("flip-switch", "other hand"),
       key("rotate", "turn"),
+      ...(held.resizable
+        ? [key("next-track-choice", "longer"), key("previous-track-choice", "shorter")]
+        : []),
       key("select-tool", "let go, keep drawing"),
     ],
   };
@@ -371,39 +365,35 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
     return {
       tone: "warn",
       title: `${fill.wanted} tiles is too many`,
-      detail: `one fill places at most ${MAX_FILL_TILES}, so release places nothing`,
+      detail: `max ${MAX_FILL_TILES}`,
     };
   }
   const placing = fill.wanted - fill.refused - fill.alreadyThere;
   const skipped = [
     ...(fill.alreadyThere > 0 ? [`${fill.alreadyThere} already there`] : []),
-    ...(fill.refused > 0 ? [`${fill.refused} refused and skipped`] : []),
+    ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
   return {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
-    detail:
-      skipped.length > 0
-        ? [`${placing} to place`, ...skipped].join(", ")
-        : "release to place them all, one undo removes them",
+    detail: skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null,
   };
 }
 
 function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   const why = fill.reason === null ? "" : `: ${fill.reason}`;
-  const skipped = fill.refused > 0 ? `skipped ${fill.refused} refused${why}` : null;
+  const skipped = fill.refused > 0 ? `${fill.refused} skipped${why}` : null;
   const there = fill.alreadyThere > 0 ? `${fill.alreadyThere} already there` : null;
   if (fill.placed === 0) {
     if (skipped === null && there !== null) {
-      return { tone: "place", title: "Nothing to fill", detail: "every tile is already there" };
+      return { tone: "place", title: "Nothing to fill", detail: "all there" };
     }
     return { tone: "warn", title: "Nothing filled", detail: skipped ?? fill.reason };
   }
   return {
     tone: skipped === null ? "place" : "warn",
     title: `Filled ${fill.placed} × ${name}`,
-    detail:
-      skipped ?? (there === null ? "one undo removes them" : `${there}; one undo removes the rest`),
+    detail: skipped ?? there,
   };
 }
 
@@ -429,7 +419,7 @@ function laidView(track: TrackView, block: TrackBlockView | null): Omit<HintView
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: `the next piece would ${trackBlockText(block)}`,
+    detail: `would ${trackBlockText(block)}`,
   };
 }
 
@@ -437,11 +427,8 @@ function loadingView(snapshot: EditorSnapshot, held: HeldItemView): HintView {
   const { queued } = held;
   return {
     tone: "place",
-    title: `Loading ${itemName(snapshot, held.item)}`,
-    detail:
-      queued === null
-        ? "loading connectors… a click places it once they load"
-        : `loading connectors… · ${queuedText(queued)}`,
+    title: `Loading ${itemLabel(snapshot.catalog, held.item)}`,
+    detail: queued === null ? null : queuedText(queued),
     hints: [
       gesture("Click", "place once loaded"),
       key("open-palette", "another part"),
@@ -459,6 +446,79 @@ function measureDetail(snapshot: EditorSnapshot): string {
   return `${snapshot.rulers} ${snapshot.rulers === 1 ? "ruler" : "rulers"}, ${cursor}`;
 }
 
+const NOTE_TOOL_STARTING: HintView = {
+  tone: "place",
+  title: "Notes",
+  detail: null,
+  hints: [],
+};
+
+const NOTE_TOOL_TITLES: Readonly<Record<NoteToolKind, string>> = {
+  zone: "Drawing zones",
+  text: "Placing labels",
+  ruler: "Drawing rulers",
+};
+
+const NOTE_TOOL_COMMANDS: Readonly<Record<NoteToolKind, CommandId>> = {
+  zone: "zone-tool",
+  text: "label-tool",
+  ruler: "ruler-tool",
+};
+
+function noteHints(noteTool: NoteToolView): ToolHint[] {
+  const done = key(NOTE_TOOL_COMMANDS[noteTool.tool], "done");
+  switch (noteTool.tool) {
+    case "zone":
+      if (noteTool.draft === "polygon") {
+        return [
+          gesture("Click", "add a corner"),
+          key("close-zone", "close"),
+          key("delete", "remove corner"),
+          key("cancel", "cancel"),
+        ];
+      }
+      return [
+        gesture("Drag", "draw a rectangle"),
+        gesture("Click", "polygon or select"),
+        gesture("Drag a zone", "move or reshape"),
+        key("delete", "delete"),
+        key("cancel", "deselect"),
+        done,
+      ];
+    case "text":
+      return [
+        gesture("Click", "place or select"),
+        gesture("Drag a label", "move it"),
+        key("rotate", "turn"),
+        key("delete", "delete"),
+        key("cancel", "deselect"),
+        done,
+      ];
+    case "ruler":
+      return [
+        gesture("Drag", "lay a ruler"),
+        gesture("Click", "select a ruler"),
+        gesture("Drag an end", "move it"),
+        key("delete", "delete"),
+        key("cancel", "deselect"),
+        done,
+      ];
+    default: {
+      const unhandled: never = noteTool.tool;
+      throw new Error(`unhandled note tool ${String(unhandled)}`);
+    }
+  }
+}
+
+function noteView(noteTool: NoteToolView): HintView {
+  return {
+    tone: noteTool.refusal === null ? "place" : "warn",
+    title: NOTE_TOOL_TITLES[noteTool.tool],
+    detail: noteTool.refusal ?? noteTool.detail,
+    hints: noteHints(noteTool),
+  };
+}
+
 function verdictSpeech(feedback: PlacementFeedback, heading: string): string | null {
   if (feedback.tone === "pending") return null;
   const said = feedback.lines.filter(unturned).map(lineText).join(" · ");
@@ -468,7 +528,7 @@ function verdictSpeech(feedback: PlacementFeedback, heading: string): string | n
 }
 
 function unhoveredSpeech(snapshot: EditorSnapshot, title: string, heading: string): string {
-  if (snapshot.ghostSettled) return `Placed ${itemName(snapshot, snapshot.activeItem)}`;
+  if (snapshot.ghostSettled) return `Placed ${itemLabel(snapshot.catalog, snapshot.activeItem)}`;
   return `${title}. ${heading}`;
 }
 
@@ -538,7 +598,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
 
 function view(snapshot: EditorSnapshot): HintView {
   if (snapshot.status === "loading") {
-    return { tone: "idle", title: "Loading parts and sets…", detail: null, hints: [] };
+    return { tone: "idle", title: "Loading…", detail: null, hints: [] };
   }
   if (snapshot.status === "error") {
     return { tone: "warn", title: "The editor couldn't start", detail: snapshot.error, hints: [] };
@@ -547,7 +607,7 @@ function view(snapshot: EditorSnapshot): HintView {
     case "place": {
       const held = heldItem(snapshot);
       if (held?.tables === "loading") return loadingView(snapshot, held);
-      const name = itemName(snapshot, snapshot.activeItem);
+      const name = itemLabel(snapshot.catalog, snapshot.activeItem);
       if (snapshot.fillDraft) {
         return {
           ...fillingView(snapshot.fillDraft, name),
@@ -582,41 +642,19 @@ function view(snapshot: EditorSnapshot): HintView {
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released);
-      const hints = [gesture("Drag", "lay track"), key("undo", "undo"), key("draw-track", "done")];
+      const closable = (track?.loops.closures.length ?? 0) > 0;
+      const hints = [
+        gesture("Drag", "lay track"),
+        ...(closable ? [key("close-track-loop", "close gap")] : []),
+        key("undo", "undo"),
+        key("draw-track", "done"),
+      ];
       if (released) return { ...released, hints };
       return {
         tone: "track",
         title: "Drawing track",
-        detail: "point at an open end to add the next piece, or drag to lay a run",
+        detail: null,
         hints,
-      };
-    }
-    case "road": {
-      const kit = snapshot.roadKits.find((k) => k.id === snapshot.roadKit)?.label ?? "no kit";
-      if (snapshot.roadErase) {
-        return {
-          tone: "erase",
-          title: "Erasing road",
-          detail: kit,
-          hints: [
-            gesture("Drag", "lift road"),
-            key("undo", "undo"),
-            key("draw-road", "done"),
-            key("select-tool", "stop"),
-          ],
-        };
-      }
-      return {
-        tone: "place",
-        title: "Drawing road",
-        detail: `${kit}, lone tiles at ${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`,
-        hints: [
-          gesture("Drag", "lay road"),
-          key("rotate", "turn a lone tile"),
-          key("undo", "undo"),
-          key("draw-road", "done"),
-          key("select-tool", "stop"),
-        ],
       };
     }
     case "measure":
@@ -630,18 +668,38 @@ function view(snapshot: EditorSnapshot): HintView {
           key("measure", "done"),
         ],
       };
-    case "table":
+    case "table": {
+      const armed = snapshot.armedTable;
+      if (armed) {
+        return {
+          tone: "place",
+          title: `Placing ${armed.name}`,
+          detail: `${armed.widthMm} × ${armed.depthMm} mm`,
+          hints: [
+            gesture("Click", "place one"),
+            key("rotate", "turn 90°"),
+            key("cancel", "put it down"),
+            key("draw-tables", "done"),
+          ],
+        };
+      }
       return {
         tone: "place",
         title: "Drawing tables",
-        detail: "edges land on the 8-stud grid",
+        detail: null,
         hints: [
-          gesture("Drag", "draw, or drag an edge to resize"),
-          key("delete", "remove the table under the cursor"),
+          gesture("Drag", "draw, move, resize"),
+          key("rotate", "turn table"),
+          key("delete", "remove table"),
           key("undo", "undo"),
           key("draw-tables", "done"),
         ],
       };
+    }
+    case "zone":
+    case "text":
+    case "ruler":
+      return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
       if (snapshot.gesture) return gestureView(snapshot.gesture);
@@ -649,7 +707,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemName(snapshot, primary.item),
+          title: itemLabel(snapshot.catalog, primary.item),
           detail: snapshot.selectionRefusal ?? "on the rails",
           hints: [
             key("delete", "delete"),
@@ -679,7 +737,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemName(snapshot, primary.item),
+          title: itemLabel(snapshot.catalog, primary.item),
           detail:
             snapshot.selectionRefusal ??
             (primary.kind === "track"
@@ -699,16 +757,15 @@ function view(snapshot: EditorSnapshot): HintView {
         };
       }
       return {
-        tone: "idle",
+        tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: null,
+        detail: snapshot.selectionRefusal,
         hints: [
-          gesture("Click", "select a model or track piece"),
+          gesture("Click", "select"),
           gesture("Drag", "box-select"),
           key("paste", "paste"),
           key("open-palette", "find a part"),
           key("draw-track", "draw track"),
-          key("draw-road", "draw road"),
           key("show-shortcuts", "all shortcuts"),
         ],
       };
@@ -725,7 +782,7 @@ function playView(play: PlaySnapshot): HintView {
   return {
     tone: derailed ? "warn" : "play",
     title: derailed ? "Derailed" : "Playing",
-    detail: derailed ? "the train ran off an open end" : null,
+    detail: derailed ? "ran off an open end" : null,
     hints: [
       key("throttle-up", "faster"),
       key("throttle-down", "slower, then back"),

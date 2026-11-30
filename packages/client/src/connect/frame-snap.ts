@@ -1,0 +1,144 @@
+import {
+  GENDER_MALE,
+  axisDimension,
+  axisSign,
+  oppositeAxis,
+  rotatedAxis,
+  type LatticePose,
+  type ModelConnectors,
+  type SnapMating,
+} from "@brr/domain";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
+
+export const FRAME_OFFSET_INTS = 3;
+
+const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
+const LATTICE_SIXTEENTHS = [STUD_SIXTEENTHS, PLATE_SIXTEENTHS, STUD_SIXTEENTHS] as const;
+const VECTOR_INTS = 3;
+const X = 0;
+const Y = 1;
+const Z = 2;
+const RAY_DIRECTION = 3;
+
+function lattice(value: number, step: number): number {
+  return ((value % step) + step) % step;
+}
+
+function stepAlong(axis: number, dimension: number): number {
+  return axisDimension(axis) === dimension ? axisSign(axis) : 0;
+}
+
+function seatedOffset(ranges: Int32Array): number {
+  let best = Number.NaN;
+  for (let r = 0; r + 1 < ranges.length; r += 2) {
+    const low = ranges[r] ?? 0;
+    const high = ranges[r + 1] ?? 0;
+    const nearest = low > 0 ? low : high < 0 ? high : 0;
+    if (Number.isNaN(best) || Math.abs(nearest) < Math.abs(best)) best = nearest;
+  }
+  return best;
+}
+
+export function frameOffsetKey(offset: ArrayLike<number>): string {
+  return `${offset[X] ?? 0},${offset[Y] ?? 0},${offset[Z] ?? 0}`;
+}
+
+export function addFrameOffsets(a: ArrayLike<number>, b: ArrayLike<number>, out: Int32Array): void {
+  for (let d = 0; d < VECTOR_INTS; d++) {
+    out[d] = lattice((a[d] ?? 0) + (b[d] ?? 0), LATTICE_SIXTEENTHS[d] ?? 1);
+  }
+}
+
+export class FrameSnap {
+  private readonly turned = new Int32Array(VECTOR_INTS);
+
+  constructor(private readonly mating: SnapMating) {}
+
+  nearest(
+    held: ModelConnectors,
+    rot: Rot90,
+    models: ReadonlyArray<ModelConnectors>,
+    poses: ReadonlyArray<LatticePose>,
+    count: number,
+    ray: Float64Array,
+    reachLdu: number,
+    out: Int32Array,
+    seat: Int32Array,
+  ): boolean {
+    let best = reachLdu;
+    let found = false;
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    for (let p = 0; p < count; p++) {
+      const model = models[p];
+      const pose = poses[p];
+      if (!model || !pose) continue;
+      const placedRot = pose.rot as Rot90;
+      const pc = rot90Cos(placedRot);
+      const ps = rot90Sin(placedRot);
+      for (let j = 0; j < model.count; j++) {
+        const o = j * VECTOR_INTS;
+        const mx = model.origin[o + X] ?? 0;
+        const mz = model.origin[o + Z] ?? 0;
+        const sx = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
+        const sy = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+        const sz = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
+        const distance = rayDistanceLdu(ray, sx, sy, sz);
+        if (distance >= best) continue;
+        const wanted = oppositeAxis(rotatedAxis(model.axis[j] ?? 0, placedRot));
+        for (let i = 0; i < held.count; i++) {
+          if (held.gender[i] === model.gender[j]) continue;
+          if (rotatedAxis(held.axis[i] ?? 0, rot) !== wanted) continue;
+          const heldMale = held.gender[i] === GENDER_MALE;
+          const ranges = this.mating.ranges(
+            heldMale ? (held.shape[i] ?? 0) : (model.shape[j] ?? 0),
+            heldMale ? (model.shape[j] ?? 0) : (held.shape[i] ?? 0),
+          );
+          const offset = seatedOffset(ranges);
+          if (Number.isNaN(offset)) continue;
+          this.turn(held, i, cos, sin);
+          const tx = sx - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0);
+          const ty = sy - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0);
+          const tz = sz - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0);
+          const ox = lattice(cos * tx - sin * tz, STUD_SIXTEENTHS);
+          const oy = lattice(ty, PLATE_SIXTEENTHS);
+          const oz = lattice(sin * tx + cos * tz, STUD_SIXTEENTHS);
+          out[X] = ox;
+          out[Y] = oy;
+          out[Z] = oz;
+          seat[X] = (tx - (cos * ox + sin * oz)) / SIXTEENTHS_PER_LDU;
+          seat[Y] = (ty - oy) / PLATE_SIXTEENTHS;
+          seat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
+          best = distance;
+          found = true;
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  private turn(held: ModelConnectors, i: number, cos: number, sin: number): void {
+    const o = i * VECTOR_INTS;
+    const x = held.origin[o + X] ?? 0;
+    const z = held.origin[o + Z] ?? 0;
+    this.turned[X] = cos * x + sin * z;
+    this.turned[Y] = held.origin[o + Y] ?? 0;
+    this.turned[Z] = -sin * x + cos * z;
+  }
+}
+
+function rayDistanceLdu(ray: Float64Array, x16: number, y16: number, z16: number): number {
+  const px = x16 / SIXTEENTHS_PER_LDU - (ray[X] ?? 0);
+  const py = y16 / SIXTEENTHS_PER_LDU - (ray[Y] ?? 0);
+  const pz = z16 / SIXTEENTHS_PER_LDU - (ray[Z] ?? 0);
+  const dx = ray[RAY_DIRECTION + X] ?? 0;
+  const dy = ray[RAY_DIRECTION + Y] ?? 0;
+  const dz = ray[RAY_DIRECTION + Z] ?? 0;
+  const length = Math.hypot(dx, dy, dz);
+  if (length === 0) return Number.POSITIVE_INFINITY;
+  const along = (px * dx + py * dy + pz * dz) / length;
+  const squared = px * px + py * py + pz * pz - along * along;
+  return Math.sqrt(Math.max(0, squared));
+}

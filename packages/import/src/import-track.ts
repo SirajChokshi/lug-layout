@@ -1,0 +1,164 @@
+import {
+  ImportedTrackParts,
+  TrackPiece,
+  type ImportedTrackPart,
+  type RollingSurface,
+} from "@brr/schema/bundle";
+import type { ImportTrackContext } from "@brr/catalog";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+
+export type ImportTrackInputs = ImportTrackContext;
+
+export interface PoolWheelset {
+  readonly surfaces: ReadonlyArray<RollingSurface>;
+  readonly wheelset: number;
+}
+
+export type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
+
+export interface PlacedTrackPart {
+  readonly partId: string;
+  readonly catalogPart: string;
+  readonly matrix: Float64Array;
+}
+
+export interface ImportedTrack {
+  readonly parts: ReadonlyArray<ImportedTrackRow>;
+  readonly pieces: ReadonlyArray<TrackPiece>;
+  readonly placed: ReadonlyArray<PlacedTrackPart>;
+}
+
+export const NO_IMPORTED_TRACK: ImportedTrack = { parts: [], pieces: [], placed: [] };
+
+export type TrackPartOutcome = "derived" | "placed" | "none";
+
+export interface TrackPartReport {
+  readonly partId: string;
+  readonly outcome: TrackPartOutcome;
+  readonly kind: string | null;
+  readonly system: string | null;
+  readonly placed: ReadonlyArray<string>;
+  readonly unreadable: string | null;
+  readonly refusal: string | null;
+  readonly gate: ReadonlyArray<string | null>;
+}
+
+const LDRAW_NAMESPACE = "ldraw:";
+const PART_EXTENSION = ".dat";
+const JOIN_CLASS = "lego-train";
+
+export function libraryReference(partId: string): string {
+  return partId.startsWith(LDRAW_NAMESPACE) ? partId.slice(LDRAW_NAMESPACE.length) : partId;
+}
+
+export function withoutExtension(reference: string): string {
+  return reference.toLowerCase().endsWith(PART_EXTENSION)
+    ? reference.slice(0, -PART_EXTENSION.length)
+    : reference;
+}
+
+function ridden(row: ImportedTrackPart): boolean {
+  return (row.gate ?? []).some((end) => end.riders.length > 0);
+}
+
+function systemOf(row: ImportedTrackPart, partIds: ReadonlyMap<string, string>): string | null {
+  const system = row.system;
+  if (system === undefined) return null;
+  if ("catalog" in system) return system.catalog;
+  return system.own === null ? null : (partIds.get(system.own) ?? null);
+}
+
+function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null {
+  const wire = row.piece;
+  if (wire === undefined) return null;
+  return decodedOrThrow(
+    decode(TrackPiece, {
+      id: row.partId,
+      part: row.partId,
+      title: wire.title,
+      kind: wire.kind,
+      system,
+      joinClass: JOIN_CLASS,
+      status: wire.status,
+      connectors: wire.connectors,
+      routes: wire.routes,
+      partFrame: wire.partFrame,
+    }),
+    `${row.partId} derived at import`,
+  );
+}
+
+export function importedTrack(
+  result: unknown,
+  candidates: ReadonlyMap<string, string>,
+): ImportedTrack {
+  const rows = decodedOrThrow(decode(ImportedTrackParts, result), "imported track");
+  const parts: ImportedTrackRow[] = rows.map((row) => {
+    const partId = candidates.get(row.part);
+    if (partId === undefined) throw new Error(`the import asked for no part ${row.part}`);
+    return { ...row, partId };
+  });
+  const pieces: TrackPiece[] = [];
+  const placed: PlacedTrackPart[] = [];
+  for (const row of parts) {
+    const system = systemOf(row, candidates);
+    const piece = ridden(row) && system !== null ? derivedPiece(row, system) : null;
+    if (piece !== null) {
+      pieces.push(piece);
+      continue;
+    }
+    for (const sub of row.placed ?? []) {
+      placed.push({
+        partId: row.partId,
+        catalogPart: `${LDRAW_NAMESPACE}${sub.part}`,
+        matrix: Float64Array.from(sub.matrix, Number),
+      });
+    }
+  }
+  return { parts, pieces, placed };
+}
+
+function outcomeOf(row: ImportedTrackRow, track: ImportedTrack): TrackPartOutcome {
+  if (track.pieces.some((piece) => piece.part === row.partId)) return "derived";
+  return track.placed.some((sub) => sub.partId === row.partId) ? "placed" : "none";
+}
+
+export function placedLibraryReport(
+  partIds: ReadonlyArray<string>,
+  inputs: ImportTrackInputs | null,
+): ReadonlyArray<TrackPartReport> {
+  const used = new Set(partIds);
+  return (inputs?.placedBy ?? [])
+    .filter(({ part }) => used.has(part))
+    .map(({ part, pieces }) => ({
+      partId: part,
+      outcome: "placed",
+      kind: null,
+      system: null,
+      placed: pieces.map((piece) => piece.part),
+      unreadable: null,
+      refusal: null,
+      gate: [],
+    }));
+}
+
+export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport> {
+  return track.parts
+    .filter(
+      (row) =>
+        row.unreadable !== undefined || (row.faceEnds ?? 0) > 0 || (row.placed ?? []).length > 0,
+    )
+    .map((row) => {
+      const piece = track.pieces.find((derived) => derived.part === row.partId);
+      return {
+        partId: row.partId,
+        outcome: outcomeOf(row, track),
+        kind: row.piece?.kind ?? null,
+        system: piece?.system ?? null,
+        placed: (row.placed ?? []).map((sub) => `${LDRAW_NAMESPACE}${sub.part}`),
+        unreadable: row.unreadable ?? null,
+        refusal: row.refusal ?? null,
+        gate: (row.gate ?? []).map((end) => end.reason),
+      };
+    });
+}

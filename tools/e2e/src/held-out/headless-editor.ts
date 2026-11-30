@@ -3,19 +3,27 @@ import {
   EDITOR,
   IMPORT_WORKER_POOL,
   mainThreadModules,
+  PLAN_SERVICE,
   type IEditor,
   type IImportWorkerPool,
   type ImportRun,
+  type IPlanService,
 } from "@brr/client";
 import {
   BrickCompiler,
   importStudioFile,
+  layoutParts,
   LdrawMirror,
   ModelImportEngine,
+  studioSource,
   type FetchFunction,
   type IBakeHelper,
   type ImportResult,
+  type LayoutPart,
+  type LayoutPartsRequest,
   type RollingDiagnosticsRows,
+  type StudioSource,
+  type StudioSourceRequest,
 } from "@brr/import";
 import {
   SCENE_BACKEND,
@@ -30,15 +38,18 @@ import {
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
+  noteShardEntry,
   shardEntry,
   shardName,
   worldManifest,
   type ImportedFile,
+  type NoteShardV2,
   type WorldArchive,
+  type KitIndexEntry,
   type WorldFiles,
   type WorldHeader,
   type WorldIndexEntry,
-  type WorldShardV1,
+  type WorldShardV2,
 } from "@brr/schema/world";
 import {
   WORLD_REPOSITORY,
@@ -109,6 +120,7 @@ export class AimedBackend implements ISceneBackend {
   setSelectionBoxes(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
@@ -161,13 +173,21 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 
 interface MemoryWorld {
   header: WorldHeader;
-  readonly shards: Map<string, WorldShardV1>;
+  readonly shards: Map<string, WorldShardV2>;
+  readonly notes: Map<string, NoteShardV2>;
 }
+
+type WorldArchives = Pick<
+  IWorldRepository,
+  "packArchive" | "readArchive" | "readWorldFiles" | "packPlanArchive" | "readPlanArchive"
+>;
 
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly files = new Map<string, ImportedFile>();
   private nextId = 1;
+
+  constructor(private readonly archives: WorldArchives) {}
 
   private entry(id: string, world: MemoryWorld): WorldIndexEntry {
     const manifest = worldManifest(world.header, [...world.shards.values()].map(shardEntry));
@@ -185,27 +205,36 @@ class MemoryWorldRepository implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
-  async create(header: WorldHeader, shards: ReadonlyArray<WorldShardV1>): Promise<WorldIndexEntry> {
+  async create(
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
-    this.worlds.set(id, { header, shards: new Map() });
-    return this.save(id, { header, put: shards, drop: [] });
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
     const world = this.worlds.get(id);
     if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
     const shards = [...world.shards.values()];
-    return {
-      ok: true,
-      value: { id, manifest: worldManifest(world.header, shards.map(shardEntry)), shards },
-    };
+    const notes = [...world.notes.values()];
+    const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
+    return { ok: true, value: { id, manifest, shards, notes } };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    const world = this.worlds.get(id) ?? { header: change.header, shards: new Map() };
+    const world = this.worlds.get(id) ?? {
+      header: change.header,
+      shards: new Map(),
+      notes: new Map(),
+    };
     world.header = change.header;
     for (const superChunk of change.drop) world.shards.delete(shardName(superChunk));
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
+    for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
+    for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -218,33 +247,24 @@ class MemoryWorldRepository implements IWorldRepository {
     return [];
   }
 
-  packArchive(_archive: WorldArchive): Uint8Array {
-    return new Uint8Array();
+  packArchive(archive: WorldArchive): Uint8Array {
+    return this.archives.packArchive(archive);
   }
 
-  async readArchive(): Promise<Decoded<WorldArchive>> {
-    return {
-      ok: false,
-      issues: [{ path: "archive", message: "isn't read by the held-out harness" }],
-    };
+  readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
+    return this.archives.readArchive(bytes);
   }
 
-  async readWorldFiles(): Promise<Decoded<WorldFiles>> {
-    return {
-      ok: false,
-      issues: [{ path: "world files", message: "aren't read by the held-out harness" }],
-    };
+  readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>> {
+    return this.archives.readWorldFiles(files);
   }
 
-  packPlanArchive(_archive: PlanArchive): Uint8Array {
-    return new Uint8Array();
+  packPlanArchive(archive: PlanArchive): Uint8Array {
+    return this.archives.packPlanArchive(archive);
   }
 
-  async readPlanArchive(): Promise<Decoded<PlanArchive>> {
-    return {
-      ok: false,
-      issues: [{ path: "plan archive", message: "isn't read by the held-out harness" }],
-    };
+  readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>> {
+    return this.archives.readPlanArchive(bytes);
   }
 
   async putImportedFile(file: ImportedFile): Promise<void> {
@@ -254,6 +274,20 @@ class MemoryWorldRepository implements IWorldRepository {
   async importedFile(sha256: string): Promise<ImportedFile | undefined> {
     return this.files.get(sha256);
   }
+
+  async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
+    return [];
+  }
+
+  async kitArchive(): Promise<undefined> {
+    return undefined;
+  }
+
+  async putKit(): Promise<void> {
+    throw new Error("the held-out harness stores no kits");
+  }
+
+  async removeKit(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
@@ -290,6 +324,23 @@ class InProcessImportPool implements IImportWorkerPool {
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
   }
+
+  async layoutParts({
+    fileName,
+    text,
+  }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
+    return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+  }
+
+  studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
+    return studioSource(
+      new BrickCompiler(this.bundle.compiler),
+      new LdrawMirror(this.bundle.source, this.fetchUrl),
+      input,
+    );
+  }
+
+  warmCompiler(): void {}
 }
 
 export interface HeadlessEditor {
@@ -297,6 +348,7 @@ export interface HeadlessEditor {
   readonly backend: AimedBackend;
   readonly frame: () => Promise<void>;
   readonly clock: SliceClock;
+  readonly plans: IPlanService;
 }
 
 const scheduledFrames: FrameRequestCallback[] = [];
@@ -332,7 +384,8 @@ export async function startHeadlessEditor(
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container.rebind(IMPORT_WORKER_POOL).toConstantValue(new InProcessImportPool(bundle, fetchUrl));
-  container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryWorldRepository());
+  const archives = container.get(WORLD_REPOSITORY);
+  container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryWorldRepository(archives));
   const editor = container.get(EDITOR);
   const canvas = {
     clientWidth: CANVAS_WIDTH,
@@ -340,5 +393,5 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend, frame: runScheduledFrames, clock };
+  return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
 }
