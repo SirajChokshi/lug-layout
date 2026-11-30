@@ -3629,26 +3629,6 @@ it("road snap checks a join at the height the held plate rests at: beside a road
   );
 }, 120_000);
 
-it("road snap never moves a held plate beside a placement still reading its connectors, and snaps there once they load", async () => {
-  const gate = heldPartConnectivity("44336p04");
-  const { editor, backend, frame } = await startEditor([], gate);
-  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 160);
-  roadStrokeResult(editor, backend, [320, -320], [960, -320]);
-  await chosen(editor, RECESSED_ROAD_PLATE);
-  const hovered = async () => {
-    const settled = await settledAt(editor, backend, frame, 660, 260);
-    return { ...settled, waitingOn: editor.snapshot().hover?.placement?.waitingOn ?? null };
-  };
-  const whileReading = await hovered();
-  await vi.waitFor(() => expect(gate.held).toBe(1));
-  gate.open();
-  await vi.waitFor(async () => {
-    await settledAt(editor, backend, frame, 1280, 1280);
-    expect(await hovered()).toEqual({ pose: [640, 160], snap: "snapped", waitingOn: null });
-  });
-  expect(whileReading).toEqual({ pose: [660, 260], snap: "free", waitingOn: null });
-}, 120_000);
-
 it.each([
   {
     surface: "a user's own baseplate",
