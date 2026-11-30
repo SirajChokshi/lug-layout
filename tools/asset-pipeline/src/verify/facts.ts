@@ -16,7 +16,12 @@ import {
   type GateCandidate,
   type TrackGate,
 } from "../track/track-gate.ts";
-import { LEVEL_CROSSING_FILE, levelCrossingData } from "../crossing/level-crossing.ts";
+import { LEVEL_CROSSING_FILE, type LevelCrossingData } from "../crossing/level-crossing.ts";
+import {
+  PART_ROLE_DERIVATION,
+  PART_ROLES_FILE,
+  type DerivedPartRole,
+} from "../catalog/part-roles.ts";
 import { measureBaseplate } from "./geometry.ts";
 import { buildGeometryReport, type DerivedTablePlane } from "./geometry-report.ts";
 import { auditGroups, closureLicenses } from "./license-audit.ts";
@@ -220,21 +225,6 @@ export function derivedTrack(
   gate: TrackGate,
 ): DerivedTrack {
   const ridden = new Set(gate.parts.filter(isRidden).map(({ part }) => part));
-  const problems = paletteParts.flatMap(({ id, role }) => {
-    const track = ridden.has(libraryPartId(id));
-    if (role === undefined && !track) {
-      return [
-        `${libraryPartId(id)} has no palette role, and no railway wheelset rides any of its end faces`,
-      ];
-    }
-    if (role !== undefined && track) {
-      return [
-        `${libraryPartId(id)} has palette role ${role}, but a railway wheelset rides one of its end faces, so it is track`,
-      ];
-    }
-    return [];
-  });
-  if (problems.length > 0) throw new Error(problems.join("\n"));
   return {
     parts: paletteParts.filter(({ id }) => ridden.has(libraryPartId(id))).map(({ id }) => id),
     thirdParty: thirdParty.map((source) => ({
@@ -276,13 +266,9 @@ export function trackCatalogReports(
 }
 
 export function levelCrossingReports(
-  library: LdrawLibrary,
-  palette: Palette,
-  catalog: TrackCatalogReport,
+  data: LevelCrossingData,
   source: InputLock["source"],
-  studPrimitives: ReadonlyArray<string>,
 ): ReadonlyArray<FactReport> {
-  const data = levelCrossingData(library, palette, catalog.pieces, studPrimitives);
   const frame = "part frame, bundle +Y up (z = −z_LDraw), LDU";
   return [
     {
@@ -302,6 +288,18 @@ export function levelCrossingReports(
           systems: data.systems,
           ramps: data.ramps,
         }),
+    },
+  ];
+}
+
+export function partRolesReports(
+  roles: ReadonlyArray<DerivedPartRole>,
+  source: InputLock["source"],
+): ReadonlyArray<FactReport> {
+  return [
+    {
+      fileName: PART_ROLES_FILE,
+      render: () => asJson({ source, derivation: PART_ROLE_DERIVATION, parts: roles }),
     },
   ];
 }

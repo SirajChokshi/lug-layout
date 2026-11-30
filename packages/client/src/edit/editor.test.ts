@@ -3041,19 +3041,22 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 120_000);
 
-it("offers every baseplate and road plate in exactly the produced colours the bundle lists", async () => {
+it("offers every baseplate and road plate in exactly the produced colours the bundle lists, placed as the kind its derived role names", async () => {
   const { editor, manifest } = await startEditor();
 
   const { catalog } = editor.snapshot();
   const catalogParts = manifest.parts.filter((p) => p.role === "ground" || p.role === "road");
   expect(catalogParts.length).toBeGreaterThan(0);
+  const offeredOf = (id: string) => catalog.filter((item) => item.group === id);
   const offered = catalogParts.map((part) => [
     part.id,
-    catalog.filter((item) => item.group === part.id).map((item) => item.color?.code),
+    offeredOf(part.id).map((item) => item.color?.code),
+    [...new Set(offeredOf(part.id).map((item) => item.kind))],
   ]);
   const produced = catalogParts.map((part) => [
     part.id,
     part.producedColors?.colors.map((color) => color.ldraw),
+    [part.role === "road" ? "road-plate" : "baseplate"],
   ]);
   expect(offered).toEqual(produced);
 }, 120_000);

@@ -170,11 +170,14 @@ function rulesProblems(categories: LdrawCategories): string[] {
 
 export function paletteCategoryProblems(
   palette: Palette,
+  roles: ReadonlyMap<string, PartRole>,
   ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
   categories: LdrawCategories,
 ): string[] {
-  const parts = palette.parts.flatMap(({ id, role }) => {
-    const label = `${LDRAW_NAMESPACE}${id} (${role ?? "role derived from its geometry"})`;
+  const parts = palette.parts.flatMap(({ id }) => {
+    const role = roles.get(`${LDRAW_NAMESPACE}${id}`);
+    const label = `${LDRAW_NAMESPACE}${id} (${role ?? "no derived role"})`;
+    if (role === undefined) return [`${label} has no role derived from its geometry`];
     const facts = ldrawParts.get(id.toLowerCase());
     if (!facts) return [`${label} is not a part of the pinned LDraw library`];
     const problem = fileProblem(facts);
@@ -184,7 +187,7 @@ export function paletteCategoryProblems(
     if (!categories.active.has(category)) {
       return [`${label} is in the inactive or retired LDraw category ${category}`];
     }
-    const misfiled = role === undefined ? null : roleProblem(role, category, facts);
+    const misfiled = roleProblem(role, category, facts);
     return misfiled === null ? [] : [`${label} ${misfiled}`];
   });
   const models = palette.models

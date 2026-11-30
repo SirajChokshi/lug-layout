@@ -32,7 +32,7 @@ import {
   recordBundleBuild,
   type BundleBuildKey,
 } from "./built-bundle.ts";
-import { deriveCrosswalk, type LdrawPartFacts } from "./catalog/crosswalk.ts";
+import { deriveCrosswalk, LDRAW_NAMESPACE, type LdrawPartFacts } from "./catalog/crosswalk.ts";
 import {
   catalogSources,
   crosswalkSources,
@@ -53,7 +53,13 @@ import {
   readLdrawCategories,
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
-import { planOutlines } from "./crossing/level-crossing.ts";
+import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
+import {
+  derivePartRoles,
+  readPartRoles,
+  RoadCellsReport,
+  type DerivedRole,
+} from "./catalog/part-roles.ts";
 import {
   catalogSourceDirectory,
   fetchAuditInputs,
@@ -128,6 +134,7 @@ import {
   derivedTrackCatalog,
   geometryReports,
   levelCrossingReports,
+  partRolesReports,
   licenseAuditReport,
   magnetSeatReports,
   readSources,
@@ -176,6 +183,7 @@ const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
 const thirdPartyTrackPath = join(repoRoot, BUNDLE_DATA_FILES.thirdPartyTrack);
 const thirdPartyRoot = join(repoRoot, THIRD_PARTY_CACHE_DIRECTORY);
 const tablePlaneRoot = join(repoRoot, ".cache", "table-plane");
+const partRolesPath = join(repoRoot, BUNDLE_DATA_FILES.partRoles);
 
 const InferredConnectors = v.object({
   cavityProbe: v.string(),
@@ -426,6 +434,30 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
   process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
 }
 
+async function deriveRoadCells(): Promise<RoadCellsReport> {
+  await mkdir(tablePlaneRoot, { recursive: true });
+  const out = join(tablePlaneRoot, "road-cells.json");
+  runCargo([
+    "run",
+    "--release",
+    "--quiet",
+    "-p",
+    "brick-compile-cli",
+    "--bin",
+    "road-cells",
+    "--",
+    "--ldraw",
+    ldrawRoot,
+    "--palette",
+    palettePath,
+    "--primitives",
+    primitiveTablePath,
+    "--out",
+    out,
+  ]);
+  return decodedOrThrow(decode(RoadCellsReport, JSON.parse(await readFile(out, "utf8"))), out);
+}
+
 async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTablePlane> {
   await mkdir(tablePlaneRoot, { recursive: true });
   const catalogPath = join(tablePlaneRoot, "track-catalog.json");
@@ -519,6 +551,30 @@ async function factsCommand(check: boolean): Promise<void> {
   const catalog = derivedTrackCatalog(measuredLibrary, track);
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
   const tablePlane = await deriveTablePlane(catalog);
+  const crossing = levelCrossingData(
+    new LdrawLibrary([ldrawRoot, auditRoot]),
+    palette,
+    catalog.pieces,
+    studs,
+  );
+  const roadCells = new Map(
+    (await deriveRoadCells()).parts.map((reported) => [reported.part, reported.roadCells]),
+  );
+  const ramps = new Set(crossing.ramps.map((ramp) => ramp.part));
+  const roles = derivePartRoles(
+    palette.parts.map(({ id }) => {
+      const part = `${LDRAW_NAMESPACE}${id}`;
+      const cells = roadCells.get(part);
+      if (cells === undefined) throw new Error(`road-cells reports nothing for ${part}`);
+      return {
+        part,
+        track: track.parts.includes(id),
+        roadCells: cells,
+        standsOnlyOnTable: tablePlane.parts.includes(part),
+        ramp: ramps.has(part),
+      };
+    }),
+  );
   const reports = [
     licenseAuditReport({
       lock,
@@ -534,13 +590,8 @@ async function factsCommand(check: boolean): Promise<void> {
     ...trackGateReports(gate),
     ...singlePartSceneReports(new LdrawLibrary([ldrawRoot])),
     ...trackCatalogReports(measuredLibrary, catalog),
-    ...levelCrossingReports(
-      new LdrawLibrary([ldrawRoot, auditRoot]),
-      palette,
-      catalog,
-      lock.source,
-      studs,
-    ),
+    ...levelCrossingReports(crossing, lock.source),
+    ...partRolesReports(roles, lock.source),
     ...magnetSeatReports(
       lock,
       connectivity,
@@ -558,7 +609,7 @@ async function factsCommand(check: boolean): Promise<void> {
   if (await writeReports(reports, verifiedFactsRoot, check)) process.exitCode = 1;
 }
 
-const CATALOG_ROLES: ReadonlySet<string> = new Set(["ground", "road"]);
+const CATALOG_ROLES: ReadonlySet<DerivedRole> = new Set(["ground", "road"]);
 
 function producedColorSource(): string {
   const files = Object.values(REBRICKABLE_EXPORT)
@@ -575,9 +626,11 @@ async function colorsCommand(
     throw new Error("usage: cli.ts colors <directory with the S13 Rebrickable export> [--check]");
   }
   const palette = await readPalette(palettePath);
-  const catalogParts = palette.parts.filter(
-    (part) => part.role !== undefined && CATALOG_ROLES.has(part.role),
-  );
+  const roles = await readPartRoles(partRolesPath);
+  const catalogParts = palette.parts.filter((part) => {
+    const role = roles.get(`${LDRAW_NAMESPACE}${part.id}`);
+    return role !== undefined && CATALOG_ROLES.has(role);
+  });
   const report = producedColors(
     await readProducedColorInputs(
       rebrickableDirectory,
@@ -865,6 +918,8 @@ async function compileLod(
     thirdPartyRoot,
     "--track-catalog",
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
+    "--part-roles",
+    partRolesPath,
   ]);
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
@@ -948,7 +1003,12 @@ async function bundleCommand(): Promise<void> {
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
   );
-  const misfiled = paletteCategoryProblems(palette, crosswalkInputs.ldrawParts, categories);
+  const misfiled = paletteCategoryProblems(
+    palette,
+    await readPartRoles(partRolesPath),
+    crosswalkInputs.ldrawParts,
+    categories,
+  );
   if (misfiled.length > 0) {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }

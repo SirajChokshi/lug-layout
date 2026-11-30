@@ -1,3 +1,4 @@
+import { PART_ROLES_FILE } from "./catalog/part-roles.ts";
 import { LEVEL_CROSSING_FILE } from "./crossing/level-crossing.ts";
 import { TRACK_CATALOG_FILE, TRACK_GATE_FILE } from "./verify/facts.ts";
 
@@ -24,6 +25,7 @@ export const BUNDLE_DATA_FILES = {
   trackCatalog: `${VERIFIED_FACTS_DIRECTORY}/${TRACK_CATALOG_FILE}`,
   trackGate: `${VERIFIED_FACTS_DIRECTORY}/${TRACK_GATE_FILE}`,
   levelCrossing: `${VERIFIED_FACTS_DIRECTORY}/${LEVEL_CROSSING_FILE}`,
+  partRoles: `${VERIFIED_FACTS_DIRECTORY}/${PART_ROLES_FILE}`,
 } as const;
 
 export const BUNDLE_DATA_DIRECTORIES = {

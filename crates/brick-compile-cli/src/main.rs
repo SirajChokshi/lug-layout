@@ -67,6 +67,7 @@ struct Args {
     third_party: Option<PathBuf>,
     third_party_root: Option<PathBuf>,
     track_catalog: Option<PathBuf>,
+    part_roles: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -102,6 +103,7 @@ fn parse_args() -> Result<Args, String> {
         third_party: values.get("--third-party").map(PathBuf::from),
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
+        part_roles: take("--part-roles")?.into(),
     })
 }
 
@@ -511,20 +513,41 @@ fn derived_track_parts(
     Ok(track)
 }
 
+fn derived_roles(path: &Path) -> Result<HashMap<String, String>, String> {
+    read_json(path)?["parts"]
+        .as_array()
+        .ok_or(format!("{}: parts must be an array", path.display()))?
+        .iter()
+        .map(
+            |entry| match (entry["part"].as_str(), entry["role"].as_str()) {
+                (Some(part), Some(role)) => Ok((part.to_string(), role.to_string())),
+                _ => Err(format!(
+                    "{}: every part needs a part id and a role",
+                    path.display()
+                )),
+            },
+        )
+        .collect()
+}
+
 fn palette_role(
-    entry: &Value,
     id: &str,
+    roles: &HashMap<String, String>,
     derived_track: &BTreeSet<String>,
 ) -> Result<Value, String> {
-    match (entry["role"].as_str(), derived_track.contains(id)) {
-        (None, true) => Ok(json!(TRACK_ROLE)),
-        (Some(role), false) => Ok(json!(role)),
-        (None, false) => Err(format!(
-            "palette part {id} declares no role, and the track catalog derives no track piece from it"
+    let role = roles
+        .get(&format!("{LDRAW_NAMESPACE}:{id}"))
+        .ok_or(format!(
+            "the derived part roles give palette part {id} no role"
+        ))?;
+    match (role == TRACK_ROLE, derived_track.contains(id)) {
+        (true, false) => Err(format!(
+            "palette part {id} has derived role track, but the track catalog derives no track piece from it"
         )),
-        (Some(role), true) => Err(format!(
-            "palette part {id} declares role {role}, but the track catalog derives a track piece from it"
+        (false, true) => Err(format!(
+            "palette part {id} has derived role {role}, but the track catalog derives a track piece from it"
         )),
+        _ => Ok(json!(role)),
     }
 }
 
@@ -665,10 +688,11 @@ fn run(args: &Args) -> Result<(), String> {
         .as_array()
         .ok_or("palette.parts must be an array")?;
     let derived_track = derived_track_parts(&args.track_catalog, palette_parts)?;
+    let roles = derived_roles(&args.part_roles)?;
     for entry in palette_parts {
         let id = entry["id"].as_str().ok_or("part id must be a string")?;
         let reference = format!("{id}.dat");
-        let role = palette_role(entry, id, &derived_track)?;
+        let role = palette_role(id, &roles, &derived_track)?;
         let Compiled {
             mut summary, shape, ..
         } = compile_entry(
