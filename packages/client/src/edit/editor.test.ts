@@ -13748,11 +13748,17 @@ describe("the model a refusal names, for a given world however it was reached", 
       backend.aim(STACK_X + 20, STACK_Z);
       editor.pointerMove(0, 0);
       const hover = await settledHover(editor, frame);
-      shown.push({ poses, refusal: hover?.refusal ?? null });
+      const hit = hover?.placement?.hit ?? null;
+      shown.push({
+        poses,
+        refusal: hover?.refusal ?? null,
+        cell: hit === null ? null : [hit.cellX, hit.cellZ],
+      });
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `my-tower.ldr would overlap Brick 1 x 1's bounds in ${lower.name} at cell 30, 30`,
+      refusal: `my-tower.ldr overlaps Brick 1 x 1 in ${lower.name}`,
+      cell: [30, 30],
     };
     expect(shown).toEqual([expected, expected]);
   }, 180_000);
@@ -13782,7 +13788,7 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 200,
         z: 1600,
         rot: 0,
-        reason: "brick-2x4 would overlap Brick 2 x 4's bounds in brick-2x4 at cell 8, 79",
+        reason: "brick-2x4 overlaps Brick 2 x 4 in brick-2x4",
       },
     };
     expect(shown).toEqual([expected, expected]);
@@ -13817,8 +13823,7 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 1000,
         z: 1120,
         rot: 0,
-        reason:
-          "brick-2x4 has nothing to rest on here: none of its connectors mate, and it isn't on the table",
+        reason: "brick-2x4: nothing to rest on",
       },
     };
     expect(shown).toEqual([expected, expected]);
