@@ -10,21 +10,19 @@ import type {
   ApiColor,
   ApiPart,
   CrosswalkInputs,
+  LdrawComponent,
   LdrawPartFacts,
-  LdrawReference,
 } from "./crosswalk.ts";
 
 const LDCONFIG = "LDConfig.ldr";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
 const INVENTORY_SOURCE = "rebrickable-inventories";
 const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
-const TRANSFORM_TOKEN = 2;
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
 const SUBFILE_REFERENCE_TOKEN = 14;
 const PART_REFERENCE = /^([^/]+)\.dat$/u;
-const DRAWING_LINE_TYPES: ReadonlySet<string> = new Set(["1", "2", "3", "4", "5"]);
 
 export interface LdrawPin {
   readonly repo: string;
@@ -77,8 +75,7 @@ interface ScannedPart {
   readonly keywords: ReadonlyArray<string>;
   readonly ldrawOrg: string;
   readonly license: string;
-  readonly references: ReadonlyArray<LdrawReference>;
-  readonly drawingLines: number;
+  readonly references: ReadonlyArray<LdrawComponent>;
 }
 
 function scanPart(text: string): ScannedPart {
@@ -86,14 +83,12 @@ function scanPart(text: string): ScannedPart {
   let category: string | undefined;
   let ldrawOrg = "";
   let license = "";
-  let drawingLines = 0;
   const keywords: string[] = [];
-  const references: LdrawReference[] = [];
+  const references: LdrawComponent[] = [];
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
     if (line === "") continue;
     const tokens = line.split(/\s+/u);
-    if (DRAWING_LINE_TYPES.has(tokens[0] ?? "")) drawingLines += 1;
     if (tokens[0] === "0") {
       if (title === undefined) title = tokens.slice(1).join(" ");
       else if (tokens[1] === "!LDRAW_ORG") ldrawOrg = tokens.slice(2).join(" ");
@@ -112,25 +107,10 @@ function scanPart(text: string): ScannedPart {
     } else if (tokens[0] === "1" && tokens.length > SUBFILE_REFERENCE_TOKEN) {
       const reference = normalizeReference(tokens.slice(SUBFILE_REFERENCE_TOKEN).join(" "));
       const id = PART_REFERENCE.exec(reference)?.[1];
-      if (id !== undefined) {
-        references.push({
-          id,
-          color: Number(tokens[1]),
-          transform: tokens.slice(TRANSFORM_TOKEN, SUBFILE_REFERENCE_TOKEN).map(Number),
-        });
-      }
+      if (id !== undefined) references.push({ id, color: Number(tokens[1]) });
     }
   }
-  return { title: title ?? "", category, keywords, ldrawOrg, license, references, drawingLines };
-}
-
-function soleReference(
-  part: ScannedPart,
-  scanned: ReadonlyMap<string, ScannedPart>,
-): Pick<LdrawPartFacts, "soleReference"> {
-  const [only, ...others] = part.references;
-  const sole = part.drawingLines === 1 && others.length === 0 && only && scanned.has(only.id);
-  return sole ? { soleReference: only } : {};
+  return { title: title ?? "", category, keywords, ldrawOrg, license, references };
 }
 
 async function ldrawPartFacts(
@@ -156,10 +136,7 @@ async function ldrawPartFacts(
         keywords: part.keywords,
         ldrawOrg: part.ldrawOrg,
         license: part.license,
-        components: part.references
-          .filter((reference) => scanned.has(reference.id))
-          .map(({ id: component, color }) => ({ id: component, color })),
-        ...soleReference(part, scanned),
+        components: part.references.filter((reference) => scanned.has(reference.id)),
       },
     ]),
   );

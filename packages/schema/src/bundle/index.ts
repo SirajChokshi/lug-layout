@@ -196,7 +196,6 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
-    renumberedFrom: v.optional(v.array(v.string())),
   }),
   v.check(
     (piece) =>
