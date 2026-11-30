@@ -101,7 +101,6 @@ pub struct BuiltPiece {
     pub part: String,
     pub title: String,
     pub kind: PieceKind,
-    pub system: String,
     pub certified: bool,
     pub connectors: Vec<Connector>,
     pub routes: Vec<Route>,
@@ -350,25 +349,6 @@ fn kind_of(headings: &[i64], routes: &[(usize, usize)]) -> Result<PieceKind, Str
     }
 }
 
-fn word_in(title: &str, phrase: &str) -> bool {
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    title.match_indices(phrase).any(|(at, _)| {
-        let before = title[..at].chars().next_back();
-        let after = title[at + phrase.len()..].chars().next();
-        before.is_none_or(|c| !is_word(c)) && after.is_none_or(|c| !is_word(c))
-    })
-}
-
-pub fn system_of(title: &str) -> Result<String, String> {
-    if word_in(title, "9V") {
-        return Ok("lego-9v".to_string());
-    }
-    if word_in(title, "6 Studs Wide") {
-        return Ok("lego-plastic".to_string());
-    }
-    Err(format!("title \"{title}\" names no known track system"))
-}
-
 fn half_step_rotation(half_steps: f64) -> (f64, f64) {
     let whole = direction((half_steps / 2.0).floor() as i64);
     if half_steps % 2.0 == 0.0 {
@@ -532,7 +512,6 @@ pub fn build_track_piece(
         part: part.to_string(),
         title: title.to_string(),
         kind,
-        system: system_of(title).map_err(|e| format!("{part}: {e}"))?,
         certified,
         connectors,
         routes: fitted,

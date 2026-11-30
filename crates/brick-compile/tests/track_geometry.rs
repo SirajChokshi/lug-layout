@@ -7,6 +7,7 @@ use brick_compile::end_rails::{
 use brick_compile::exact::ExactRational;
 use brick_compile::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
 use brick_compile::flatten::Library;
+use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
 use brick_compile::rail_profile::measure_rail_profile;
 use brick_compile::rail_scan::{on_rail_head, rail_heads_at_end, rail_section, RailHeads};
 use brick_compile::track_ends::{relative_to_entry, EndPose};
@@ -380,4 +381,74 @@ fn a_family_whose_worse_rail_is_on_rail_heads_for_three_of_five_samples_is_refus
         fit("custom-rail-three-fifths").err().as_deref(),
         Some("custom-rail-three-fifths: no path family keeps both rails on rail heads (straight 0.600)")
     );
+}
+
+fn clip_end_faces(notch_from: f64) -> Vec<String> {
+    let quad = |x: f64, (z0, z1): (f64, f64), (y0, y1): (f64, f64)| {
+        format!("4 16 {x} {y0} {z0} {x} {y0} {z1} {x} {y1} {z1} {x} {y1} {z0}")
+    };
+    let face = |x: f64, side: f64| {
+        vec![
+            quad(x, (-80.0 * side, -30.0 * side), (0.0, 8.0)),
+            quad(x, (-10.0 * side, 10.0 * side), (0.0, 8.0)),
+            quad(x, (notch_from * side, 80.0 * side), (3.0, 8.0)),
+        ]
+    };
+    face(-160.0, 1.0)
+        .into_iter()
+        .chain(face(160.0, -1.0))
+        .collect()
+}
+
+fn clip_straight(inner: f64, outer: f64, notch_from: f64) -> Vec<String> {
+    let mut lines: Vec<String> = half_lapped_straight(inner, outer)
+        .into_iter()
+        .filter(|line| !line.starts_with("4 16 -160 0") && !line.starts_with("4 16 160 0"))
+        .collect();
+    lines.extend(clip_end_faces(notch_from));
+    lines
+}
+
+fn clip_fixtures() -> MemoryLibrary {
+    library(&[
+        ("clip-straight", clip_straight(47.0, 53.0, 30.0)),
+        (
+            "user-turned-clip-straight",
+            vec![format!("1 16 40 0 -20 {TURNED_11_25} clip-straight.dat")],
+        ),
+        ("narrow-notch-straight", clip_straight(47.0, 53.0, 35.0)),
+        ("wide-head-clip-straight", clip_straight(46.5, 53.5, 30.0)),
+    ])
+}
+
+fn end_shapes(library: &MemoryLibrary, part: &str) -> Vec<EndShape> {
+    let mut trees = TreeLibrary::new(library);
+    let tree = trees.placement_tree(part, true).expect("a fixture part");
+    let flat = flat_polygons_of(&tree);
+    end_faces_of(&tree)
+        .iter()
+        .map(|end| end_shape(&tree, &flat, end))
+        .collect()
+}
+
+#[test]
+fn ends_cut_from_one_mould_interlock_though_the_half_turn_never_lays_a_clip_face_on_itself() {
+    let library = clip_fixtures();
+    let pieces: Vec<Vec<EndShape>> = [
+        "clip-straight",
+        "user-turned-clip-straight",
+        "narrow-notch-straight",
+        "wide-head-clip-straight",
+    ]
+    .iter()
+    .map(|part| end_shapes(&library, part))
+    .collect();
+    assert!(pieces.iter().all(|ends| ends.len() == 2));
+
+    let classes = interlock_classes(&pieces);
+
+    assert_eq!(classes.class_of, vec![0, 0, 1, 2]);
+    assert_eq!(classes.shapes.len(), 2);
+    assert_eq!(classes.shapes[0].mirror_difference, integer(300));
+    assert_eq!(classes.differences, vec![(0, 1, integer(25))]);
 }

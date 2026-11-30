@@ -13,13 +13,13 @@
   },
   "systems": [
     {
-      "system": "lego-plastic",
-      "straight": "ldraw:53401",
+      "system": "ldraw:74746",
+      "straight": "ldraw:74746",
       "railTopLdu": 24
     },
     {
-      "system": "lego-9v",
-      "straight": "ldraw:74746",
+      "system": "ldraw:53401",
+      "straight": "ldraw:53401",
       "railTopLdu": 24
     }
   ],

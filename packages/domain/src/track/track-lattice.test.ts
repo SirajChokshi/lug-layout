@@ -29,6 +29,8 @@ import {
   type TrackPieceDef,
 } from "./track-pose.ts";
 
+const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
+
 interface CatalogPiece {
   readonly id: string;
   readonly kind: string;
@@ -55,7 +57,7 @@ const PROPERTY_TIMEOUT_MS = 30_000;
 
 const pieces = (
   JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
-).pieces.filter((piece) => piece.system === "lego-9v" && piece.status === "certified");
+).pieces.filter((piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified");
 
 function definition(piece: CatalogPiece): TrackPieceDef {
   return {

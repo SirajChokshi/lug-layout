@@ -5,8 +5,11 @@ use crate::end_rails::{
     end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
 use crate::exact::ExactRational;
-use crate::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
+use crate::exact_tree::{flat_polygons_of, rational_to_f64, PlanPoint, TreeLibrary};
 use crate::flatten::Library;
+use crate::interlock::{
+    bands_identify, end_shape, interlock_classes, EndShape, FaceRefusal, InterlockClasses,
+};
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
@@ -15,7 +18,7 @@ use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
 use crate::track_paths::{FittedPath, Segment};
-use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation};
+use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
 use crate::zeta16::{conjugate, encode, normalize_heading};
 
 fn rational(value: &ExactRational) -> Value {
@@ -140,12 +143,12 @@ fn derivation(value: &Derivation) -> Value {
     }
 }
 
-fn built_piece(value: &BuiltPiece) -> Value {
+fn built_piece(value: &BuiltPiece, system: &str) -> Value {
     json!({
         "part": value.part,
         "title": value.title,
         "kind": value.kind.name(),
-        "system": value.system,
+        "system": system,
         "certified": value.certified,
         "connectors": value.connectors.iter().map(|connector| json!({
             "coefficients": encode(&connector.coefficients),
@@ -272,7 +275,11 @@ impl<'a, L: Library> Geometry<'a, L> {
         Ok(measure_rail_profile(part, &tree, &flat, &ends))
     }
 
-    fn piece(&mut self, part: &str, rails: &[MeasuredRail]) -> Result<BuiltPiece, String> {
+    fn piece(
+        &mut self,
+        part: &str,
+        rails: &[MeasuredRail],
+    ) -> Result<(BuiltPiece, Vec<EndShape>), String> {
         let tree = self
             .trees
             .placement_tree(part, true)
@@ -280,8 +287,78 @@ impl<'a, L: Library> Geometry<'a, L> {
         let flat = flat_polygons_of(&tree);
         let ends = end_faces_of(&tree);
         let source = part_source(self.library, part).unwrap_or("");
-        build_track_piece(part, source, &title_of(source), &ends, &flat, rails)
+        let piece = build_track_piece(part, source, &title_of(source), &ends, &flat, rails)?;
+        let shapes = ends
+            .iter()
+            .map(|end| end_shape(&tree, &flat, end))
+            .collect();
+        Ok((piece, shapes))
     }
+}
+
+fn class_systems(pieces: &[BuiltPiece], classes: &InterlockClasses) -> Vec<(String, &'static str)> {
+    let count = classes.class_of.iter().max().map_or(0, |last| last + 1);
+    (0..count)
+        .map(|class| {
+            let members: Vec<&BuiltPiece> = pieces
+                .iter()
+                .zip(&classes.class_of)
+                .filter(|(_, of)| **of == class)
+                .map(|(piece, _)| piece)
+                .collect();
+            match members
+                .iter()
+                .find(|piece| piece.kind == PieceKind::Straight)
+            {
+                Some(straight) => (straight.part.clone(), "its first straight"),
+                None => (
+                    members[0].part.clone(),
+                    "its first piece, having no straight",
+                ),
+            }
+        })
+        .collect()
+}
+
+fn systems_json(
+    pieces: &[BuiltPiece],
+    shapes: &[Vec<EndShape>],
+    classes: &InterlockClasses,
+    systems: &[(String, &'static str)],
+) -> Value {
+    let end_name =
+        |(piece, end): &(usize, usize)| json!({ "part": pieces[*piece].part, "end": end });
+    json!({
+        "classes": systems.iter().enumerate().map(|(class, (system, named))| json!({
+            "system": system,
+            "namedAfter": named,
+            "pieces": pieces
+                .iter()
+                .zip(&classes.class_of)
+                .filter(|(_, of)| **of == class)
+                .map(|(piece, _)| piece.part.clone())
+                .collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "faces": classes.shapes.iter().map(|shape| json!({
+            "holders": shape.holders,
+            "areaLdu2": rational_to_f64(&shape.area),
+            "mirrorDifferenceLdu2": rational_to_f64(&shape.mirror_difference),
+            "ends": shape.ends.iter().map(end_name).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "faceDifferences": classes.differences.iter().map(|(a, b, area)| json!({
+            "faces": [a, b],
+            "ldu2": rational_to_f64(area),
+        })).collect::<Vec<_>>(),
+        "unreadFaces": shapes.iter().enumerate().flat_map(|(piece, ends)| {
+            ends.iter().enumerate().filter_map(move |(end, shape)| {
+                shape.face.as_ref().err().map(|refusal| json!({
+                    "part": pieces[piece].part,
+                    "end": end,
+                    "reason": refusal.reason(),
+                }))
+            })
+        }).collect::<Vec<_>>(),
+    })
 }
 
 fn rails_from(profiles: &[RailProfile]) -> Vec<MeasuredRail> {
@@ -402,10 +479,25 @@ pub fn track_geometry<L: Library, V: Library>(
                 }
             }
             let rails = rails_from(&profiles);
-            let mut pieces = Vec::new();
+            let mut built_pieces = Vec::new();
+            let mut shapes = Vec::new();
             for part in &parts {
-                pieces.push(built_piece(&geometry.piece(part, &rails)?));
+                let (piece, ends) = geometry.piece(part, &rails)?;
+                built_pieces.push(piece);
+                shapes.push(ends);
             }
+            let classes = interlock_classes(&shapes);
+            let systems = class_systems(&built_pieces, &classes);
+            let pieces: Vec<Value> = built_pieces
+                .iter()
+                .zip(&classes.class_of)
+                .map(|(piece, class)| built_piece(piece, &systems[*class].0))
+                .collect();
+            let official_bands: Vec<&[Interval]> = shapes
+                .iter()
+                .flatten()
+                .map(|shape| shape.bands.as_slice())
+                .collect();
             let mut curves = Vec::new();
             for source in request["curves"].as_array().cloned().unwrap_or_default() {
                 let vendor_library = open_source(&source)?;
@@ -417,10 +509,21 @@ pub fn track_geometry<L: Library, V: Library>(
                         .flat_polygons(&part)
                         .map_err(|e| e.to_string())?;
                     let outcome = build_measured_curve(&part, curve.as_ref(), &flat, &rails)?;
+                    let bands_identify = outcome.piece.as_ref().is_some_and(|piece| {
+                        piece.ends.iter().any(|end| {
+                            official_bands
+                                .iter()
+                                .any(|bands| bands_identify(&end.rail.bands, bands))
+                        })
+                    });
                     built.push(json!({
                         "part": part,
                         "curve": curve.as_ref().map(curve_json),
                         "outcome": measured_outcome(&outcome),
+                        "interlock": {
+                            "face": FaceRefusal::Measured.reason(),
+                            "bandsIdentify": bands_identify,
+                        },
                     }));
                 }
                 curves.push(json!({ "id": source["id"], "parts": built }));
@@ -429,6 +532,7 @@ pub fn track_geometry<L: Library, V: Library>(
                 "rails": profiles.iter().map(rail_profile).collect::<Vec<_>>(),
                 "pieces": pieces,
                 "curves": curves,
+                "systems": systems_json(&built_pieces, &shapes, &classes, &systems),
             }))
         }
         other => Err(format!("unknown op {other}")),

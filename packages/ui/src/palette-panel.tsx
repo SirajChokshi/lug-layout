@@ -14,6 +14,7 @@ import {
   CATEGORY_LABEL,
   PALETTE_TABS,
   TRACK_BLUEPRINT_GROUP,
+  TRACK_PIECE_GROUP,
   colorDisplayName,
   type CatalogItemView,
   type EditorSnapshot,
@@ -351,10 +352,10 @@ function TrackSection({
   snapshot,
 }: Pick<PaletteProps, "editor" | "snapshot"> & { readonly rows: ReadonlyArray<PaletteRow> }) {
   const items = rows.flatMap((row) => row.items);
-  const tools = items.filter((item) => item.listedUnder === null);
   const blueprints = items.filter((item) => item.group === TRACK_BLUEPRINT_GROUP);
-  const pieces = items.filter(
-    (item) => item.listedUnder !== null && item.group !== TRACK_BLUEPRINT_GROUP,
+  const pieces = items.filter((item) => item.group === TRACK_PIECE_GROUP);
+  const tools = items.filter(
+    (item) => item.group !== TRACK_PIECE_GROUP && item.group !== TRACK_BLUEPRINT_GROUP,
   );
   return (
     <Section id="track" title="Track" count={`${pieces.length} pieces`}>

@@ -8,7 +8,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
-export const TRACK_ITEM = "track:lego-9v";
+export const TRACK_ITEM = "track:ldraw:74746";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;

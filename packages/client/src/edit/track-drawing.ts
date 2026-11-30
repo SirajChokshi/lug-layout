@@ -171,8 +171,6 @@ export type {
   TrackRefusal,
 } from "./track-drag.ts";
 
-export const TRACK_SYSTEM = "lego-9v";
-
 export interface TrackSystemView {
   readonly system: string;
   readonly status: PoseStatus;
@@ -923,12 +921,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       placeable.push([catalogIndex, piece]);
     });
     this.pieceSet = new TrackPieceSet(placeable);
-    const systems = new Set([TRACK_SYSTEM, ...[...this.byDef.values()].map((p) => p.piece.system)]);
+    const systems = new Set(
+      [...this.byDef.values()]
+        .filter((part) => part.piece.kind === "straight")
+        .map((part) => part.piece.system),
+    );
     for (const system of systems) {
       const built = this.systemKit(system);
       if (built) this.systemKits.set(system, built);
     }
-    const active = this.systemKits.get(TRACK_SYSTEM) ?? [...this.systemKits.values()][0];
+    const active = [...this.systemKits.values()][0];
     if (!active) throw new Error("the track catalog has no system to draw: no straight and curve");
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);

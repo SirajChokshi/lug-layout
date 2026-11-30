@@ -303,7 +303,11 @@ export type {
   StarterWorldView,
   WelcomeView,
 } from "./starters/starter-worlds.ts";
-export { TRACK_BLUEPRINT_GROUP, TRACK_ITEM_ID } from "./edit/track-edit-session.ts";
+export {
+  defaultTrackTool,
+  TRACK_BLUEPRINT_GROUP,
+  TRACK_PIECE_GROUP,
+} from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,

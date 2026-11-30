@@ -57,7 +57,7 @@ const RUNS = Number(process.env["LAYOUT_RUNS"] ?? 3);
 const MB = 1e6;
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
-const TRACK_ITEM = "track:lego-9v";
+const TRACK_ITEM = "track:ldraw:74746";
 const SETS: ReadonlyArray<string> = [
   "omr:10264-1",
   "omr:10185-1",

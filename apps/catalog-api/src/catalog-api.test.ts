@@ -479,7 +479,7 @@ function bundleModel(
   };
 }
 
-function trackPiece(number: string, title: string, system: "lego-9v" | "lego-plastic") {
+function trackPiece(number: string, title: string, system: `ldraw:${string}`) {
   return {
     id: `ldraw:${number}`,
     part: `ldraw:${number}`,
@@ -531,9 +531,9 @@ const bundleIndex = {
   trackCatalog: {
     n: 16,
     pieces: [
-      trackPiece("53401", "Train Track 6 Studs Wide Straight", "lego-plastic"),
-      trackPiece("74746", "Train Track 9V Straight", "lego-9v"),
-      trackPiece("74747", "Train Track 9V Curved", "lego-9v"),
+      trackPiece("53401", "Train Track 6 Studs Wide Straight", "ldraw:53401"),
+      trackPiece("74746", "Train Track 9V Straight", "ldraw:74746"),
+      trackPiece("74747", "Train Track 9V Curved", "ldraw:74746"),
     ],
   },
 };
@@ -596,7 +596,7 @@ describe("part search over a published bundle manifest", () => {
       "10264": ["omr:10264-1"],
       "corner gar": ["omr:10264-1"],
       tan: ["ldraw:3811@19"],
-      "9v cur": ["track:lego-9v"],
+      "9v cur": ["track:ldraw:74746"],
       "garden shed": ["generated:garden-shed"],
       "crossroads gree": ["ldraw:44343p01@2"],
       "crossroads gr": [],

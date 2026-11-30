@@ -26,9 +26,11 @@ import { trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout } from "./track-layout.ts";
 import type { TrackPieceDef } from "./track-pose.ts";
 
+const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
+
 const catalog = decodedOrThrow(decode(TrackCatalog, catalogJson), "track-catalog.json");
 const pieces = catalog.pieces.filter(
-  (piece) => piece.system === "lego-9v" && piece.status === "certified",
+  (piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified",
 );
 const defs: ReadonlyArray<TrackPieceDef> = pieces.map((piece) => ({
   id: piece.id,

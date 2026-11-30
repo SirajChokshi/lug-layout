@@ -21,6 +21,7 @@ pub mod glyph;
 pub mod homogeneous;
 pub mod identify;
 pub mod inline;
+pub mod interlock;
 pub mod lattice;
 pub mod ldraw;
 pub mod measured_curve;

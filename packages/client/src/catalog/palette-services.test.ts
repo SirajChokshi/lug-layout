@@ -26,8 +26,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import {
+  TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
-  TRACK_ITEM_ID,
+  TRACK_PIECE_GROUP,
   TRACK_PIECE_PREFIX,
   trackToolId,
 } from "../edit/track-edit-session.ts";
@@ -62,6 +63,8 @@ import type { ICommandPaletteSearch } from "../commands/command-palette-search.t
 import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+
+const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -577,6 +580,61 @@ describe("find palette", () => {
     expect(foundItems(search, "")).toEqual([]);
   }, 120_000);
 
+  it("upgrades palette memory from before named track systems once track is offered, dropping track entries whose item no longer exists and keeping the rest", async () => {
+    const { container } = await startEditor();
+    const saved: unknown[] = [];
+    container.rebind(PALETTE_MEMORY_STORE).toConstantValue({
+      load: () => ({
+        version: 1,
+        favorites: ["track:lego-9v", GREEN_BASEPLATE, TRACK_ITEM_ID],
+        recents: [
+          `${TRACK_BLUEPRINT_PREFIX}oval:lego-9v`,
+          CROSSROADS,
+          `${TRACK_PIECE_PREFIX}ldraw:74746`,
+        ],
+      }),
+      save: (memory: unknown) => saved.push(memory),
+    });
+
+    const upgraded = {
+      version: 2,
+      favorites: [GREEN_BASEPLATE, TRACK_ITEM_ID],
+      recents: [CROSSROADS, `${TRACK_PIECE_PREFIX}ldraw:74746`],
+    };
+    expect(container.get(PALETTE_MEMORY).snapshot()).toEqual(upgraded);
+    expect(saved).toEqual([upgraded]);
+  }, 120_000);
+
+  it("keeps a favourite toggled before track is offered when it upgrades palette memory from before named track systems, and saves the old version until the upgrade", async () => {
+    const saved: unknown[] = [];
+    let beforeTrack: { readonly trackTools: number; readonly saved: unknown[] } | null = null;
+    const { container } = await startEditor((loading) => {
+      loading.rebind(PALETTE_MEMORY_STORE).toConstantValue({
+        load: () => ({ version: 1, favorites: ["track:lego-9v"], recents: [] }),
+        save: (memory: unknown) => saved.push(memory),
+      });
+      loading.get(PALETTE_MEMORY).toggleFavorite(GREEN_BASEPLATE);
+      beforeTrack = {
+        trackTools: loading.get(EDITOR).snapshot().trackTools.length,
+        saved: [...saved],
+      };
+    });
+
+    const upgraded = { version: 2, favorites: [GREEN_BASEPLATE], recents: [] };
+    expect({
+      beforeTrack,
+      memory: container.get(PALETTE_MEMORY).snapshot(),
+      lastSaved: saved.at(-1),
+    }).toEqual({
+      beforeTrack: {
+        trackTools: 0,
+        saved: [{ version: 1, favorites: ["track:lego-9v", GREEN_BASEPLATE], recents: [] }],
+      },
+      memory: upgraded,
+      lastSaved: upgraded,
+    });
+  }, 120_000);
+
   it("asks the catalog Worker for its own query beside the library's, and lists the Worker's hits after its own matches once they arrive", async () => {
     const asked = workerAnswering([GREEN_BASEPLATE]);
     const { container } = await startEditor(withCatalogWorker);
@@ -744,7 +802,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -754,7 +812,10 @@ describe("palette item capabilities", () => {
     };
     const part = { draggable: true, toggleable: false, listedUnder: null };
     const tools = catalog.filter(
-      (candidate) => candidate.kind === "track" && candidate.listedUnder === null,
+      (candidate) =>
+        candidate.kind === "track" &&
+        candidate.group !== TRACK_PIECE_GROUP &&
+        candidate.group !== TRACK_BLUEPRINT_GROUP,
     );
     const toolIds = new Set(tools.map((tool) => tool.id));
 
@@ -768,7 +829,13 @@ describe("palette item capabilities", () => {
     const blueprints = catalog.filter((candidate) =>
       candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
     );
-    const listed = [...pieces, ...blueprints];
+    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+    expect(capabilities(crossing)).toEqual({
+      draggable: false,
+      toggleable: true,
+      listedUnder: null,
+    });
+    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(
@@ -791,7 +858,7 @@ describe("palette item labels", () => {
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
     expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
-    expect(shortLabel(trackToolId("lego-plastic"))).toBe("Plastic track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);

@@ -148,7 +148,7 @@ import {
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
-  TRACK_ITEM_ID,
+  trackToolId,
   TRACK_PIECE_PREFIX,
   type ExtensionAttempt,
   type ITrackEditSession,
@@ -2604,7 +2604,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (layerRefusal !== null) {
       this.tracks.refuseOnLayer();
       const at = lay.sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
-      this.refuse(refusedAt(lay.sample?.item ?? TRACK_ITEM_ID, at, layerRefusal), null);
+      this.refuse(
+        refusedAt(lay.sample?.item ?? trackToolId(track.activeSystem), at, layerRefusal),
+        null,
+      );
       return;
     }
     const layer = this.layers.activeLayer();
@@ -6000,7 +6003,9 @@ export class Editor implements IEditor, IEditedWorld {
     const reason = this.layers.activeLayerRefusal();
     if (reason === null) return null;
     const at = added?.pose ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
-    return refusedAt(added?.placeable.id ?? TRACK_ITEM_ID, at, reason);
+    const track = this.trackWorld.drawing();
+    const item = added?.placeable.id ?? (track ? trackToolId(track.activeSystem) : null);
+    return item === null ? null : refusedAt(item, at, reason);
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {

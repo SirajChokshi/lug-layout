@@ -165,11 +165,11 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
-import { TRACK_ITEM_ID, TRACK_PIECE_PREFIX, blueprintId } from "./track-edit-session.ts";
+import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { TRACK_SYSTEM, type TrackRouteView } from "./track-drawing.ts";
+import type { TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
@@ -180,6 +180,9 @@ import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+
+const TRACK_SYSTEM = "ldraw:74746";
+const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PLACEABLE_SET = "7936-1";
@@ -744,7 +747,7 @@ function drawOval(editor: IEditor, backend: AimedBackend, tool = TRACK_ITEM_ID):
   editor.chooseItem(null);
 }
 
-const PLASTIC_TRACK = "track:lego-plastic";
+const PLASTIC_TRACK = trackToolId("ldraw:53401");
 
 it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -756,9 +759,9 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
     originChunkX: -2,
     originChunkZ: -2,
   });
-  const tools = editor
-    .snapshot()
-    .catalog.filter((item) => item.kind === "track" && item.listedUnder === null)
+  const offered = editor.snapshot();
+  const tools = offered.catalog
+    .filter((item) => offered.trackTools.some((tool) => tool.item === item.id))
     .map((item) => [item.id, item.label]);
   drawOval(editor, backend, PLASTIC_TRACK);
   const plastic = editor.dump().laidTrack;

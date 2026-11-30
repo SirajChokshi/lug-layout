@@ -1,5 +1,5 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
-import type { LegoTrackSystem, PoseStatus, TrackPiece } from "@brr/schema/bundle";
+import type { PoseStatus } from "@brr/schema/bundle";
 import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
 import {
   PLATE_LDU,
@@ -25,7 +25,6 @@ import { blockRefusalText } from "./placement-hover-view.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import {
   RAMP_RATES,
-  TRACK_SYSTEM,
   type JoinWithheld,
   type PieceSnap,
   type SwitchLeverView,
@@ -261,7 +260,10 @@ export interface ITrackEditSession {
 }
 
 const TRACK_TOOL_PREFIX = "track:";
-export const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
+
+export function defaultTrackTool(tools: ReadonlyArray<TrackToolView>): string | null {
+  return tools[0]?.item ?? null;
+}
 
 export function trackToolId(system: string): string {
   return `${TRACK_TOOL_PREFIX}${system}`;
@@ -321,24 +323,10 @@ const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   crossover: null,
   "reversing-loop": null,
 };
-const TRACK_PIECE_GROUP = "track-pieces";
+export const TRACK_PIECE_GROUP = "track-pieces";
 const TRACK_PIECE_GROUP_LABEL = "Track pieces";
-const TRACK_TOOL_NAMES: Readonly<Record<LegoTrackSystem, string>> = {
-  "lego-9v": "9V track",
-  "lego-plastic": "Plastic track",
-};
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
 
-function trackToolName({ system, thirdParty }: TrackPiece): string {
-  if (thirdParty) return `${thirdParty.vendor} track`;
-  switch (system) {
-    case "lego-9v":
-    case "lego-plastic":
-      return TRACK_TOOL_NAMES[system];
-    default:
-      throw new Error(`track system ${system} is neither LEGO nor a third-party source`);
-  }
-}
 const TRACK_TITLE_WORDS = ["Train", "Track"];
 const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
@@ -868,10 +856,13 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null {
+    const track = this.trackWorld.drawing();
+    if (!track) return null;
+    const item = trackToolId(track.activeSystem);
     const locked = this.lockedLayerName(piece);
     if (locked !== null) {
       return {
-        item: TRACK_ITEM_ID,
+        item,
         x: Math.round(x),
         z: Math.round(z),
         reason: `Switch is on locked layer "${locked}"`,
@@ -880,7 +871,7 @@ export class TrackEditSession implements ITrackEditSession {
     const train = this.trainOn(piece);
     if (train === null) return null;
     return {
-      item: TRACK_ITEM_ID,
+      item,
       x: Math.round(x),
       z: Math.round(z),
       reason: `${train} is on this switch`,
@@ -1208,10 +1199,11 @@ export class TrackEditSession implements ITrackEditSession {
     const radius = curveRadiusStuds(curve);
     const label = `Track: ${name} straights${radius === null ? "" : ` and R${radius} curves`}`;
     const id = trackToolId(system);
+    const vendor = straight.piece.thirdParty?.vendor;
     return {
       id,
       label,
-      shortLabel: trackToolName(straight.piece),
+      shortLabel: `${vendor ?? name} track`,
       group: id,
       groupLabel: label,
       color: null,
@@ -1235,6 +1227,7 @@ export class TrackEditSession implements ITrackEditSession {
     track: TrackDrawing,
     parts: ReadonlyArray<PartShapeAsset>,
   ): ReadonlyArray<CatalogItemView> {
+    const kitted = new Set(track.systems().map(({ system }) => system));
     return track.pieceSet.palette().map((catalogIndex) => {
       const kit = track.pieceByIndex(catalogIndex);
       const part = parts[kit.partIndex];
@@ -1255,7 +1248,7 @@ export class TrackEditSession implements ITrackEditSession {
         displayColor: false,
         draggable: false,
         toggleable: true,
-        listedUnder: trackToolId(kit.piece.system),
+        listedUnder: kitted.has(kit.piece.system) ? trackToolId(kit.piece.system) : null,
         customParts: 0,
         shelf: null,
         ...(kit.piece.thirdParty ? { thirdPartyVendor: kit.piece.thirdParty.vendor } : {}),
@@ -1268,8 +1261,9 @@ export class TrackEditSession implements ITrackEditSession {
     track: TrackDrawing,
     tool: CatalogItemView,
   ): ReadonlyArray<CatalogItemView> {
-    const system = trackToolSystem(tool.id) ?? TRACK_SYSTEM;
-    const of = system === TRACK_SYSTEM ? "" : ` (${tool.shortLabel})`;
+    const first = track.systems()[0]?.system;
+    const system = trackToolSystem(tool.id) ?? first ?? "";
+    const of = system === first ? "" : ` (${tool.shortLabel})`;
     return track.blueprints(system).map((blueprint) => ({
       id: blueprintId(blueprint, system),
       label: `${BLUEPRINT_LABELS[blueprint]}${of}`,

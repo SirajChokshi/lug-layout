@@ -13,6 +13,8 @@ import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
 import { layMoves, type TrackPieceDef } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 
+const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
+
 interface CatalogPiece {
   readonly id: string;
   readonly status: string;
@@ -40,7 +42,7 @@ const MAX_LINKS = 13;
 
 const pieces = (
   JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
-).pieces.filter((piece) => piece.system === "lego-9v" && piece.status === "certified");
+).pieces.filter((piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified");
 
 const defs: ReadonlyArray<TrackPieceDef> = pieces.map((piece) => ({
   id: piece.id,
