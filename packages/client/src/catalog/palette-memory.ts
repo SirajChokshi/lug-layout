@@ -1,5 +1,10 @@
 import { decode } from "@brr/schema/decode";
-import { PALETTE_MEMORY_VERSION, PaletteMemory } from "@brr/schema/palette";
+import {
+  PALETTE_MEMORY_VERSION,
+  StoredPaletteMemory,
+  type PaletteMemory,
+  type PaletteMemoryV1,
+} from "@brr/schema/palette";
 import { inject, injectable } from "inversify";
 import type { IEditor, LatencySample } from "../edit/editor.ts";
 import { EDITOR, PALETTE_MEMORY_STORE } from "../tokens.ts";
@@ -26,7 +31,9 @@ export function withFavoriteToggled(memory: PaletteMemory, entryKey: string): Pa
   return { ...memory, favorites };
 }
 
-export function readPaletteMemory(raw: string | null): PaletteMemory {
+const TRACK_ENTRY_PREFIXES = ["track:", "track-blueprint:"];
+
+export function readPaletteMemory(raw: string | null): StoredPaletteMemory {
   if (raw === null) return EMPTY_PALETTE_MEMORY;
   let parsed: unknown;
   try {
@@ -34,13 +41,26 @@ export function readPaletteMemory(raw: string | null): PaletteMemory {
   } catch {
     return EMPTY_PALETTE_MEMORY;
   }
-  const decoded = decode(PaletteMemory, parsed);
+  const decoded = decode(StoredPaletteMemory, parsed);
   return decoded.ok ? decoded.value : EMPTY_PALETTE_MEMORY;
 }
 
+export function withoutStaleTrackEntries(
+  memory: StoredPaletteMemory,
+  offered: ReadonlySet<string>,
+): PaletteMemory {
+  const kept = (id: string): boolean =>
+    offered.has(id) || !TRACK_ENTRY_PREFIXES.some((prefix) => id.startsWith(prefix));
+  return {
+    version: PALETTE_MEMORY_VERSION,
+    favorites: memory.favorites.filter(kept),
+    recents: memory.recents.filter(kept),
+  };
+}
+
 export interface IPaletteMemoryStore {
-  load(): PaletteMemory;
-  save(memory: PaletteMemory): void;
+  load(): StoredPaletteMemory;
+  save(memory: StoredPaletteMemory): void;
 }
 
 const STORAGE_KEY = "brr.palette-memory";
@@ -55,11 +75,11 @@ function storedPaletteMemory(): string | null {
 
 @injectable()
 export class LocalStoragePaletteMemoryStore implements IPaletteMemoryStore {
-  load(): PaletteMemory {
+  load(): StoredPaletteMemory {
     return readPaletteMemory(storedPaletteMemory());
   }
 
-  save(memory: PaletteMemory): void {
+  save(memory: StoredPaletteMemory): void {
     try {
       globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(memory));
     } catch {
@@ -79,14 +99,26 @@ export interface IPaletteMemory {
 export class PaletteMemoryService implements IPaletteMemory {
   private readonly listeners = new Set<() => void>();
   private memory: PaletteMemory;
+  private legacyVersion: PaletteMemoryV1["version"] | null;
   private lastSeen: LatencySample | null = null;
 
   constructor(
     @inject(EDITOR) editor: IEditor,
     @inject(PALETTE_MEMORY_STORE) private readonly store: IPaletteMemoryStore,
   ) {
-    this.memory = store.load();
-    editor.subscribe(() => this.notice(editor.snapshot().lastLatency));
+    const stored = store.load();
+    this.legacyVersion = stored.version === PALETTE_MEMORY_VERSION ? null : stored.version;
+    this.memory =
+      stored.version === PALETTE_MEMORY_VERSION
+        ? stored
+        : { ...stored, version: PALETTE_MEMORY_VERSION };
+    const opened = editor.snapshot();
+    this.upgrade(opened.catalog, opened.trackTools.length > 0);
+    editor.subscribe(() => {
+      const snapshot = editor.snapshot();
+      this.upgrade(snapshot.catalog, snapshot.trackTools.length > 0);
+      this.notice(snapshot.lastLatency);
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -106,6 +138,13 @@ export class PaletteMemoryService implements IPaletteMemory {
     this.set({ ...this.memory, recents: [] });
   }
 
+  private upgrade(catalog: ReadonlyArray<{ readonly id: string }>, trackOffered: boolean): void {
+    if (this.legacyVersion === null || !trackOffered) return;
+    const offered = new Set(catalog.map((item) => item.id));
+    this.legacyVersion = null;
+    this.set(withoutStaleTrackEntries(this.memory, offered));
+  }
+
   private notice(sample: LatencySample | null): void {
     if (sample === null || sample === this.lastSeen) return;
     this.lastSeen = sample;
@@ -116,7 +155,9 @@ export class PaletteMemoryService implements IPaletteMemory {
 
   private set(memory: PaletteMemory): void {
     this.memory = memory;
-    this.store.save(memory);
+    this.store.save(
+      this.legacyVersion === null ? memory : { ...memory, version: this.legacyVersion },
+    );
     for (const listener of this.listeners) listener();
   }
 }

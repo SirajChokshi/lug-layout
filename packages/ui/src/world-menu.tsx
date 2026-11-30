@@ -1,15 +1,17 @@
-import type {
-  EditorSnapshot,
-  IEditor,
-  IStarterWorlds,
-  ModelImportView,
-  WorldFileView,
+import {
+  modelImportText,
+  modelImportWarns,
+  type EditorSnapshot,
+  type IEditor,
+  type IStarterWorlds,
+  type ModelImportView,
+  type WorldFileView,
 } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
 import { ImportReportDetails } from "./import-report.tsx";
-import { MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -30,9 +32,9 @@ function saveText(world: WorldFileView): string {
     case "failed":
       return "Not saved";
     case "off":
-      return "Not saved: storage unavailable";
+      return "Not saved";
     case "saved":
-      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""} · ${plural(world.shards, "shard", "shards")}`;
+      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
     default: {
       const unhandled: never = world.save;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -68,7 +70,7 @@ function WorldRow({
   readonly disabled: boolean;
 }) {
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}" from this browser? This can't be undone.`)) {
+    if (window.confirm(`Delete "${item.name}"?`)) {
       void editor.deleteWorld(item.id);
     }
   };
@@ -91,25 +93,6 @@ function WorldRow({
   );
 }
 
-function modelImportText(view: ModelImportView): string {
-  switch (view.status) {
-    case "importing":
-      return `Importing ${view.file}: reading, compiling and baking its parts…`;
-    case "checking":
-      return `${view.file} is in the palette, checking studs. Click the layout to place it.`;
-    case "placeable":
-      return `${view.file} is in the palette. Click the layout to place it.`;
-    case "check-failed":
-      return `${view.file} is in the palette, but its ${view.reason ?? "stud check failed"}. Its studs stay unchecked.`;
-    case "refused":
-      return `${view.file} can't be placed: ${view.reason ?? "no stud lattice from the bake"}.`;
-    default: {
-      const unhandled: never = view.status;
-      throw new Error(`unhandled ${String(unhandled)}`);
-    }
-  }
-}
-
 function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
   return (
     <section
@@ -118,13 +101,7 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       data-status={view.status}
       data-item={view.item ?? ""}
     >
-      <p
-        className={
-          view.status === "refused" || view.status === "check-failed"
-            ? "world-warning"
-            : "world-note"
-        }
-      >
+      <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
         {modelImportText(view)}
       </p>
       {view.report && (
@@ -153,21 +130,13 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
-  const { world, worlds, bundleVersion, storageError, readOnly } = snapshot;
+  const layoutInput = useRef<HTMLInputElement>(null);
+  const { world, worlds, storageError, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
-  const needsAttention =
-    storageError !== null ||
-    readOnly ||
-    world?.save === "failed" ||
-    snapshot.fileError !== null ||
-    snapshot.catalogError !== null ||
-    modelImport?.status === "importing" ||
-    modelImport?.status === "checking" ||
-    modelImport?.status === "check-failed" ||
-    modelImport?.status === "refused";
+  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
@@ -193,17 +162,24 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
     });
   };
 
+  const onImportLayout = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
   const onImport = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
     const replacesUnsaved = storageError !== null && snapshot.placements > 0;
-    if (
-      replacesUnsaved &&
-      !window.confirm(
-        `Storage is unavailable, so importing replaces "${world?.name ?? ""}" and its ${plural(snapshot.placements, "placement", "placements")}, which aren't saved anywhere. Export it first if you want to keep it. Import anyway?`,
-      )
-    ) {
+    if (replacesUnsaved && !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)) {
       input.value = "";
       return;
     }
@@ -222,7 +198,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       open={open || needsAttention}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary title={open ? "Fold the world menu" : "Open, create, export or import worlds"}>
+      <summary>
         <h2>World</h2>
         {world && (
           <span className="world-glance">
@@ -244,20 +220,13 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
         </p>
       )}
       {storageError !== null && (
-        <p className="world-warning" data-storage="unavailable">
-          Storage is unavailable, so nothing is saved ({storageError}). Export still works.
+        <p className="world-warning" data-storage="unavailable" title={storageError}>
+          Storage unavailable
         </p>
       )}
       {readOnly && (
         <p className="world-warning" data-read-only="1">
-          This world is open in another tab, so it is read-only here. Editing resumes when the other
-          tab closes it.
-        </p>
-      )}
-      {world && bundleVersion !== null && world.pinnedBundleVersion !== bundleVersion && (
-        <p className="world-note">
-          Saved with bundle {world.pinnedBundleVersion}; this app runs {bundleVersion}. The next
-          save pins {bundleVersion}.
+          Read-only: open in another tab
         </p>
       )}
       {stored && (
@@ -327,6 +296,21 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           multiple
           aria-label="Import a model file (.io, .ldr, .mpd)"
           onChange={onImportModel}
+        />
+        <button
+          type="button"
+          disabled={!ready || readOnly || modelImport?.status === "importing"}
+          onClick={() => layoutInput.current?.click()}
+        >
+          Import as layout
+        </button>
+        <input
+          ref={layoutInput}
+          className="world-import layout-file-import"
+          type="file"
+          accept={LAYOUT_FILE_ACCEPT}
+          aria-label="Import an LDraw file's submodels as a layout (.ldr, .mpd)"
+          onChange={onImportLayout}
         />
       </div>
       {modelImport && <ModelImportStatus view={modelImport} />}

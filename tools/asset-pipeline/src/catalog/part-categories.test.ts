@@ -68,11 +68,14 @@ const library = new Map<string, LdrawPartFacts>([
   ["2617", facts("Platform 16 x 16 x  2.333 Even")],
 ]);
 
-function palette(
+function filed(
   parts: ReadonlyArray<readonly [string, PartRole]>,
   models: Palette["models"] = [],
-): Palette {
-  return { parts: parts.map(([id, role]) => ({ id, role })), models } as unknown as Palette;
+): readonly [Palette, ReadonlyMap<string, PartRole>] {
+  return [
+    { parts: parts.map(([id]) => ({ id })), models } as unknown as Palette,
+    new Map(parts.map(([id, role]) => [`ldraw:${id}`, role])),
+  ];
 }
 
 describe("LDraw category", () => {
@@ -106,7 +109,7 @@ describe("LDraw category", () => {
 
 describe("palette categories", () => {
   it("accepts parts whose role matches their LDraw category and keywords", () => {
-    const ok = palette([
+    const ok = filed([
       ["3811", "ground"],
       ["44336p01", "road"],
       ["69958", "road"],
@@ -117,7 +120,7 @@ describe("palette categories", () => {
       ["3068b", "detail"],
       ["4515", "detail"],
     ]);
-    expect(paletteCategoryProblems(ok, library, categories)).toEqual([]);
+    expect(paletteCategoryProblems(...ok, library, categories)).toEqual([]);
   });
 
   it.each([
@@ -152,19 +155,29 @@ describe("palette categories", () => {
     ["3068b", "wall", "ldraw:3068b (wall) is LDraw category Tile, but role wall takes Brick"],
     ["74746", "model", "ldraw:74746 (model) has role model, which no palette part may carry"],
   ] as const)("reports %s filed as %s", (id, role, problem) => {
-    const [reported, ...rest] = paletteCategoryProblems(palette([[id, role]]), library, categories);
+    const [reported, ...rest] = paletteCategoryProblems(
+      ...filed([[id, role]]),
+      library,
+      categories,
+    );
     expect(rest).toEqual([]);
     expect(reported).toContain(problem);
   });
 
-  it("reports an OMR set the palette would list by file name", () => {
+  it("reports an OMR set the palette would list by file name or the library couldn't shelve", () => {
     const models = [
       { name: "10014-1", origin: "omr" },
-      { name: "10133-1", origin: "omr", set: { name: "Locomotive", year: 2004, source: "S13" } },
-      { name: "mils-plain", origin: "generated" },
+      {
+        name: "10133-1",
+        origin: "omr",
+        set: { name: "Locomotive", year: 2004, theme: ["Train", "9V"], source: "S13" },
+      },
+      { name: "10205-1", origin: "omr", set: { name: "Locomotive", year: 2002, source: "S13" } },
+      { name: "baseplate-row", origin: "generated" },
     ] as unknown as Palette["models"];
-    expect(paletteCategoryProblems(palette([], models), library, categories)).toEqual([
+    expect(paletteCategoryProblems(...filed([], models), library, categories)).toEqual([
       "10014-1 is an OMR set with no Rebrickable set name, so the palette would list it by file name",
+      "10205-1 is an OMR set with no Rebrickable theme, so the library can't shelve it",
     ]);
   });
 });

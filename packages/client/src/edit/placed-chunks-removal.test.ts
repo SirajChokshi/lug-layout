@@ -13,6 +13,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { partPlaceable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
+import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811";
@@ -55,6 +56,7 @@ class NullBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}
@@ -96,9 +98,18 @@ it("removes, in one edit, two placements whose columns share a chunk", async () 
     bundle.tablePlane.depthBelowTopLdu,
   );
   const history = new EditHistory(new World());
-  const placed = new PlacedChunks(new NullBackend());
+  const placed = new PlacedChunks(new NullBackend(), new RecordingPlanScene());
   const placeAt = (x: number): PlacementRef | null => {
-    const edit = history.place({ refId: index, colorId: color, x, z: ROW_Z, yPlates: 0, rot: 0 });
+    const edit = history.place({
+      refId: index,
+      colorId: color,
+      x,
+      z: ROW_Z,
+      yPlates: 0,
+      rot: 0,
+      layer: 0,
+      group: null,
+    });
     placed.apply(edit, () => placeable);
     return edit.changes[0]?.placement ?? null;
   };

@@ -4,14 +4,28 @@ import type { AuditLock, ConnectivityLock, InputLock } from "../fetch-ldraw.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import type { Palette } from "@brr/schema/bundle";
 import { CATALOG_LAYOUTS, catalogScene } from "../track/catalog-scenes.ts";
-import { buildTrackCatalog, type TrackCatalogReport } from "../track/track-catalog.ts";
-import { LEVEL_CROSSING_FILE, levelCrossingData } from "../crossing/level-crossing.ts";
-import { loadTrackEndMarkers } from "../track/track-ends.ts";
+import {
+  buildTrackCatalog,
+  type MeasuredCurveSource,
+  type TrackCatalogReport,
+} from "../track/track-catalog.ts";
+import {
+  gateCandidates,
+  isRidden,
+  libraryPartId,
+  type GateCandidate,
+  type TrackGate,
+} from "../track/track-gate.ts";
+import { LEVEL_CROSSING_FILE, type LevelCrossingData } from "../crossing/level-crossing.ts";
+import {
+  PART_ROLE_DERIVATION,
+  PART_ROLES_FILE,
+  type DerivedPartRole,
+} from "../catalog/part-roles.ts";
 import { measureBaseplate } from "./geometry.ts";
-import { buildGeometryReport } from "./geometry-report.ts";
+import { buildGeometryReport, type DerivedTablePlane } from "./geometry-report.ts";
 import { auditGroups, closureLicenses } from "./license-audit.ts";
 import { measureMagnetSeat, type MagnetModel } from "./magnet-seat.ts";
-import { milsModules } from "../mils/mils-modules.ts";
 import { roadBaseplateScene, singlePartScene, switchParallelScene } from "./scenes.ts";
 import { ovalPassingSidingScene, r40CircleScene, trackLoopReport } from "./track-loops.ts";
 
@@ -129,10 +143,16 @@ export function geometryReports(
   library: LdrawLibrary,
   shadowLibrary: LdrawLibrary,
   topStudPrimitives: ReadonlyArray<string>,
+  trackParts: ReadonlyArray<string>,
+  catalog: TrackCatalogReport,
+  tablePlane: DerivedTablePlane,
 ): ReadonlyArray<FactReport> {
   const geometry = buildGeometryReport(
     { official: library, shadow: shadowLibrary },
     topStudPrimitives,
+    trackParts,
+    catalog,
+    tablePlane,
   );
   const roadPlates = ROAD_SCENE_PLATES.map((part) => {
     const plate = geometry.baseplates.find((measured) => measured.part === part);
@@ -143,7 +163,7 @@ export function geometryReports(
     { fileName: "geometry.json", render: () => asJson({ source, ...geometry }) },
     {
       fileName: "scenes/switch-then-reversed-curve.ldr",
-      render: () => switchParallelScene(library, loadTrackEndMarkers()),
+      render: () => switchParallelScene(library),
     },
     {
       fileName: "scenes/road-baseplates.ldr",
@@ -167,38 +187,73 @@ export function geometryReports(
     },
     {
       fileName: "track-loops.json",
-      render: () => asJson(trackLoopReport(library, loadTrackEndMarkers())),
+      render: () => asJson(trackLoopReport(library)),
     },
     {
       fileName: "scenes/r40-circle-9v.ldr",
-      render: () => r40CircleScene(library, loadTrackEndMarkers()),
+      render: () => r40CircleScene(library),
     },
     {
       fileName: "scenes/oval-passing-siding-9v.ldr",
-      render: () => ovalPassingSidingScene(library, loadTrackEndMarkers()),
+      render: () => ovalPassingSidingScene(library),
     },
-    ...milsModules(library).map((module) => ({
-      fileName: `scenes/${module.name}.ldr`,
-      render: () => module.ldraw,
-    })),
   ];
 }
 
 export const TRACK_CATALOG_FILE = "track-catalog.json";
 
-export function paletteTrackCatalog(library: LdrawLibrary, palette: Palette): TrackCatalogReport {
-  const trackParts = palette.parts.filter((part) => part.role === "track").map((part) => part.id);
-  return buildTrackCatalog(library, trackParts, loadTrackEndMarkers());
+export const TRACK_GATE_FILE = "track-gate.json";
+
+export interface DerivedTrack {
+  readonly parts: ReadonlyArray<string>;
+  readonly thirdParty: ReadonlyArray<MeasuredCurveSource>;
+}
+
+export function trackGateCandidates(
+  library: LdrawLibrary,
+  palette: Palette,
+  thirdParty: ReadonlyArray<MeasuredCurveSource>,
+): ReadonlyArray<GateCandidate> {
+  return gateCandidates(
+    library,
+    palette.parts.map((part) => part.id),
+    thirdParty,
+  );
+}
+
+export function derivedTrack(
+  paletteParts: Palette["parts"],
+  thirdParty: ReadonlyArray<MeasuredCurveSource>,
+  gate: TrackGate,
+): DerivedTrack {
+  const ridden = new Set(gate.parts.filter(isRidden).map(({ part }) => part));
+  return {
+    parts: paletteParts.filter(({ id }) => ridden.has(libraryPartId(id))).map(({ id }) => id),
+    thirdParty: thirdParty.map((source) => ({
+      ...source,
+      parts: source.parts.filter((part) => ridden.has(`${source.namespace}:${part}`)),
+    })),
+  };
+}
+
+export function derivedTrackCatalog(
+  library: LdrawLibrary,
+  track: DerivedTrack,
+): TrackCatalogReport {
+  return buildTrackCatalog(library, track.parts, track.thirdParty);
+}
+
+export function trackGateReports(gate: TrackGate): ReadonlyArray<FactReport> {
+  return [{ fileName: TRACK_GATE_FILE, render: () => asJson(gate) }];
 }
 
 export function trackCatalogReports(
   library: LdrawLibrary,
   catalog: TrackCatalogReport,
 ): ReadonlyArray<FactReport> {
-  const markers = loadTrackEndMarkers();
   const scenes = CATALOG_LAYOUTS.map((layout) => ({
     layout,
-    scene: catalogScene(library, markers, catalog.pieces, layout),
+    scene: catalogScene(library, catalog.pieces, layout),
   }));
   return [
     {
@@ -213,13 +268,9 @@ export function trackCatalogReports(
 }
 
 export function levelCrossingReports(
-  library: LdrawLibrary,
-  palette: Palette,
-  catalog: TrackCatalogReport,
+  data: LevelCrossingData,
   source: InputLock["source"],
-  studPrimitives: ReadonlyArray<string>,
 ): ReadonlyArray<FactReport> {
-  const data = levelCrossingData(library, palette, catalog.pieces, studPrimitives);
   const frame = "part frame, bundle +Y up (z = −z_LDraw), LDU";
   return [
     {
@@ -230,7 +281,7 @@ export function levelCrossingReports(
           frame,
           derivation: {
             railTopLdu:
-              "rail head top above the underside of the system's certified straight (measureRails)",
+              "rail head top above the underside of the system's certified straight (measureRailProfile)",
             ramps:
               "every palette part whose highest tilted top face rises one way along a plan axis and reaches the part's downhill side; edge heights above the underside, run along the rise",
             antiStuds:
@@ -239,6 +290,18 @@ export function levelCrossingReports(
           systems: data.systems,
           ramps: data.ramps,
         }),
+    },
+  ];
+}
+
+export function partRolesReports(
+  roles: ReadonlyArray<DerivedPartRole>,
+  source: InputLock["source"],
+): ReadonlyArray<FactReport> {
+  return [
+    {
+      fileName: PART_ROLES_FILE,
+      render: () => asJson({ source, derivation: PART_ROLE_DERIVATION, parts: roles }),
     },
   ];
 }

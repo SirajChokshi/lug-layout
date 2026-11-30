@@ -133,10 +133,12 @@ function trackItems(index: SearchedIndex): ReadonlyArray<IndexedItem> {
   const systems = [...new Set(index.trackCatalog.pieces.map((piece) => piece.system))];
   return systems.map((system) => {
     const pieces = index.trackCatalog.pieces.filter((piece) => piece.system === system);
+    const namer = pieces.find((piece) => piece.id === system) ?? pieces[0];
+    const name = namer?.thirdParty?.vendor ?? namer?.title ?? system;
     return indexed(
       {
         id: `track:${system}`,
-        label: `Track (${system})`,
+        label: `Track (${name})`,
         section: "track",
         kind: "track",
         file: null,

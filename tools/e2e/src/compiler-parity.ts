@@ -1,7 +1,7 @@
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import {
   BrickCompiler,
-  bakeReceptors,
+  bakeFaces,
   type BakeRequest,
   type CompileLod,
   type CompileOutput,
@@ -291,16 +291,16 @@ for (const model of standardManifest.models) {
     drawn[i] = 1;
     kept.push(i);
   });
-  const receptorPartOf = new Map<string, number>();
-  const instanceReceptorParts = Uint32Array.from(kept, (i) => {
+  const facePartOf = new Map<string, number>();
+  const instanceFaceParts = Uint32Array.from(kept, (i) => {
     const key = read.parts[read.instancePart[i] ?? -1] ?? "";
     const partId = bundlePartId(officialOf.get(key) ?? key);
-    const part = receptorPartOf.get(partId) ?? receptorPartOf.size;
-    receptorPartOf.set(partId, part);
+    const part = facePartOf.get(partId) ?? facePartOf.size;
+    facePartOf.set(partId, part);
     return part;
   });
-  const receptorParts: ReadonlyArray<PartConnectors | null> = await Promise.all(
-    [...receptorPartOf.keys()].map((partId) => connectorRecords.load(partId)),
+  const faceParts: ReadonlyArray<PartConnectors | null> = await Promise.all(
+    [...facePartOf.keys()].map((partId) => connectorRecords.load(partId)),
   );
   let differing = 0;
   for (let n = 0; n < Math.max(kept.length, bundled.instances.part.length); n++) {
@@ -330,7 +330,7 @@ for (const model of standardManifest.models) {
   const request: PlacementBakeRequest = {
     source: text,
     drawn,
-    receptors: bakeReceptors(instanceReceptorParts, receptorParts),
+    faces: bakeFaces(instanceFaceParts, faceParts),
     studPrimitives: standardManifest.studPrimitives.map((primitive) => primitive.name),
     unofficialAllowlist: standardManifest.compiler.unofficialAllowlist,
     translucentColors,

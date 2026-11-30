@@ -3,13 +3,18 @@ use crate::compile::CompiledPart;
 use crate::cover::tree_order;
 use crate::flatten::StudReference;
 use crate::mesh::{ColorGroup, Mesh};
+use crate::rolling::RollingSurface;
 
-pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE1";
+pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE2";
 const NARROW_LIMIT: usize = 1 << 16;
 const MATRIX_VALUES: usize = 12;
 const BOUNDS_VALUES: usize = 6;
 const GROUP_HEADER_BYTES: usize = 8;
 const STUD_FIXED_BYTES: usize = 4 + 2 + MATRIX_VALUES * 8;
+const ROLLING_UNREAD: u8 = 0;
+const ROLLING_READ: u8 = 1;
+const SURFACE_BYTES: usize = 1 + 6 * 4;
+const SURFACE_AXES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakeRecord {
@@ -17,6 +22,7 @@ pub struct BakeRecord {
     pub studs: Vec<StudReference>,
     pub whole_bounds: [Vec3; 2],
     pub tree_order: Vec<usize>,
+    pub rolling: Option<Vec<RollingSurface>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +36,8 @@ pub enum RecordError {
     Triangles { indices: usize },
     Order,
     Name,
+    Rolling { flag: u8 },
+    SurfaceAxis { axis: u8 },
 }
 
 impl std::fmt::Display for RecordError {
@@ -64,6 +72,15 @@ impl std::fmt::Display for RecordError {
                 "bake record tree order is not a permutation of its triangles"
             ),
             RecordError::Name => write!(f, "bake record stud primitive name is not UTF-8"),
+            RecordError::Rolling { flag } => {
+                write!(f, "bake record rolling flag is {flag}, not 0 or 1")
+            }
+            RecordError::SurfaceAxis { axis } => {
+                write!(
+                    f,
+                    "bake record rolling surface has axis {axis}, not 0, 1 or 2"
+                )
+            }
         }
     }
 }
@@ -106,6 +123,10 @@ impl BakeRecord {
             mesh,
             studs: part.studs.clone(),
             whole_bounds,
+            rolling: part
+                .rolling
+                .as_ref()
+                .map(|rolling| rolling.surfaces.clone()),
         }
     }
 
@@ -157,6 +178,7 @@ impl BakeRecord {
             self.tree_order.iter().copied(),
             narrow(self.tree_order.len()),
         )?;
+        put_rolling(&mut out, self.rolling.as_deref())?;
         Ok(out)
     }
 
@@ -231,6 +253,7 @@ impl BakeRecord {
             }
             tree_order.push(triangle);
         }
+        let rolling = reader.rolling()?;
         if reader.at != bytes.len() {
             return Err(RecordError::Trailing {
                 bytes: bytes.len() - reader.at,
@@ -248,8 +271,38 @@ impl BakeRecord {
                 [bounds[3], bounds[4], bounds[5]],
             ],
             tree_order,
+            rolling,
         })
     }
+}
+
+fn put_rolling(out: &mut Vec<u8>, rolling: Option<&[RollingSurface]>) -> Result<(), RecordError> {
+    let Some(surfaces) = rolling else {
+        out.push(ROLLING_UNREAD);
+        return Ok(());
+    };
+    out.push(ROLLING_READ);
+    out.extend_from_slice(&count_u32(surfaces.len(), "rolling surfaces")?.to_le_bytes());
+    for surface in surfaces {
+        let axis = u8::try_from(surface.axis)
+            .ok()
+            .filter(|&axis| usize::from(axis) < SURFACE_AXES)
+            .ok_or(RecordError::Count {
+                what: "rolling axes",
+            })?;
+        out.push(axis);
+        for value in [
+            surface.at[0],
+            surface.at[1],
+            surface.from,
+            surface.to,
+            surface.radii[0],
+            surface.radii[1],
+        ] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -293,6 +346,38 @@ impl<'a> Reader<'a> {
 
     fn f64(&mut self) -> Result<f64, RecordError> {
         Ok(f64::from_le_bytes(self.array()?))
+    }
+
+    fn i32(&mut self) -> Result<i32, RecordError> {
+        Ok(i32::from_le_bytes(self.array()?))
+    }
+
+    fn rolling(&mut self) -> Result<Option<Vec<RollingSurface>>, RecordError> {
+        match self.array::<1>()?[0] {
+            ROLLING_UNREAD => return Ok(None),
+            ROLLING_READ => {}
+            flag => return Err(RecordError::Rolling { flag }),
+        }
+        let count = self.u32()? as usize;
+        self.fits(count, SURFACE_BYTES)?;
+        let mut surfaces = Vec::with_capacity(count);
+        for _ in 0..count {
+            let axis = self.array::<1>()?[0];
+            if usize::from(axis) >= SURFACE_AXES {
+                return Err(RecordError::SurfaceAxis { axis });
+            }
+            let at = [self.i32()?, self.i32()?];
+            let (from, to) = (self.i32()?, self.i32()?);
+            let radii = [self.i32()?, self.i32()?];
+            surfaces.push(RollingSurface {
+                axis: usize::from(axis),
+                at,
+                from,
+                to,
+                radii,
+            });
+        }
+        Ok(Some(surfaces))
     }
 
     fn index(&mut self, narrow: bool) -> Result<usize, RecordError> {
@@ -373,7 +458,30 @@ mod tests {
                 [f64::INFINITY, 0.0, f64::MIN_POSITIVE / 4.0],
             ],
             tree_order: (0..triangles).rev().collect(),
+            rolling: Some(vec![
+                RollingSurface {
+                    axis: 0,
+                    at: [i32::MIN, -544],
+                    from: -832,
+                    to: -744,
+                    radii: [328, 336],
+                },
+                RollingSurface {
+                    axis: 2,
+                    at: [0, i32::MAX],
+                    from: 744,
+                    to: 832,
+                    radii: [336, 328],
+                },
+            ]),
         }
+    }
+
+    fn rolling_bytes(record: &BakeRecord) -> usize {
+        1 + record
+            .rolling
+            .as_ref()
+            .map_or(0, |surfaces| 4 + surfaces.len() * SURFACE_BYTES)
     }
 
     fn same_bits(a: &BakeRecord, b: &BakeRecord) -> bool {
@@ -392,16 +500,22 @@ mod tests {
             && a.whole_bounds.map(|c| c.map(f64::to_bits))
                 == b.whole_bounds.map(|c| c.map(f64::to_bits))
             && a.tree_order == b.tree_order
+            && a.rolling == b.rolling
     }
 
     #[test]
     fn a_record_keeps_every_bit_in_narrow_and_wide_encodings() {
         for vertices in [9, WIDE_VERTICES * 3] {
-            let original = record(vertices, 5);
-            let bytes = original.encode().expect("encode");
-            let decoded = BakeRecord::decode(&bytes).expect("decode");
-            assert!(same_bits(&original, &decoded), "{vertices} vertices");
-            assert_eq!(decoded.encode().expect("re-encode"), bytes);
+            for rolling in [true, false] {
+                let mut original = record(vertices, 5);
+                if !rolling {
+                    original.rolling = None;
+                }
+                let bytes = original.encode().expect("encode");
+                let decoded = BakeRecord::decode(&bytes).expect("decode");
+                assert!(same_bits(&original, &decoded), "{vertices} vertices");
+                assert_eq!(decoded.encode().expect("re-encode"), bytes);
+            }
         }
         let narrow = record(9, 0).encode().expect("narrow").len();
         let wide = record(WIDE_VERTICES * 3, 0).encode().expect("wide").len();
@@ -487,7 +601,16 @@ mod tests {
             }),
             "groups that sum to whole triangles but split one"
         );
-        let order_start = bytes.len() - original.tree_order.len() * 2;
+        let rolling_start = bytes.len() - rolling_bytes(&original);
+        assert_eq!(
+            BakeRecord::decode(&patched(&bytes, rolling_start, &[2])),
+            Err(RecordError::Rolling { flag: 2 })
+        );
+        assert_eq!(
+            BakeRecord::decode(&patched(&bytes, rolling_start + 1 + 4, &[3])),
+            Err(RecordError::SurfaceAxis { axis: 3 })
+        );
+        let order_start = rolling_start - original.tree_order.len() * 2;
         assert_eq!(
             BakeRecord::decode(&patched(
                 &bytes,

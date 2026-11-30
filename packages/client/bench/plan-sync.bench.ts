@@ -55,7 +55,7 @@ const BRICK_PITCH_X = 80;
 const BRICK_PITCH_Z = 40;
 const BRICK_HEIGHT = 24;
 const ROAD_LDU = 640;
-const ROAD_STROKES: ReadonlyArray<number> = [8, 64];
+const ROAD_FILLS: ReadonlyArray<number> = [8, 64];
 const ROOM_MM = 2100;
 const COVERING_REACH_MM = 1100;
 const DEFAULT_REACH_MM = 700;
@@ -484,21 +484,21 @@ function viewScenarios(built: Built, ids: Ids): Scenario[] {
       },
       inverse: () => applyView(built, unplaceView),
     },
-    ...ROAD_STROKES.map((length): Scenario => {
+    ...ROAD_FILLS.map((length): Scenario => {
       const plates: BenchModel[] = [];
       for (let k = 0; k < length; k++) plates.push(road(k, ids.fresh()));
-      const stroke = { added: plates, removed: NONE };
-      const unstroke = { added: NONE, removed: plates };
+      const fill = { added: plates, removed: NONE };
+      const unfill = { added: NONE, removed: plates };
       return {
-        name: `road stroke of ${length} plates`,
+        name: `fill of ${length} road plates`,
         edit: () => {
           for (let k = 0; k < plates.length; k++) {
             const plate = plates[k];
             if (plate) plate.id = ids.fresh();
           }
-          applyView(built, stroke);
+          applyView(built, fill);
         },
-        inverse: () => applyView(built, unstroke),
+        inverse: () => applyView(built, unfill),
       };
     }),
   ];
@@ -653,6 +653,8 @@ function planLaid(
         pose: pose16(addZeta16(pose.position, shift), pose.heading),
         yPlates: 0,
         rise: 0,
+        layer: 0,
+        group: null,
       };
     }),
   };
@@ -677,8 +679,8 @@ function layTrack(track: LoadedTrack): TrackDeltas {
   const { drawing } = track;
   drawing.applyTrack(planLaid(track, PASSING_LOOP, PASSING_LOOP_STUDS));
   const straight = track.catalog.pieces.findIndex((piece) => piece.id === OPEN_STRAIGHT);
-  const outside = drawing.pieceChange(
-    straight,
+  const outside = drawing.arrangementChange(
+    drawing.arrangementOfPiece(straight),
     pose16(zeta16([OUTSIDE_STUDS.x, 0n, 0n, 0n, OUTSIDE_STUDS.z, 0n, 0n, 0n]), 0),
     0,
   );
@@ -732,8 +734,8 @@ async function keptRowsVariant(): Promise<ProbeVariant> {
   });
   for (const heading of KEPT_L_HEADINGS) {
     kept.applyTrack(
-      kept.pieceChange(
-        straight,
+      kept.arrangementChange(
+        kept.arrangementOfPiece(straight),
         pose16(
           zeta16([KEPT_L_CORNER_STUDS.x, 0n, 0n, 0n, KEPT_L_CORNER_STUDS.z, 0n, 0n, 0n]),
           heading,
@@ -743,8 +745,8 @@ async function keptRowsVariant(): Promise<ProbeVariant> {
     );
   }
   const built = build([], kept, tableRegion(ROOM_MM));
-  const outside = kept.pieceChange(
-    straight,
+  const outside = kept.arrangementChange(
+    kept.arrangementOfPiece(straight),
     pose16(zeta16([OUTSIDE_STUDS.x, 0n, 0n, 0n, OUTSIDE_STUDS.z, 0n, 0n, 0n]), 0),
     0,
   );
@@ -1139,13 +1141,16 @@ function fallbackRegion(tables: number): PlanRegion {
     footprint: {
       roomWidthMm: ROOM_MM,
       roomDepthMm: ROOM_MM,
+      rooms: [],
       tables: Array.from({ length: tables }, (_, k) => ({
         id: `t${k}`,
+        number: k + 1,
         name: `Table ${k + 1}`,
         rect: { x: 200 * k, z: 0, width: 100, depth: 100 },
         heightMm: TABLE_HEIGHT_MM,
       })),
       obstacles: [],
+      aisles: [],
     },
     maxOverhangMm: 1,
     maxReachMm: FALLBACK_REACH_MM,
@@ -1243,6 +1248,8 @@ function openStraight(straight: number, slot: number): TrackPieceAt {
     pose: pose16(zeta16([x + 4n, 0n, 0n, 0n, z + 8n, 0n, 0n, 0n]), 0),
     yPlates: 0,
     rise: 0,
+    layer: 0,
+    group: null,
   };
 }
 

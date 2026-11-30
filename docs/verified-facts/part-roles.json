@@ -1,0 +1,417 @@
+{
+  "source": {
+    "kind": "github-mirror",
+    "repo": "kulits/ldraw-parts",
+    "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+    "root": "ldraw"
+  },
+  "derivation": {
+    "track": "a railway wheelset rides one of its end faces (track-gate.json)",
+    "road": "its baked top surface has a road cell: a flat cell at the part's top with no upright stud standing on it, or a pocket with a stud sunk in it (brick_compile::road_cells, the rule the editor's roadCells applies to a part placed alone)",
+    "ground": "it stands only on the table (geometry.json tablePlane.parts, brick_compile::table) and has no road cell",
+    "detail": "rampFacts finds a ramp on its top (level-crossing.json ramps)",
+    "exclusive": "every palette part fits exactly one rule; facts fails on a part that fits none or more than one, naming it"
+  },
+  "parts": [
+    {
+      "part": "ldraw:3811",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:3857",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:3867",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:4186",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:3334",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:3497",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:3865",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:4187",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "ground"
+    },
+    {
+      "part": "ldraw:44336p04",
+      "track": false,
+      "roadCells": 640,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44336p01",
+      "track": false,
+      "roadCells": 640,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44341p02",
+      "track": false,
+      "roadCells": 760,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44342p02",
+      "track": false,
+      "roadCells": 523,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44343p03",
+      "track": false,
+      "roadCells": 880,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:30225b",
+      "track": false,
+      "roadCells": 512,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:69958",
+      "track": false,
+      "roadCells": 256,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:71772",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:71772p01",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:2358p02",
+      "track": false,
+      "roadCells": 576,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:80547",
+      "track": false,
+      "roadCells": 576,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:2359p02",
+      "track": false,
+      "roadCells": 461,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:2359p03",
+      "track": false,
+      "roadCells": 461,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:309p03",
+      "track": false,
+      "roadCells": 548,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:425p01",
+      "track": false,
+      "roadCells": 578,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:4478p01",
+      "track": false,
+      "roadCells": 312,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44336p02",
+      "track": false,
+      "roadCells": 640,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44336p03",
+      "track": false,
+      "roadCells": 640,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44341p01",
+      "track": false,
+      "roadCells": 760,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44342p01",
+      "track": false,
+      "roadCells": 523,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44343p01",
+      "track": false,
+      "roadCells": 880,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:44343p02",
+      "track": false,
+      "roadCells": 880,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:51595",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:51595p01",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:51595p02",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:51595p03",
+      "track": false,
+      "roadCells": 128,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:608p02",
+      "track": false,
+      "roadCells": 574,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:6099p02",
+      "track": false,
+      "roadCells": 784,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:611p01",
+      "track": false,
+      "roadCells": 768,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:612p01",
+      "track": false,
+      "roadCells": 640,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:613p01",
+      "track": false,
+      "roadCells": 424,
+      "standsOnlyOnTable": true,
+      "ramp": false,
+      "role": "road"
+    },
+    {
+      "part": "ldraw:74746",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:74747",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:75541-f1",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:75541-f2",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:75542-f1",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:75542-f2",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:53401",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:53400",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:32087",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
+      "part": "ldraw:4515",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": true,
+      "role": "detail"
+    },
+    {
+      "part": "ldraw:3297",
+      "track": false,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": true,
+      "role": "detail"
+    }
+  ]
+}

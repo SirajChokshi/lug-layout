@@ -21,10 +21,7 @@ const bundleRoot = new URL(
 );
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
 const customPileFile = new URL("../../../import/test-data/custom-pile.ldr", import.meta.url);
-const paletteTemplate = new URL(
-  "../../../../docs/verified-facts/scenes/mils-road-straight.ldr",
-  import.meta.url,
-);
+const terrainModuleFile = new URL("../../../import/test-data/terrain-module.ldr", import.meta.url);
 const COMPILER_URL = "bundle/compiler.wasm";
 const HELPERS = 2;
 const BAKE_TIMEOUT_MS = 120_000;
@@ -96,6 +93,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: null,
     });
   };
 }
@@ -174,23 +172,23 @@ it(
   async () => {
     const { manifest, module, importText } = await bundleInputs();
     const pile = await readFile(customPileFile, "utf8");
-    const road = await readFile(paletteTemplate, "utf8");
+    const terrain = await readFile(terrainModuleFile, "utf8");
     const otherLibrary = `${manifest.source.commit}-other`;
     const helpers = helpersOverPorts(reactorsHeldUntil(module, HELPERS, 2));
 
     const pileAlone = await importText("custom-pile.ldr", pile, manifest.source.commit, []);
-    const roadAlone = await importText("mils-road-straight.ldr", road, otherLibrary, []);
-    const [pileHelped, roadHelped] = await Promise.all([
+    const terrainAlone = await importText("terrain-module.ldr", terrain, otherLibrary, []);
+    const [pileHelped, terrainHelped] = await Promise.all([
       importText("custom-pile.ldr", pile, manifest.source.commit, helpers),
-      importText("mils-road-straight.ldr", road, otherLibrary, helpers),
+      importText("terrain-module.ldr", terrain, otherLibrary, helpers),
     ]);
 
     expect(pileHelped.report.bakeHelpersFailed).toBe(0);
-    expect(roadHelped.report.bakeHelpersFailed).toBe(0);
+    expect(terrainHelped.report.bakeHelpersFailed).toBe(0);
     expect(pileHelped.report.bakeRounds).toBe(pileAlone.report.bakeRounds);
-    expect(roadHelped.report.bakeRounds).toBe(roadAlone.report.bakeRounds);
+    expect(terrainHelped.report.bakeRounds).toBe(terrainAlone.report.bakeRounds);
     expect(pileHelped.bake).toEqual(pileAlone.bake);
-    expect(roadHelped.bake).toEqual(roadAlone.bake);
+    expect(terrainHelped.bake).toEqual(terrainAlone.bake);
   },
   BAKE_TIMEOUT_MS,
 );

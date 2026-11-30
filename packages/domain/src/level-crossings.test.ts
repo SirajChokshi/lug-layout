@@ -233,7 +233,7 @@ describe("levelCrossings", () => {
       expect({
         flushSide: candidate.rect.minX === SLEEPER_END || candidate.rect.maxX === -SLEEPER_END,
         undersideOnRoad: candidate.y + (ramp?.undersideY ?? 0) === candidate.undersideLdu,
-        reachesRailTop: ramp?.highEdgeLdu === railTop("lego-9v"),
+        reachesRailTop: ramp?.highEdgeLdu === railTop("ldraw:74746"),
         carriesRoad: candidate.roadwayCovered > 0,
         clearOfTrack: clearOf(candidate, parts, tracks),
         antiStudsOnLattice: candidate.antiStuds.every(onStudLattice),
