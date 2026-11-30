@@ -110,7 +110,6 @@ import {
 } from "./publish.ts";
 import { attachRecords } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
-import { attachRenumberedTrackParts, type RenumberedTrackPart } from "./track/renumbered-track.ts";
 import {
   extractShadowArchive,
   pinnedShadowArchive,
@@ -782,16 +781,6 @@ function reportThumbnails(
   );
 }
 
-function reportRenumberedTrackParts(
-  lod: string,
-  renumbered: ReadonlyArray<RenumberedTrackPart>,
-): void {
-  const pairs = renumbered.map(({ part, piece }) => `${part} → ${piece}`);
-  process.stdout.write(
-    `track pieces ${lod}: ${renumbered.length} LDraw files only renumber one (${pairs.join(", ")})\n`,
-  );
-}
-
 async function reportReusedBundle(buildKey: BundleBuildKey): Promise<void> {
   for (const lod of BundleLod.options) {
     const manifestPath = join(bundleRoot, lod, MANIFEST_FILE);
@@ -880,7 +869,6 @@ async function compileLod(
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await addVerifiedFacts(out);
-  reportRenumberedTrackParts(lod, await attachRenumberedTrackParts(out, shared.ldrawParts));
   await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
   if (offersSearchFiles) {

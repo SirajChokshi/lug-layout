@@ -257,7 +257,11 @@ describe("modelTrackEnds", () => {
     const own = asModel(cornerRun());
     const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
     const expected = modelTrackEnds(own, bundle.parts, bundle.trackCatalog);
-    const ends = modelTrackEnds(old, bundle.parts, bundle.trackCatalog);
+    const ends = modelTrackEnds(
+      withPlacedTrackParts(old, bundle.parts, placedCatalogSubParts(bundle.trackCatalog)),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
     expect(ends.uncertified).toEqual([]);
     expect(ends.pieces).toEqual(expected.pieces);
     expect(ends.openEnds).toEqual(expected.openEnds);
@@ -265,14 +269,22 @@ describe("modelTrackEnds", () => {
     const straight = Array.from(old.partIndex).indexOf(partIndexOf(RENUMBERED_STRAIGHT_PART));
     const matrices = Float64Array.from(old.matrices);
     turnedAboutItsOrigin(matrices, straight, OFF_FIELD_RADIANS);
-    const turned = modelTrackEnds({ ...old, matrices }, bundle.parts, bundle.trackCatalog);
-    expect(turned.uncertified).toEqual([{ partId: RENUMBERED_STRAIGHT_PART, reason: "overLimit" }]);
+    const turned = modelTrackEnds(
+      withPlacedTrackParts(
+        { ...old, matrices },
+        bundle.parts,
+        placedCatalogSubParts(bundle.trackCatalog),
+      ),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    expect(turned.uncertified).toEqual([{ partId: STRAIGHT_PART, reason: "overLimit" }]);
     expect(turned.unidentified).toEqual([
       { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
     ]);
   });
 
-  it("reads a part the catalog already names as a piece, under a number LDraw moved, once, and never again through the catalog track its own file places", () => {
+  it("a library part whose geometry places a catalog piece at identity reads as exactly one of that piece", () => {
     const own = asModel(cornerRun());
     const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
     const placesTrack = (bundle.trackCatalog.placedBy ?? []).map(({ part }) => part);

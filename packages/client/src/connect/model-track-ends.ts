@@ -166,15 +166,10 @@ function pieceOfPart(catalogIndex: number, piece: TrackCatalog["pieces"][number]
 const UNVERIFIED: ReadonlySet<PoseStatus> = new Set(["unverified"]);
 const ANY_STATUS: ReadonlySet<PoseStatus> = new Set(["certified", "unverified"]);
 
-function partsOfPiece(piece: TrackCatalog["pieces"][number]): ReadonlyArray<string> {
-  return [piece.part, ...(piece.renumberedFrom ?? [])];
-}
-
 function piecesByPart(catalog: TrackCatalog): Map<string, PieceOfPart | null> {
   const byPart = new Map<string, PieceOfPart | null>();
   catalog.pieces.forEach((piece, catalogIndex) => {
-    const ofPart = pieceOfPart(catalogIndex, piece);
-    for (const part of partsOfPiece(piece)) byPart.set(part, byPart.has(part) ? null : ofPart);
+    byPart.set(piece.part, byPart.has(piece.part) ? null : pieceOfPart(catalogIndex, piece));
   });
   return byPart;
 }
@@ -185,9 +180,8 @@ function firstPieceOfPart(
 ): Map<string, number> {
   const byPart = new Map<string, number>();
   catalog.pieces.forEach((piece, catalogIndex) => {
-    if (!statuses.has(piece.status)) return;
-    for (const part of partsOfPiece(piece)) {
-      if (!byPart.has(part)) byPart.set(part, catalogIndex);
+    if (statuses.has(piece.status) && !byPart.has(piece.part)) {
+      byPart.set(piece.part, catalogIndex);
     }
   });
   return byPart;
@@ -647,7 +641,7 @@ function composeAffineInto(
 }
 
 export function placedCatalogSubParts(catalog: TrackCatalog): ReadonlyArray<PlacedTrackSubPart> {
-  const pieceParts = new Set(catalog.pieces.flatMap(partsOfPiece));
+  const pieceParts = new Set(catalog.pieces.map((piece) => piece.part));
   return (catalog.placedBy ?? [])
     .filter(({ part }) => !pieceParts.has(part))
     .flatMap(({ part, pieces }) =>
