@@ -7,10 +7,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::affine::{Affine, Vec3};
+use crate::bake::BakeError;
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 use crate::connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
+use crate::cover::PartSolid;
 use crate::exact::ExactRational;
 use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
 use crate::identify::SIXTEENTHS_PER_LDU;
@@ -200,6 +202,7 @@ pub enum VehicleError {
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
     DuplicateCoupler { instance: usize },
+    Surfaces(Box<BakeError>),
 }
 
 impl std::fmt::Display for VehicleError {
@@ -232,7 +235,14 @@ impl std::fmt::Display for VehicleError {
             VehicleError::DuplicateCoupler { instance } => {
                 write!(f, "second coupler at the same end at instance {instance}")
             }
+            VehicleError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
         }
+    }
+}
+
+impl From<BakeError> for VehicleError {
+    fn from(error: BakeError) -> Self {
+        VehicleError::Surfaces(Box::new(error))
     }
 }
 
@@ -279,6 +289,21 @@ impl From<CompileError> for VehicleError {
 }
 
 type Bounds = [Vec3; 2];
+
+pub struct PartSurface<'s> {
+    pub body: &'s PartSolid,
+    pub studs: Vec<(&'s PartSolid, &'s Affine)>,
+}
+
+impl PartSurface<'_> {
+    fn within(&self, matrix: &Affine, within: Bounds) -> bool {
+        self.body.has_surface_within(matrix, within)
+            || self
+                .studs
+                .iter()
+                .any(|(stud, at)| stud.has_surface_within(&matrix.then(at), within))
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownParts {
@@ -1099,16 +1124,21 @@ fn take_carried(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds
     }
 }
 
-fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
-    running_surface.is_some_and(|height| under[1][UP] <= height)
+fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
+    height.is_some_and(|height| part[1][UP] <= height)
 }
 
-fn contact_graph(bounds: &[Bounds], surfaces: &[Option<f64>]) -> Vec<Vec<usize>> {
+fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
+    wholly_below(running_surface, under)
+}
+
+fn contact_graph(bounds: &[Bounds], axles: &[Option<f64>]) -> Vec<Vec<usize>> {
     let mut neighbours = vec![Vec::new(); bounds.len()];
     for i in 0..bounds.len() {
         for j in (i + 1)..bounds.len() {
-            let resting = stands_on(surfaces[i], &bounds[j]) || stands_on(surfaces[j], &bounds[i]);
-            if !resting && in_contact(&bounds[i], &bounds[j]) {
+            let rolled_over =
+                wholly_below(axles[i], &bounds[j]) || wholly_below(axles[j], &bounds[i]);
+            if !rolled_over && in_contact(&bounds[i], &bounds[j]) {
                 neighbours[i].push(j);
                 neighbours[j].push(i);
             }
@@ -1117,16 +1147,35 @@ fn contact_graph(bounds: &[Bounds], surfaces: &[Option<f64>]) -> Vec<Vec<usize>>
     neighbours
 }
 
+fn shared_box(a: &Bounds, b: &Bounds) -> Bounds {
+    [
+        [0, 1, 2].map(|axis| a[0][axis].max(b[0][axis])),
+        [0, 1, 2].map(|axis| a[1][axis].min(b[1][axis])),
+    ]
+}
+
+fn axle_heights<'l>(
+    placed: &'l ModelInstance,
+    lines: &'l [AxleLine],
+) -> impl Iterator<Item = (f64, f64)> + 'l {
+    lines.iter().map(|line| {
+        let mut point = [0.0; 3];
+        for (k, &axis) in across(line.axis).iter().enumerate() {
+            point[axis] = f64::from(line.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+        }
+        (placed.matrix.apply(point)[UP], line.reach)
+    })
+}
+
 fn running_surface(placed: &ModelInstance, lines: &[AxleLine]) -> Option<f64> {
-    lines
-        .iter()
-        .map(|line| {
-            let mut point = [0.0; 3];
-            for (k, &axis) in across(line.axis).iter().enumerate() {
-                point[axis] = f64::from(line.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
-            }
-            placed.matrix.apply(point)[UP] - line.reach
-        })
+    axle_heights(placed, lines)
+        .map(|(axle, reach)| axle - reach)
+        .reduce(f64::min)
+}
+
+fn lowest_axle(placed: &ModelInstance, lines: &[AxleLine]) -> Option<f64> {
+    axle_heights(placed, lines)
+        .map(|(axle, _)| axle)
         .reduce(f64::min)
 }
 
@@ -1514,11 +1563,58 @@ fn coupler_face(points: &[Vec3], front: bool) -> Vec3 {
 struct Running {
     lines: Vec<Vec<AxleLine>>,
     vehicles: Vec<Vec<usize>>,
+    standing: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum StandingGroups<'s> {
+    SplitBySurfaces(&'s [&'s PartSurface<'s>]),
+    ListMembers,
+}
+
+fn rolls(members: &[usize], surfaces: &[Option<f64>], bounds: &[Bounds]) -> Option<bool> {
+    let lowest = members
+        .iter()
+        .filter_map(|&i| surfaces[i])
+        .reduce(f64::min)?;
+    Some(!members.iter().any(|&i| stands_on(Some(lowest), &bounds[i])))
+}
+
+fn touching_groups(
+    parts: &[&PartSurface],
+    instances: &[ModelInstance],
+    bounds: &[Bounds],
+    neighbours: &[Vec<usize>],
+    members: &[usize],
+) -> Vec<Vec<usize>> {
+    let surface_within = |i: usize, within: Bounds| parts[i].within(&instances[i].matrix, within);
+    let mut touching = vec![Vec::new(); instances.len()];
+    for &i in members {
+        for &j in neighbours[i].iter().filter(|&&j| j > i) {
+            let within = shared_box(&bounds[i], &bounds[j]);
+            if surface_within(i, within) && surface_within(j, within) {
+                touching[i].push(j);
+                touching[j].push(i);
+            }
+        }
+    }
+    let mut seen = vec![true; instances.len()];
+    for &i in members {
+        seen[i] = false;
+    }
+    let mut groups = Vec::new();
+    for &seed in members {
+        if !seen[seed] {
+            groups.push(component(seed, &touching, |_| true, &mut seen));
+        }
+    }
+    groups
 }
 
 fn running<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
+    standing_groups: StandingGroups,
 ) -> Result<Running, VehicleError> {
     let mut bounds = Vec::with_capacity(instances.len());
     let mut lines = Vec::with_capacity(instances.len());
@@ -1531,6 +1627,7 @@ fn running<L: Library>(
         return Ok(Running {
             lines,
             vehicles: Vec::new(),
+            standing: Vec::new(),
         });
     }
     let surfaces: Vec<Option<f64>> = instances
@@ -1538,28 +1635,49 @@ fn running<L: Library>(
         .zip(&lines)
         .map(|(placed, lines)| running_surface(placed, lines))
         .collect();
-    let neighbours = contact_graph(&bounds, &surfaces);
+    let axles: Vec<Option<f64>> = instances
+        .iter()
+        .zip(&lines)
+        .map(|(placed, lines)| lowest_axle(placed, lines))
+        .collect();
+    let neighbours = contact_graph(&bounds, &axles);
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
+    let mut standing = Vec::new();
     for seed in 0..instances.len() {
         if seen[seed] {
             continue;
         }
         let members = component(seed, &neighbours, |_| true, &mut seen);
-        let lowest = members.iter().filter_map(|&i| surfaces[i]).reduce(f64::min);
-        let rolls = lowest.is_some() && !members.iter().any(|&i| stands_on(lowest, &bounds[i]));
-        if rolls {
-            vehicles.push(members);
-        } else {
-            loose.push(members);
+        match (rolls(&members, &surfaces, &bounds), standing_groups) {
+            (None, _) => loose.push(members),
+            (Some(true), _) => vehicles.push(members),
+            (Some(false), StandingGroups::ListMembers) => {
+                standing.extend_from_slice(&members);
+                loose.push(members);
+            }
+            (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
+                for group in touching_groups(parts, instances, &bounds, &neighbours, &members) {
+                    if rolls(&group, &surfaces, &bounds) == Some(true) {
+                        vehicles.push(group);
+                    } else {
+                        loose.push(group);
+                    }
+                }
+            }
         }
     }
     take_carried(&mut vehicles, &mut loose, &bounds);
     for members in &mut vehicles {
         members.sort_unstable();
     }
-    Ok(Running { lines, vehicles })
+    standing.sort_unstable();
+    Ok(Running {
+        lines,
+        vehicles,
+        standing,
+    })
 }
 
 pub fn measured_members<L: Library>(
@@ -1570,20 +1688,22 @@ pub fn measured_members<L: Library>(
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let running = running(&mut geometry, instances)?;
-    let mut measured = Vec::new();
-    for members in &running.vehicles {
-        for &i in members {
+    let running = running(&mut geometry, instances, StandingGroups::ListMembers)?;
+    let mut measured: Vec<usize> = running
+        .vehicles
+        .iter()
+        .flatten()
+        .chain(&running.standing)
+        .copied()
+        .filter(|&i| {
             let own = placed_faces(&instances[i], faces.get(i).copied().unwrap_or_default());
-            if !running.lines[i].is_empty()
+            !running.lines[i].is_empty()
                 || pivot_of(&instances[i], &own).is_some()
                 || couples(&instances[i], &own)
-            {
-                measured.push(i);
-            }
-        }
-    }
+        })
+        .collect();
     measured.sort_unstable();
+    measured.dedup();
     Ok(measured)
 }
 
@@ -1591,11 +1711,16 @@ pub fn detect_vehicles<L: Library>(
     library: &L,
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
+    surfaces: &[&PartSurface],
     gear: RunningGear,
     known: KnownParts,
 ) -> Result<Vec<Vehicle>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let running = running(&mut geometry, instances)?;
+    let running = running(
+        &mut geometry,
+        instances,
+        StandingGroups::SplitBySurfaces(surfaces),
+    )?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     for members in &running.vehicles {
         vehicles.push(analyse(&mut geometry, instances, faces, &running, members)?);
@@ -1791,6 +1916,7 @@ mod tests {
                 &library,
                 &[placed("plate.dat")],
                 &[],
+                &[],
                 gear,
                 KnownParts::default()
             ),
@@ -1800,6 +1926,7 @@ mod tests {
             detect_vehicles(
                 &library,
                 &[placed("plate.dat"), placed("sliver.dat")],
+                &[],
                 &[],
                 gear,
                 KnownParts::default()

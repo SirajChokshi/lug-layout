@@ -59,6 +59,10 @@ const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const myWagonInACraneYardFile = new URL(
+  "../test-data/my-wagon-in-a-crane-yard.ldr",
+  import.meta.url,
+);
 const TERRAIN_MODULE_FIXTURE_MODEL = "terrain-module";
 const fixtureBundleRoot = new URL(
   "../../../tools/asset-pipeline/fixture-bundle/standard/",
@@ -513,17 +517,18 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
-it(
-  "a train whose pinned parts bake and draw from records imports exactly as when they compile",
-  async () => {
-    const model = paletteModels.find((entry) => entry.file === "10013-1.mpd");
-    if (!model) throw new Error("10013-1 is not a palette model");
-    const text = await readFile(new URL(model.file, omrRoot), "utf8");
+it.each([
+  ["10013-1.mpd", new URL("10013-1.mpd", omrRoot)],
+  ["my-wagon-in-a-crane-yard.ldr", myWagonInACraneYardFile],
+])(
+  "a train whose pinned parts bake and draw from records imports exactly as when they compile: %s",
+  async (file, url) => {
+    const text = await readFile(url, "utf8");
 
     const manifest = await bundleManifest();
-    const compiled = await importOutsideTheBundle(model.file, text, null);
+    const compiled = await importOutsideTheBundle(file, text, null);
     const recorded = await importOutsideTheBundle(
-      model.file,
+      file,
       text,
       new CompiledRecords(
         await bundleCompiler(),

@@ -7,6 +7,9 @@ use running_gear::Pipeline;
 const MY_WAGONS: &str =
     include_str!("../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
 
+const MY_WAGON_IN_A_CRANE_YARD: &str =
+    include_str!("../../../packages/import/test-data/my-wagon-in-a-crane-yard.ldr");
+
 const FIRST_WAGON: &str = "0 The first of my wagons, alone
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
@@ -170,6 +173,19 @@ fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
     assert_eq!(
         instances_of(&vehicles[0]),
         (0..wagon_lines).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn my_wagon_seated_into_its_rails_under_a_crane_stand_rolls_alone_and_leaves_the_yard_standing() {
+    let vehicles = Pipeline::new()
+        .vehicles(MY_WAGON_IN_A_CRANE_YARD)
+        .expect("the yard is read");
+
+    let wagon_lines = 3..14;
+    assert_eq!(
+        vehicles.iter().map(instances_of).collect::<Vec<_>>(),
+        vec![wagon_lines.collect::<Vec<_>>()]
     );
 }
 

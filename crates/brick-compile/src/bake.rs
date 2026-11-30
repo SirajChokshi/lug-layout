@@ -20,7 +20,8 @@ use crate::record::{BakeRecord, RecordError};
 use crate::stud_fit::{ReceptorSeats, StudFit};
 use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
-    detect_vehicles, KnownParts, PartFace, RailHeadBand, RunningGear, Vehicle, VehicleError,
+    detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
+    VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
@@ -537,17 +538,47 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     }
 
     pub fn vehicles(
-        &self,
+        &mut self,
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<Vec<Vehicle>, VehicleError> {
+        let slots = self.slots(drawn)?;
+        let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
+        for name in &self.options.stud_primitives {
+            let mesh = self
+                .stud_meshes
+                .mesh(name)
+                .ok_or_else(|| BakeError::StudPrimitiveEmpty { name: name.clone() })?;
+            stud_solids.insert(name, PartSolid::from_mesh(mesh));
+        }
+        let surfaces = (0..self.sources.len())
+            .map(|slot| {
+                let studs = self.sources[slot]
+                    .studs()
+                    .iter()
+                    .map(|stud| {
+                        stud_solids
+                            .get(stud.primitive.as_str())
+                            .map(|solid| (solid, &stud.matrix))
+                            .ok_or_else(|| BakeError::StudPrimitiveEmpty {
+                                name: stud.primitive.clone(),
+                            })
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(PartSurface {
+                    body: &self.solids[slot],
+                    studs,
+                })
+            })
+            .collect::<Result<Vec<_>, BakeError>>()?;
+        let placed: Vec<&PartSurface> = slots.iter().map(|&slot| &surfaces[slot]).collect();
         let gear = RunningGear {
             rails,
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        detect_vehicles(self.library, drawn, faces, gear, known)
+        detect_vehicles(self.library, drawn, faces, &placed, gear, known)
     }
 
     pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {
