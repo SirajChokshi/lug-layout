@@ -12,13 +12,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import {
-  entryInwardAngle,
-  findTrackEnds,
-  relativeToEntry,
-  type MarkerEnd,
-  type TrackEndMarker,
-} from "../track/track-ends.ts";
+import { partTrackEnds, type TrackEndPose } from "../track/track-ends.ts";
 import { rotationY, toLdraw, translated, type ScenePlacement } from "./scenes.ts";
 
 const STRAIGHT = "74746";
@@ -38,7 +32,8 @@ const FULL_TURN = 2 * Math.PI;
 
 interface MeasuredPiece {
   readonly part: string;
-  readonly entry: MarkerEnd;
+  readonly entry: TrackEndPose;
+  readonly entryInward: number;
   readonly relative: ReadonlyArray<TrackEnd>;
 }
 
@@ -106,14 +101,12 @@ function measuredPiece(pieces: ReadonlyMap<string, MeasuredPiece>, part: string)
   return piece;
 }
 
-function measurePieces(
-  library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
-): ReadonlyMap<string, MeasuredPiece> {
+function measurePieces(library: LdrawLibrary): ReadonlyMap<string, MeasuredPiece> {
   return new Map(
     LOOP_PARTS.map((part) => {
-      const ends = findTrackEnds(library, part, markers);
-      return [part, { part, entry: at(ends, 0), relative: relativeToEntry(ends) }];
+      const { ends, relative, entryInward } = partTrackEnds(library, part);
+      if (entryInward === null) throw new Error(`${part} has no track end`);
+      return [part, { part, entry: at(ends, 0), entryInward, relative }];
     }),
   );
 }
@@ -330,11 +323,8 @@ function uncertifiedCircle(pieces: ReadonlyMap<string, MeasuredPiece>): object {
   };
 }
 
-export function trackLoopReport(
-  library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
-): object {
-  const pieces = measurePieces(library, markers);
+export function trackLoopReport(library: LdrawLibrary): object {
+  const pieces = measurePieces(library);
   return {
     method:
       "Every piece is placed by attaching one of its ends to the previous open end. exactJoin composes the certified ℤ[ζ₁₆] poses (@brr/math attachPose16/composePose16) and tests posesJoin16: equal coefficients and headings 8 steps apart, no tolerance. float64Measured chains the measured LDraw decimals (positions and unrounded headings) in float64. float64Certified and float32Certified evaluate the same certified poses with cos/sin in float64 and float32. Gaps are in LDU at the closing joint.",
@@ -353,7 +343,7 @@ export function trackLoopReport(
 }
 
 function scenePlacement(piece: MeasuredPiece, frame: Pose16): ScenePlacement {
-  const angle = frame.heading * ZETA16_STEP_RADIANS - entryInwardAngle(piece.entry);
+  const angle = frame.heading * ZETA16_STEP_RADIANS - piece.entryInward;
   const rotation = rotationY(angle);
   const origin = zeta16ToStuds(frame.position);
   const cos = Math.cos(angle);
@@ -370,11 +360,10 @@ function scenePlacement(piece: MeasuredPiece, frame: Pose16): ScenePlacement {
 
 function exactScene(
   library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
   title: string,
   script: (pieces: ReadonlyMap<string, MeasuredPiece>) => LayoutScript,
 ): string {
-  const pieces = measurePieces(library, markers);
+  const pieces = measurePieces(library);
   const layout = run(exactAlgebra, pieces, script(pieces));
   return toLdraw(
     title,
@@ -383,16 +372,10 @@ function exactScene(
   );
 }
 
-export function r40CircleScene(
-  library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
-): string {
-  return exactScene(library, markers, "R40 Circle 9V", () => circleScript(CURVE, 1));
+export function r40CircleScene(library: LdrawLibrary): string {
+  return exactScene(library, "R40 Circle 9V", () => circleScript(CURVE, 1));
 }
 
-export function ovalPassingSidingScene(
-  library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
-): string {
-  return exactScene(library, markers, "Oval Passing Siding 9V", ovalWithPassingSiding);
+export function ovalPassingSidingScene(library: LdrawLibrary): string {
+  return exactScene(library, "Oval Passing Siding 9V", ovalWithPassingSiding);
 }

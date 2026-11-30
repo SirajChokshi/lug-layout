@@ -4,15 +4,17 @@ import type {
   CatalogBom,
   IBomService,
   IBomSource,
+  IPaletteThumbnails,
   IPlanService,
   IOwnedParts,
   PlacementRegion,
   PlanRegion,
 } from "@brr/client";
 import { useState } from "react";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { useActivePlan } from "./use-plan-version.ts";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
+import { ShoppingLines } from "./shopping-list.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -20,9 +22,10 @@ interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly source: IBomSource;
-  readonly region: PlacementRegion | null;
+  readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
+  readonly thumbnails: IPaletteThumbnails | null;
 }
 
 const REGION_FIELDS = ["minX", "minZ", "maxX", "maxZ"] as const;
@@ -83,12 +86,6 @@ function catalogText(catalog: CatalogBom): string {
   return `${integer.format(parts)} parts in ${integer.format(catalog.lines.length)} lots, ${integer.format(unmapped)} unmapped${keywordText}`;
 }
 
-function activePlanOf(plans: IPlanService | null): PlanRegion | null {
-  if (!plans) return null;
-  const id = plans.activePlanId();
-  return plans.plans().find((plan) => plan.id === id) ?? null;
-}
-
 function scopeOf(
   kind: BomScope["kind"],
   draft: RegionDraft,
@@ -117,7 +114,7 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
   return (
     <details>
       <summary>
-        Not in {name}'s crosswalk ({integer.format(catalog.unmapped.length)} lines)
+        Unmapped in {name} ({integer.format(catalog.unmapped.length)})
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
@@ -137,12 +134,13 @@ export function BomPanel({
   region,
   selectionLabel,
   plans,
+  thumbnails,
 }: BomPanelProps) {
-  usePlanVersion(plans);
-  const plan = activePlanOf(plans);
+  const plan = useActivePlan(plans);
+  const offersRegion = region !== undefined;
   const [chosenKind, setScopeKind] = useState<BomScope["kind"]>(region ? "region" : "world");
   const scopeKind = chosenKind === "plan" && !plan ? "world" : chosenKind;
-  const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region));
+  const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const [bom, setBom] = useState<BillOfMaterials | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -170,16 +168,18 @@ export function BomPanel({
           />
           World
         </label>
-        <label>
-          <input
-            type="radio"
-            name="bom-scope"
-            value="region"
-            checked={scopeKind === "region"}
-            onChange={() => setScopeKind("region")}
-          />
-          Region (LDU, placement origins)
-        </label>
+        {offersRegion && (
+          <label>
+            <input
+              type="radio"
+              name="bom-scope"
+              value="region"
+              checked={scopeKind === "region"}
+              onChange={() => setScopeKind("region")}
+            />
+            Region (LDU, placement origins)
+          </label>
+        )}
         {selectionLabel !== null && (
           <label>
             <input
@@ -228,13 +228,14 @@ export function BomPanel({
       {error && <p className="error">{error}</p>}
       {bom && (
         <>
+          {bom.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
           <dl>
             <div>
               <dt>Placements</dt>
               <dd>{integer.format(bom.placements)}</dd>
             </div>
             <div>
-              <dt>Parts (LDraw part × colour lines)</dt>
+              <dt>Parts (lines)</dt>
               <dd>
                 {integer.format(bom.parts)} ({integer.format(bom.ldraw.length)})
               </dd>
@@ -251,17 +252,31 @@ export function BomPanel({
           <PartsListDownloads title="Whole list" files={bom.files} stem={fileStem(bom)} />
           {bom.rebrickable.custom.length > 0 && (
             <details data-kind="customParts" open>
-              <summary>
-                Custom parts, not buyable ({integer.format(bom.rebrickable.custom.length)} lines)
-              </summary>
+              <summary>Custom parts ({integer.format(bom.rebrickable.custom.length)})</summary>
               <ul>
                 {bom.rebrickable.custom.map((line) => (
                   <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
                     <span className="part-badge" data-badge="custom">
                       custom
                     </span>{" "}
-                    {line.quantity}× {line.part} colour {line.ldrawColor}: from an imported file,
-                    left out of the Rebrickable and BrickLink lists
+                    {line.quantity}× {line.part} colour {line.ldrawColor}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {bom.rebrickable.thirdParty.length > 0 && (
+            <details data-kind="thirdPartyParts" open>
+              <summary>
+                Third-party parts ({integer.format(bom.rebrickable.thirdParty.length)})
+              </summary>
+              <ul>
+                {bom.rebrickable.thirdParty.map((line) => (
+                  <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+                    <span className="part-badge" data-badge="third-party">
+                      third-party
+                    </span>{" "}
+                    {line.quantity}× {line.part} · {line.vendor}
                   </li>
                 ))}
               </ul>
@@ -271,7 +286,7 @@ export function BomPanel({
           <UnmappedLines catalog={bom.bricklink} name="BrickLink" />
           {bom.uncounted.length > 0 && (
             <details>
-              <summary>Not counted ({integer.format(bom.uncounted.length)} items)</summary>
+              <summary>Not counted ({integer.format(bom.uncounted.length)})</summary>
               <ul>
                 {bom.uncounted.map((item) => (
                   <li key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}>

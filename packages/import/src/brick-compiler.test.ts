@@ -1,4 +1,9 @@
-import { SectionVocabularyFile } from "@brr/schema/bundle";
+import {
+  decodePlanGlyph,
+  SectionVocabularyFile,
+  type CompilerGlyphInputs,
+  type PlanGlyph,
+} from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -17,11 +22,11 @@ import {
   type RecordFiles,
   type VisibilityBakeRequest,
 } from "./brick-compiler.ts";
-import { bakeReceptors } from "./bake-receptors.ts";
+import { bakeFaces } from "./bake-faces.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = fileURLToPath(new URL("../../../.cache/ldraw/", import.meta.url));
-const RECORD_MAGIC = "BRRBAKE1";
+const RECORD_MAGIC = "BRRBAKE2";
 const PARTS = ["3001.dat", "3040b.dat", "3626c.dat"];
 const COMPILE_TIMEOUT_MS = 60_000;
 const STACKED_BESIDE_A_SLOPE = [
@@ -95,7 +100,11 @@ async function hold(
   }
 }
 
-async function compileAll(lod: CompileLod, records: boolean): Promise<CompileOutput> {
+async function compileAll(
+  lod: CompileLod,
+  records: boolean,
+  glyphs: CompilerGlyphInputs | null = null,
+): Promise<CompileOutput> {
   const { manifest, compiler, vocabulary } = await bundleCompiler();
   const paths = await libraryPaths();
   const library: HeldLibrary = { key: "records", files: new Map(), absent: new Set() };
@@ -114,6 +123,7 @@ async function compileAll(lod: CompileLod, records: boolean): Promise<CompileOut
     model: "",
     inlineChecks: [],
     records,
+    ...(glyphs === null ? {} : { glyphs }),
   };
   let output = compiler.compile(request, library);
   for (;;) {
@@ -207,7 +217,7 @@ it(
     };
     const request: PlacementBakeRequest = {
       ...inputs,
-      receptors: bakeReceptors(new Uint32Array(3), [null]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
     };
     const placementRequest: PlacementBakeRequest = {
       ...request,
@@ -242,7 +252,7 @@ it(
 );
 
 it(
-  "bakes a placement request that carries no receptor segments, as an app from before receptors sends it, exactly like one whose parts have no receptors",
+  "bakes a placement request that carries no connector face segments, as an app from before them sends it, exactly like one whose parts have no faces",
   async () => {
     const { manifest, compiler } = await bundleCompiler();
     const paths = await libraryPaths();
@@ -256,13 +266,13 @@ it(
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
     };
-    const fromAnEarlierApp: Omit<PlacementBakeRequest, "receptors"> = inputs;
-    const withoutReceptors: PlacementBakeRequest = {
+    const fromAnEarlierApp: Omit<PlacementBakeRequest, "faces"> = inputs;
+    const withoutFaces: PlacementBakeRequest = {
       ...inputs,
-      receptors: bakeReceptors(new Uint32Array(3), [null]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
     };
 
-    const sent = await baked(compiler, withoutReceptors, library, paths, null);
+    const sent = await baked(compiler, withoutFaces, library, paths, null);
     const unsent = await baked(
       compiler,
       fromAnEarlierApp as PlacementBakeRequest,
@@ -305,7 +315,7 @@ it(
     const request: BakeRequest = {
       source: BRICK_ON_SLOPE,
       drawn: new Uint8Array([1, 1]),
-      receptors: bakeReceptors(new Uint32Array(2), [null]),
+      faces: bakeFaces(new Uint32Array(2), [null]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
       translucentColors: [],
@@ -325,3 +335,117 @@ it(
   },
   COMPILE_TIMEOUT_MS,
 );
+
+function readGlyph(bytes: Uint8Array | null): PlanGlyph {
+  if (bytes === null) throw new Error("no plan glyph came back");
+  const decoded = decodePlanGlyph(bytes);
+  if (!decoded.ok) throw new Error(decoded.issues.map((issue) => issue.message).join("; "));
+  return decoded.value;
+}
+
+it(
+  "a compile and a bake asked for plan glyphs return glyphs the schema reads, and a bake from records draws the glyph a compile draws",
+  async () => {
+    const compiled = await compileAll("standard", true, { translucentColors: [] });
+    const outcomeOf = (
+      part: string,
+    ): { readonly glyph: Uint8Array | null; readonly record: Uint8Array } => {
+      const outcome = compiled.parts[PARTS.indexOf(part)];
+      if (outcome?.status !== "compiled" || outcome.record === null) {
+        throw new Error(`${part} did not compile`);
+      }
+      return { glyph: outcome.glyph, record: outcome.record };
+    };
+    const brick = readGlyph(outcomeOf("3001.dat").glyph);
+    expect([brick.originX, brick.originZ, brick.width, brick.depth]).toEqual([-16, -8, 32, 16]);
+    expect([...brick.colors]).toEqual([16]);
+    expect(brick.coverage.every((count) => count === 16)).toBe(true);
+    expect([...brick.vertices]).toEqual([0, 0, 128, 0, 128, 64, 0, 64]);
+
+    const records: RecordFiles = {
+      key: "pinned",
+      files: new Map(["3001.dat", "3040b.dat"].map((part) => [part, outcomeOf(part).record])),
+    };
+    const { manifest, compiler } = await bundleCompiler();
+    const paths = await libraryPaths();
+    const library: HeldLibrary = { key: "glyph", files: new Map(), absent: new Set() };
+    const request: PlacementBakeRequest = {
+      source: STACKED_BESIDE_A_SLOPE,
+      drawn: new Uint8Array([1, 1, 1]),
+      faces: bakeFaces(new Uint32Array(3), [null]),
+      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
+      unofficialAllowlist: [],
+      translucentColors: [],
+      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
+      vehicles: null,
+      glyph: true,
+    };
+    const fromRecords = await baked(compiler, request, library, paths, records);
+    const fromCompiles = await baked(compiler, request, library, paths, null);
+    expect(fromRecords.recordedParts).toBe(2);
+    expect(fromRecords.glyph).toEqual(fromCompiles.glyph);
+    expect([...readGlyph(fromRecords.glyph).colors]).toEqual([1, 2]);
+  },
+  COMPILE_TIMEOUT_MS,
+);
+
+it(
+  "plan glyphs are refused at any LOD but the standard one",
+  async () => {
+    await expect(compileAll("low", false, { translucentColors: [] })).rejects.toThrow(
+      "standard LOD",
+    );
+  },
+  COMPILE_TIMEOUT_MS,
+);
+
+const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
+
+function encode(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+it("every BlueBrick map in the fixtures comes back through the compiler in the strict BlueBrick schema", async () => {
+  const { compiler } = await bundleCompiler();
+  const files = (await readdir(blueBrickFixtures)).filter((file) => file.endsWith(".bbm"));
+  expect(files.toSorted()).toEqual([
+    "fordyce-2026.bbm",
+    "queue.bbm",
+    "sample_track01.bbm",
+    "synthetic-yard.bbm",
+    "tight-corner.bbm",
+  ]);
+  for (const file of files) {
+    const read = compiler.readBlueBrick(await readFile(new URL(file, blueBrickFixtures)));
+    if (read.status !== "read") throw new Error(`${file}: ${read.message}`);
+    expect({ file, issues: read.map.issues }).toEqual({ file, issues: [] });
+  }
+  const yard = compiler.readBlueBrick(
+    await readFile(new URL("synthetic-yard.bbm", blueBrickFixtures)),
+  );
+  if (yard.status !== "read") throw new Error(yard.message);
+  const track = yard.map.layers[2];
+  expect(track?.kind === "brick" && track.bricks[1]?.connections).toEqual([
+    { id: "102", link: { layer: 2, brick: 0, connection: 1 } },
+    { id: "103", link: { layer: 2, brick: 2, connection: 0 } },
+  ]);
+});
+
+it("a file the reader refuses comes back with the reader's reason", async () => {
+  const { compiler } = await bundleCompiler();
+  const yard = await readFile(new URL("synthetic-yard.bbm", blueBrickFixtures), "utf8");
+  expect(compiler.readBlueBrick(encode(yard.replace("<Version>9", "<Version>10")))).toEqual({
+    status: "rejected",
+    kind: "newerVersion",
+    message:
+      "this map was saved by a newer BlueBrick (data version 10); this reader knows versions up to 9",
+  });
+  expect(
+    compiler.readBlueBrick(encode(yard.replace("<Radius>12</Radius>", "<Radius>twelve</Radius>"))),
+  ).toEqual({
+    status: "rejected",
+    kind: "malformed",
+    message:
+      'the BlueBrick map is damaged: Map/Layers/Layer[6]/RulerItems/CircularRuler[1]/Radius "twelve" isn\'t a finite decimal',
+  });
+});

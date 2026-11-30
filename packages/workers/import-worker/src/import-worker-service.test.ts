@@ -2,9 +2,11 @@ import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
   BUNDLE_MANIFEST_FILE,
+  LINK_PROGRESS_SHARE,
   NETWORK_ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   catalogModule,
+  type ILinkProgressShare,
   type PartConnectors,
 } from "@brr/catalog";
 import { BrickCompiler, type CompileRequest, type PartOutcome } from "@brr/import";
@@ -60,10 +62,10 @@ const HTTP_NOT_FOUND = 404;
 const LOD = "standard";
 const TECHNIC_PART = "ldraw:52031";
 const UNBUNDLED_PART = "ldraw:3023b";
-const INFERRED_ONLY_PART = "ldraw:1751";
-const INFERRED_ONLY_FILE = "parts/1751.dat";
-const INFERRED_ONLY_FACES = 25;
-const OUTSIDE_PINNED_LIBRARY = "brr-renamed-1751.dat";
+const INFERRED_ONLY_PART = "ldraw:45708";
+const INFERRED_ONLY_FILE = "parts/45708.dat";
+const INFERRED_ONLY_FACES = 2;
+const OUTSIDE_PINNED_LIBRARY = "brr-renamed-45708.dat";
 const ROTATED_REFERENCE = "26047.dat";
 const ROTATED_PART = "brr-rotated-26047.dat";
 const ROTATION_DEGREES = 37;
@@ -78,9 +80,24 @@ const runFile = promisify(execFile);
 
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
 
-function importWorker(indexedDb?: IDBFactory, fetchUrl?: FetchFunction): IImportWorkerService {
+class SharedProgress implements ILinkProgressShare {
+  shared = 0;
+
+  share(): void {
+    this.shared += 1;
+  }
+
+  listen(): void {}
+}
+
+function importWorker(
+  indexedDb?: IDBFactory,
+  fetchUrl?: FetchFunction,
+  share: ILinkProgressShare = new SharedProgress(),
+): IImportWorkerService {
   const container = new Container();
   container.load(...importWorkerModules(idlePort));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(share);
   if (indexedDb !== undefined) container.rebind(INDEXED_DB).toConstantValue(indexedDb);
   if (fetchUrl !== undefined) container.rebind(IMPORT_FETCH).toConstantValue(fetchUrl);
   return container.get(IMPORT_WORKER_SERVICE);
@@ -200,6 +217,7 @@ async function bundleLoader() {
   container.bind(ASSET_FETCHER).toService(NETWORK_ASSET_FETCHER);
   container.bind(BUNDLE_BASE_URL).toConstantValue(base);
   container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
+  container.bind(LINK_PROGRESS_SHARE).toConstantValue(new SharedProgress());
   return container.get(PART_BUNDLE_LOADER);
 }
 
@@ -217,14 +235,15 @@ it("hands the import path the committed section vocabulary, pinned by its SHA-25
   });
 });
 
-it("gives a bundle part the same connector table from the catalog loader as when an import fetches it as a pinned part", async () => {
+it("gives a bundle part the same connector table from the catalog loader as when an import fetches it as a pinned part, and shares the import's download progress", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);
   const { repo, commit, root } = context.source;
   mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
 
   const fromCatalog = await loader.loadPartConnectors(LOD, TECHNIC_PART);
-  const imported = await importWorker().run({
+  const progress = new SharedProgress();
+  const imported = await importWorker(undefined, undefined, progress).run({
     kind: "import",
     ticket: 1,
     compilerUrl: new URL(context.compilerPath, base).href,
@@ -252,6 +271,7 @@ it("gives a bundle part the same connector table from the catalog loader as when
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   });
@@ -273,6 +293,7 @@ it("gives a bundle part the same connector table from the catalog loader as when
   expect(imported.connectors[technic]).toEqual(fromCatalog);
   expect(imported.connectors[unbundled]).toBeNull();
   expect(imported.report.withoutConnectorRecords).toEqual([UNBUNDLED_PART]);
+  expect(progress.shared).toBeGreaterThan(0);
 });
 
 it("gives a part the bundle's connector packages don't list the record a pinned library publication lists for it, fetched beside the bundle's and kept in the asset cache for a later worker that can't reach the publication, and still reports a part neither lists", async () => {
@@ -340,6 +361,7 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -517,6 +539,7 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -615,7 +638,7 @@ it("infers at import, for a custom brick with 3001's geometry, official 3001's p
   });
 });
 
-it("reads a custom part's shadow files through the shadow library the request names, and keeps them in the asset cache for a later worker that can't reach it", async () => {
+it("reads a custom part's shadow files through the shadow library the request names, and keeps them and the file's plan glyph in the asset cache for a later worker that can't reach it", async () => {
   const context = await (await bundleLoader()).importContext(LOD);
   const { repo, commit, root } = context.source;
   mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
@@ -654,6 +677,7 @@ it("reads a custom part's shadow files through the shadow library the request na
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   };
@@ -672,6 +696,9 @@ it("reads a custom part's shadow files through the shadow library the request na
   expect(first.report.parts.map((part) => part.kind)).toEqual(["custom"]);
   expect(table?.source).toContain(CONNECTOR_SOURCE.shadow);
   expect(later.connectors).toEqual(first.connectors);
+  expect([first, later].map((result) => result.report.glyphFromCache)).toEqual([false, true]);
+  expect(first.bake?.glyph).toBeInstanceOf(Uint8Array);
+  expect(later.bake?.glyph).toEqual(first.bake?.glyph);
 });
 
 const standardBundleRoot = new URL(
@@ -777,6 +804,7 @@ it("imports with the compiler and LDraw library the request names and the worker
           .filter((color) => color.alpha < OPAQUE_ALPHA)
           .map((color) => color.code),
         vehicles: manifest.compiler.vehicles ?? null,
+        track: null,
         tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
         primitives: manifest.compiler.primitives ?? null,
         sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },

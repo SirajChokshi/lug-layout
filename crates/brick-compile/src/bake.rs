@@ -5,11 +5,12 @@ use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
 use crate::cover::{
-    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellsTooLarge,
+    inscribed_radius, model_cover_with, stud_field_collides, AxisSpan, CellLattice, CellsTooLarge,
     CoverInstance, CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid,
     ProbeCache, StudShape,
 };
 use crate::flatten::{Library, Lod, StudReference};
+use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::lattice::{
     model_lattice, AxisPose, LatticeError, LatticeInstance, LatticeReceptor, ModelLattice,
 };
@@ -19,7 +20,8 @@ use crate::record::{BakeRecord, RecordError};
 use crate::stud_fit::{ReceptorSeats, StudFit};
 use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
-    detect_vehicles_with_bounds, RailHeadBand, Vehicle, VehicleError, VehicleSignatures,
+    detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
+    VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
@@ -52,6 +54,7 @@ pub enum BakeError {
         part: String,
     },
     Lattice(LatticeError),
+    Glyph(GlyphError),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +82,17 @@ impl std::fmt::Display for PartSpan {
 }
 
 pub type RecordShelf = HashMap<String, Arc<BakeRecord>>;
+
+pub fn known_parts(records: &RecordShelf) -> KnownParts {
+    let mut known = KnownParts::default();
+    for (reference, record) in records {
+        known.bounds.insert(reference.clone(), record.whole_bounds);
+        if let Some(surfaces) = &record.rolling {
+            known.rolling.insert(reference.clone(), surfaces.clone());
+        }
+    }
+    known
+}
 
 enum PartSource {
     Compiled(Box<CompiledPart>),
@@ -135,6 +149,7 @@ impl std::fmt::Display for BakeError {
                 )
             }
             BakeError::Lattice(error) => write!(f, "{error}"),
+            BakeError::Glyph(error) => write!(f, "{error}"),
         }
     }
 }
@@ -184,6 +199,7 @@ struct PartReceptors {
 pub struct ModelBaker<'a, L: Library> {
     library: &'a L,
     options: CompileOptions,
+    stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
     translucent: HashSet<u32>,
@@ -199,6 +215,7 @@ pub struct ModelBaker<'a, L: Library> {
 
 pub struct KeptParts {
     options: CompileOptions,
+    stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
     translucent: HashSet<u32>,
@@ -245,10 +262,16 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             unofficial_allowlist,
             technic: TechnicPrimitives::default(),
         };
-        let stud_shape = measured_stud_shape(library, &options)?;
+        let stud_meshes = StudMeshes::compile(
+            library,
+            &options.stud_primitives,
+            &options.unofficial_allowlist,
+        )?;
+        let stud_shape = measured_stud_shape(&stud_meshes, &options.stud_primitives)?;
         let stud_fit = StudFit::measured(&stud_shape).map_err(BakeError::StudSection)?;
         Ok(ModelBaker {
             library,
+            stud_meshes,
             stud_shape,
             stud_fit,
             opacity: Opacity::new(translucent.iter().copied()),
@@ -272,6 +295,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn resume(library: &'a L, kept: KeptParts) -> Self {
         let KeptParts {
             options,
+            stud_meshes,
             stud_shape,
             stud_fit,
             translucent,
@@ -286,6 +310,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         ModelBaker {
             library,
             options,
+            stud_meshes,
             stud_shape,
             stud_fit,
             translucent,
@@ -303,6 +328,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn keep(self) -> KeptParts {
         let ModelBaker {
             options,
+            stud_meshes,
             stud_shape,
             stud_fit,
             translucent,
@@ -317,6 +343,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         } = self;
         KeptParts {
             options,
+            stud_meshes,
             stud_shape,
             stud_fit,
             translucent,
@@ -494,7 +521,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         };
         model_cover_with(
             &model,
-            lattice.map(|lattice| (lattice.phase, lattice.phase_layer_y)),
+            lattice.map(|lattice| CellLattice {
+                phase: lattice.phase,
+                layer_y: lattice.phase_layer_y,
+                framed: lattice.framed,
+            }),
             shard,
             self.table_depth,
             &mut self.probes,
@@ -507,20 +538,72 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     }
 
     pub fn vehicles(
-        &self,
+        &mut self,
         drawn: &[ModelInstance],
-        signatures: &VehicleSignatures,
+        faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<Vec<Vehicle>, VehicleError> {
-        let recorded = self
-            .index
+        let slots = self.slots(drawn)?;
+        let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
+        for name in &self.options.stud_primitives {
+            let mesh = self
+                .stud_meshes
+                .mesh(name)
+                .ok_or_else(|| BakeError::StudPrimitiveEmpty { name: name.clone() })?;
+            stud_solids.insert(name, PartSolid::from_mesh(mesh));
+        }
+        let surfaces = (0..self.sources.len())
+            .map(|slot| {
+                let studs = self.sources[slot]
+                    .studs()
+                    .iter()
+                    .map(|stud| {
+                        stud_solids
+                            .get(stud.primitive.as_str())
+                            .map(|solid| (solid, &stud.matrix))
+                            .ok_or_else(|| BakeError::StudPrimitiveEmpty {
+                                name: stud.primitive.clone(),
+                            })
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(PartSurface {
+                    body: &self.solids[slot],
+                    studs,
+                })
+            })
+            .collect::<Result<Vec<_>, BakeError>>()?;
+        let placed: Vec<&PartSurface> = slots.iter().map(|&slot| &surfaces[slot]).collect();
+        let gear = RunningGear {
+            rails,
+            stud_primitives: &self.options.stud_primitives,
+        };
+        let known = self.records.map(known_parts).unwrap_or_default();
+        detect_vehicles(self.library, drawn, faces, &placed, gear, known)
+    }
+
+    pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {
+        let slots = self.slots(drawn)?;
+        let instances: Vec<GlyphInstance> = drawn
             .iter()
-            .filter_map(|(reference, &slot)| match &self.sources[slot] {
-                PartSource::Recorded(record) => Some((reference.clone(), record.whole_bounds)),
-                PartSource::Compiled(_) => None,
+            .zip(&slots)
+            .map(|(instance, &slot)| GlyphInstance {
+                mesh: self.sources[slot].mesh(),
+                studs: self.sources[slot].studs(),
+                color: instance.color,
+                matrix: &instance.matrix,
             })
             .collect();
-        detect_vehicles_with_bounds(self.library, drawn, signatures, rails, recorded)
+        GlyphBaker::new(&self.stud_meshes, &self.translucent)
+            .model(&instances)
+            .map_err(BakeError::Glyph)
+    }
+
+    pub fn part_glyph(&mut self, reference: &str) -> Result<Glyph, BakeError> {
+        let slot = self.slot(reference)?;
+        let source = &self.sources[slot];
+        GlyphBaker::new(&self.stud_meshes, &self.translucent)
+            .part(source.mesh(), source.studs())
+            .map_err(BakeError::Glyph)
     }
 
     pub fn voxels(
@@ -555,26 +638,20 @@ pub enum FarVoxels {
     Omitted(VoxelError),
 }
 
-fn measured_stud_shape<L: Library>(
-    library: &L,
-    options: &CompileOptions,
-) -> Result<StudShape, BakeError> {
-    let bare = CompileOptions {
-        stud_primitives: Vec::new(),
-        ..options.clone()
-    };
+fn measured_stud_shape(meshes: &StudMeshes, primitives: &[String]) -> Result<StudShape, BakeError> {
     let mut shape = StudShape {
         height: 0.0,
         radius: 0.0,
         inscribed_radius: f64::INFINITY,
     };
-    for name in &options.stud_primitives {
-        let compiled = compile_part(library, name, &bare)?;
-        let [min, max] = compiled
-            .mesh
+    for name in primitives {
+        let mesh = meshes
+            .mesh(name)
+            .ok_or_else(|| BakeError::StudPrimitiveEmpty { name: name.clone() })?;
+        let [min, max] = mesh
             .bounds()
             .ok_or_else(|| BakeError::StudPrimitiveEmpty { name: name.clone() })?;
-        let inscribed = inscribed_radius(&compiled.mesh)
+        let inscribed = inscribed_radius(mesh)
             .ok_or_else(|| BakeError::StudPrimitiveWithoutWall { name: name.clone() })?;
         shape.height = shape.height.max(f64::from(max[1]));
         shape.radius = shape

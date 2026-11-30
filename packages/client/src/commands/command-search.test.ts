@@ -33,6 +33,7 @@ function baseplate(
     toggleable: false,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   };
 }
 
@@ -56,6 +57,7 @@ function roadPlate(part: string, title: string, studs: number, alias: string): C
     toggleable: false,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   };
 }
 
@@ -83,6 +85,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     toggleable: false,
     listedUnder: null,
     customParts: 0,
+    shelf: null,
   },
   roadPlate(
     "44336p03",
@@ -185,7 +188,7 @@ describe("palette search", () => {
       search("road")
         .filter((result) => result.kind === "command")
         .map(name),
-    ).toEqual(expect.arrayContaining(["toggle-joins", "toggle-road-snap"]));
+    ).toEqual(expect.arrayContaining(["toggle-joins"]));
   });
 
   it("lists the server's hits on parts the catalog has after every local result, in the server's order, each part once", () => {

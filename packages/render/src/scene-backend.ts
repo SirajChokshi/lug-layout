@@ -126,6 +126,12 @@ export interface WorldBox {
 
 export type MarkerKind = "joined" | "open" | "mismatch";
 
+export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
+  joined: 0x1fbf4a,
+  open: 0xffb000,
+  mismatch: 0xe0202a,
+};
+
 export interface EdgeMarker {
   readonly box: WorldBox;
   readonly kind: MarkerKind;
@@ -169,15 +175,43 @@ export interface GuideSegment {
   readonly bz: number;
 }
 
+export interface NoteArea {
+  readonly outline: Float64Array;
+  readonly rgb: number;
+}
+
+export interface NotePath {
+  readonly points: Float64Array;
+  readonly closed: boolean;
+  readonly rgb: number;
+}
+
+export interface NoteShapes {
+  readonly y: number;
+  readonly areas: ReadonlyArray<NoteArea>;
+  readonly paths: ReadonlyArray<NotePath>;
+}
+
 export const PROJECTED_NDC_X = 0;
 export const PROJECTED_NDC_Y = 1;
 export const PROJECTED_IN_VIEW = 2;
 export const PROJECTION_FLOATS = 3;
 
+export interface PlanTableOverlay extends WorldBox {
+  readonly srgb: number | null;
+}
+
+export interface PlanAisleOverlay extends WorldBox {
+  readonly crew: boolean;
+}
+
 export interface PlanOverlay {
   readonly room: WorldBox;
-  readonly tables: ReadonlyArray<WorldBox>;
+  readonly floors: ReadonlyArray<WorldBox>;
+  readonly tables: ReadonlyArray<PlanTableOverlay>;
   readonly obstacles: ReadonlyArray<WorldBox>;
+  readonly markers: ReadonlyArray<WorldBox>;
+  readonly aisles: ReadonlyArray<PlanAisleOverlay>;
   readonly active: boolean;
 }
 
@@ -212,6 +246,7 @@ export interface ISceneBackend {
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
+  setNoteShapes(shapes: NoteShapes): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;
   setVehicle(vehicle: number, model: ChunkInstances): void;

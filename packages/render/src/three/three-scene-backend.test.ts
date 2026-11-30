@@ -6,6 +6,7 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
 import {
+  Box3,
   InstancedBufferGeometry,
   InstancedMesh,
   Matrix3,
@@ -14,6 +15,7 @@ import {
   Object3D,
   Vector3,
   type BufferGeometry,
+  type Camera,
   type MeshStandardNodeMaterial,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +67,6 @@ function part(id: string, size: number): PartAsset {
     boundsMax: [size, size, 0],
     producedColor: undefined,
     producedColors: undefined,
-    trackEnds: undefined,
     mesh: triangle(size),
     studPrimitiveIndex: new Uint8Array(0),
     studColors: new Uint16Array(0),
@@ -281,6 +282,95 @@ function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
   return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open" };
 }
 
+const VIEW_WIDTH_PX = 640;
+const VIEW_HEIGHT_PX = 480;
+const TABLE_PLAN_HALF_HEIGHT_LDU = 2_400;
+const CLOSE_PLAN_HALF_HEIGHT_LDU = 240;
+const FAR_EYE_HEIGHT_LDU = 20_000;
+
+const ARROW_HEAD_PART = 0;
+
+function drawnArrows(backend: ThreeSceneBackend, camera: Camera): InstancedBufferGeometry {
+  const arrows = backend["trackEndArrows"];
+  const mesh = arrows.group.children[0];
+  if (
+    !(mesh instanceof Mesh) ||
+    !(mesh.geometry instanceof InstancedBufferGeometry) ||
+    Array.isArray(mesh.material)
+  ) {
+    throw new Error("no track-end arrow mesh");
+  }
+  camera.updateMatrixWorld();
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    mesh.material,
+    arrows.group,
+  );
+  return mesh.geometry;
+}
+
+function drawnHeadBox(geometry: InstancedBufferGeometry): Box3 {
+  const slotPart = geometry.getAttribute("slotPart");
+  let slot = 0;
+  while (slot < geometry.instanceCount && slotPart.getX(slot) !== ARROW_HEAD_PART) slot++;
+  if (slot === geometry.instanceCount) throw new Error("no track end arrow is shown");
+  const world = new Matrix4().fromArray(
+    [0, 1, 2, 3].flatMap((column) => {
+      const attribute = geometry.getAttribute(`slotWorld${column}`);
+      return [
+        attribute.getX(slot),
+        attribute.getY(slot),
+        attribute.getZ(slot),
+        attribute.getW(slot),
+      ];
+    }),
+  );
+  const positions = geometry.getAttribute("position");
+  const vertexParts = geometry.getAttribute("vertexPart");
+  const box = new Box3();
+  for (let vertex = 0; vertex < positions.count; vertex++) {
+    if (vertexParts.getX(vertex) !== ARROW_HEAD_PART) continue;
+    box.expandByPoint(new Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(world));
+  }
+  return box;
+}
+
+function trackEndArrowPx(backend: ThreeSceneBackend): number {
+  const camera = backend["camera"];
+  const box = drawnHeadBox(drawnArrows(backend, camera));
+  const middleY = (box.min.y + box.max.y) / 2;
+  const middleZ = (box.min.z + box.max.z) / 2;
+  const base = new Vector3(box.min.x, middleY, middleZ).project(camera);
+  const tip = new Vector3(box.max.x, middleY, middleZ).project(camera);
+  return Math.round(
+    Math.hypot(((tip.x - base.x) * VIEW_WIDTH_PX) / 2, ((tip.y - base.y) * VIEW_HEIGHT_PX) / 2),
+  );
+}
+
+it("draws a track end's arrow at its own size up close, and no shorter than 16 px on screen when the 2D plan or the 3D view is zoomed out", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend.setTrackEnds([trackEnd(0)]);
+  const arrowPx = (look: () => void) => {
+    look();
+    return trackEndArrowPx(backend);
+  };
+
+  const tablePlan = arrowPx(() =>
+    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, TABLE_PLAN_HALF_HEIGHT_LDU),
+  );
+  const closePlan = arrowPx(() =>
+    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU),
+  );
+  const far3d = arrowPx(() => backend.setView(0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1));
+
+  expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
+  expect(far3d).toBeGreaterThanOrEqual(16);
+});
+
 function edgeMarker(minX: number): EdgeMarker {
   return { kind: "open", box: { minX, minY: 0, minZ: 0, maxX: minX + 20, maxY: 8, maxZ: 20 } };
 }
@@ -320,28 +410,10 @@ it.each([
 );
 
 function drawnTrackEnds(backend: ThreeSceneBackend): string[] {
-  const arrows = backend["trackEndArrows"];
-  const mesh = arrows.group.children[0];
-  const camera = backend["perspective"];
-  if (
-    !(mesh instanceof Mesh) ||
-    !(mesh.geometry instanceof InstancedBufferGeometry) ||
-    Array.isArray(mesh.material)
-  ) {
-    throw new Error("no track-end arrow mesh");
-  }
-  camera.updateMatrixWorld();
-  mesh.onBeforeRender(
-    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
-    backend["scene"],
-    camera,
-    mesh.geometry,
-    mesh.material,
-    arrows.group,
-  );
-  const translation = mesh.geometry.getAttribute("slotWorld3");
+  const geometry = drawnArrows(backend, backend["perspective"]);
+  const translation = geometry.getAttribute("slotWorld3");
   return Array.from(
-    { length: mesh.geometry.instanceCount },
+    { length: geometry.instanceCount },
     (_, slot) => `at x ${translation.getX(slot)}, z ${translation.getZ(slot)}`,
   );
 }
@@ -352,6 +424,7 @@ function viewDownOn(backend: ThreeSceneBackend, x: number): void {
 
 it("draws the same track-end arrows, asking for no frame, when sent the same markers again, and the new ones for others", () => {
   const { backend } = tieredBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
   viewDownOn(backend, 0);
   const markers = [trackEnd(0)];
   backend.setTrackEnds(markers);
@@ -379,6 +452,7 @@ it("draws the track-end arrows from the render origin, moving them when the eye 
   const chunkZ = -13;
   const originX = chunkX * CHUNK_LDU;
   const originZ = chunkZ * CHUNK_LDU;
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
   backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
   backend.setTrackEnds([trackEnd(originX + 10, originZ + 30)]);
 
@@ -676,8 +750,11 @@ function worldBox(minX: number, minZ: number, size: number): WorldBox {
 function room(minX: number): PlanOverlay {
   return {
     room: worldBox(minX, 0, 1280),
-    tables: [worldBox(minX, 0, 640)],
+    floors: [worldBox(minX, 0, 1280)],
+    tables: [{ ...worldBox(minX, 0, 640), srgb: null }],
     obstacles: [],
+    markers: [],
+    aisles: [],
     active: true,
   };
 }

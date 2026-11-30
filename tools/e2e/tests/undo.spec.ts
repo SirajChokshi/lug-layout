@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { EditorPage, TRACK_ITEM, type Pose } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const PLAIN_MODULE = "generated:mils-plain";
+const MARKET_STREET = "omr:10190-1";
 const GROCER = "omr:10185-1";
 
 test("undo walks every edit back to the exact earlier poses and redo replays them", async ({
@@ -19,11 +19,11 @@ test("undo walks every edit back to the exact earlier poses and redo replays the
 
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await record();
-  await editor.placeAt(PLAIN_MODULE, { x: 960, z: 320 });
+  await editor.placeAt(MARKET_STREET, { x: 960, z: 320 });
   await record();
   await editor.placeAt(GROCER, { x: -640, z: 0 });
   await record();
-  expect(await editor.select({ x: 960, z: 320 })).toBe(PLAIN_MODULE);
+  expect(await editor.select({ x: 960, z: 320 })).toBe(MARKET_STREET);
   await editor.press("r");
   await record();
   expect(await editor.select({ x: 0, z: -160 })).toBe(BASEPLATE);
@@ -31,7 +31,7 @@ test("undo walks every edit back to the exact earlier poses and redo replays the
   await record();
 
   expect(states.map((poses) => poses.length)).toEqual([0, 1, 2, 3, 3, 2]);
-  expect(states[4]?.find((pose) => pose.item === PLAIN_MODULE)?.rot).toBe(1);
+  expect(states[4]?.find((pose) => pose.item === MARKET_STREET)?.rot).toBe(1);
   await expect(redoButton).toBeDisabled();
 
   for (let step = states.length - 1; step > 0; step--) {

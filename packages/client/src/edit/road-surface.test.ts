@@ -37,7 +37,6 @@ function part(id: string, spec: PartSpec, role: "ground" | "road" = "ground"): P
     boundsMax: spec.max,
     producedColor: undefined,
     producedColors: undefined,
-    trackEnds: undefined,
     studPrimitiveIndex: new Uint8Array(studs.length),
     studColors: new Uint16Array(studs.length),
     studMatrices,

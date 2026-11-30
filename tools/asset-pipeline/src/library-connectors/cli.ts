@@ -1,4 +1,4 @@
-import { LibraryConnectorsPin } from "@brr/schema/bundle";
+import { LibraryConnectorsPin, LibraryEndFaces } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,6 +6,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "../bundle-data.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { extractLibrary, httpReader, pinnedArchive } from "../library/ldraw-library.ts";
@@ -22,6 +23,7 @@ import {
   type ServedScope,
 } from "../publication/pinned-publication.ts";
 import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
+import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,6 +34,8 @@ const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
 const buildRoot = join(repoRoot, ".cache", "library-connectors-build");
 const outRoot = join(toolRoot, "dist", "library-connectors");
 const binary = join(repoRoot, "target", "release", "library-connectors");
+const trackGeometryBinary = join(repoRoot, "target", "release", "track-geometry");
+const LDRAW_NAMESPACE = "ldraw:";
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 
@@ -92,6 +96,8 @@ async function precompute(check: boolean): Promise<void> {
     "brick-compile-cli",
     "--bin",
     "library-connectors",
+    "--bin",
+    "track-geometry",
   ]);
   await rm(buildRoot, { recursive: true, force: true });
   await mkdir(buildRoot, { recursive: true });
@@ -143,6 +149,53 @@ async function precompute(check: boolean): Promise<void> {
     process.exitCode = 1;
   } else {
     process.stdout.write(`${LIBRARY_CONNECTORS_PIN} matches: ${summary}\n`);
+  }
+  await surveyOrCheckEndFaces(lock, shards, check);
+}
+
+const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
+
+async function catalogTrackParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
+  const catalog = decodedOrThrow(
+    decode(CatalogParts, JSON.parse(await readFile(path, "utf8"))),
+    path,
+  );
+  return [...new Set(catalog.pieces.map(({ part }) => part))].filter((part) =>
+    part.startsWith(LDRAW_NAMESPACE),
+  );
+}
+
+async function surveyOrCheckEndFaces(
+  lock: InputLock,
+  shards: number,
+  check: boolean,
+): Promise<void> {
+  const started = performance.now();
+  const survey = await surveyEndFaces({
+    binary: trackGeometryBinary,
+    libraryRoot: ldrawLibraryRoot,
+    ldraw: lock.source,
+    catalogParts: await catalogTrackParts(),
+    shards,
+  });
+  const seconds = Math.round((performance.now() - started) / 1000);
+  const summary = `${survey.parts.length} of ${survey.surveyed} parts have end faces, ${survey.placed.length} place catalog track, ${survey.unreadable.length} unreadable, in ${seconds} s on ${shards} shards`;
+  const outcome = await writeOrCheckPin(
+    join(repoRoot, LIBRARY_END_FACES),
+    LibraryEndFaces,
+    survey,
+    check,
+  );
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_END_FACES}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_END_FACES} differs from the survey the pinned library and this code produce (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_END_FACES} matches: ${summary}\n`);
   }
 }
 

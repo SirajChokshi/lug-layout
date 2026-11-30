@@ -12,10 +12,14 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
-import { TrackEndArrows } from "./track-end-arrows.ts";
+import { TrackEndArrows, type TrackEndScale } from "./track-end-arrows.ts";
 
 const HEAD = 0;
 const POST = 1;
+const ownSize: TrackEndScale = () => 1;
+const SCALE_STEP = 0.37;
+const SCALE_STEPS = 7;
+const scaledByX: TrackEndScale = ({ xLdu }) => 1 + (Math.abs(xLdu) % SCALE_STEPS) * SCALE_STEP;
 const ARROW_COLORS_SRGB: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
@@ -108,6 +112,7 @@ function posedLikeMeshesInGroups(arrow: TrackEndMarker, originX: number, originZ
   group.matrixAutoUpdate = false;
   group.position.set(arrow.xLdu - originX, arrow.yLdu, arrow.zLdu - originZ);
   group.rotation.set(0, -arrow.headingRadians, 0);
+  group.scale.setScalar(scaledByX(arrow));
   group.updateMatrix();
   const head = new Mesh();
   group.add(head);
@@ -142,22 +147,22 @@ function bitwiseEqual(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boole
   return a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
 }
 
-it("draws each arrow's head and post as their own items in depth order, so another arrow can fall between an arrow's post and its head, and leaves out arrows behind the camera", () => {
-  const arrows = setAndPlace(new TrackEndArrows(), [
+it("draws each arrow's head and post as their own items, farthest first, so another arrow can fall between an arrow's head and its post, and leaves out arrows behind the camera", () => {
+  const arrows = setAndPlace(new TrackEndArrows(ownSize), [
     marker(0, 0, -Math.PI / 2),
     marker(40, -10, 0),
     marker(0, 2000, 0),
   ]);
 
   expect(slotNames(drawn(arrows, cameraLookingDownZ()))).toEqual([
-    "post at x 0",
+    "head at x 0",
     "head at x 40",
     "post at x 40",
-    "head at x 0",
+    "post at x 0",
   ]);
 });
 
-it("gives every item, after a rebase too, the world matrix, normal matrix and colour three gives a head mesh in a group posed at the marker, bit for bit", () => {
+it("gives every item, after a rebase too, the world matrix, normal matrix and colour three gives a head mesh in a group posed and scaled at the marker, bit for bit", () => {
   const markers = [
     marker(0, 0, 0),
     marker(-1290, 655, Math.PI, "gap"),
@@ -172,7 +177,7 @@ it("gives every item, after a rebase too, the world matrix, normal matrix and co
   const mismatches: string[] = [];
   for (const [originX, originZ] of origins) {
     for (const arrow of markers) {
-      const arrows = setAndPlace(new TrackEndArrows(), [arrow], originX, originZ);
+      const arrows = setAndPlace(new TrackEndArrows(scaledByX), [arrow], originX, originZ);
       const geometry = drawn(
         arrows,
         cameraLookingDownZ(arrow.xLdu - originX, arrow.zLdu - originZ),
@@ -196,7 +201,7 @@ it("gives every item, after a rebase too, the world matrix, normal matrix and co
 });
 
 it("writes and uploads the slots a view draws, follows a rebase, a moved camera and more arrows than it had room for, and uploads nothing when no arrow is in view", () => {
-  const arrows = new TrackEndArrows();
+  const arrows = new TrackEndArrows(ownSize);
   const versions: number[] = [];
   const draws: string[][] = [];
   const pendingUploads: Array<{
@@ -228,18 +233,18 @@ it("writes and uploads the slots a view draws, follows a rebase, a moved camera 
   draw(cameraLookingDownZ(-540));
 
   expect(draws).toEqual([
-    ["head at x 0", "post at x 0", "head at x 100", "post at x 100"],
-    ["head at x -640", "post at x -640", "head at x -540", "post at x -540"],
+    ["head at x 100", "post at x 100", "head at x 0", "post at x 0"],
+    ["head at x -540", "post at x -540", "head at x -640", "post at x -640"],
     [],
     [
-      "head at x -340",
-      "post at x -340",
-      "head at x -640",
-      "post at x -640",
-      "head at x -540",
-      "post at x -540",
       "head at x -440",
       "post at x -440",
+      "head at x -540",
+      "post at x -540",
+      "head at x -640",
+      "post at x -640",
+      "head at x -340",
+      "post at x -340",
     ],
   ]);
   expect({
@@ -259,7 +264,7 @@ it("writes and uploads the slots a view draws, follows a rebase, a moved camera 
 });
 
 it("refuses markers with a hole before changing anything, and keeps placing and drawing the arrows it had", () => {
-  const arrows = setAndPlace(new TrackEndArrows(), [marker(0, 0, 0)]);
+  const arrows = setAndPlace(new TrackEndArrows(ownSize), [marker(0, 0, 0)]);
   const holed: TrackEndMarker[] = [marker(100, 0, 0)];
   holed.length = 2;
 
