@@ -1,7 +1,6 @@
 import {
   EDITOR,
   mainThreadModules,
-  TRACK_ITEM_ID,
   TRAIN_PLAY,
   type EditorActionId,
   type EditorSnapshot,
@@ -17,7 +16,7 @@ import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 
 afterEach(cleanup);
 
-const EDITING_BUTTONS = [/^Draw track/u, /^Draw road/u, /^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
+const EDITING_BUTTONS = [/^Draw track/u, /^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
 const PLAY_SAFE_BUTTONS = [/^Select/u, /^Find/u, /^Shortcuts/u];
 
 const SELECTED: ModelSelectionView = {
@@ -51,6 +50,8 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       members: [SELECTED],
       box: SELECTED.box,
       tally: { models: 1, pieces: 0, trains: 0 },
+      groups: [],
+      loose: 1,
       movable: true,
       pivotStuds: { x: 0, z: 0 },
     },
@@ -64,7 +65,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
     },
     catalog: [
       {
-        id: TRACK_ITEM_ID,
+        id: "track:ldraw:74746",
         label: "Track",
         group: "track",
         shortLabel: "Track",
@@ -82,9 +83,10 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
         toggleable: true,
         listedUnder: null,
         customParts: 0,
+        shelf: null,
       },
     ],
-    roadKit: "road",
+    trackTools: [{ item: "track:ldraw:74746", status: "certified", active: true }],
   };
 }
 
@@ -100,6 +102,7 @@ it("disables the toolbar's editing buttons while a train runs, as the keys are",
       editor,
       snapshot,
       play: { ...play, status },
+      editing: true,
       onEditorAction: () => {},
       onShellCommand: () => {},
     });
@@ -112,7 +115,7 @@ it("disables the toolbar's editing buttons while a train runs, as the keys are",
   expect(disabledStates(PLAY_SAFE_BUTTONS)).toEqual(PLAY_SAFE_BUTTONS.map(() => false));
 });
 
-it("runs the client's draw-track and draw-road commands from the toolbar's draw buttons", () => {
+it("runs the client's draw-track command from the toolbar's draw button", () => {
   const { editor, play } = services();
   const ran: EditorActionId[] = [];
   render(
@@ -120,14 +123,14 @@ it("runs the client's draw-track and draw-road commands from the toolbar's draw 
       editor,
       snapshot: editableSnapshot(editor),
       play,
+      editing: true,
       onEditorAction: (id) => ran.push(id),
       onShellCommand: () => {},
     }),
   );
 
   fireEvent.click(screen.getByRole("button", { name: /^Draw track/u }));
-  fireEvent.click(screen.getByRole("button", { name: /^Draw road/u }));
-  expect(ran).toEqual(["draw-track", "draw-road"]);
+  expect(ran).toEqual(["draw-track"]);
 });
 
 function panelOffers() {
@@ -138,13 +141,13 @@ function panelOffers() {
     rotations: screen
       .getAllByRole("button", { name: /^(?:\d+°$|Turn)/u })
       .map((button) => !button.hasAttribute("disabled")),
-    actions: [/^Copy/u, /^Frame/u, /^Delete/u].map(
+    actions: [/^Copy/u, /^Frame/u, /^Delete/u, /^Group/u, /^Ungroup/u].map(
       (name) => !screen.getByRole("button", { name }).hasAttribute("disabled"),
     ),
   };
 }
 
-it("offers the selection panel's position and rotation only when the arrows could move the selection, not while a train runs, the world is read-only or a drag is in hand", () => {
+it("offers the selection panel's position, rotation and grouping only when the arrows could move the selection, not while a train runs, the world is read-only or a drag is in hand, and Group only for two or more parts or groups, Ungroup only for a group", () => {
   const { editor, play } = services();
   const selecting = { ...editableSnapshot(editor), mode: "select" as const };
   const panel = (snapshot: EditorSnapshot, status: PlaySnapshot["status"]) =>
@@ -178,12 +181,21 @@ it("offers the selection panel's position and rotation only when the arrows coul
       members: [SELECTED, SELECTED],
       box: SELECTED.box,
       tally: { models: 2, pieces: 0, trains: 0 },
+      groups: [],
+      loose: 2,
       movable: true,
       pivotStuds: { x: 0, z: 0 },
     },
   };
   rerender(panel(grouped, "idle"));
   const group = panelOffers();
+  rerender(
+    panel(
+      { ...grouped, selection: { ...grouped.selection, groups: ["Group 1"], loose: 0 } },
+      "idle",
+    ),
+  );
+  const oneGroup = panelOffers();
   rerender(
     panel(
       {
@@ -195,32 +207,41 @@ it("offers the selection panel's position and rotation only when the arrows coul
   );
   const groupDragging = panelOffers();
 
-  expect({ editable, running, readOnly, dragging, group, groupDragging }).toEqual({
+  expect({ editable, running, readOnly, dragging, group, oneGroup, groupDragging }).toEqual({
     editable: {
       fields: [true, true],
       rotations: [true, true, true, true],
-      actions: [true, true, true],
+      actions: [true, true, true, false, false],
     },
     running: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [false, true, false],
+      actions: [false, true, false, false, false],
     },
     readOnly: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [true, true, false],
+      actions: [true, true, false, false, false],
     },
     dragging: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [true, true, false],
+      actions: [true, true, false, false, false],
     },
-    group: { fields: [true, true], rotations: [true, true], actions: [true, true, true] },
+    group: {
+      fields: [true, true],
+      rotations: [true, true],
+      actions: [true, true, true, true, false],
+    },
+    oneGroup: {
+      fields: [true, true],
+      rotations: [true, true],
+      actions: [true, true, true, false, true],
+    },
     groupDragging: {
       fields: [false, false],
       rotations: [false, false],
-      actions: [true, true, false],
+      actions: [true, true, false, false, false],
     },
   });
 });

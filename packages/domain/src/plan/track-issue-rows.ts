@@ -8,6 +8,7 @@ export const TRACK_UNJOINED_ENDS = 1;
 export const TRACK_UNVERIFIED = 2;
 export const TRACK_UNIDENTIFIED = 3;
 export const TRACK_LAID_UNVERIFIED = 4;
+export const TRACK_REVERSING = 5;
 
 const NO_HEADING_OFFSET = -1;
 const INITIAL_ISSUES = 8;
@@ -214,9 +215,8 @@ function heldParts(names: ReadonlyArray<string>, rows: TrackIssueRows, issue: nu
   return `${listed(names)} holds ${rows.quantity[issue] ?? 0} × ${partNumber(rows.part[issue] ?? "")} ${rows.title[issue] ?? ""}`;
 }
 
-const UNCHECKED_ENDS = "so the plan can't check their ends or join anything to them.";
-const UNVERIFIED_POSES =
-  "whose connector poses are unverified: they're derived from the part file but not certified, so their joins are only as exact as those poses.";
+const UNCHECKED_ENDS = "off exact track poses";
+const UNVERIFIED_POSES = "poses unverified";
 
 function unjoinedMessage(
   names: ReadonlyArray<string>,
@@ -225,10 +225,10 @@ function unjoinedMessage(
   offset: number,
 ): string {
   if (ends === TWO_ENDS && offset !== NO_HEADING_OFFSET) {
-    const who = names.length === 1 ? `Two track ends of ${names[0] ?? ""}` : listed(names);
-    return `${who} meet at ${at} but don't join: their headings are ${offset * DEGREES_PER_STEP}° off a straight join.`;
+    const who = names.length === 1 ? `Two ends of ${names[0] ?? ""}` : listed(names);
+    return `${who} meet ${offset * DEGREES_PER_STEP}° off at ${at}`;
   }
-  return `${ends} track ends of ${listed(names)} meet at ${at}, so none of them joins: a track end joins exactly one other.`;
+  return `${ends} ends of ${listed(names)} meet at ${at}`;
 }
 
 export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: number): PlanIssue {
@@ -249,7 +249,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         rule: "trackOpenEnd",
         severity: "error",
         placements,
-        message: `Open track end at ${at} on ${listed(names)}: nothing joins it.`,
+        message: `Open end at ${at} on ${listed(names)}`,
         ...fit,
       };
     case TRACK_UNJOINED_ENDS:
@@ -286,7 +286,15 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         rule: "trackUnidentified",
         severity: "warning",
         placements,
-        message: `${heldParts(names, rows, issue)} placed where no exact track pose fits, ${UNCHECKED_ENDS}`,
+        message: `${heldParts(names, rows, issue)}, ${UNCHECKED_ENDS}`,
+        ...fit,
+      };
+    case TRACK_REVERSING:
+      return {
+        rule: "trackReversing",
+        severity: "warning",
+        placements,
+        message: `Reversing loop through ${listed(names)}, ${at}`,
         ...fit,
       };
     default:

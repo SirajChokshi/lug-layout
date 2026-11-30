@@ -1,34 +1,18 @@
 import { type TrackEnd, decodeZeta16 } from "@brr/schema/bundle";
 import {
-  addExactDecimal,
   addZeta16,
-  compareExactDecimal,
   conjugateZeta16,
-  exactDecimalEquals,
-  exactDecimal,
-  formatExactDecimal,
-  multiplyExactDecimal,
-  parseExactDecimal,
   rotateZeta16,
-  subtractExactDecimal,
   ZETA16_ORDER,
   ZETA16_STEP_RADIANS,
   zeta16ToStuds,
-  type ExactDecimal,
   type Zeta16,
 } from "@brr/math";
 import { applyToPoint, type Vec3 } from "../ldraw/affine.ts";
-import { exactPolygons, type ExactPolygon } from "../ldraw/exact-walk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { isStudPrimitive, LDCAD_META, metaValues, subfilePlacement } from "../ldraw/parse.ts";
 import { dependencyClosure, INHERIT_COLOR, walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
-import {
-  findTrackEnds,
-  LDU_PER_STUD,
-  relativeToEntry,
-  type MarkerEnd,
-  type TrackEndMarker,
-} from "../track/track-ends.ts";
+import { LDU_PER_STUD, partTrackEnds, type TrackEndPose } from "../track/track-ends.ts";
 
 const TRAIN_TRACK_SNAP = /\[group=traintrk\].*\[pos=(\S+) (\S+) (\S+)\]/;
 const FLAT_EPSILON = 1e-6;
@@ -79,123 +63,6 @@ function extent(polygons: ReadonlyArray<PlacedPolygon>, axis: 0 | 1 | 2): Interv
     }
   }
   return { from, to };
-}
-
-interface ExactInterval {
-  readonly from: ExactDecimal;
-  readonly to: ExactDecimal;
-}
-
-interface WrittenInterval {
-  readonly from: string;
-  readonly to: string;
-}
-
-interface RailMeasurement {
-  readonly part: string;
-  readonly sectionX: number;
-  readonly railTopY: string;
-  readonly railHeads: ReadonlyArray<WrittenInterval>;
-  readonly railCentreSpacingLdu: string | null;
-  readonly innerGaugeLdu: string | null;
-  readonly innerGaugeMm: string | null;
-  readonly railHeadWidthLdu: string | null;
-  readonly trackWidthLdu: string;
-  readonly railTopAboveUndersideLdu: string;
-}
-
-const EXACT_HALF = parseExactDecimal("0.5");
-const EXACT_MM_PER_LDU = parseExactDecimal("0.4");
-
-function lesser(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
-  return compareExactDecimal(a, b) <= 0 ? a : b;
-}
-
-function greater(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
-  return compareExactDecimal(a, b) >= 0 ? a : b;
-}
-
-function exactSpan(values: ReadonlyArray<ExactDecimal>): ExactInterval {
-  const [first, ...rest] = values;
-  if (first === undefined) throw new Error("an extent needs at least one value");
-  return {
-    from: rest.reduce(lesser, first),
-    to: rest.reduce(greater, first),
-  };
-}
-
-function exactExtent(polygons: ReadonlyArray<ExactPolygon>, axis: 0 | 1 | 2): ExactInterval {
-  return exactSpan(polygons.flatMap((polygon) => polygon.vertices.map((vertex) => vertex[axis])));
-}
-
-function mergeExactIntervals(
-  intervals: ReadonlyArray<ExactInterval>,
-): ReadonlyArray<ExactInterval> {
-  const merged: ExactInterval[] = [];
-  for (const interval of intervals.toSorted((a, b) => compareExactDecimal(a.from, b.from))) {
-    const last = merged.at(-1);
-    if (last !== undefined && compareExactDecimal(interval.from, last.to) <= 0) {
-      merged[merged.length - 1] = { from: last.from, to: greater(last.to, interval.to) };
-    } else {
-      merged.push(interval);
-    }
-  }
-  return merged;
-}
-
-function written(value: ExactDecimal | null): string | null {
-  return value === null ? null : formatExactDecimal(value);
-}
-
-function length(interval: ExactInterval): ExactDecimal {
-  return subtractExactDecimal(interval.to, interval.from);
-}
-
-function middle(interval: ExactInterval): ExactDecimal {
-  return multiplyExactDecimal(addExactDecimal(interval.from, interval.to), EXACT_HALF);
-}
-
-export function measureRails(
-  library: LdrawLibrary,
-  part: string,
-  sectionX: number,
-): RailMeasurement {
-  const polygons = exactPolygons(library, part, false);
-  const section = exactDecimal(BigInt(sectionX), 0);
-  const vertical = exactExtent(polygons, 1);
-  const railTopY = vertical.from;
-  const railHeads = mergeExactIntervals(
-    polygons
-      .filter((polygon) => {
-        const across = exactSpan(polygon.vertices.map((vertex) => vertex[0]));
-        return (
-          polygon.vertices.every((vertex) => exactDecimalEquals(vertex[1], railTopY)) &&
-          compareExactDecimal(across.from, section) <= 0 &&
-          compareExactDecimal(section, across.to) <= 0
-        );
-      })
-      .map((polygon) => exactSpan(polygon.vertices.map((vertex) => vertex[2]))),
-  );
-  const [near, far] = railHeads;
-  const pair = railHeads.length === 2 && near !== undefined && far !== undefined;
-  const innerGauge = pair ? subtractExactDecimal(far.from, near.to) : null;
-  return {
-    part,
-    sectionX,
-    railTopY: formatExactDecimal(railTopY),
-    railHeads: railHeads.map((head) => ({
-      from: formatExactDecimal(head.from),
-      to: formatExactDecimal(head.to),
-    })),
-    railCentreSpacingLdu: written(pair ? subtractExactDecimal(middle(far), middle(near)) : null),
-    innerGaugeLdu: written(innerGauge),
-    innerGaugeMm: written(
-      innerGauge === null ? null : multiplyExactDecimal(innerGauge, EXACT_MM_PER_LDU),
-    ),
-    railHeadWidthLdu: written(pair ? length(near) : null),
-    trackWidthLdu: formatExactDecimal(length(exactExtent(polygons, 2))),
-    railTopAboveUndersideLdu: formatExactDecimal(subtractExactDecimal(vertical.to, railTopY)),
-  };
 }
 
 export interface BaseplateMeasurement {
@@ -352,9 +219,17 @@ interface ArcFromEnds {
   readonly endDistancesToHelpRotationPointLdu: ReadonlyArray<number> | null;
 }
 
+interface ReportedEnd {
+  readonly marker: string;
+  readonly x: number;
+  readonly z: number;
+  readonly outward: number;
+  readonly toleranceLdu: number;
+}
+
 export interface TrackEndReport {
   readonly part: string;
-  readonly ends: ReadonlyArray<MarkerEnd>;
+  readonly ends: ReadonlyArray<ReportedEnd>;
   readonly relative: ReadonlyArray<TrackEnd>;
   readonly outwardPointsAwayFromCentre: boolean;
   readonly arc: ArcFromEnds | null;
@@ -369,7 +244,7 @@ function helpRotationPoint(help: ReadonlyArray<string>): Vec3 | null {
 }
 
 function arcFromEnds(
-  ends: ReadonlyArray<MarkerEnd>,
+  ends: ReadonlyArray<TrackEndPose>,
   relative: ReadonlyArray<TrackEnd>,
   help: ReadonlyArray<string>,
 ): ArcFromEnds | null {
@@ -394,19 +269,20 @@ function arcFromEnds(
   };
 }
 
-export function reportTrackEnds(
-  library: LdrawLibrary,
-  part: string,
-  markers: ReadonlyArray<TrackEndMarker>,
-): TrackEndReport {
-  const ends = findTrackEnds(library, part, markers);
-  const relative = relativeToEntry(ends);
+export function reportTrackEnds(library: LdrawLibrary, part: string): TrackEndReport {
+  const { ends, relative } = partTrackEnds(library, part);
   const polygons = collectPolygons(library, part, true);
   const centreX = (extent(polygons, 0).from + extent(polygons, 0).to) / 2;
   const centreZ = (extent(polygons, 2).from + extent(polygons, 2).to) / 2;
   return {
     part,
-    ends,
+    ends: ends.map(({ provenance, x, z, outward, toleranceLdu }) => ({
+      marker: provenance,
+      x,
+      z,
+      outward,
+      toleranceLdu,
+    })),
     relative,
     outwardPointsAwayFromCentre: ends.every(
       (end) =>
@@ -422,13 +298,12 @@ interface LdcadSnapCheck {
   readonly maxMidpointToNearestEndLdu: number | null;
 }
 
-export function crossCheckLdcadTrackSnaps(
+function ldcadTrackSnapsBySubfile(
   library: LdrawLibrary,
   shadow: LdrawLibrary,
   part: string,
-  ends: ReadonlyArray<MarkerEnd>,
-): LdcadSnapCheck {
-  const midpoints: Vec3[] = [];
+): ReadonlyArray<ReadonlyArray<Vec3>> {
+  const bySubfile: Vec3[][] = [];
   walkPart(library, `${part}.dat`, {
     reference: (placed) => {
       const patch = shadow.load(placed.file);
@@ -437,16 +312,31 @@ export function crossCheckLdcadTrackSnaps(
         .filter((match) => match !== null)
         .map((match): Vec3 => [Number(match[1]), Number(match[2]), Number(match[3])])
         .map((local) => applyToPoint(placed.world, local));
-      const [first, second] = positions;
-      if (positions.length === 2 && first !== undefined && second !== undefined) {
-        midpoints.push([
-          (first[0] + second[0]) / 2,
-          (first[1] + second[1]) / 2,
-          (first[2] + second[2]) / 2,
-        ]);
-      }
+      if (positions.length > 0) bySubfile.push(positions);
       return "descend";
     },
+  });
+  return bySubfile;
+}
+
+export function hasLdcadTrackSnaps(
+  library: LdrawLibrary,
+  shadow: LdrawLibrary,
+  part: string,
+): boolean {
+  return ldcadTrackSnapsBySubfile(library, shadow, part).length > 0;
+}
+
+export function crossCheckLdcadTrackSnaps(
+  library: LdrawLibrary,
+  shadow: LdrawLibrary,
+  part: string,
+  ends: ReadonlyArray<{ readonly x: number; readonly z: number }>,
+): LdcadSnapCheck {
+  const midpoints = ldcadTrackSnapsBySubfile(library, shadow, part).flatMap((positions): Vec3[] => {
+    const [first, second] = positions;
+    if (positions.length !== 2 || first === undefined || second === undefined) return [];
+    return [[(first[0] + second[0]) / 2, (first[1] + second[1]) / 2, (first[2] + second[2]) / 2]];
   });
   const distances = midpoints.map(([x, , z]) =>
     Math.min(...ends.map((end) => Math.hypot(end.x - x, end.z - z))),

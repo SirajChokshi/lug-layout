@@ -4,7 +4,10 @@ import {
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
+import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { importRef } from "@brr/schema/world";
 import {
   SCENE_BACKEND,
   THUMBNAIL_RENDERER,
@@ -17,22 +20,32 @@ import {
   type ThumbnailRequest,
 } from "@brr/render";
 import { Container } from "inversify";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
-import { TRACK_ITEM_ID, TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
+import {
+  TRACK_BLUEPRINT_GROUP,
+  TRACK_BLUEPRINT_PREFIX,
+  TRACK_PIECE_GROUP,
+  TRACK_PIECE_PREFIX,
+  trackToolId,
+} from "../edit/track-edit-session.ts";
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
+import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
   HOTBAR,
+  LIBRARY_FILTER_STORE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
+  OMR_SET_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -41,12 +54,17 @@ import {
   PALETTE_THUMBNAILS,
   PLACEABLE_CATALOG,
 } from "../tokens.ts";
+import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, RollingDiagnosticsRows } from "@brr/import";
+import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type { BundleLod } from "@brr/schema/bundle";
+import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+
+const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -63,6 +81,7 @@ const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
+const UNPLACEABLE_SET = "omr:10016-1";
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -79,6 +98,12 @@ const WORKER_UNREACHABLE = "the import worker is unreachable";
 const PUBLISHED_KEY = "0123456789abcdef";
 const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
+const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
+const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
+const MY_WAGONS = new URL(
+  "../../../import/test-data/my-container-and-tank-wagons.ldr",
+  import.meta.url,
+);
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   readonly paths: string[] = [];
@@ -92,6 +117,19 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   async text(path: string): Promise<string> {
     this.paths.push(path);
     return readFile(new URL(path, bundleRoot), "utf8");
+  }
+}
+
+class OmrIndexFetcher extends BundleDirectoryFetcher {
+  constructor(
+    private readonly indexPath: string,
+    private readonly index: OmrSetsFile,
+  ) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    return path === this.indexPath ? JSON.stringify(this.index) : super.text(path);
   }
 }
 
@@ -133,6 +171,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -225,6 +264,8 @@ function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
 }
 
 class UnreachableWorkerImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -237,9 +278,88 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async studioSource(): Promise<StudioSource> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     throw new Error(WORKER_UNREACHABLE);
   }
+
+  async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+}
+
+class CountingImporter implements IModelImporter {
+  async warmCompiler(): Promise<void> {}
+
+  readonly files: Array<{ readonly name: string; readonly text: string }> = [];
+
+  constructor(private readonly importer: IModelImporter) {}
+
+  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+    this.files.push({ name, text });
+    return this.importer.importText(name, text, lod);
+  }
+
+  importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    return this.importer.importStudio(name, bytes);
+  }
+
+  studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
+    return this.importer.studioSource(name, bytes);
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.importer.rollingDiagnostics([]);
+  }
+
+  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text);
+  }
+}
+
+class InMemoryFilterStore implements ILibraryFilterStore {
+  private saved = LibraryFilters.DEFAULT;
+
+  load(): LibraryFilters {
+    return this.saved;
+  }
+
+  save(filters: LibraryFilters): void {
+    this.saved = filters;
+  }
+}
+
+function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
+  const asked: Array<string | null> = [];
+  vi.stubGlobal("fetch", async (input: string) => {
+    const url = new URL(input);
+    if (url.origin !== CATALOG_WORKER || url.pathname !== `/v1/bundles/${PUBLISHED_KEY}/search`) {
+      throw new Error(`unexpected request ${input}`);
+    }
+    const query = url.searchParams.get("q");
+    asked.push(query);
+    const results = ids.map((id) => ({
+      id,
+      label: id,
+      section: id === CROSSROADS ? "road" : "baseplates",
+      kind: id === CROSSROADS ? "road-plate" : "baseplate",
+      file: null,
+    }));
+    return new Response(JSON.stringify({ manifest: PUBLISHED_KEY, query, results }));
+  });
+  return asked;
+}
+
+function withCatalogWorker(loading: Container): void {
+  loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
+  loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
+}
+
+function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
+  return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
 function placedItems(editor: IEditor): ReadonlyArray<string> {
@@ -278,6 +398,162 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
+  it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
+    const store = new InMemoryFilterStore();
+    const withStore = (loading: Container): void => {
+      loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store);
+    };
+    const { container } = await startEditor(withStore);
+    const search = container.get(PALETTE_SEARCH);
+    const unfiltered = search.snapshot().counts;
+
+    search.setScope("per-tab");
+    search.setTab("baseplates");
+    search.setQuery(BASEPLATE_32);
+    search.chooseColor(WHITE);
+    search.setTab("track");
+    search.setQuery(STRAIGHT_9V);
+    const track = search.snapshot();
+    search.setTab("baseplates");
+    const baseplates = search.snapshot();
+
+    expect(track.query).toBe(STRAIGHT_9V);
+    expect(hitKeys(track)).toContain(TRACK_ITEM_ID);
+    expect(track.hits.every((hit) => hit.entry.category === "track")).toBe(true);
+    expect([...track.filteredTabs].toSorted()).toEqual(["baseplates", "track"]);
+    expect({ query: baseplates.query, color: baseplates.color }).toEqual({
+      query: BASEPLATE_32,
+      color: WHITE,
+    });
+    expect(baseplates.hits.map((hit) => [hit.entry.key, hit.chosen?.id])).toEqual([
+      ["ldraw:3811", "ldraw:3811@15"],
+    ]);
+    expect([...baseplates.counts]).toEqual([
+      ["all", unfiltered.get("all")],
+      ["favorites", 0],
+      ["track", track.counts.get("track")],
+      ["baseplates", 1],
+      ["road", unfiltered.get("road")],
+      ["sets", unfiltered.get("sets")],
+    ]);
+
+    const restarted = (await startEditor(withStore)).container.get(PALETTE_SEARCH).snapshot();
+    expect({
+      scope: restarted.scope,
+      tab: restarted.tab,
+      query: restarted.query,
+      color: restarted.color,
+      hits: hitKeys(restarted),
+    }).toEqual({
+      scope: "per-tab",
+      tab: "baseplates",
+      query: BASEPLATE_32,
+      color: WHITE,
+      hits: ["ldraw:3811"],
+    });
+  }, 120_000);
+
+  it("asks the catalog Worker only for the words a part must have, and keeps none of its hits that a minus rules out, in the library and the find palette", async () => {
+    const asked = workerAnswering([GREEN_BASEPLATE, CROSSROADS]);
+    const { container } = await startEditor(withCatalogWorker);
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const query = `${BASEPLATE_32} -green`;
+
+    library.setQuery(query);
+    find.search(query);
+    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
+    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+
+    expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
+    expect(shownItems(library)).toContain(CROSSROADS);
+    expect(shownItems(library)).toContain("ldraw:3811@15");
+    expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
+  }, 120_000);
+
+  it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const unplaceable = (): ReadonlyArray<string> =>
+      search.snapshot().unplaceable.map(({ item }) => item.id);
+
+    const browsing = unplaceable();
+    search.setQuery("tanker");
+    const all = unplaceable();
+    const hits = hitKeys(search.snapshot());
+    search.setTab("sets");
+    const sets = unplaceable();
+    search.setTab("road");
+    const road = unplaceable();
+    search.setTab("all");
+    search.setQuery("#10016");
+    const byNumber = unplaceable();
+    search.setQuery("");
+    search.setTab("favorites");
+    const notFavourite = unplaceable();
+    container.get(PALETTE_MEMORY).toggleFavorite(UNPLACEABLE_SET);
+    const favourite = unplaceable();
+
+    expect(hits).not.toContain(UNPLACEABLE_SET);
+    expect({ browsing, all, sets, road, byNumber, notFavourite, favourite }).toEqual({
+      browsing: [],
+      all: [UNPLACEABLE_SET],
+      sets: [UNPLACEABLE_SET],
+      road: [],
+      byNumber: [UNPLACEABLE_SET],
+      notFavourite: [],
+      favourite: [UNPLACEABLE_SET],
+    });
+  }, 120_000);
+
+  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    expect(
+      await editor.importModelFile({
+        name: "my-container-and-tank-wagons.ldr",
+        bytes: await readFile(MY_WAGONS),
+      }),
+    ).toBe(true);
+    const wagons = editor.snapshot().modelImport?.item;
+    search.setTab("sets");
+
+    expect(
+      sectionOf(search, "sets").shelves.map((shelf) => [
+        shelf.label,
+        [
+          ...shelf.rows.flatMap((row) => row.items.map((item) => item.id)),
+          ...shelf.unplaceable.map((model) => `${model.item.id} (not placeable)`),
+        ],
+      ]),
+    ).toEqual([
+      ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
+      ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
+      [
+        "Trains",
+        [
+          "omr:4555-1",
+          "omr:10133-1",
+          "omr:10014-1",
+          "omr:10020-1",
+          "omr:10022-1_Dining-Car",
+          "omr:10025-1_Baggage-Car",
+          "omr:10205-1",
+          "omr:10017-1",
+          "omr:10013-1 (not placeable)",
+          "omr:10016-1 (not placeable)",
+        ],
+      ],
+      ["Your models", [wagons]],
+    ]);
+  }, 120_000);
+
   it("finds the Draw track entry by the part number of a piece it lays, and not by an unrelated part", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
@@ -304,30 +580,64 @@ describe("find palette", () => {
     expect(foundItems(search, "")).toEqual([]);
   }, 120_000);
 
-  it("asks the catalog Worker for its own query beside the library's, and lists the Worker's hits after its own matches once they arrive", async () => {
-    const asked: Array<string | null> = [];
-    vi.stubGlobal("fetch", async (input: string) => {
-      const url = new URL(input);
-      if (url.origin !== CATALOG_WORKER || url.pathname !== `/v1/bundles/${PUBLISHED_KEY}/search`) {
-        throw new Error(`unexpected request ${input}`);
-      }
-      const query = url.searchParams.get("q");
-      asked.push(query);
-      const results = [
-        {
-          id: GREEN_BASEPLATE,
-          label: "3811",
-          section: "baseplates",
-          kind: "baseplate",
-          file: null,
-        },
-      ];
-      return new Response(JSON.stringify({ manifest: PUBLISHED_KEY, query, results }));
+  it("upgrades palette memory from before named track systems once track is offered, dropping track entries whose item no longer exists and keeping the rest", async () => {
+    const { container } = await startEditor();
+    const saved: unknown[] = [];
+    container.rebind(PALETTE_MEMORY_STORE).toConstantValue({
+      load: () => ({
+        version: 1,
+        favorites: ["track:lego-9v", GREEN_BASEPLATE, TRACK_ITEM_ID],
+        recents: [
+          `${TRACK_BLUEPRINT_PREFIX}oval:lego-9v`,
+          CROSSROADS,
+          `${TRACK_PIECE_PREFIX}ldraw:74746`,
+        ],
+      }),
+      save: (memory: unknown) => saved.push(memory),
     });
+
+    const upgraded = {
+      version: 2,
+      favorites: [GREEN_BASEPLATE, TRACK_ITEM_ID],
+      recents: [CROSSROADS, `${TRACK_PIECE_PREFIX}ldraw:74746`],
+    };
+    expect(container.get(PALETTE_MEMORY).snapshot()).toEqual(upgraded);
+    expect(saved).toEqual([upgraded]);
+  }, 120_000);
+
+  it("keeps a favourite toggled before track is offered when it upgrades palette memory from before named track systems, and saves the old version until the upgrade", async () => {
+    const saved: unknown[] = [];
+    let beforeTrack: { readonly trackTools: number; readonly saved: unknown[] } | null = null;
     const { container } = await startEditor((loading) => {
-      loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
-      loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
+      loading.rebind(PALETTE_MEMORY_STORE).toConstantValue({
+        load: () => ({ version: 1, favorites: ["track:lego-9v"], recents: [] }),
+        save: (memory: unknown) => saved.push(memory),
+      });
+      loading.get(PALETTE_MEMORY).toggleFavorite(GREEN_BASEPLATE);
+      beforeTrack = {
+        trackTools: loading.get(EDITOR).snapshot().trackTools.length,
+        saved: [...saved],
+      };
     });
+
+    const upgraded = { version: 2, favorites: [GREEN_BASEPLATE], recents: [] };
+    expect({
+      beforeTrack,
+      memory: container.get(PALETTE_MEMORY).snapshot(),
+      lastSaved: saved.at(-1),
+    }).toEqual({
+      beforeTrack: {
+        trackTools: 0,
+        saved: [{ version: 1, favorites: ["track:lego-9v", GREEN_BASEPLATE], recents: [] }],
+      },
+      memory: upgraded,
+      lastSaved: upgraded,
+    });
+  }, 120_000);
+
+  it("asks the catalog Worker for its own query beside the library's, and lists the Worker's hits after its own matches once they arrive", async () => {
+    const asked = workerAnswering([GREEN_BASEPLATE]);
+    const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -451,30 +761,48 @@ describe("palette prefetch", () => {
 });
 
 describe("palette thumbnails", () => {
-  it("draws a set's thumbnail from the set's own model once its detailed meshes are in", async () => {
-    const { container, editor } = await startEditor();
-    const renderer = new RecordingThumbnailRenderer(editor);
-    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
-    const thumbnails = container.get(PALETTE_THUMBNAILS);
-    const set = editor.snapshot().catalog.find((item) => item.id === SET);
-    if (!set) throw new Error(`the catalog has no ${SET}`);
+  it.each([
+    {
+      drawn: "a set from the set's own model",
+      item: SET,
+      instances: (catalog: ReadonlyArray<CatalogItemView>) =>
+        catalog.find((item) => item.id === SET)?.parts,
+    },
+    {
+      drawn: "a part in a colour no catalog item offers from that one part",
+      item: `ldraw:${STRAIGHT_9V}@${WHITE}`,
+      instances: () => 1,
+    },
+  ])(
+    "draws $drawn once its detailed meshes are in",
+    async ({ item, instances }) => {
+      const { container, editor } = await startEditor();
+      const renderer = new RecordingThumbnailRenderer(editor);
+      container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+      const thumbnails = container.get(PALETTE_THUMBNAILS);
 
-    thumbnails.request(SET);
+      thumbnails.request(item);
 
-    await vi.waitFor(() => expect(thumbnails.snapshot().get(SET)).toBe("thumbnail-1"), {
-      timeout: 60_000,
-    });
-    const meshes = renderer.drawn[0]?.detailedMeshes;
-    expect({
-      drawings: renderer.drawn.length,
-      instances: renderer.drawn[0]?.instances,
-      meshesIn: meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted,
-    }).toEqual({ drawings: 1, instances: set.parts, meshesIn: true });
-  }, 120_000);
+      await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+        timeout: 60_000,
+      });
+      const meshes = renderer.drawn[0]?.detailedMeshes;
+      expect({
+        drawings: renderer.drawn.length,
+        instances: renderer.drawn[0]?.instances,
+        meshesIn: meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted,
+      }).toEqual({
+        drawings: 1,
+        instances: instances(editor.snapshot().catalog),
+        meshesIn: true,
+      });
+    },
+    120_000,
+  );
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces listed under them toggleable and not draggable", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -484,7 +812,10 @@ describe("palette item capabilities", () => {
     };
     const part = { draggable: true, toggleable: false, listedUnder: null };
     const tools = catalog.filter(
-      (candidate) => candidate.kind === "track" && candidate.listedUnder === null,
+      (candidate) =>
+        candidate.kind === "track" &&
+        candidate.group !== TRACK_PIECE_GROUP &&
+        candidate.group !== TRACK_BLUEPRINT_GROUP,
     );
     const toolIds = new Set(tools.map((tool) => tool.id));
 
@@ -495,14 +826,25 @@ describe("palette item capabilities", () => {
     );
     expect(toolIds.has(TRACK_ITEM_ID)).toBe(true);
     const pieces = catalog.filter((candidate) => candidate.id.startsWith(TRACK_PIECE_PREFIX));
+    const blueprints = catalog.filter((candidate) =>
+      candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
+    );
+    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+    expect(capabilities(crossing)).toEqual({
+      draggable: false,
+      toggleable: true,
+      listedUnder: null,
+    });
+    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
     expect(pieces.length).toBeGreaterThan(0);
+    expect(blueprints.length).toBeGreaterThan(0);
     expect(
-      pieces.map((candidate) => {
+      listed.map((candidate) => {
         const { listedUnder, ...rest } = capabilities(candidate);
         return { ...rest, underATool: listedUnder !== null && toolIds.has(listedUnder) };
       }),
-    ).toEqual(pieces.map(() => ({ draggable: false, toggleable: true, underATool: true })));
-    expect(catalog.filter((candidate) => candidate.listedUnder !== null)).toEqual(pieces);
+    ).toEqual(listed.map(() => ({ draggable: false, toggleable: true, underATool: true })));
+    expect(catalog.filter((candidate) => candidate.listedUnder !== null)).toEqual(listed);
   }, 120_000);
 });
 
@@ -515,7 +857,8 @@ describe("palette item labels", () => {
 
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
-    expect(shortLabel(TRACK_ITEM_ID)).toBe("Track");
+    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);
@@ -588,6 +931,37 @@ describe("parts library", () => {
     expect(search.snapshot().library).toBeNull();
   }, 120_000);
 
+  it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
+    let importer: CountingImporter | null = null;
+    const { container, editor } = await startEditor((loading) => {
+      importer = new CountingImporter(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    });
+    const counted = importer as CountingImporter | null;
+    if (!counted) throw new Error("the importer was not bound");
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    placer.prepare(hit.part, red);
+    await vi.waitFor(() => expect(counted.files).toHaveLength(1));
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    expect({
+      imported: counted.files,
+      held: editor.snapshot().activeItem?.startsWith("import:"),
+    }).toEqual({
+      imported: [
+        { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
+      ],
+      held: true,
+    });
+  }, 120_000);
+
   it("hands the editor's import a one-part LDraw file of the picked part in the picked colour, and keeps the failure on that part", async () => {
     const importer = new UnreachableWorkerImporter();
     const { container } = await startEditor((loading) =>
@@ -614,5 +988,121 @@ describe("parts library", () => {
         reason: `model import failed: ${WORKER_UNREACHABLE}`,
       },
     });
+  }, 120_000);
+});
+
+describe("on-demand sets", () => {
+  it("lists the shipped index's sets under More sets on the All and Sets tabs and no other", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const index = await container.get(PART_BUNDLE_LOADER).loadOmrSets("standard");
+    const modelled = index?.sets.number[index.models.set[0] ?? -1];
+    if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
+
+    search.setQuery(modelled);
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("sets");
+    expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
+    search.setTab("road");
+    expect(search.snapshot().omrSets).toBeNull();
+  }, 120_000);
+
+  it("hands the editor's import a picked set's file only when its bytes are the ones its SHA-256 pins", async () => {
+    const importer = new UnreachableWorkerImporter();
+    const { container } = await startEditor((loading) =>
+      loading.rebind(MODEL_IMPORTER).toConstantValue(importer),
+    );
+    const placer = container.get(OMR_SET_PLACER);
+    const palette = decodedOrThrow(
+      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+      "palette",
+    );
+    const pinned = palette.models.find((model) => model.origin === "omr");
+    if (!pinned) throw new Error("the palette pins no OMR model");
+    const bytes = await readFile(new URL(pinned.file, PINNED_OMR));
+    const model: OmrModelView = {
+      item: importRef(pinned.sha256),
+      file: pinned.file,
+      variant: null,
+      sha256: pinned.sha256,
+      bytes: bytes.length,
+      url: `https://mirror.test/${pinned.file}`,
+    };
+    const set: OmrSetView = {
+      number: pinned.name,
+      name: pinned.set?.name ?? "",
+      year: pinned.set?.year ?? 0,
+      theme: pinned.set?.theme ?? [],
+      parts: 0,
+      models: [model],
+    };
+    let served = Buffer.concat([bytes, Buffer.from("0 a line the pinned file doesn't have\n")]);
+    vi.stubGlobal("fetch", async (url: string) =>
+      url === model.url ? new Response(served) : new Response(null, { status: 404 }),
+    );
+
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([]);
+    expect(placer.view().refused).toEqual({
+      file: pinned.file,
+      reason: `the downloaded ${pinned.file} isn't the file its SHA-256 pins`,
+    });
+
+    served = bytes;
+    expect(await placer.place(set, model)).toBe(false);
+    expect(importer.files).toEqual([
+      { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
+    ]);
+    expect(placer.view().refused?.reason).toBe(`model import failed: ${WORKER_UNREACHABLE}`);
+  }, 120_000);
+
+  it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
+    const bytes = await readFile(MY_WAGONS);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    if (manifest.omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
+    const index: OmrSetsFile = {
+      format: OMR_SETS_FORMAT,
+      source: { kind: "github-mirror", repo: "owner/mirror", commit: "c", root: "models" },
+      baseUrl: "https://mirror.test/models/",
+      sources: {},
+      themes: [["Train"]],
+      sets: { number: ["9999-1"], name: ["Wagon Pair"], year: [2026], theme: [0], parts: [1] },
+      models: {
+        file: ["9999-1.mpd"],
+        variant: [""],
+        sha256: [sha256],
+        bytes: [bytes.length],
+        set: [0],
+      },
+    };
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(ASSET_FETCHER)
+        .toConstantValue(new OmrIndexFetcher(`standard/${manifest.omrSets?.file}`, index));
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("9999-1");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    expect(search.snapshot().omrSets?.hits.map((set) => set.number)).toEqual(["9999-1"]);
+
+    expect(await editor.importModelFile({ name: "my-container-and-tank-wagons.ldr", bytes })).toBe(
+      true,
+    );
+
+    const item = editor.snapshot().catalog.find((entry) => entry.id === importRef(sha256));
+    expect(item?.label).toBe("9999-1 Wagon Pair (2026)");
+    expect(search.snapshot().omrSets?.hits).toEqual([]);
+    expect(shownItems(search)).toEqual([importRef(sha256)]);
   }, 120_000);
 });

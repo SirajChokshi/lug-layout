@@ -81,7 +81,7 @@ export function PlacementChip({ snapshot }: { readonly snapshot: EditorSnapshot 
       hidden={lines.length === 0}
       aria-hidden="true"
     >
-      {precise && <p className="placement-chip-mode">Precise: exactly at the cursor</p>}
+      {precise && <p className="placement-chip-mode">Precise</p>}
       {lines.map((line, position) => (
         <p key={`${position} ${line.kind}`} className="placement-chip-line" data-line={line.kind}>
           <span>{line.text}</span>

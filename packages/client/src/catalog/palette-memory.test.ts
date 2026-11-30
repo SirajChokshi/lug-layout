@@ -23,12 +23,16 @@ it("toggles a favourite on and off without disturbing the others", () => {
   expect(withFavoriteToggled(one, "x").favorites).toEqual(["y"]);
 });
 
-it("reads a saved record and starts empty from anything it can't trust", () => {
-  const saved = { version: 1, favorites: ["ldraw:3811"], recents: ["ldraw:3811@2"] };
+it("reads a saved record of this version or the one before, and starts empty from anything it can't trust", () => {
+  const saved = { version: 2, favorites: ["ldraw:3811"], recents: ["ldraw:3811@2"] };
   expect(readPaletteMemory(JSON.stringify(saved))).toEqual(saved);
+  expect(readPaletteMemory(JSON.stringify({ ...saved, version: 1 }))).toEqual({
+    ...saved,
+    version: 1,
+  });
   expect(readPaletteMemory(null)).toEqual(EMPTY_PALETTE_MEMORY);
   expect(readPaletteMemory("{not json")).toEqual(EMPTY_PALETTE_MEMORY);
-  expect(readPaletteMemory(JSON.stringify({ ...saved, version: 2 }))).toEqual(EMPTY_PALETTE_MEMORY);
+  expect(readPaletteMemory(JSON.stringify({ ...saved, version: 3 }))).toEqual(EMPTY_PALETTE_MEMORY);
   expect(readPaletteMemory(JSON.stringify({ ...saved, extra: 1 }))).toEqual(EMPTY_PALETTE_MEMORY);
 });
 

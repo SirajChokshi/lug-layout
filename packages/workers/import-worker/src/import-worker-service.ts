@@ -5,7 +5,9 @@ import {
   importStudioFile,
   LibraryBakeStore,
   LibraryConnectorStore,
+  PlanGlyphCache,
   ShadowMirror,
+  studioSource,
   type BrickCompiler,
   type FetchFunction,
   type IBakeHelper,
@@ -22,6 +24,8 @@ import {
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
   type ShadowLibrarySource,
+  type StudioSource,
+  type StudioSourceRequest,
 } from "@brr/import";
 import { ASSET_CACHE, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
@@ -38,6 +42,7 @@ import {
 export interface IImportWorkerService {
   run(request: ImportWorkerRequest, onPlaced?: PlacementListener): Promise<ImportResult>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
+  studioSource(request: StudioSourceRequest): Promise<StudioSource>;
 }
 
 export type LdrawMirrorFactory = (source: MirrorSource, baseUrl: string | undefined) => LdrawMirror;
@@ -49,6 +54,7 @@ export type ModelImportEngineFactory = (
   records: IPartRecords | null,
   helpers: ReadonlyArray<IBakeHelper>,
   shadowLibrary: IShadowLibrary | null,
+  glyphs: PlanGlyphCache,
 ) => ModelImportEngine;
 
 @injectable()
@@ -132,6 +138,12 @@ export class ImportWorkerService implements IImportWorkerService {
     return Object.fromEntries(await records.rollingDiagnostics(request.partIds));
   }
 
+  async studioSource(request: StudioSourceRequest): Promise<StudioSource> {
+    const compiler = await this.compilers.load(request.compilerUrl);
+    const mirror = this.createMirror(request.input.job.source, request.ldrawLibraryUrl);
+    return studioSource(compiler, mirror, request.input);
+  }
+
   async run(
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
@@ -143,7 +155,16 @@ export class ImportWorkerService implements IImportWorkerService {
     const { input } = request;
     const mirror = this.createMirror(input.job.source, request.ldrawLibraryUrl);
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const engine = this.createEngine(compiler, mirror, connectors, records, helpers, shadow);
+    const glyphs = new PlanGlyphCache(request.compilerUrl, this.assetCache);
+    const engine = this.createEngine(
+      compiler,
+      mirror,
+      connectors,
+      records,
+      helpers,
+      shadow,
+      glyphs,
+    );
     switch (input.kind) {
       case "ldraw":
         return engine.importText(input.job, onPlaced);

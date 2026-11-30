@@ -1,8 +1,7 @@
 import type { CrossingRamp, CrossingTrackSystem, Palette, TrackPiece } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
-import { measureRails } from "../verify/geometry.ts";
-import { RAIL_SECTION_X } from "../verify/geometry-report.ts";
+import { measureRailProfile } from "../track/rail-profile.ts";
 import { planOutline, type BakedOutline } from "./plan-outline.ts";
 import { measureStud, rampFacts } from "./ramp-facts.ts";
 
@@ -44,8 +43,9 @@ function trackSystems(
       (piece) =>
         piece.system === system && piece.kind === "straight" && piece.status === "certified",
     );
-    if (!straight) throw new Error(`track system ${system} has no certified straight`);
-    const rails = measureRails(library, partName(straight.part), RAIL_SECTION_X);
+    if (!straight) continue;
+    const rails = measureRailProfile(library, partName(straight.part));
+    if (rails === null) throw new Error(`${straight.part}: no rail section runs straight in`);
     const railTopLdu = Number(rails.railTopAboveUndersideLdu);
     if (!Number.isInteger(railTopLdu)) {
       throw new Error(
@@ -77,9 +77,19 @@ export function levelCrossingData(
   return { systems: trackSystems(library, pieces), ramps };
 }
 
+export interface OutlineLibraries {
+  readonly library: (partId: string) => LdrawLibrary;
+  readonly file: (partId: string) => string;
+}
+
 export function planOutlines(
-  library: LdrawLibrary,
+  libraries: OutlineLibraries,
   parts: ReadonlyArray<string>,
 ): ReadonlyMap<string, BakedOutline> {
-  return new Map(parts.map((part) => [part, planOutline(polygonsOf(library, partFile(part)))]));
+  return new Map(
+    parts.map((part) => [
+      part,
+      planOutline(polygonsOf(libraries.library(part), libraries.file(part))),
+    ]),
+  );
 }

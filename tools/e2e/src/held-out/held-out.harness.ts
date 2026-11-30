@@ -36,7 +36,7 @@ const DEFAULT_TRAINS_PER_KIND = 1;
 const DEFAULT_IMPORT_LIMIT_SECONDS = 60;
 const HARNESS_TIMEOUT_MS = 3_600_000;
 const MS_PER_SECOND = 1000;
-const PALETTE_TEMPLATE = "docs/verified-facts/scenes/mils-plain.ldr";
+const CUSTOM_MODULE = "packages/import/test-data/terrain-module.ldr";
 const SQUARE_MODULE_LDU = 640;
 
 const SET_OF_KIND: Readonly<Record<GeneratedKind, InputSet>> = {
@@ -188,8 +188,8 @@ it(
       bundle,
       fetchUrl,
       pair,
-      templateName: basename(PALETTE_TEMPLATE),
-      templateText: await readFile(join(REPO_ROOT, PALETTE_TEMPLATE), "utf8"),
+      customModuleName: basename(CUSTOM_MODULE),
+      customModuleText: await readFile(join(REPO_ROOT, CUSTOM_MODULE), "utf8"),
       bareBaseplate: bareBaseplate(pools),
       repoRoot: REPO_ROOT,
     });

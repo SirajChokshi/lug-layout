@@ -1,7 +1,17 @@
 import { CHUNK_LDU, chunkKey, chunkOf, isLatticePose, isRot90 } from "@brr/math";
+import { GROUP_ID_MAX, LAYER_ID_MAX } from "@brr/schema/world";
 
 const INITIAL_CHUNK_CAPACITY = 4;
 export const SLOT_LIVE = 1;
+export const SLOT_GROUPED = 2;
+
+export function isLayerId(layer: number): boolean {
+  return Number.isInteger(layer) && layer >= 0 && layer <= LAYER_ID_MAX;
+}
+
+export function isGroupTag(group: number | null): boolean {
+  return group === null || (Number.isInteger(group) && group >= 0 && group <= GROUP_ID_MAX);
+}
 
 export interface ChunkView {
   readonly key: number;
@@ -16,6 +26,12 @@ export interface ChunkView {
   readonly z: Int32Array;
   readonly yPlates: Int16Array;
   readonly rot: Uint8Array;
+  readonly layer: Uint16Array;
+  readonly group: Uint32Array;
+}
+
+export function groupAt(chunk: Pick<ChunkView, "flags" | "group">, slot: number): number | null {
+  return ((chunk.flags[slot] ?? 0) & SLOT_GROUPED) === 0 ? null : (chunk.group[slot] ?? 0);
 }
 
 export interface PlacementHandle {
@@ -29,6 +45,8 @@ export interface PlacementHandle {
   readonly z: number;
   readonly yPlates: number;
   readonly rot: number;
+  readonly layer: number;
+  readonly group: number | null;
 }
 
 function grown<T extends Uint32Array | Uint16Array | Int32Array | Int16Array | Uint8Array>(
@@ -37,6 +55,10 @@ function grown<T extends Uint32Array | Uint16Array | Int32Array | Int16Array | U
 ): T {
   next.set(old);
   return next;
+}
+
+function groupFlag(group: number | null): number {
+  return group === null ? 0 : SLOT_GROUPED;
 }
 
 class Chunk {
@@ -51,6 +73,8 @@ class Chunk {
   z = new Int32Array(INITIAL_CHUNK_CAPACITY);
   yPlates = new Int16Array(INITIAL_CHUNK_CAPACITY);
   rot = new Uint8Array(INITIAL_CHUNK_CAPACITY);
+  layer = new Uint16Array(INITIAL_CHUNK_CAPACITY);
+  group = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   private freeSlots = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   private freeCount = 0;
 
@@ -76,6 +100,8 @@ class Chunk {
     this.z = grown(this.z, new Int32Array(this.capacity));
     this.yPlates = grown(this.yPlates, new Int16Array(this.capacity));
     this.rot = grown(this.rot, new Uint8Array(this.capacity));
+    this.layer = grown(this.layer, new Uint16Array(this.capacity));
+    this.group = grown(this.group, new Uint32Array(this.capacity));
     this.freeSlots = grown(this.freeSlots, new Uint32Array(this.capacity));
   }
 
@@ -88,17 +114,33 @@ class Chunk {
     return this.count++;
   }
 
-  push(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): number {
+  push(
+    refId: number,
+    colorId: number,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    layer: number,
+    group: number | null,
+  ): number {
     const slot = this.takeSlot();
-    this.flags[slot] = SLOT_LIVE;
+    this.flags[slot] = SLOT_LIVE | groupFlag(group);
     this.refId[slot] = refId;
     this.colorId[slot] = colorId;
     this.x[slot] = x;
     this.z[slot] = z;
     this.yPlates[slot] = yPlates;
     this.rot[slot] = rot;
+    this.layer[slot] = layer;
+    this.group[slot] = group ?? 0;
     this.liveCount++;
     return slot;
+  }
+
+  regroup(slot: number, group: number | null): void {
+    this.flags[slot] = SLOT_LIVE | groupFlag(group);
+    this.group[slot] = group ?? 0;
   }
 
   isLive(slot: number, generation: number): boolean {
@@ -131,6 +173,8 @@ class Chunk {
       z: this.z.subarray(0, n),
       yPlates: this.yPlates.subarray(0, n),
       rot: this.rot.subarray(0, n),
+      layer: this.layer.subarray(0, n),
+      group: this.group.subarray(0, n),
     };
   }
 }
@@ -181,9 +225,21 @@ class SlotHandle implements PlacementHandle {
     return this.chunk.rot[this.liveSlot()] ?? 0;
   }
 
+  get layer(): number {
+    return this.chunk.layer[this.liveSlot()] ?? 0;
+  }
+
+  get group(): number | null {
+    return groupAt(this.chunk, this.liveSlot());
+  }
+
   belongsTo(chunk: Chunk): boolean {
     return chunk === this.chunk;
   }
+}
+
+function checkGroupTag(group: number | null): void {
+  if (!isGroupTag(group)) throw new RangeError(`group ${String(group)} is not a group id`);
 }
 
 export class World {
@@ -202,6 +258,8 @@ export class World {
     z: number,
     yPlates: number,
     rot: number,
+    layer: number,
+    group: number | null,
   ): PlacementHandle {
     if (!isLatticePose(x, z, yPlates)) {
       throw new RangeError(
@@ -209,6 +267,8 @@ export class World {
       );
     }
     if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn 0-3`);
+    if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
+    checkGroupTag(group);
     const chunkX = chunkOf(x);
     const chunkZ = chunkOf(z);
     const key = chunkKey(chunkX, chunkZ);
@@ -218,23 +278,52 @@ export class World {
       this.byKey.set(key, chunk);
       this.ordered.push(chunk);
     }
-    const slot = chunk.push(refId, colorId, x, z, yPlates, rot);
+    const slot = chunk.push(refId, colorId, x, z, yPlates, rot, layer, group);
     this.live++;
     return new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0);
   }
 
+  regroup(handle: PlacementHandle, group: number | null): void {
+    checkGroupTag(group);
+    this.ownChunk(handle).regroup(handle.slot, group);
+  }
+
   remove(handle: PlacementHandle): void {
+    this.ownChunk(handle).release(handle.slot);
+    this.live--;
+  }
+
+  chunks(): ReadonlyArray<ChunkView> {
+    return this.ordered.map((chunk) => chunk.view());
+  }
+
+  has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {
+    if (!isLatticePose(x, z, yPlates)) return false;
+    const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
+    if (!chunk) return false;
+    for (let slot = 0; slot < chunk.count; slot++) {
+      if (
+        ((chunk.flags[slot] ?? 0) & SLOT_LIVE) !== 0 &&
+        chunk.refId[slot] === refId &&
+        chunk.colorId[slot] === colorId &&
+        chunk.x[slot] === x &&
+        chunk.z[slot] === z &&
+        chunk.yPlates[slot] === yPlates &&
+        chunk.rot[slot] === rot
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private ownChunk(handle: PlacementHandle): Chunk {
     const chunk = this.byKey.get(handle.chunkKey);
     if (!chunk || !(handle instanceof SlotHandle) || !handle.belongsTo(chunk) || !handle.live) {
       throw new Error(
         `placement handle (chunk ${handle.chunkKey}, slot ${handle.slot}) is stale or from another world`,
       );
     }
-    chunk.release(handle.slot);
-    this.live--;
-  }
-
-  chunks(): ReadonlyArray<ChunkView> {
-    return this.ordered.map((chunk) => chunk.view());
+    return chunk;
   }
 }

@@ -172,7 +172,7 @@ describe("dragging a fill", () => {
 
     expect(fill.overLimit).toBe(true);
     expect(fill.wanted).toBeGreaterThan(MAX_FILL_TILES);
-    expect(fill.requests(0, 0, 0)).toEqual([]);
+    expect(fill.requests(0, 0, 0, 0)).toEqual([]);
     expect(guides.map((guide) => guide.kind)).toEqual(Array(4).fill("refused"));
   });
 });
@@ -204,21 +204,25 @@ describe("filling tables", () => {
     },
   );
 
-  it("fits a 32 × 32 plate only where a whole one lands on the grid inside the table", () => {
+  it("starts 32 × 32 plates at a table's back-left corner, the first stud inside it, on any grid, and takes only whole ones", () => {
     const plate: LocalBox = { min: [-320, -4, -320], max: [320, 0, 320] };
-    const fill = new FillTool(GUIDE_Y);
-    fill.layTables(plate, 0, 8 * STUD_LDU, tables);
+    const fromCorner = [
+      [160, 660],
+      [800, 660],
+      [1440, 660],
+      [2080, 660],
+      [160, 1300],
+      [800, 1300],
+      [1440, 1300],
+      [2080, 1300],
+    ];
 
-    expect(pivots(fill)).toEqual([
-      [160, 800],
-      [800, 800],
-      [1440, 800],
-      [2080, 800],
-      [160, 1440],
-      [800, 1440],
-      [1440, 1440],
-      [2080, 1440],
-    ]);
+    for (const gridStuds of GRIDS_STUDS) {
+      const fill = new FillTool(GUIDE_Y);
+      fill.layTables(plate, 0, gridStuds * STUD_LDU, tables);
+
+      expect(pivots(fill)).toEqual(fromCorner);
+    }
   });
 });
 
@@ -238,8 +242,8 @@ describe("a settled fill", () => {
       { kind: "refused", ax: 1280, ay: GUIDE_Y, az: 0, bx: 640, by: GUIDE_Y, bz: 640 },
     ]);
     expect(fill.view()).toEqual({ wanted: 3, refused: 1, alreadyThere: 1, overLimit: false });
-    expect(fill.requests(7, 15, 1).map((request) => request.to)).toEqual([
-      { refId: 7, colorId: 15, x: 320, z: 320, yPlates: 3, rot: 1 },
+    expect(fill.requests(7, 15, 1, 4).map((request) => request.to)).toEqual([
+      { refId: 7, colorId: 15, x: 320, z: 320, yPlates: 3, rot: 1, layer: 4, group: null },
     ]);
   });
 });

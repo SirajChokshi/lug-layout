@@ -102,6 +102,7 @@ export type {
   TrackView,
 } from "./edit/track-edit-session.ts";
 export type { TrackBomLine } from "./edit/track-drawing.ts";
+export type { TrackPathScope } from "./edit/track-path-selection.ts";
 export type { TrackSolveStats } from "./edit/solve-samples.ts";
 export type {
   CrossingRampView,
@@ -109,7 +110,6 @@ export type {
   TrackLowClearanceView,
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
-export type { RoadStrokeResult } from "./edit/road-edit-session.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export type { FillView } from "./edit/fill-tool.ts";
 export type {
@@ -118,14 +118,6 @@ export type {
   SaveState,
   WorldFileView,
 } from "./edit/world-session.ts";
-export type { RoadShape } from "@brr/domain";
-export type {
-  RoadKitView,
-  RoadStrandedTile,
-  RoadStrokeView,
-  RoadTileIssue,
-  RoadTileProblem,
-} from "./edit/road-drawing.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
   IImportWorkerPool,
@@ -153,19 +145,45 @@ export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
-export { NO_ROW } from "@brr/domain";
+export { NO_ROW, lowestFreeTableNumber, placedTableCounts, tableName } from "@brr/domain";
 export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
   type IPlanService,
   type NewPlan,
-  type ObstacleInput,
   type PlanPatch,
   type PlanPlacementsView,
   type PlanRowSegment,
   type TableInput,
+  type TableTypeInput,
+  type VenueInput,
 } from "./plan/plan-service.ts";
+export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
+export {
+  DEFAULT_NOTE_STYLE,
+  TEXT_ALONG_OFFSET,
+  TEXT_PROJECTION_FLOATS,
+  TEXT_UP_OFFSET,
+  type INoteEditSession,
+  type NoteEditView,
+  type NoteTextView,
+  type NoteToolView,
+  type RulerEndView,
+  type SelectedNoteView,
+} from "./notes/note-edit-session.ts";
+export {
+  NOTE_TOOL_KINDS,
+  noteToolOf,
+  type NoteDraftKind,
+  type NoteStyle,
+  type NoteToolKind,
+} from "./notes/note-tool.ts";
+export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
+export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
+export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
+export type { ILayerService } from "./layers/layer-service.ts";
+export type { LayerTable } from "@brr/domain";
 export {
   NOT_YET_ASSIGNED,
   UNCHECKED_PLAN_RULES,
@@ -177,12 +195,57 @@ export type {
   IPlanSheetSource,
   PlanSheetShapes,
 } from "./plan/plan-sheet-service.ts";
+export {
+  DEFAULT_OVERLAP_MM,
+  DEFAULT_PIXELS_PER_STUD,
+  MAX_OVERLAP_MM,
+  MAX_PIXELS_PER_STUD,
+  MIN_OVERLAP_MM,
+  MIN_PIXELS_PER_STUD,
+  sheetLayoutProblems,
+  type SheetContent,
+  type SheetFile,
+  type SheetFormat,
+  type SheetLayout,
+  type SheetRequest,
+  type SheetSelection,
+} from "./sheets/sheet-document.ts";
+export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export type { ISheetSets, SheetSet, SheetSetPatch } from "./sheets/sheet-sets.ts";
+export { TILED_SCALE_DENOMINATORS, scaleText } from "./sheets/drawing-scale.ts";
+export {
+  PAPER_SIZES,
+  type OrientationChoice,
+  type PaperId,
+  type PaperSize,
+} from "./sheets/paper.ts";
+export {
+  EVENT_COMMENT_MAX_LENGTH,
+  EVENT_FIELDS,
+  EVENT_LABEL_MAX_LENGTH,
+  eventDraft,
+  type EventDraft,
+  type EventEdit,
+  type EventField,
+  type EventFieldIssue,
+  type IEventDetails,
+} from "./event/event-details.ts";
+export {
+  STUDS_PER_MODULE,
+  sizeMeasures,
+  type ILayoutSize,
+  type LayoutSize,
+  type SizeMeasure,
+  type SizeUnit,
+} from "./event/layout-size.ts";
 export type {
   IssueSeverity,
   LduRect,
   MmRect,
   PlacementKey,
   PlanCheck,
+  PlanAisle,
+  PlanArea,
   PlanIssue,
   PlanObstacle,
   PlanPlacement,
@@ -190,8 +253,14 @@ export type {
   PlanRuleId,
   PlanTable,
   TableTop,
+  TableTurn,
+  TableType,
+  VenueItems,
+  VenueList,
 } from "@brr/domain";
 export {
+  ANNOTATION_SERVICE,
+  NOTE_EDIT_SESSION,
   RUNNING_GEAR,
   BOM_SERVICE,
   OWNED_PARTS,
@@ -212,7 +281,12 @@ export {
   TRAIN_PLAY,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  SHEET_SETS,
+  EVENT_DETAILS,
+  LAYOUT_SIZE,
+  LAYER_SERVICE,
   HOTBAR,
+  NOTICES,
   SCALE_BAR,
   STARTER_WORLDS,
 } from "./tokens.ts";
@@ -229,7 +303,11 @@ export type {
   StarterWorldView,
   WelcomeView,
 } from "./starters/starter-worlds.ts";
-export { TRACK_ITEM_ID } from "./edit/track-edit-session.ts";
+export {
+  defaultTrackTool,
+  TRACK_BLUEPRINT_GROUP,
+  TRACK_PIECE_GROUP,
+} from "./edit/track-edit-session.ts";
 export type {
   RollingDiagnosticsPanel,
   RollingDiagnosticsPartView,
@@ -242,7 +320,6 @@ export type {
   ConnectorSectionView,
   HoverMateCount,
   HoverRefusalHit,
-  HoverWait,
   MagnetOffset,
   PlacedModelView,
   PlacementHover,
@@ -291,6 +368,7 @@ export {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   runEditorAction,
   runPlayAction,
+  shellModeCommand,
   startPlay,
   type CommandGroup,
   type CommandId,
@@ -300,12 +378,28 @@ export {
   type PointerGesture,
   type ShellCommandId,
 } from "./commands/editor-commands.ts";
-export type { Hotbar, IHotbar } from "./commands/hotbar.ts";
+export {
+  SHELL_MODES,
+  enterShellMode,
+  shellModeForTool,
+  shellModeOffered,
+  shownShellMode,
+  type ShellMode,
+} from "./commands/shell-mode.ts";
+export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
+export {
+  modelImportText,
+  modelImportWarns,
+  type INotices,
+  type Notice,
+  type NoticeTone,
+} from "./edit/notices.ts";
 export { hotbarView, type HotbarFootprint, type HotbarSlotView } from "./commands/hotbar-view.ts";
 export { trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  libraryPieceEndText,
   lowClearanceText,
   tallyText,
   toolHints,
@@ -353,31 +447,42 @@ export type {
   TrackEndView,
   TrackGapView,
   TrackRouteView,
+  LoopClosureView,
+  LoopPartCount,
+  TrackLoopsView,
 } from "./edit/track-drawing.ts";
 export { MM_PER_CM, cmText, heightText, studsText } from "./edit/size-labels.ts";
 export type { LabelKind, LabelView } from "./edit/size-labels.ts";
 export type {
   ExtensionKind,
   ExtensionTurn,
+  TrackChoicePiece,
   TrackChoiceView,
   TrackExtendView,
   UnjoinedEndView,
 } from "./edit/track-extension.ts";
 export type { StudTotals } from "./edit/placed-chunks.ts";
-export { CATEGORY_LABEL, PALETTE_CATEGORIES, colorDisplayName } from "./catalog/palette-index.ts";
+export {
+  CATEGORY_LABEL,
+  PALETTE_CATEGORIES,
+  PALETTE_TABS,
+  colorDisplayName,
+} from "./catalog/palette-index.ts";
 export type {
   PaletteCategory,
   PaletteColorChoice,
   PaletteEntry,
   PaletteFilter,
+  PaletteTab,
 } from "./catalog/palette-index.ts";
+export type { LibraryFilterScope } from "./catalog/library-filters.ts";
 export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
   PaletteSearchSnapshot,
   PaletteSection,
-  PaletteTab,
+  PaletteShelf,
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -397,6 +502,13 @@ export type {
   IBomSource,
   OwnVsBuyReport,
 } from "./bom/bom-service.ts";
+export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
+export type {
+  ShoppingGroup,
+  ShoppingLine,
+  ShoppingList,
+  ShoppingSection,
+} from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   CatalogBom,
@@ -419,6 +531,9 @@ export type {
   LibraryPlacementTarget,
   LibraryPlacementView,
 } from "./catalog/library-part-placer.ts";
+export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
+export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
+export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";

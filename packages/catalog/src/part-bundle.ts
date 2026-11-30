@@ -16,6 +16,7 @@ import {
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
   type LibraryPartsFile,
+  type OmrSetsFile,
   type ShadowLibraryIndexRef,
   type ManifestPart,
   type ModelSection,
@@ -24,12 +25,13 @@ import {
   type PartRolling,
   type PartTechnic,
   type PartTopSurface,
+  type PlacedCatalogTrack,
   type PlanOutline,
   type ProducedColors,
   type PrimitiveConnectorTable,
   type RollingDiagnosticsFile,
   type SectionVocabulary,
-  type TrackEnd,
+  type TrackInterlock,
   type Vec3,
 } from "@brr/schema/bundle";
 
@@ -63,7 +65,6 @@ export interface PartShapeAsset {
   readonly boundsMax: Vec3;
   readonly producedColor: number | undefined;
   readonly producedColors: ProducedColors | undefined;
-  readonly trackEnds: ReadonlyArray<TrackEnd> | undefined;
   readonly studPrimitiveIndex: Uint8Array;
   readonly studColors: Uint16Array;
   readonly studMatrices: Float32Array;
@@ -71,6 +72,7 @@ export interface PartShapeAsset {
   readonly rolling: PartRolling | null;
   readonly topSurface: PartTopSurface | null;
   readonly outline: PlanOutline | null;
+  readonly glyph?: Uint8Array;
 }
 
 export interface PartAsset extends PartShapeAsset {
@@ -111,6 +113,7 @@ export interface PartModelLattice {
   readonly phaseZ: number;
   readonly aabbMin: Vec3;
   readonly aabbMax: Vec3;
+  readonly framed: boolean;
 }
 
 export { EMPTY_COLUMN } from "@brr/schema/bundle";
@@ -161,6 +164,7 @@ export interface PartModel {
   readonly partTransforms: Float64Array;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
+  readonly glyph?: Uint8Array;
 }
 
 export type PartVehicle = Omit<ModelVehicle, "body" | "bogies"> & {
@@ -194,6 +198,23 @@ export interface PinnedSectionVocabulary {
   readonly vocabulary: SectionVocabulary;
 }
 
+export interface ImportTrackRail {
+  readonly part: string;
+  readonly heads: ReadonlyArray<readonly [string, string]>;
+}
+
+export interface ImportTrackContext {
+  readonly catalogParts: ReadonlyArray<string>;
+  readonly rails: ReadonlyArray<ImportTrackRail>;
+  readonly railwayWheelsets: ReadonlyArray<{
+    readonly reference: string;
+    readonly wheelset: number;
+  }>;
+  readonly interlock: TrackInterlock;
+  readonly endFaceParts: ReadonlyArray<string>;
+  readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
+}
+
 export interface ImportContext {
   readonly bundleVersion: string;
   readonly source: BundleSource;
@@ -209,6 +230,7 @@ export interface ImportContext {
   readonly translucentCodes: ReadonlyArray<number>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
+  readonly track: ImportTrackContext | null;
   readonly libraryBake: LibraryBakeIndexRef | null;
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
@@ -239,6 +261,7 @@ export interface CatalogColorIds {
 export interface CatalogCrosswalk {
   readonly parts: ReadonlyMap<string, CatalogPartIds>;
   readonly colors: ReadonlyMap<number, CatalogColorIds>;
+  readonly thirdParty: ReadonlyMap<string, string>;
 }
 
 export type BricklinkPartCandidates = Readonly<Record<string, ReadonlyArray<string>>>;
@@ -271,6 +294,7 @@ export interface IPartBundleLoader {
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates>;
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;
 }
 
 export interface IAssetFetcher {

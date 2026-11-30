@@ -13,10 +13,13 @@ import type { IScaleBar } from "./camera/scale-bar.ts";
 import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
+import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
+import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
 import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
+import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
 import type { IPaletteSearch } from "./catalog/palette-search.ts";
 import type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
@@ -27,17 +30,30 @@ import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
+import type { INotices } from "./edit/notices.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
-import type { IRoadEditSession } from "./edit/road-edit-session.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
+import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
 import type { IWorldSession } from "./edit/world-session.ts";
+import type { IEventDetails } from "./event/event-details.ts";
+import type { ILayoutSize } from "./event/layout-size.ts";
 import type { ITableGround } from "./ground/table-ground.ts";
 import type { IImportWorkerPool, ImportWorkerFactory } from "./import/import-worker-pool.ts";
 import type { IModelImporter } from "./import/worker-model-importer.ts";
 import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
+import type { IAnnotationService } from "./notes/annotation-service.ts";
+import type { ILayerService } from "./layers/layer-service.ts";
+import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
+import type { IPlanDrawing } from "./sheets/plan-drawing.ts";
+import type { ISheetComposer } from "./sheets/sheet-composer.ts";
+import type { ISheetWriter } from "./sheets/sheet-document.ts";
+import type { ISheetSets } from "./sheets/sheet-sets.ts";
+import type { ISheetTypeface } from "./sheets/sheet-typeface.ts";
+import type { ISvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
+import type { ISheetTiler } from "./sheets/tile-grid.ts";
 import type { IBomService } from "./bom/bom-service.ts";
 import type { IOwnedParts } from "./bom/owned-parts-service.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
@@ -69,8 +85,8 @@ export const TRACK_WORLD: ServiceIdentifier<ITrackWorld> = Symbol.for("brr.clien
 export const TRACK_EDIT_SESSION: ServiceIdentifier<ITrackEditSession> = Symbol.for(
   "brr.client.TrackEditSession",
 );
-export const ROAD_EDIT_SESSION: ServiceIdentifier<IRoadEditSession> = Symbol.for(
-  "brr.client.RoadEditSession",
+export const TRACK_PATH_SELECTION: ServiceIdentifier<ITrackPathSelection> = Symbol.for(
+  "brr.client.TrackPathSelection",
 );
 export const EDITOR_CAMERA: ServiceIdentifier<IEditorCamera> =
   Symbol.for("brr.client.EditorCamera");
@@ -98,6 +114,10 @@ export const LIBRARY_PART_SEARCH: ServiceIdentifier<ILibraryPartSearch> = Symbol
 export const LIBRARY_PART_PLACER: ServiceIdentifier<ILibraryPartPlacer> = Symbol.for(
   "brr.client.LibraryPartPlacer",
 );
+export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
+  Symbol.for("brr.client.OmrSetSearch");
+export const OMR_SET_PLACER: ServiceIdentifier<IOmrSetPlacer> =
+  Symbol.for("brr.client.OmrSetPlacer");
 export const PALETTE_DRAG: ServiceIdentifier<IPaletteDrag> = Symbol.for("brr.client.PaletteDrag");
 export const PALETTE_PREFETCH: ServiceIdentifier<IPalettePrefetch> = Symbol.for(
   "brr.client.PalettePrefetch",
@@ -130,9 +150,38 @@ export const IMPORT_SCENE: ServiceIdentifier<IImportScene> = Symbol.for("brr.cli
 export const SIM_CLIENT: ServiceIdentifier<ISimClient> = Symbol.for("brr.client.SimClient");
 export const SIM_WORKER_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.client.SimWorkerPort");
 export const PLAN_SERVICE: ServiceIdentifier<IPlanService> = Symbol.for("brr.client.PlanService");
+export const ANNOTATION_SERVICE: ServiceIdentifier<IAnnotationService> = Symbol.for(
+  "brr.client.AnnotationService",
+);
+export const NOTE_EDIT_SESSION: ServiceIdentifier<INoteEditSession> = Symbol.for(
+  "brr.client.NoteEditSession",
+);
+export const LAYER_SERVICE: ServiceIdentifier<ILayerService> =
+  Symbol.for("brr.client.LayerService");
 export const PLAN_SHEET_SERVICE: ServiceIdentifier<IPlanSheetService> = Symbol.for(
   "brr.client.PlanSheetService",
 );
+export const SHEET_TYPEFACE: ServiceIdentifier<ISheetTypeface> = Symbol.for(
+  "brr.client.SheetTypeface",
+);
+export const SHEET_TILER: ServiceIdentifier<ISheetTiler> = Symbol.for("brr.client.SheetTiler");
+export const PLAN_DRAWING: ServiceIdentifier<IPlanDrawing> = Symbol.for("brr.client.PlanDrawing");
+export const SHEET_COMPOSER: ServiceIdentifier<ISheetComposer> = Symbol.for(
+  "brr.client.SheetComposer",
+);
+export const SVG_SHEET_WRITER: ServiceIdentifier<ISvgSheetWriter> = Symbol.for(
+  "brr.client.SvgSheetWriter",
+);
+export const PDF_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
+  "brr.client.PdfSheetWriter",
+);
+export const PNG_SHEET_WRITER: ServiceIdentifier<ISheetWriter> = Symbol.for(
+  "brr.client.PngSheetWriter",
+);
+export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
+export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
+  Symbol.for("brr.client.EventDetails");
+export const LAYOUT_SIZE: ServiceIdentifier<ILayoutSize> = Symbol.for("brr.client.LayoutSize");
 export const RUNNING_GEAR_OVERRIDES: ServiceIdentifier<IRunningGearOverrideStore> = Symbol.for(
   "brr.client.RunningGearOverrides",
 );
@@ -154,7 +203,11 @@ export const PALETTE_MEMORY_STORE: ServiceIdentifier<IPaletteMemoryStore> = Symb
 export const PALETTE_MEMORY: ServiceIdentifier<IPaletteMemory> = Symbol.for(
   "brr.client.PaletteMemory",
 );
+export const LIBRARY_FILTER_STORE: ServiceIdentifier<ILibraryFilterStore> = Symbol.for(
+  "brr.client.LibraryFilterStore",
+);
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
+export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
 );

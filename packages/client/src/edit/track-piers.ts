@@ -1,114 +1,45 @@
-import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
-import type { BundleLod } from "@brr/schema/bundle";
 import {
-  AXIS_NEG_Y,
-  AXIS_POS_Y,
-  ConnectorTable,
-  GENDER_FEMALE,
-  GENDER_MALE,
-  pierCourses,
-  type PlacementPose,
-  type SnapShapes,
-} from "@brr/domain";
+  LIBRARY_PART_CATALOG,
+  PART_BUNDLE_LOADER,
+  type CatalogCrosswalk,
+  type ILibraryPartCatalog,
+  type IPartBundleLoader,
+} from "@brr/catalog";
+import type { BundleLod, LibraryPartsFile, ManifestPart } from "@brr/schema/bundle";
+import { ConnectorTable, type PlacementPose, type SnapMating, type SnapShapes } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import { PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
+import { PLACEABLE_CATALOG, SNAP_MATING, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
 import type { IWorldSession } from "./world-session.ts";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, planeHypot } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, planeHypot } from "@brr/math";
 import type { Placeable } from "./placeable.ts";
+import {
+  pierColors,
+  pierCourse,
+  pierFile,
+  pierKitFor,
+  pierKits,
+  pierStack,
+  solidCourse,
+  type PierCourse,
+  type PierKit,
+} from "./pier-kit.ts";
 import { posedBox, posedCell } from "./placed-chunks.ts";
 import { cellKey } from "./track-obstacles.ts";
 
-const PIER_TALL_PART = "ldraw:3001";
-const PIER_SHORT_PART = "ldraw:3020";
-const PIER_COLOR = 71;
-
-const ORIGIN_INTS = 3;
-const Y = 1;
 const ON_LATTICE = 1;
 const QUARTER_TURNS = 4;
-const LDRAW_PART_PREFIX = "ldraw:";
-
-export interface PierCourse {
-  readonly part: string;
-  readonly topLdu: number;
-  readonly bottomLdu: number;
-}
-
-export interface PierKit {
-  readonly tall: PierCourse;
-  readonly short: PierCourse;
-  readonly color: number;
-}
-
-export interface PierFile {
-  readonly name: string;
-  readonly text: string;
-}
+const X = 0;
+const Y = 1;
+const Z = 2;
+const NOTHING_PRODUCED: ReadonlyArray<number> = [];
 
 export interface PierSite {
   readonly x: number;
   readonly z: number;
   readonly rot: number;
   readonly mates: number;
-}
-
-function faceLdu(
-  table: ConnectorTable,
-  gender: number,
-  axis: number,
-  pick: typeof Math.max,
-): number | null {
-  let face: number | null = null;
-  for (let c = 0; c < table.count; c++) {
-    if (table.gender[c] !== gender || table.axis[c] !== axis) continue;
-    const y = table.origin[c * ORIGIN_INTS + Y] ?? 0;
-    face = face === null ? y : pick(face, y);
-  }
-  if (face === null || face % SIXTEENTHS_PER_LDU !== 0) return null;
-  return face / SIXTEENTHS_PER_LDU;
-}
-
-export function pierCourse(part: string, table: ConnectorTable): PierCourse | null {
-  const topLdu = faceLdu(table, GENDER_MALE, AXIS_POS_Y, Math.max);
-  const bottomLdu = faceLdu(table, GENDER_FEMALE, AXIS_NEG_Y, Math.min);
-  if (topLdu === null || bottomLdu === null) return null;
-  const pitch = topLdu - bottomLdu;
-  if (pitch <= 0 || pitch % PLATE_LDU !== 0) return null;
-  return { part, topLdu, bottomLdu };
-}
-
-function pitchPlates(course: PierCourse): number {
-  return (course.topLdu - course.bottomLdu) / PLATE_LDU;
-}
-
-function courseLine(course: PierCourse, color: number, offsetLdu: number): string {
-  const file = `${course.part.replace(LDRAW_PART_PREFIX, "")}.dat`;
-  return `1 ${color} 0 ${-offsetLdu} 0 1 0 0 0 1 0 0 0 1 ${file}`;
-}
-
-export function pierFile(kit: PierKit, heightPlates: number): PierFile | null {
-  const courses = pierCourses(heightPlates, pitchPlates(kit.tall), pitchPlates(kit.short));
-  if (!courses) return null;
-  const stack = [
-    ...Array.from({ length: courses.tall }, () => kit.tall),
-    ...Array.from({ length: courses.short }, () => kit.short),
-  ];
-  const name = `track-pier-${heightPlates}-plates.ldr`;
-  const lines = [
-    `0 Track pier, ${heightPlates} plates`,
-    `0 Name: ${name}`,
-    "0 Author: Brick Railroad",
-  ];
-  let offset = 0;
-  let below: PierCourse | null = null;
-  for (const course of stack) {
-    if (below) offset += below.topLdu - course.bottomLdu;
-    lines.push(courseLine(course, kit.color, offset));
-    below = course;
-  }
-  return { name, text: `${lines.join("\n")}\n` };
 }
 
 function topStuds(pier: Placeable): ReadonlyArray<readonly [number, number]> {
@@ -189,6 +120,8 @@ export interface PierPiece {
   readonly indices: ReadonlyArray<number>;
   readonly bottomLdu: number;
   readonly antiStuds: Int32Array;
+  readonly heldAntiStuds: Int32Array;
+  readonly trackColor: number | null;
   readonly centreX: number;
   readonly centreZ: number;
 }
@@ -208,35 +141,87 @@ export interface ITrackPiers {
   piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>>;
 }
 
+interface PierParts {
+  readonly kits: ReadonlyArray<PierKit>;
+  readonly produced: (part: string) => ReadonlyArray<number>;
+}
+
 function planOverlap(a: WorldBox, b: WorldBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
 }
 
+function producedColors(
+  file: LibraryPartsFile,
+  crosswalk: CatalogCrosswalk,
+): ReadonlyMap<string, ReadonlyArray<number>> {
+  const { rebrickable, colorCount, colors } = file.parts;
+  const byRebrickable = new Map<string, ReadonlyArray<number>>();
+  let at = 0;
+  for (let i = 0; i < rebrickable.length; i++) {
+    const count = colorCount[i] ?? 0;
+    const element = rebrickable[i] ?? "";
+    if (!byRebrickable.has(element)) byRebrickable.set(element, colors.slice(at, at + count));
+    at += count;
+  }
+  const byPart = new Map<string, ReadonlyArray<number>>();
+  for (const [part, ids] of crosswalk.parts) {
+    const produced = ids.rebrickable === null ? undefined : byRebrickable.get(ids.rebrickable);
+    if (produced) byPart.set(part, produced);
+  }
+  return byPart;
+}
+
+function wholePlatesOnCells({ bounds }: ManifestPart): boolean {
+  const width = bounds.max[X] - bounds.min[X];
+  const depth = bounds.max[Z] - bounds.min[Z];
+  const height = bounds.max[Y] - bounds.min[Y];
+  return (
+    width > 0 &&
+    depth > 0 &&
+    height > 0 &&
+    width % STUD_LDU === 0 &&
+    depth % STUD_LDU === 0 &&
+    height % PLATE_LDU === 0
+  );
+}
+
+function refKey(stack: ReadonlyArray<PierCourse>, colors: ReadonlyArray<number>): string {
+  return stack.map((course, i) => `${course.part}@${colors[i] ?? ""}`).join("/");
+}
+
 @injectable()
 export class TrackPiers implements ITrackPiers {
-  private kit: Promise<PierKit | null> | null = null;
+  private parts: Promise<PierParts> | null = null;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
+    @inject(LIBRARY_PART_CATALOG) private readonly library: ILibraryPartCatalog,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
+    @inject(SNAP_MATING) private readonly mating: SnapMating,
   ) {}
 
   async piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>> {
-    const kit = await this.pierKit();
-    if (!kit) return [];
-    const refs = new Map<number, number | null>();
-    for (const { bottomLdu } of request.pieces) {
-      if (bottomLdu <= 0 || bottomLdu % PLATE_LDU !== 0 || refs.has(bottomLdu)) continue;
-      refs.set(bottomLdu, await this.pierRef(kit, bottomLdu / PLATE_LDU, request.studsChecked));
-    }
+    const { kits, produced } = await this.pierParts();
+    const refs = new Map<string, number | null>();
     const chosen: PlacementPose[] = [];
     const taken: WorldBox[] = [];
     for (const piece of request.pieces) {
-      const refId = refs.get(piece.bottomLdu) ?? null;
+      const { bottomLdu } = piece;
+      if (bottomLdu <= 0 || bottomLdu % PLATE_LDU !== 0) continue;
+      const kit = pierKitFor(kits, piece.heldAntiStuds);
+      const stack = kit && pierStack(kit, bottomLdu / PLATE_LDU);
+      const colors = stack && pierColors(stack, piece.trackColor, produced);
+      if (!kit || !stack || !colors) continue;
+      const key = refKey(stack, colors);
+      if (!refs.has(key)) {
+        const file = pierFile(kit, stack, colors);
+        refs.set(key, file && (await this.pierRef(file.name, file.text, request.studsChecked)));
+      }
+      const refId = refs.get(key) ?? null;
       const pier = refId === null ? null : this.catalog.placeables()[refId];
-      if (refId === null || !pier || pierTopLdu(pier) !== piece.bottomLdu) continue;
+      if (refId === null || !pier || pierTopLdu(pier) !== bottomLdu) continue;
       for (const site of pierSites(pier, piece.antiStuds, piece.centreX, piece.centreZ)) {
         const { x, z, rot } = site;
         const pose = { refId, colorId: PIER_COLOR_ID, x, z, yPlates: ON_THE_TABLE, rot };
@@ -251,36 +236,57 @@ export class TrackPiers implements ITrackPiers {
     return chosen;
   }
 
-  private pierKit(): Promise<PierKit | null> {
-    this.kit ??= this.measureKit().catch((error: unknown) => {
-      this.kit = null;
+  private pierParts(): Promise<PierParts> {
+    this.parts ??= this.measureParts().catch((error: unknown) => {
+      this.parts = null;
       throw error;
     });
-    return this.kit;
+    return this.parts;
   }
 
-  private async measureKit(): Promise<PierKit | null> {
-    const [tall, short] = await Promise.all(
-      [PIER_TALL_PART, PIER_SHORT_PART].map(async (part) => {
-        const loaded = await this.loader.readPartConnectors(PIER_PARTS_LOD, part);
-        if (loaded.kind !== "loaded") return null;
-        return pierCourse(part, ConnectorTable.fromColumns(loaded.connectors, this.shapes, part));
-      }),
+  private async measureParts(): Promise<PierParts> {
+    const [manifest, crosswalk, library] = await Promise.all([
+      this.loader.loadManifest(PIER_PARTS_LOD),
+      this.loader.loadCrosswalk(PIER_PARTS_LOD),
+      this.library.load(),
+    ]);
+    const colors = library
+      ? producedColors(library.file, crosswalk)
+      : new Map<string, ReadonlyArray<number>>();
+    const produced = (part: string) => colors.get(part) ?? NOTHING_PRODUCED;
+    const candidates = manifest.parts.filter(
+      (part) => produced(part.id).length > 0 && wholePlatesOnCells(part),
     );
-    return tall && short ? { tall, short, color: PIER_COLOR } : null;
+    const courses = await Promise.all(candidates.map((part) => this.course(part)));
+    const measured = courses.filter((course): course is PierCourse => course !== null);
+    const assets = await this.loader.loadPartSet(
+      PIER_PARTS_LOD,
+      measured.map((course) => course.part),
+      [],
+    );
+    const solid = measured.filter((course, i) => {
+      const asset = assets.parts[i];
+      return asset !== undefined && asset.id === course.part && solidCourse(course, asset);
+    });
+    return { kits: pierKits(solid, this.mating), produced };
+  }
+
+  private async course(part: ManifestPart): Promise<PierCourse | null> {
+    const loaded = await this.loader.readPartConnectors(PIER_PARTS_LOD, part.id);
+    if (loaded.kind !== "loaded") return null;
+    const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
+    return pierCourse(part.id, table, part.bounds, this.mating, this.shapes);
   }
 
   private async pierRef(
-    kit: PierKit,
-    heightPlates: number,
+    name: string,
+    text: string,
     studsChecked: (item: string) => Promise<void>,
   ): Promise<number | null> {
-    const file = pierFile(kit, heightPlates);
-    if (!file) return null;
-    const bytes = new TextEncoder().encode(file.text);
-    const item = await this.session.addModelFile({ name: file.name, bytes }, "quiet");
-    if (item === null) return null;
-    await studsChecked(item);
-    return this.catalog.itemRefId(item);
+    const bytes = new TextEncoder().encode(text);
+    const added = await this.session.addModelFile({ name, bytes }, "quiet");
+    if (added.kind === "refused") return null;
+    await studsChecked(added.item);
+    return this.catalog.itemRefId(added.item);
   }
 }

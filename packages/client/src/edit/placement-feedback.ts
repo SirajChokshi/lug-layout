@@ -13,16 +13,16 @@ import {
   type ConnectorSectionView,
   type HoverMateCount,
   type HoverRefusalHit,
-  type HoverWait,
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "refused" | "pending" | "waiting";
 
-export type ConnectorBadge = "inferred" | "unverified";
+export type ConnectorBadge = "inferred";
 
 export interface BadgeCount {
   readonly badge: ConnectorBadge;
@@ -32,12 +32,14 @@ export interface BadgeCount {
 export type PlacementLineKind =
   | "pending"
   | "waiting"
+  | "loading"
   | "queued"
   | "refusal"
   | "joints"
   | "snap"
   | "mates"
   | "lift"
+  | "lifts"
   | "turn";
 
 export interface PlacementLine {
@@ -69,6 +71,11 @@ export interface QueuedPlacementView {
   readonly z: number;
 }
 
+export interface LabelledItem {
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface PlacementView extends PlacementModeView {
   readonly mode: string;
   readonly hover: PlacementHoverInput | null;
@@ -77,6 +84,7 @@ export interface PlacementView extends PlacementModeView {
   readonly fillDraft: FillView | null;
   readonly pendingItem: string | null;
   readonly queuedPlacement: QueuedPlacementView | null;
+  readonly catalog: ReadonlyArray<LabelledItem>;
 }
 
 export interface SettleView extends PlacementModeView {
@@ -87,10 +95,16 @@ export interface SettleView extends PlacementModeView {
   readonly ghostRot: number;
   readonly activeItem: string | null;
   readonly ghostSettled: boolean;
+  readonly history: { readonly undoDepth: number };
 }
 
 const PLACE_MODE = "place";
 const SELECT_MODE = "select";
+
+export function itemLabel(catalog: ReadonlyArray<LabelledItem>, id: string | null): string {
+  const label = catalog.find((item) => item.id === id)?.label ?? id ?? "";
+  return label.replaceAll("_", " ");
+}
 
 function heldHover(view: PlacementView): PlacementHoverInput | null {
   if (view.mode !== PLACE_MODE || view.ghostSettled || view.fillDraft !== null) return null;
@@ -139,8 +153,8 @@ function sameAsk(before: SettleView, after: SettleView): boolean {
 export function ghostSettles(before: SettleView, after: SettleView, dropping: boolean): boolean {
   if (after.mode !== PLACE_MODE || before.mode !== PLACE_MODE) return false;
   if (!sameHeldCell(before, after) || !sameAsk(before, after)) return false;
-  if (after.placements !== before.placements)
-    return dropping && after.placements > before.placements;
+  const dropped = dropping && after.history.undoDepth > before.history.undoDepth;
+  if (dropped || after.placements !== before.placements) return dropped;
   return before.ghostSettled;
 }
 
@@ -316,15 +330,8 @@ function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
 
 function badgesOf(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<BadgeCount> {
   let inferred = 0;
-  let unverified = 0;
-  for (const mate of mates) {
-    inferred += mate.inferred;
-    unverified += mate.unverified;
-  }
-  const badges: BadgeCount[] = [];
-  if (inferred > 0) badges.push({ badge: "inferred", connectors: inferred });
-  if (unverified > 0) badges.push({ badge: "unverified", connectors: unverified });
-  return badges.length > 0 ? badges : NO_BADGES;
+  for (const mate of mates) inferred += mate.inferred;
+  return inferred > 0 ? [{ badge: "inferred", connectors: inferred }] : NO_BADGES;
 }
 
 function joined(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<HoverMateCount> {
@@ -361,7 +368,6 @@ function searching(placement: PlacementHover | null): boolean {
 function placementTone(hover: PlacementHoverInput): PlacementTone {
   const { placement } = hover;
   if (hover.waiting) return "waiting";
-  if (placement?.waitingOn) return placement.waitingOn.failed ? "refused" : "waiting";
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
@@ -377,6 +383,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
   if (!placement.accepted) {
     lines.push(line("refusal", hover.refusal ?? UNPLACEABLE));
   } else {
+    if (placement.lifts.length > 0) {
+      lines.push(line("lifts", `Click lifts ${plates(placement.lifts.length)}`));
+    }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
     if (kindLines.length > 1) lines.push(line("joints", jointsText(placement.joints)));
@@ -407,42 +416,42 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
   return feedback;
 }
 
-function waitLine({ placed, failed }: HoverWait): PlacementLine {
-  const model = placed.label || placed.item;
-  return failed
-    ? line("refusal", `${UNPLACEABLE}: ${model}'s connector data didn't load`)
-    : line("waiting", `Waiting for ${model}'s connector data…`);
-}
-
 export function queuedText({ x, z }: QueuedPlacementView): string {
-  return `Queued: placing at ${x}, ${z} when ready`;
+  return `Queued at ${studsText(x)}, ${studsText(z)}`;
 }
 
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
   return view.pendingItem === null ? placementTone(hover) : "waiting";
 }
 
-function heldLines(
-  view: PlacementView,
-  hover: PlacementHoverInput,
-  tone: PlacementTone,
-): PlacementLine[] {
+function heldLines(hover: PlacementHoverInput, tone: PlacementTone): PlacementLine[] {
   const { placement } = hover;
-  if (view.pendingItem !== null) return [];
   if (hover.waiting) return [line("waiting", hover.waiting)];
-  if (placement?.waitingOn) return [waitLine(placement.waitingOn)];
   if (tone === "pending") return [line("pending", FINDING_A_FIT)];
   if (placement) return placementLines(hover, placement);
   return hover.refusal === null ? [] : [line("refusal", hover.refusal)];
 }
 
+function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFeedback {
+  const queued = view.queuedPlacement;
+  const loading = line("loading", `Loading ${itemLabel(view.catalog, pendingItem)}…`);
+  return {
+    tone: "waiting",
+    mode: chosenMode(view),
+    lines: queued ? [line("queued", queuedText(queued)), loading] : [loading],
+  };
+}
+
 function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const group = heldGroup(view);
   if (group) return groupFeedback(view, group);
+  if (view.mode === PLACE_MODE && view.pendingItem !== null) {
+    return loadingFeedback(view, view.pendingItem);
+  }
   const hover = heldHover(view);
   if (!hover) return null;
-  const tone = heldTone(view, hover);
-  const lines = heldLines(view, hover, tone);
+  const tone = placementTone(hover);
+  const lines = heldLines(hover, tone);
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));
@@ -450,7 +459,8 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
 }
 
 export function showsLate(placementLine: PlacementLine): boolean {
-  return placementLine.kind === "pending" || placementLine.kind === "waiting";
+  const { kind } = placementLine;
+  return kind === "pending" || kind === "waiting" || kind === "loading";
 }
 
 export function badgeText(badge: BadgeCount): string {

@@ -7,6 +7,7 @@ import {
   type ConnectorPacks,
   CreditTableFile,
   CrosswalkFile,
+  decodePlanGlyph,
   FarMeshGltfDocument,
   GltfDocument,
   LibraryBakePin,
@@ -14,6 +15,7 @@ import {
   ShadowLibraryPin,
   LibraryPartsFile,
   ModelFile,
+  OmrSetsFile,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -22,7 +24,7 @@ import {
   SectionVocabularyFile,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
@@ -35,6 +37,7 @@ import { THUMBNAIL_PX } from "./thumbnails/rasterizer.ts";
 export const MANIFEST_FILE = "manifest.json";
 export const CROSSWALK_FILE = "crosswalk.json";
 export const LIBRARY_PARTS_FILE = "library-parts.json";
+export const OMR_SETS_FILE = "omr-sets.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 
@@ -169,15 +172,25 @@ export async function attachCrosswalk(directory: string, crosswalk: unknown): Pr
   );
 }
 
-export async function attachLibraryParts(directory: string, libraryParts: unknown): Promise<void> {
+async function attachSearchFile(
+  directory: string,
+  entry: "libraryParts" | "omrSets",
+  file: string,
+  contents: unknown,
+): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  await writeFile(join(directory, LIBRARY_PARTS_FILE), JSON.stringify(libraryParts));
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, libraryParts: { file: LIBRARY_PARTS_FILE } }, null, 2)}\n`,
-  );
+  await writeFile(join(directory, file), JSON.stringify(contents));
+  await writeFile(manifestPath, `${JSON.stringify({ ...compiled, [entry]: { file } }, null, 2)}\n`);
+}
+
+export function attachLibraryParts(directory: string, libraryParts: unknown): Promise<void> {
+  return attachSearchFile(directory, "libraryParts", LIBRARY_PARTS_FILE, libraryParts);
+}
+
+export function attachOmrSets(directory: string, omrSets: unknown): Promise<void> {
+  return attachSearchFile(directory, "omrSets", OMR_SETS_FILE, omrSets);
 }
 
 function addressedFiles(raw: unknown, renamed: ReadonlyMap<string, string>): unknown {
@@ -311,6 +324,11 @@ export async function publishBundle(
   for (const { id, file } of partTable.parts) {
     servedParts.set(id, decodeDeclared(GltfDocument, glbJson(await publish(file), file), file));
   }
+  for (const { glyph } of [...partTable.parts, ...manifest.models]) {
+    if (glyph === undefined) continue;
+    const decoded = decodePlanGlyph(await publish(glyph.file));
+    if (!decoded.ok) throw new Error(`${glyph.file}: ${issueText(decoded.issues)}`);
+  }
   const diagnosticsRef = manifest.rollingDiagnostics;
   if (diagnosticsRef === undefined) throw new Error(`${manifestPath} names no rolling diagnostics`);
   const diagnosticsBytes = await readFile(join(directory, diagnosticsRef.file));
@@ -374,12 +392,13 @@ export async function publishBundle(
     JSON.parse((await publish(manifest.crosswalk.file)).toString("utf8")),
     manifest.crosswalk.file,
   );
-  if (manifest.libraryParts !== undefined) {
-    decodeDeclared(
-      LibraryPartsFile,
-      JSON.parse((await publish(manifest.libraryParts.file)).toString("utf8")),
-      manifest.libraryParts.file,
-    );
+  const searchFiles = [
+    [LibraryPartsFile, manifest.libraryParts],
+    [OmrSetsFile, manifest.omrSets],
+  ] as const;
+  for (const [schema, ref] of searchFiles) {
+    if (ref === undefined) continue;
+    decodeDeclared(schema, JSON.parse((await publish(ref.file)).toString("utf8")), ref.file);
   }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [

@@ -10,7 +10,6 @@
   "parts": [
     {
       "id": "3811",
-      "role": "ground",
       "displayColor": {
         "ldraw": 2,
         "source": "3811 elements 381128, 4219692 in Green; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -71,7 +70,6 @@
     },
     {
       "id": "3857",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3857",
         "colors": [
@@ -132,7 +130,6 @@
     },
     {
       "id": "3867",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3867",
         "colors": [
@@ -197,7 +194,6 @@
     },
     {
       "id": "4186",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "4186",
         "colors": [
@@ -250,7 +246,6 @@
     },
     {
       "id": "3334",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3334",
         "colors": [
@@ -275,7 +270,6 @@
     },
     {
       "id": "3497",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3497",
         "colors": [
@@ -288,7 +282,6 @@
     },
     {
       "id": "3865",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "3865",
         "colors": [
@@ -337,7 +330,6 @@
     },
     {
       "id": "4187",
-      "role": "ground",
       "producedColors": {
         "rebrickable": "4187",
         "colors": [
@@ -362,7 +354,6 @@
     },
     {
       "id": "44336p04",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44336pr0004 element 4277471 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -379,7 +370,6 @@
     },
     {
       "id": "44336p01",
-      "role": "road",
       "displayColor": {
         "ldraw": 2,
         "source": "44336pr0001 elements 4179968, 4219946 in Green; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -396,7 +386,6 @@
     },
     {
       "id": "44341p02",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44341pr0002 element 4277472 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -413,7 +402,6 @@
     },
     {
       "id": "44342p02",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44342pr0002 element 4277476 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -430,7 +418,6 @@
     },
     {
       "id": "44343p03",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "44343pr0003 element 4277477 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -447,7 +434,6 @@
     },
     {
       "id": "30225b",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "30225 element 4507668 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -464,7 +450,6 @@
     },
     {
       "id": "69958",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "69958 element 6325635 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -485,7 +470,6 @@
     },
     {
       "id": "71772",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "71772 element 6325431 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -518,7 +502,6 @@
     },
     {
       "id": "71772p01",
-      "role": "road",
       "displayColor": {
         "ldraw": 72,
         "source": "71772pr0001 element 6328358 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -535,7 +518,6 @@
     },
     {
       "id": "2358p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2358pr0002",
         "colors": [
@@ -548,7 +530,6 @@
     },
     {
       "id": "80547",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2358pr0001",
         "colors": [
@@ -561,7 +542,6 @@
     },
     {
       "id": "2359p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2359pr0002",
         "colors": [
@@ -574,7 +554,6 @@
     },
     {
       "id": "2359p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "2359pr0003",
         "colors": [
@@ -587,7 +566,6 @@
     },
     {
       "id": "309p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "309pr0003",
         "colors": [
@@ -600,7 +578,6 @@
     },
     {
       "id": "425p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "425pr0001",
         "colors": [
@@ -613,7 +590,6 @@
     },
     {
       "id": "4478p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "4478pr0001",
         "colors": [
@@ -626,7 +602,6 @@
     },
     {
       "id": "44336p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44336pr0002",
         "colors": [
@@ -639,7 +614,6 @@
     },
     {
       "id": "44336p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44336pr0003",
         "colors": [
@@ -652,7 +626,6 @@
     },
     {
       "id": "44341p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44341pr0001",
         "colors": [
@@ -665,7 +638,6 @@
     },
     {
       "id": "44342p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44342pr0001",
         "colors": [
@@ -678,7 +650,6 @@
     },
     {
       "id": "44343p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44343pr0001",
         "colors": [
@@ -691,7 +662,6 @@
     },
     {
       "id": "44343p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "44343pr0002",
         "colors": [
@@ -704,7 +674,6 @@
     },
     {
       "id": "51595",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595",
         "colors": [
@@ -721,7 +690,6 @@
     },
     {
       "id": "51595p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0003",
         "colors": [
@@ -734,7 +702,6 @@
     },
     {
       "id": "51595p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0004",
         "colors": [
@@ -747,7 +714,6 @@
     },
     {
       "id": "51595p03",
-      "role": "road",
       "producedColors": {
         "rebrickable": "51595pr0002",
         "colors": [
@@ -760,7 +726,6 @@
     },
     {
       "id": "608p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "608pr0002",
         "colors": [
@@ -773,7 +738,6 @@
     },
     {
       "id": "6099p02",
-      "role": "road",
       "producedColors": {
         "rebrickable": "6099pr0002",
         "colors": [
@@ -786,7 +750,6 @@
     },
     {
       "id": "611p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "611pr0001",
         "colors": [
@@ -799,7 +762,6 @@
     },
     {
       "id": "612p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "612pr0001",
         "colors": [
@@ -816,7 +778,6 @@
     },
     {
       "id": "613p01",
-      "role": "road",
       "producedColors": {
         "rebrickable": "613pr0001",
         "colors": [
@@ -828,24 +789,7 @@
       }
     },
     {
-      "id": "53401",
-      "role": "track",
-      "displayColor": {
-        "ldraw": 72,
-        "source": "53401 element 4279714 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
-      }
-    },
-    {
-      "id": "53400",
-      "role": "track",
-      "displayColor": {
-        "ldraw": 72,
-        "source": "53400 element 4279717 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
-      }
-    },
-    {
       "id": "74746",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "74746 element 4235339 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -853,7 +797,6 @@
     },
     {
       "id": "74747",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "74747 element 4235341 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -861,7 +804,6 @@
     },
     {
       "id": "75541-f1",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "75541 element 4493796 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -869,7 +811,6 @@
     },
     {
       "id": "75541-f2",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "75541 element 4493796 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -877,7 +818,6 @@
     },
     {
       "id": "75542-f1",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "75542 element 4493797 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -885,15 +825,27 @@
     },
     {
       "id": "75542-f2",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "75542 element 4493797 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
       }
     },
     {
+      "id": "53401",
+      "displayColor": {
+        "ldraw": 72,
+        "source": "53401 element 4279714 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
+      }
+    },
+    {
+      "id": "53400",
+      "displayColor": {
+        "ldraw": 72,
+        "source": "53400 element 4279717 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
+      }
+    },
+    {
       "id": "32087",
-      "role": "track",
       "displayColor": {
         "ldraw": 72,
         "source": "32087 element 4493794 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -901,7 +853,6 @@
     },
     {
       "id": "4515",
-      "role": "detail",
       "displayColor": {
         "ldraw": 72,
         "source": "4515 element 4211027 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -909,7 +860,6 @@
     },
     {
       "id": "3297",
-      "role": "detail",
       "displayColor": {
         "ldraw": 72,
         "source": "3297 element 4261715 in Dark Bluish Gray; Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)"
@@ -933,7 +883,8 @@
       "set": {
         "name": "Level Crossing",
         "year": 2010,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["City", "Trains"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -946,7 +897,8 @@
       "set": {
         "name": "Corner Garage",
         "year": 2019,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Modular Buildings"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -959,7 +911,8 @@
       "set": {
         "name": "Green Grocer",
         "year": 2008,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Modular Buildings"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -972,7 +925,8 @@
       "set": {
         "name": "Market Street",
         "year": 2007,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Modular Buildings"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -991,7 +945,8 @@
       "set": {
         "name": "Pet Shop",
         "year": 2011,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Modular Buildings"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1004,7 +959,8 @@
       "set": {
         "name": "Train Station",
         "year": 1996,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1017,7 +973,8 @@
       "set": {
         "name": "Metro Station",
         "year": 1991,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1030,7 +987,8 @@
       "set": {
         "name": "Cargo Station",
         "year": 1995,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1043,7 +1001,8 @@
       "set": {
         "name": "Train Level Crossing",
         "year": 2003,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Town", "World City"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1056,7 +1015,8 @@
       "set": {
         "name": "Burlington Northern Santa Fe Locomotive",
         "year": 2004,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1069,7 +1029,8 @@
       "set": {
         "name": "Caboose",
         "year": 2001,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1082,7 +1043,8 @@
       "set": {
         "name": "Santa Fe Super Chief",
         "year": 2002,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1095,7 +1057,8 @@
       "set": {
         "name": "Santa Fe Cars - Set II (Dining, Observation, or Sleeping Car)",
         "year": 2002,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1108,7 +1071,8 @@
       "set": {
         "name": "Santa Fe Cars - Set I (Mail or Baggage Car)",
         "year": 2002,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1121,7 +1085,8 @@
       "set": {
         "name": "Locomotive",
         "year": 2002,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1134,7 +1099,8 @@
       "set": {
         "name": "Open Freight Wagon",
         "year": 2001,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1147,7 +1113,8 @@
       "set": {
         "name": "Tanker",
         "year": 2001,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
     },
     {
@@ -1160,125 +1127,11 @@
       "set": {
         "name": "Hopper Wagon",
         "year": 2001,
-        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, retrieved 2026-11-16)"
+        "theme": ["Train", "9V"],
+        "source": "Rebrickable database export sets.csv.gz (sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739) and themes.csv.gz (sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c), retrieved 2026-11-16"
       }
-    },
-    {
-      "name": "mils-plain",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-plain.ldr",
-      "sha256": "6dfa4abcc61a039f68b068ce3e65f5166db318a2151dbf9e56f53b956b5fabb7",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-road-straight",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-road-straight.ldr",
-      "sha256": "64aa9e203560042c52f53413d1d35beb13365c20baf955fa7cc321df5568d9c4",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-road-curve",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-road-curve.ldr",
-      "sha256": "e32f769a5ab8d5e789660399eb679f30c333bdd00b8c3554a9e95ed67e1c25f7",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-road-t-junction",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-road-t-junction.ldr",
-      "sha256": "7753e1d4bd0e6b40d6b5374b2b326fcb0e6fcfd2a100531ab3ea404bc6029460",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-road-crossroads",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-road-crossroads.ldr",
-      "sha256": "77abeb64c886858668550a0f6e0a166b5aededbae5974ad5adbafeac667ac5a5",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-track-straight",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-track-straight.ldr",
-      "sha256": "ff6c944ca1f97e645d57bbfdd569bdff2dae2faae8fe3e651d5dc84118dc4883",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-track-curve",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-track-curve.ldr",
-      "sha256": "e835315d85900aaa7b98619b5525cbf5e715b056fac052a573f684c78efb4060",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-path-straight",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-path-straight.ldr",
-      "sha256": "440bb1c256dcb00f95408934446832160495e07caaba0b4bd4671e21a169f662",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-path-curve",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-path-curve.ldr",
-      "sha256": "a6f8534676735a8b7eade0947cd1173d9a952a9f94682282faff979deabb2e6e",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-river-straight",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-river-straight.ldr",
-      "sha256": "6f4bf830e27298edafc19087f2d1ef7da3c981e6bed087263e6db1db5543467c",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-river-curve",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-river-curve.ldr",
-      "sha256": "3750d71510a8f48b8741724eefe91d1045526eea0315f1003463781ca621307d",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: MILS module template (MILS rows of docs/verified-facts.md: 32x32 studs, 4-plate surface, corner 2x2 and 1x4 Technic joins, paths, earth tracks, paved roads and rivers centred on the edge at their cited widths and heights) laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin; every part and colour is a produced Rebrickable element listed in that profile, from the Rebrickable database export elements.csv.gz (sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, retrieved 2026-11-16)",
-      "retrieved": "2026-11-17"
-    },
-    {
-      "name": "mils-rail-straight",
-      "origin": "generated",
-      "role": "mils-module",
-      "file": "../../docs/verified-facts/scenes/mils-rail-straight.ldr",
-      "sha256": "7b63602ba8305e3539f7ec64c2274bff8d05ea4cd910561f6e8e8b294264d244",
-      "source": "generated by tools/asset-pipeline `cli.ts facts`: rail module template, a project rule and not MILS (MILS has no train rules, S5): the MILS basic terrain module with one pair of 9V straights centred on two opposite edges, laid from the exact connector poses in docs/verified-facts/track-catalog.json so its ends sit on the edge centres; laid out from tools/asset-pipeline/src/mils/mils-profile.json with part extents measured at the pin, every part and colour a produced Rebrickable element listed there",
-      "retrieved": "2026-11-17"
     }
   ],
-  "vehicleParts": {
-    "bogiePivots": ["4092a.dat", "4092b.dat"],
-    "pivotPins": ["connect4.dat"],
-    "wheelsets": ["2878c01.dat"],
-    "wheels": ["2879.dat"],
-    "couplers": ["73092.dat", "2959c01.dat"]
-  },
   "audit": [
     {
       "group": "track-9v",
@@ -1356,61 +1209,6 @@
     {
       "group": "train-motor",
       "parts": ["87574", "88002", "88011", "28740"]
-    },
-    {
-      "group": "mils-module",
-      "parts": [
-        "3811",
-        "3003",
-        "3701",
-        "2465",
-        "6112",
-        "6111",
-        "3008",
-        "3009",
-        "3010",
-        "3622",
-        "3004",
-        "3005",
-        "3001",
-        "91405",
-        "92438",
-        "3027",
-        "3028",
-        "3033",
-        "3036",
-        "3958",
-        "3029",
-        "3030",
-        "3035",
-        "3032",
-        "3031",
-        "2445",
-        "3832",
-        "3034",
-        "3795",
-        "3020",
-        "3021",
-        "3022",
-        "3460",
-        "3666",
-        "3710",
-        "3623",
-        "3024",
-        "90498",
-        "10202",
-        "1751",
-        "69729",
-        "87079",
-        "26603",
-        "3068b",
-        "6636",
-        "2431",
-        "63864",
-        "3069b",
-        "3070b",
-        "74746"
-      ]
     }
   ],
   "connectivitySource": {
@@ -1487,6 +1285,18 @@
         "part_relationships.csv.gz",
         "part_categories.csv.gz"
       ]
+    },
+    {
+      "name": "rebrickable-sets",
+      "use": "sets",
+      "describes": "Rebrickable database export of 2026-07-13 (cdn.rebrickable.com/media/downloads), mirrored unmodified: every set's number, name, year, theme and part count, and the theme tree, which the library's set search lists OMR models by",
+      "source": {
+        "kind": "github-mirror",
+        "repo": "domdfcoding/rebrickable-db",
+        "commit": "ad9943ccaf97ab9043686d6d94a9cfdb944217d4",
+        "root": "rebrickable_db/data"
+      },
+      "files": ["sets.csv.gz", "themes.csv.gz"]
     },
     {
       "name": "ldraw-part-categories",

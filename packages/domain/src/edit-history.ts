@@ -1,8 +1,17 @@
 import { isLatticePose, isRot90, type Pose16 } from "@brr/math";
+import type { NoteChange } from "./notes/note-state.ts";
+import type { EventRecordV2 } from "@brr/schema/world";
+import type {
+  GroupAction,
+  GroupChange,
+  GroupRetag,
+  GroupTableChange,
+} from "./groups/group-table.ts";
+import type { LayerAction, LayerChange } from "./layers/layer-table.ts";
 import type { PlanState } from "./plan/plan-region.ts";
 import { ConsistLayout, type ConsistHandle, type ConsistPose } from "./rail/consist-layout.ts";
 import { INT8_MAX, INT8_MIN } from "./track/track-layout.ts";
-import type { PlacementHandle, World } from "./world.ts";
+import { isGroupTag, isLayerId, type PlacementHandle, type World } from "./world.ts";
 
 const QUARTER_TURNS = 4;
 
@@ -12,11 +21,14 @@ export type EditKind =
   | "rotate"
   | "move"
   | "remove"
-  | "road"
   | "lay-track"
   | "throw-switch"
   | "plan"
-  | "open-plan";
+  | "note"
+  | "open-plan"
+  | "event"
+  | "layer"
+  | "group";
 export type HistoryStep = "do" | "undo" | "redo";
 
 export interface TrackPieceAt {
@@ -25,7 +37,15 @@ export interface TrackPieceAt {
   readonly pose: Pose16;
   readonly yPlates: number;
   readonly rise: number;
+  readonly layer: number;
+  readonly group: number | null;
 }
+
+export interface LayerLocks {
+  isLocked(layer: number): boolean;
+}
+
+const NOTHING_LOCKED: LayerLocks = { isLocked: () => false };
 
 export interface TrackChange {
   readonly lift: ReadonlyArray<TrackPieceAt>;
@@ -39,12 +59,24 @@ export interface PlanChange {
   readonly after: PlanState;
 }
 
+export interface EventChange {
+  readonly before: EventRecordV2 | null;
+  readonly after: EventRecordV2 | null;
+}
+
 export type EditSummary =
-  | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" }
+  | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
   | { readonly kind: "throw-switch"; readonly switchAt: number }
-  | { readonly kind: "road" | "fill"; readonly placements: number }
-  | { readonly kind: "lay-track"; readonly pieces: number }
-  | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number };
+  | { readonly kind: "fill"; readonly placements: number }
+  | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
+  | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
+  | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
+  | {
+      readonly kind: "group";
+      readonly action: GroupAction;
+      readonly names: ReadonlyArray<string>;
+      readonly members: number;
+    };
 
 export interface PlacementPose {
   readonly refId: number;
@@ -55,19 +87,37 @@ export interface PlacementPose {
   readonly rot: number;
 }
 
+export interface PlacementTags {
+  readonly layer: number;
+  readonly group: number | null;
+}
+
+export interface TaggedPose extends PlacementPose, PlacementTags {}
+
 export interface PlacementRef {
   readonly handle: PlacementHandle | null;
 }
 
+export interface PoseChange {
+  readonly before: PlacementPose | null;
+  readonly after: PlacementPose | null;
+}
+
+export interface PlacementFollower {
+  follow(changes: ReadonlyArray<PoseChange>): NoteChange | null;
+}
+
+const NOTHING_FOLLOWS: PlacementFollower = { follow: () => null };
+
 export interface PlacementRequest {
   readonly placement: PlacementRef | null;
-  readonly to: PlacementPose | null;
+  readonly to: TaggedPose | null;
 }
 
 export interface AppliedChange {
   readonly placement: PlacementRef;
-  readonly from: PlacementPose | null;
-  readonly to: PlacementPose | null;
+  readonly from: TaggedPose | null;
+  readonly to: TaggedPose | null;
   readonly removed: PlacementHandle | null;
   readonly added: PlacementHandle | null;
 }
@@ -91,7 +141,13 @@ export interface AppliedEdit {
   readonly consists: ReadonlyArray<AppliedConsistChange>;
   readonly track: TrackChange;
   readonly plan: PlanChange | null;
+  readonly notes: NoteChange | null;
+  readonly event: EventChange | null;
+  readonly layers: LayerChange | null;
+  readonly groups: AppliedGroupChange | null;
 }
+
+export type AppliedGroupChange = GroupChange<PlacementRef>;
 
 class Ref implements PlacementRef {
   handle: PlacementHandle | null = null;
@@ -107,8 +163,8 @@ class TrainRef implements ConsistRef {
 
 interface Change {
   readonly ref: Ref;
-  readonly before: PlacementPose | null;
-  readonly after: PlacementPose | null;
+  readonly before: TaggedPose | null;
+  readonly after: TaggedPose | null;
 }
 
 interface ConsistChange {
@@ -123,9 +179,13 @@ interface Edit {
   readonly consists: ReadonlyArray<ConsistChange>;
   readonly track: TrackChange;
   readonly plan: PlanChange | null;
+  readonly notes: NoteChange | null;
+  readonly event: EventChange | null;
+  readonly layers: LayerChange | null;
+  readonly groups: GroupChange<Ref> | null;
 }
 
-function poseOf(handle: PlacementHandle): PlacementPose {
+function poseOf(handle: PlacementHandle): TaggedPose {
   return {
     refId: handle.refId,
     colorId: handle.colorId,
@@ -133,27 +193,37 @@ function poseOf(handle: PlacementHandle): PlacementPose {
     z: handle.z,
     yPlates: handle.yPlates,
     rot: handle.rot,
+    layer: handle.layer,
+    group: handle.group,
   };
 }
 
-function checkPose(pose: PlacementPose): void {
+function checkTags({ layer, group }: PlacementTags): void {
+  if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
+  if (!isGroupTag(group)) throw new RangeError(`group ${String(group)} is not a group id`);
+}
+
+function checkPose(pose: TaggedPose): void {
   if (!isLatticePose(pose.x, pose.z, pose.yPlates)) {
     throw new RangeError(
       `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) is not an integer pose within int32 x/z and int16 yPlates`,
     );
   }
   if (!isRot90(pose.rot)) throw new Error(`rotation ${pose.rot} is not a quarter turn 0-3`);
+  checkTags(pose);
 }
 
 function checkTrackPieces(pieces: ReadonlyArray<TrackPieceAt>, role: keyof TrackChange): void {
   let previous = -1;
-  for (const { index, piece, yPlates, rise } of pieces) {
+  for (const at of pieces) {
+    const { index, piece, yPlates, rise } = at;
     if (!Number.isInteger(index) || index <= previous) {
       throw new RangeError(`track ${role} indices must be ascending non-negative integers`);
     }
     if (!Number.isInteger(piece) || piece < 0) {
       throw new RangeError(`track piece ${piece} is not a catalog index`);
     }
+    checkTags(at);
     if (!isLatticePose(0, 0, yPlates)) {
       throw new RangeError(`track height ${yPlates} plates is not an int16`);
     }
@@ -174,21 +244,74 @@ function summary(edit: Edit): EditSummary {
     case "move":
     case "remove":
     case "plan":
+    case "note":
+    case "event":
       return { kind: edit.kind };
     case "throw-switch":
       return { kind: edit.kind, switchAt: edit.track.lay[0]?.index ?? 0 };
-    case "road":
     case "fill":
       return { kind: edit.kind, placements: edit.changes.length };
     case "lay-track":
-      return { kind: edit.kind, pieces: edit.track.lay.length };
+      return { kind: edit.kind, pieces: edit.track.lay.length, lifted: edit.track.lift.length };
     case "open-plan":
       return { kind: edit.kind, placements: edit.changes.length, pieces: edit.track.lay.length };
+    case "layer": {
+      const change = edit.layers;
+      if (!change) throw new Error("a layer edit carries no layer change");
+      const name = change.after.layer(change.layer)?.name ?? "";
+      return { kind: edit.kind, action: change.action, name };
+    }
+    case "group": {
+      const change = edit.groups;
+      if (!change) throw new Error("a group edit carries no group change");
+      const named = change.action === "group" ? change.after : change.before;
+      return {
+        kind: edit.kind,
+        action: change.action,
+        names: change.groups.map((id) => named.group(id)?.name ?? ""),
+        members: change.placements.length + change.pieces.length,
+      };
+    }
     default: {
       const unhandled: never = edit.kind;
       throw new Error(`unhandled edit ${String(unhandled)}`);
     }
   }
+}
+
+function lockedLayerOf(
+  locks: LayerLocks,
+  changes: ReadonlyArray<Change>,
+  track: TrackChange,
+): number | null {
+  for (const { before, after } of changes) {
+    if (before && locks.isLocked(before.layer)) return before.layer;
+    if (after && locks.isLocked(after.layer)) return after.layer;
+  }
+  for (const piece of track.lift) if (locks.isLocked(piece.layer)) return piece.layer;
+  for (const piece of track.lay) if (locks.isLocked(piece.layer)) return piece.layer;
+  return null;
+}
+
+function lockedRetagLayer<P>(locks: LayerLocks, change: GroupChange<P>): number | null {
+  const retags: ReadonlyArray<GroupRetag<unknown>> = [...change.placements, ...change.pieces];
+  for (const { layer } of retags) if (locks.isLocked(layer)) return layer;
+  return null;
+}
+
+function reversed<M>(retag: GroupRetag<M>): GroupRetag<M> {
+  return { ...retag, from: retag.to, to: retag.from };
+}
+
+function checkRetags(retags: ReadonlyArray<GroupRetag<unknown>>): void {
+  for (const retag of retags) {
+    checkTags({ layer: retag.layer, group: retag.from });
+    checkTags({ layer: retag.layer, group: retag.to });
+  }
+}
+
+export function layOnLayer(change: TrackChange, layer: number): TrackChange {
+  return { lift: change.lift, lay: change.lay.map((piece) => ({ ...piece, layer, group: null })) };
 }
 
 export class EditHistory {
@@ -198,6 +321,8 @@ export class EditHistory {
   constructor(
     private readonly world: World,
     private readonly trains: ConsistLayout = new ConsistLayout(),
+    private readonly follower: PlacementFollower = NOTHING_FOLLOWS,
+    private readonly locks: LayerLocks = NOTHING_LOCKED,
   ) {}
 
   get undoDepth(): number {
@@ -232,7 +357,7 @@ export class EditHistory {
     return ref;
   }
 
-  place(pose: PlacementPose): AppliedEdit {
+  place(pose: TaggedPose): AppliedEdit {
     return this.commit("place", [{ placement: null, to: pose }]);
   }
 
@@ -243,6 +368,10 @@ export class EditHistory {
       consists: [{ ref: new TrainRef(this), before: null, after: pose }],
       track: NO_TRACK_CHANGE,
       plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
     });
   }
 
@@ -255,6 +384,10 @@ export class EditHistory {
       consists: [{ ref, before: ref.handle.pose, after: pose }],
       track: NO_TRACK_CHANGE,
       plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
     });
   }
 
@@ -267,6 +400,54 @@ export class EditHistory {
       consists: [{ ref, before: ref.handle.pose, after: null }],
       track: NO_TRACK_CHANGE,
       plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+    });
+  }
+
+  layerEdit(change: LayerChange): AppliedEdit {
+    return this.record({
+      kind: "layer",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: change,
+      groups: null,
+    });
+  }
+
+  regroup(change: GroupChange<PlacementRef>): AppliedEdit {
+    checkRetags(change.placements);
+    checkRetags(change.pieces);
+    const seen = new Set<Ref>();
+    const placements = change.placements.map((retag) => {
+      const ref = this.own(retag.member);
+      if (seen.has(ref)) throw new Error("a group edit names the same placement twice");
+      seen.add(ref);
+      const handle = this.liveHandle(ref);
+      if (handle.group !== retag.from || handle.layer !== retag.layer) {
+        throw new Error("a group edit's placement isn't tagged as the edit says");
+      }
+      return { ...retag, member: ref };
+    });
+    const owned: GroupChange<Ref> = { ...change, placements };
+    const locked = lockedRetagLayer(this.locks, owned);
+    if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
+    return this.record({
+      kind: "group",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: owned,
     });
   }
 
@@ -286,6 +467,7 @@ export class EditHistory {
     requests: ReadonlyArray<PlacementRequest>,
     track: TrackChange = NO_TRACK_CHANGE,
     plan: PlanChange | null = null,
+    groups: GroupTableChange | null = null,
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -303,7 +485,47 @@ export class EditHistory {
       seen.add(ref);
       changes.push({ ref, before: poseOf(this.liveHandle(ref)), after: request.to });
     }
-    return this.record({ kind, changes, consists: [], track, plan });
+    const locked = lockedLayerOf(this.locks, changes, track);
+    if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
+    return this.record({
+      kind,
+      changes,
+      consists: [],
+      track,
+      plan,
+      notes: this.follower.follow(changes),
+      event: null,
+      layers: null,
+      groups: groups && { ...groups, placements: [], pieces: [] },
+    });
+  }
+
+  annotate(notes: NoteChange): AppliedEdit {
+    return this.record({
+      kind: "note",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes,
+      event: null,
+      layers: null,
+      groups: null,
+    });
+  }
+
+  editEvent(change: EventChange): AppliedEdit {
+    return this.record({
+      kind: "event",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: change,
+      layers: null,
+      groups: null,
+    });
   }
 
   private record(edit: Edit): AppliedEdit {
@@ -367,7 +589,7 @@ export class EditHistory {
       const from = backwards ? change.after : change.before;
       const to = backwards ? change.before : change.after;
       const added = to
-        ? this.world.add(to.refId, to.colorId, to.x, to.z, to.yPlates, to.rot)
+        ? this.world.add(to.refId, to.colorId, to.x, to.z, to.yPlates, to.rot, to.layer, to.group)
         : null;
       if (added) change.ref.handle = added;
       changes.push({ placement: change.ref, from, to, removed: removed[index] ?? null, added });
@@ -375,6 +597,14 @@ export class EditHistory {
     const track = backwards ? { lift: edit.track.lay, lay: edit.track.lift } : edit.track;
     const plan =
       backwards && edit.plan ? { before: edit.plan.after, after: edit.plan.before } : edit.plan;
+    const notes =
+      backwards && edit.notes ? { before: edit.notes.after, after: edit.notes.before } : edit.notes;
+    const event =
+      backwards && edit.event ? { before: edit.event.after, after: edit.event.before } : edit.event;
+    const layers =
+      backwards && edit.layers
+        ? { ...edit.layers, before: edit.layers.after, after: edit.layers.before }
+        : edit.layers;
     return {
       kind: edit.kind,
       step,
@@ -382,6 +612,31 @@ export class EditHistory {
       consists: this.applyConsists(edit, step),
       track,
       plan,
+      notes,
+      event,
+      layers,
+      groups: this.applyGroups(edit, step),
+    };
+  }
+
+  private applyGroups(edit: Edit, step: HistoryStep): AppliedGroupChange | null {
+    const change = edit.groups;
+    if (!change) return null;
+    const backwards = step === "undo";
+    const placements = change.placements.map((retag) => {
+      const handle = retag.member.handle;
+      if (!handle?.live) throw new Error("edit history is out of step with the world");
+      const turned = backwards ? reversed(retag) : retag;
+      this.world.regroup(handle, turned.to);
+      return turned;
+    });
+    if (!backwards) return { ...change, placements };
+    return {
+      ...change,
+      before: change.after,
+      after: change.before,
+      placements,
+      pieces: change.pieces.map(reversed),
     };
   }
 
