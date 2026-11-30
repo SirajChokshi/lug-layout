@@ -62,10 +62,10 @@ const HTTP_NOT_FOUND = 404;
 const LOD = "standard";
 const TECHNIC_PART = "ldraw:52031";
 const UNBUNDLED_PART = "ldraw:3023b";
-const INFERRED_ONLY_PART = "ldraw:1751";
-const INFERRED_ONLY_FILE = "parts/1751.dat";
-const INFERRED_ONLY_FACES = 25;
-const OUTSIDE_PINNED_LIBRARY = "brr-renamed-1751.dat";
+const INFERRED_ONLY_PART = "ldraw:45708";
+const INFERRED_ONLY_FILE = "parts/45708.dat";
+const INFERRED_ONLY_FACES = 2;
+const OUTSIDE_PINNED_LIBRARY = "brr-renamed-45708.dat";
 const ROTATED_REFERENCE = "26047.dat";
 const ROTATED_PART = "brr-rotated-26047.dat";
 const ROTATION_DEGREES = 37;
@@ -271,6 +271,7 @@ it("gives a bundle part the same connector table from the catalog loader as when
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   });
@@ -360,6 +361,7 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -537,6 +539,7 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
           translucentColors: context.translucentCodes,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
+          track: null,
         },
       },
     });
@@ -635,7 +638,7 @@ it("infers at import, for a custom brick with 3001's geometry, official 3001's p
   });
 });
 
-it("reads a custom part's shadow files through the shadow library the request names, and keeps them in the asset cache for a later worker that can't reach it", async () => {
+it("reads a custom part's shadow files through the shadow library the request names, and keeps them and the file's plan glyph in the asset cache for a later worker that can't reach it", async () => {
   const context = await (await bundleLoader()).importContext(LOD);
   const { repo, commit, root } = context.source;
   mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
@@ -674,6 +677,7 @@ it("reads a custom part's shadow files through the shadow library the request na
         translucentColors: context.translucentCodes,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
+        track: null,
       },
     },
   };
@@ -692,6 +696,9 @@ it("reads a custom part's shadow files through the shadow library the request na
   expect(first.report.parts.map((part) => part.kind)).toEqual(["custom"]);
   expect(table?.source).toContain(CONNECTOR_SOURCE.shadow);
   expect(later.connectors).toEqual(first.connectors);
+  expect([first, later].map((result) => result.report.glyphFromCache)).toEqual([false, true]);
+  expect(first.bake?.glyph).toBeInstanceOf(Uint8Array);
+  expect(later.bake?.glyph).toEqual(first.bake?.glyph);
 });
 
 const standardBundleRoot = new URL(
@@ -797,6 +804,7 @@ it("imports with the compiler and LDraw library the request names and the worker
           .filter((color) => color.alpha < OPAQUE_ALPHA)
           .map((color) => color.code),
         vehicles: manifest.compiler.vehicles ?? null,
+        track: null,
         tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
         primitives: manifest.compiler.primitives ?? null,
         sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },

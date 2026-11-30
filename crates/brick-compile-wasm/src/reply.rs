@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use brick_compile::affine::Vec3;
 use brick_compile::authored::AUTHORED_RULE_VERSION;
+use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::cover::{CellsCause, ModelCover};
 use brick_compile::flatten::FlattenError;
 use brick_compile::inline::InlineComparison;
@@ -130,6 +131,10 @@ pub enum Reply {
     },
     #[serde(rename = "rejected")]
     StudioRejected { kind: &'static str, message: String },
+    #[serde(rename = "read")]
+    BlueBrickRead { map: BlueBrickMap },
+    #[serde(rename = "rejected")]
+    BlueBrickRejected { kind: &'static str, message: String },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
@@ -153,11 +158,19 @@ pub enum Reply {
         vehicles: Option<Vec<VehicleHeader>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicle_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        glyph: Option<Range>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        glyph_issue: Option<String>,
         phases: BakePhases,
         blobs: Blobs,
     },
     #[serde(rename = "failed")]
     BakeFailed { message: String },
+    #[serde(rename = "rides")]
+    WheelsetRides { wheelsets: serde_json::Value },
+    #[serde(rename = "geometry")]
+    TrackGeometry { result: serde_json::Value },
     #[serde(rename = "error")]
     Error { message: String },
 }
@@ -301,6 +314,9 @@ pub enum PartOutcome {
         reference: String,
         glb: Range,
         record: Option<Range>,
+        glyph: Option<Range>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        glyph_issue: Option<String>,
         file: String,
         header: Section,
         files: usize,
@@ -375,6 +391,8 @@ pub struct Lattice {
     phase_layer_studs: usize,
     phase_layer_agreeing: usize,
     aabb: Aabb,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    framed: bool,
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -388,6 +406,7 @@ impl From<&ModelLattice> for Lattice {
                 min: lattice.aabb_min,
                 max: lattice.aabb_max,
             },
+            framed: lattice.framed,
         }
     }
 }
@@ -537,6 +556,15 @@ impl From<StudioArchive> for Reply {
                     text: file.text,
                 })
                 .collect(),
+        }
+    }
+}
+
+impl From<BlueBrickError> for Reply {
+    fn from(error: BlueBrickError) -> Self {
+        Reply::BlueBrickRejected {
+            kind: error.kind(),
+            message: error.to_string(),
         }
     }
 }

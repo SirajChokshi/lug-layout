@@ -4,7 +4,15 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { emptyFacts, PlanDelta, type PlanIssue, type TrackChange } from "@brr/domain";
+import {
+  emptyFacts,
+  layMoves,
+  PlanDelta,
+  runMoves,
+  solveClosure,
+  type PlanIssue,
+  type TrackChange,
+} from "@brr/domain";
 import {
   CHUNK_LDU,
   STUD_LDU,
@@ -51,13 +59,12 @@ const PLASTIC_CURVE = "ldraw:53400";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
-const MODEL_LABEL_AT = "at 0, 1280";
+const MODEL_LABEL_AT = "at stud 0, 64";
 const FAR_EAST_STUDS = 600n;
 const ROOM_DEPTH_MM = 3000;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
-const UNCHECKED_ENDS = "so the plan can't check their ends or join anything to them.";
-const UNVERIFIED_POSES =
-  "whose connector poses are unverified: they're derived from the part file but not certified, so their joins are only as exact as those poses.";
+const UNCHECKED_ENDS = "off exact track poses";
+const UNVERIFIED_POSES = "poses unverified";
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -230,6 +237,8 @@ function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): Track
       pose,
       yPlates: 0,
       rise: 0,
+      layer: 0,
+      group: null,
     })),
   };
 }
@@ -302,7 +311,7 @@ it("reports each open end of a user's model's own track and of laid track in the
     rule: "trackOpenEnd",
     severity: "error",
     placements,
-    message: `Open track end at ${planAt(x, MODEL_AT.z)} on ${label}: nothing joins it.`,
+    message: `Open end at ${planAt(x, MODEL_AT.z)} on ${label}`,
   });
   expect(placed).toEqual([
     openEnd(west, model, `My 9V run ${MODEL_LABEL_AT}`),
@@ -327,13 +336,13 @@ it.each([
     label: "My kinked run",
     pieces: [studPose(0n, 0n, 0), studPose(16n, 0n, 4)],
     open: [WEST_END, SOUTH_END],
-    join: `Two track ends of My kinked run ${MODEL_LABEL_AT} meet at ${KINK} but don't join: their headings are 90° off a straight join.`,
+    join: `Two ends of My kinked run ${MODEL_LABEL_AT} meet 90° off at ${KINK}`,
   },
   {
     label: "My junction",
     pieces: [studPose(0n, 0n, 0), studPose(16n, 0n, 0), studPose(16n, 0n, 4)],
     open: [WEST_END, planAt(MODEL_AT.x + 32 * STUD_LDU, MODEL_AT.z), SOUTH_END],
-    join: `3 track ends of My junction ${MODEL_LABEL_AT} meet at ${KINK}, so none of them joins: a track end joins exactly one other.`,
+    join: `3 ends of My junction ${MODEL_LABEL_AT} meet at ${KINK}`,
   },
 ])(
   "reports the track ends of $label that meet without joining as one error, and not also as open ends",
@@ -353,7 +362,7 @@ it.each([
       ...open.map((end) => [
         "trackOpenEnd",
         "error",
-        `Open track end at ${end} on ${label} ${MODEL_LABEL_AT}: nothing joins it.`,
+        `Open end at ${end} on ${label} ${MODEL_LABEL_AT}`,
       ]),
       ["trackJoin", "error", join],
     ]);
@@ -365,8 +374,22 @@ it("counts a point where laid track meets without joining only in a room one of 
   at.plans.removeTable(at.planId, at.tableId);
   const corner = { chunk: 1, sizeMm: 80 };
   const layL = () => {
-    commit(at, at.drawing.pieceChange(catalogIndex(STRAIGHT), studPose(22n, 47n, 0), 0));
-    commit(at, at.drawing.pieceChange(catalogIndex(STRAIGHT), studPose(22n, 47n, 12), 0));
+    commit(
+      at,
+      at.drawing.arrangementChange(
+        at.drawing.arrangementOfPiece(catalogIndex(STRAIGHT)),
+        studPose(22n, 47n, 0),
+        0,
+      ),
+    );
+    commit(
+      at,
+      at.drawing.arrangementChange(
+        at.drawing.arrangementOfPiece(catalogIndex(STRAIGHT)),
+        studPose(22n, 47n, 12),
+        0,
+      ),
+    );
   };
   layL();
   const wholeRoom = at.plans.issues(at.planId).map((issue) => issue.rule);
@@ -404,16 +427,8 @@ it("joins a user's model's plastic curves to its straight on their unverified co
   expect(
     at.plans.issues(at.planId).map((issue) => [issue.rule, issue.severity, issue.message]),
   ).toEqual([
-    [
-      "trackOpenEnd",
-      "error",
-      `Open track end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}: nothing joins it.`,
-    ],
-    [
-      "trackOpenEnd",
-      "error",
-      `Open track end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}: nothing joins it.`,
-    ],
+    ["trackOpenEnd", "error", `Open end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}`],
+    ["trackOpenEnd", "error", `Open end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}`],
     [
       "trackUnverified",
       "warning",
@@ -436,20 +451,12 @@ it("warns that a user's model holds a straight turned off the exact track field,
   expect(
     at.plans.issues(at.planId).map((issue) => [issue.rule, issue.severity, issue.message]),
   ).toEqual([
-    [
-      "trackOpenEnd",
-      "error",
-      `Open track end at ${WEST_END} on My bent run ${MODEL_LABEL_AT}: nothing joins it.`,
-    ],
-    [
-      "trackOpenEnd",
-      "error",
-      `Open track end at ${KINK} on My bent run ${MODEL_LABEL_AT}: nothing joins it.`,
-    ],
+    ["trackOpenEnd", "error", `Open end at ${WEST_END} on My bent run ${MODEL_LABEL_AT}`],
+    ["trackOpenEnd", "error", `Open end at ${KINK} on My bent run ${MODEL_LABEL_AT}`],
     [
       "trackUnidentified",
       "warning",
-      `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight placed where no exact track pose fits, ${UNCHECKED_ENDS}`,
+      `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
     ],
   ]);
 });
@@ -458,7 +465,11 @@ it("counts a track row only in a plan whose room holds its piece, keeps the plan
   const at = room();
   commit(
     at,
-    at.drawing.pieceChange(catalogIndex(RIGHT_SWITCH), studPose(FAR_EAST_STUDS, 0n, 0), 0),
+    at.drawing.arrangementChange(
+      at.drawing.arrangementOfPiece(catalogIndex(RIGHT_SWITCH)),
+      studPose(FAR_EAST_STUDS, 0n, 0),
+      0,
+    ),
   );
   const outside = { issues: at.plans.issueCount(at.planId), boxes: at.backend.boxes.length };
   const grownMm = 8000;
@@ -468,7 +479,14 @@ it("counts a track row only in a plan whose room holds its piece, keeps the plan
   });
   const grown = at.plans.issues(at.planId);
   const boxes = at.backend.boxes;
-  commit(at, at.drawing.pieceChange(catalogIndex(STRAIGHT), studPose(-FAR_EAST_STUDS, 0n, 0), 0));
+  commit(
+    at,
+    at.drawing.arrangementChange(
+      at.drawing.arrangementOfPiece(catalogIndex(STRAIGHT)),
+      studPose(-FAR_EAST_STUDS, 0n, 0),
+      0,
+    ),
+  );
   const laidOutside = { issues: at.plans.issues(at.planId), boxes: at.backend.boxes };
   const lever = at.drawing.switchLevers()[0];
   const thrown = lever ? at.drawing.switchThrow(lever.placement) : null;
@@ -476,13 +494,123 @@ it("counts a track row only in a plan whose room holds its piece, keeps the plan
   commit(at, thrown.change);
 
   expect(outside).toEqual({ issues: 0, boxes: 0 });
-  expect(endLabels(grown)).toEqual(
-    Array(3).fill("Train Track 9V Switch Right Straight #1: nothing joins it."),
-  );
+  expect(endLabels(grown)).toEqual(Array(3).fill("Train Track 9V Switch Right Straight #1"));
   expect(boxes).toHaveLength(3);
   expect(laidOutside.issues).toBe(grown);
   expect(laidOutside.boxes).toBe(boxes);
   expect(endLabels(at.plans.issues(at.planId))).toEqual(
-    Array(3).fill("Train Track 9V Switch Right Branching #1: nothing joins it."),
+    Array(3).fill("Train Track 9V Switch Right Branching #1"),
   );
+});
+
+const ENTRY = 0;
+const STRAIGHT_EXIT = 1;
+const DIVERGING_EXIT = 2;
+
+function connectorOf(partId: string, connector: number): Pose16 {
+  const pose = catalogPieceOf(bundle, partId).connectors[connector]?.pose;
+  if (!pose) throw new Error(`${partId} has no connector ${connector}`);
+  return pose;
+}
+
+function closingRun(at: Room, from: Pose16, to: Pose16): Array<readonly [string, Pose16]> {
+  const { kit } = at.drawing;
+  const closure = solveClosure(kit, from, to);
+  if (closure.kind !== "exact") throw new Error(`no exact closure: ${closure.kind}`);
+  return layMoves(from, runMoves(kit, closure.run)).placed.map(
+    ({ piece, placement }) => [piece.id, placement] as const,
+  );
+}
+
+function layAt(at: Room, pieces: ReadonlyArray<readonly [string, Pose16]>): TrackChange {
+  const first = at.drawing.pieceCount;
+  return {
+    lift: [],
+    lay: pieces.map(([partId, pose], k) => ({
+      index: first + k,
+      piece: catalogIndex(partId),
+      pose,
+      yPlates: 0,
+      rise: 0,
+      layer: 0,
+      group: null,
+    })),
+  };
+}
+
+function throatOfBalloon(): ReadonlyArray<readonly [string, Pose16]> {
+  const turnout = studPose(0n, 0n, 0);
+  return [
+    [RIGHT_SWITCH, turnout],
+    [
+      STRAIGHT,
+      attachPose16(
+        connectorOf(STRAIGHT, 1),
+        composePose16(turnout, connectorOf(RIGHT_SWITCH, ENTRY)),
+      ),
+    ],
+  ];
+}
+
+function listedNames(names: ReadonlyArray<string>): string {
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
+function reversingRows(at: Room) {
+  return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackReversing");
+}
+
+it("warns once about a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
+  const at = room();
+  const throat = userModel("My balloon throat", throatOfBalloon());
+  place(at, throat);
+  const loop = layAt(at, closingRun(at, endFacing(at.drawing, 0), endFacing(at.drawing, 1)));
+  commit(at, loop);
+  const closed = reversingRows(at);
+  const middle = loop.lay[Math.floor(loop.lay.length / 2)];
+  if (!middle) throw new Error("the loop laid nothing");
+  commit(at, { lift: [middle], lay: [] });
+  const broken = reversingRows(at);
+  commit(at, { lift: [], lay: [middle] });
+
+  const laidNames = loop.lay.map(
+    ({ piece, index }) => `${bundle.trackCatalog.pieces[piece]?.title ?? ""} #${index + 1}`,
+  );
+  expect(closed).toEqual([
+    {
+      rule: "trackReversing",
+      severity: "warning",
+      placements: [
+        ...loop.lay.map(({ index }) => at.drawing.footprintAt(index).key),
+        { chunkKey: throat.model.handle.chunkKey, slot: 0 },
+      ],
+      message: `Reversing loop through ${listedNames([...laidNames, `My balloon throat ${MODEL_LABEL_AT}`])}, ${WEST_END}`,
+    },
+  ]);
+  expect(broken).toEqual([]);
+  expect(reversingRows(at)).toEqual(closed);
+});
+
+it("warns once about a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
+  const at = room();
+  const throat = throatOfBalloon();
+  const [turnout] = throat;
+  if (!turnout) throw new Error("no switch");
+  const loop = closingRun(
+    at,
+    composePose16(turnout[1], connectorOf(RIGHT_SWITCH, STRAIGHT_EXIT)),
+    composePose16(turnout[1], connectorOf(RIGHT_SWITCH, DIVERGING_EXIT)),
+  );
+  place(at, userModel("My balloon", [...throat, ...loop]));
+
+  expect(reversingRows(at)).toEqual([
+    {
+      rule: "trackReversing",
+      severity: "warning",
+      placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
+      message: `Reversing loop through My balloon ${MODEL_LABEL_AT}, ${WEST_END}`,
+    },
+  ]);
 });

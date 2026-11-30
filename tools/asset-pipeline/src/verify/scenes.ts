@@ -2,12 +2,7 @@ import { applyToPoint, IDENTITY, type Affine } from "../ldraw/affine.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { INHERIT_COLOR } from "../ldraw/walk.ts";
 import type { BaseplateMeasurement } from "./geometry.ts";
-import {
-  findTrackEnds,
-  PART_FRAME_HEADING_GRID,
-  type MarkerEnd,
-  type TrackEndMarker,
-} from "../track/track-ends.ts";
+import { findTrackEnds, PART_FRAME_HEADING_GRID, type TrackEndPose } from "../track/track-ends.ts";
 
 const DECIMALS = 6;
 const SCENE_AUTHOR = "Brick Railroad tools/asset-pipeline (cli.ts facts)";
@@ -28,7 +23,10 @@ export function translated(m: Affine, x: number, z: number): Affine {
   return [m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], x, 0, z];
 }
 
-function placedEnds(ends: ReadonlyArray<MarkerEnd>, transform: Affine): ReadonlyArray<MarkerEnd> {
+function placedEnds(
+  ends: ReadonlyArray<TrackEndPose>,
+  transform: Affine,
+): ReadonlyArray<TrackEndPose> {
   const rotation = translated(transform, 0, 0);
   return ends.map((end) => {
     const [x, , z] = applyToPoint(transform, [end.x, 0, end.z]);
@@ -37,7 +35,11 @@ function placedEnds(ends: ReadonlyArray<MarkerEnd>, transform: Affine): Readonly
   });
 }
 
-function attachByEnd(ends: ReadonlyArray<MarkerEnd>, joinEnd: number, target: MarkerEnd): Affine {
+function attachByEnd(
+  ends: ReadonlyArray<TrackEndPose>,
+  joinEnd: number,
+  target: TrackEndPose,
+): Affine {
   const end = ends[joinEnd];
   if (end === undefined) throw new Error(`no end ${joinEnd}`);
   const angle = target.outward + Math.PI - end.outward;
@@ -72,7 +74,7 @@ export function toLdraw(
   ].join("\n");
 }
 
-function farthestEnd(ends: ReadonlyArray<MarkerEnd>, from: MarkerEnd): MarkerEnd {
+function farthestEnd(ends: ReadonlyArray<TrackEndPose>, from: TrackEndPose): TrackEndPose {
   const sorted = ends.toSorted(
     (p, q) => Math.hypot(q.x - from.x, q.z - from.z) - Math.hypot(p.x - from.x, p.z - from.z),
   );
@@ -81,13 +83,10 @@ function farthestEnd(ends: ReadonlyArray<MarkerEnd>, from: MarkerEnd): MarkerEnd
   return far;
 }
 
-export function switchParallelScene(
-  library: LdrawLibrary,
-  markers: ReadonlyArray<TrackEndMarker>,
-): string {
-  const switchEnds = findTrackEnds(library, "75541-f2", markers);
-  const curveEnds = findTrackEnds(library, "74747", markers);
-  const straightEnds = findTrackEnds(library, "74746", markers);
+export function switchParallelScene(library: LdrawLibrary): string {
+  const switchEnds = findTrackEnds(library, "75541-f2");
+  const curveEnds = findTrackEnds(library, "74747");
+  const straightEnds = findTrackEnds(library, "74746");
   const byX = [...switchEnds].toSorted((p, q) => p.x - q.x);
   const entry = byX[0];
   const exits = byX
@@ -101,7 +100,7 @@ export function switchParallelScene(
   const curve = attachByEnd(curveEnds, 1, diverging);
   placements.push({ part: "74747", transform: curve });
   const curveExit = farthestEnd(placedEnds(curveEnds, curve), diverging);
-  let tip = straightExit;
+  let tip: TrackEndPose = straightExit;
   for (let segment = 0; segment < STRAIGHTS_AFTER_SWITCH; segment += 1) {
     const straight = attachByEnd(straightEnds, 0, tip);
     placements.push({ part: "74746", transform: straight });

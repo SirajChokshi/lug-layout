@@ -14,8 +14,10 @@
     "typecheck": "tsc -p tsconfig.json",
     "facts": "node src/cli.ts facts",
     "colors": "node src/cli.ts colors",
+    "sets": "node src/cli.ts sets",
     "ldraw-library": "node src/library/cli.ts",
     "library-bake": "node src/library-bake/cli.ts",
+    "third-party-track": "node src/third-party/cli.ts",
     "test": "vitest run"
   },
   "dependencies": {

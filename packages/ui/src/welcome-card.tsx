@@ -69,11 +69,7 @@ export function WelcomeCard({
         data-opening={view.opening ?? ""}
       >
         <h2 id="welcome-title">Start a layout</h2>
-        <p className="welcome-intro">
-          Open a starter world and have a train running in under a minute. Each one opens as a new
-          world of your own, built from real parts, so you can change anything in it.
-        </p>
-        {reading && <p className="welcome-note">Loading the starter worlds…</p>}
+        {reading && <p className="welcome-note">Loading…</p>}
         <ul className="starter-list">
           {view.starters.map((starter) => (
             <StarterButton key={starter.id} starters={starters} starter={starter} view={view} />

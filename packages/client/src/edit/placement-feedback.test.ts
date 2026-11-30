@@ -80,10 +80,13 @@ function model(label: string, x: number): PlacedModelView {
 const PINNED = model("custom-modular-pinned", 0);
 const HOLED = model("custom-modular-holes", 320);
 const BASEPLATE = model("Baseplate 32 x 32", 0);
-const ROAD = model("Baseplate 32 x 32 Road 6-Stud Straight", -320);
-const UNLABELLED_ROAD = { ...model("", -320), item: "custom:road-loop.mpd" };
 const WAITING = { settled: false, turnSettled: false, accepted: false, hit: null };
+const SHAPES_WAIT = "Waiting for part shapes to check Baseplate 32 x 32 against Market Street…";
 const QUEUED = { queuedPlacement: { x: -320, z: 320 } };
+const LOADING_BASEPLATE = {
+  pendingItem: "ldraw:3811@2",
+  catalog: [{ id: "ldraw:3811@2", label: "Baseplate_32_x_32, Green" }],
+};
 
 function mate(
   kind: ConnectorKindView,
@@ -92,7 +95,6 @@ function mate(
   partners: ReadonlyArray<PlacedModelView>,
   status: {
     readonly inferred?: number;
-    readonly unverified?: number;
     readonly jointIds?: ReadonlyArray<number>;
   } = {},
 ): HoverMateCount {
@@ -104,7 +106,6 @@ function mate(
     jointIds: new Set(status.jointIds ?? Array.from({ length: joints }, (_, joint) => joint)),
     partners,
     inferred: status.inferred ?? 0,
-    unverified: status.unverified ?? 0,
   };
 }
 
@@ -122,6 +123,7 @@ function hover(
     fillDraft: null,
     pendingItem: null,
     queuedPlacement: null,
+    catalog: [],
     placementMode: "assist",
     placementModeOverride: false,
     hover: {
@@ -134,6 +136,7 @@ function hover(
         joints: distinctJoints(placement.mates ?? []),
         lifted: false,
         restsOn: [],
+        lifts: [],
         turnBlocksSnap: false,
         turnMates: [],
         turnJoints: distinctJoints(placement.turnMates ?? []),
@@ -143,7 +146,6 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
-        waitingOn: null,
         ...placement,
       },
     },
@@ -185,14 +187,12 @@ it.each([
     lines: ["1 pin hole takes 1 axle from custom-modular-pinned"],
   },
   {
-    name: "a plain sliding tube, partners of mixed kinds, with unverified connectors",
+    name: "a plain sliding tube with partners of mixed kinds",
     placement: {
-      mates: [mate(BAR_TUBE, [FRICTION_PIN, AXLE_END], 2, [PINNED, HOLED], { unverified: 3 })],
+      mates: [mate(BAR_TUBE, [FRICTION_PIN, AXLE_END], 2, [PINNED, HOLED])],
     },
     tone: "mates",
-    lines: [
-      "2 round sockets take connectors from custom-modular-pinned and custom-modular-holes (3 unverified)",
-    ],
+    lines: ["2 round sockets take connectors from custom-modular-pinned and custom-modular-holes"],
   },
   {
     name: "a pose lifted onto a baseplate, with an inferred mate",
@@ -206,18 +206,21 @@ it.each([
     lines: ["1 axle goes in (1 inferred)", "Lands 3 plates up on Baseplate 32 x 32"],
   },
   {
-    name: "a refusal naming the hit part by id when its label is empty, and a turn that would meet unverified pins",
+    name: "a model whose own plates take the place of two plates under it, which it offers to lift",
+    placement: { lifts: [BASEPLATE, model("Baseplate 32 x 32", 640)] },
+    tone: "fits",
+    lines: ["Click lifts 2 plates"],
+  },
+  {
+    name: "a refusal naming the hit part by id when its label is empty, and a turn that would meet pins",
     placement: {
       accepted: false,
       hit: { ...HIT, partLabel: "" },
       turnBlocksSnap: true,
-      turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED], { unverified: 2 })],
+      turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])],
     },
     tone: "refused",
-    lines: [
-      `${HELD} would overlap ldraw:3700's bounds in Market Street at cell 16, -7`,
-      "Turn it to meet the pins (2 unverified)",
-    ],
+    lines: [`${HELD} overlaps ldraw:3700 in Market Street`, "Turn it to meet the pins"],
   },
   {
     name: "a precise hover still carrying a magnet, a mate with no joints and a lift of no plates, none of which it claims",
@@ -268,18 +271,18 @@ it.each([
     lines: [],
   },
   {
-    name: "stacked stud kinds that read alike as one line counting their distinct joints, badges summed, no lead line, no partner named and the support named from what it rests on",
+    name: "stacked stud kinds that read alike as one line counting their distinct joints, no lead line, no partner named and the support named from what it rests on",
     placement: {
       pose: { x: 0, z: 0, yPlates: 3, rot: 0 },
       lifted: true,
       restsOn: [PINNED],
       mates: [
-        mate(BRICK_SOCKET, [STUD], 3, [], { jointIds: [0, 1, 2], unverified: 1 }),
-        mate(PLATE_SOCKET, [STUD], 2, [], { jointIds: [2, 3], unverified: 2 }),
+        mate(BRICK_SOCKET, [STUD], 3, [], { jointIds: [0, 1, 2] }),
+        mate(PLATE_SOCKET, [STUD], 2, [], { jointIds: [2, 3] }),
       ],
     },
     tone: "mates",
-    lines: ["4 studs hold it (3 unverified)", "Lands 3 plates up on custom-modular-pinned"],
+    lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
   },
   {
     name: "kinds that read alike but name different partners as their own lines under the lead line",
@@ -306,28 +309,18 @@ it.each([
     lines: ["Turn it to snap here"],
   },
   {
-    name: "a wait on a neighbour's connector data, naming the neighbour and nothing else",
-    placement: { ...WAITING, waitingOn: { placed: ROAD, failed: false } },
+    name: "a wait on part shapes, naming what it waits for and nothing else",
+    placement: WAITING,
+    view: { hover: { refusal: null, waiting: SHAPES_WAIT, placement: null } },
     tone: "waiting",
-    lines: ["Waiting for Baseplate 32 x 32 Road 6-Stud Straight's connector data…"],
+    lines: [SHAPES_WAIT],
   },
   {
-    name: "a neighbour whose connector data failed to load, as a refusal that names it",
-    placement: { ...WAITING, settled: true, waitingOn: { placed: ROAD, failed: true } },
-    tone: "refused",
-    lines: [
-      "Can't place here: Baseplate 32 x 32 Road 6-Stud Straight's connector data didn't load",
-    ],
-  },
-  {
-    name: "a click queued while waiting on a neighbour with no label, the wait last and named by the neighbour's id",
-    placement: { ...WAITING, waitingOn: { placed: UNLABELLED_ROAD, failed: false } },
-    view: QUEUED,
+    name: "a click queued while waiting on part shapes, the wait last",
+    placement: WAITING,
+    view: { ...QUEUED, hover: { refusal: null, waiting: SHAPES_WAIT, placement: null } },
     tone: "waiting",
-    lines: [
-      "Queued: placing at -320, 320 when ready",
-      "Waiting for custom:road-loop.mpd's connector data…",
-    ],
+    lines: ["Queued at -16, 16", SHAPES_WAIT],
   },
   {
     name: "a click still queued after the pointer moved on to a pose that mates",
@@ -336,15 +329,22 @@ it.each([
     tone: "mates",
     lines: [
       "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
-      "Queued: placing at -320, 320 when ready",
+      "Queued at -16, 16",
     ],
   },
   {
-    name: "a click queued while the held item's own connector data loads, as the queue alone",
+    name: "the held item loading, named by its catalog label, wherever the pointer is",
     placement: {},
-    view: { ...QUEUED, pendingItem: "ldraw:3811@2", hover: { refusal: null, placement: null } },
+    view: { ...LOADING_BASEPLATE, hover: null },
     tone: "waiting",
-    lines: ["Queued: placing at -320, 320 when ready"],
+    lines: ["Loading Baseplate 32 x 32, Green…"],
+  },
+  {
+    name: "a click queued while the held item loads, the queue first and the loading cue last",
+    placement: {},
+    view: { ...QUEUED, ...LOADING_BASEPLATE, hover: { refusal: null, placement: null } },
+    tone: "waiting",
+    lines: ["Queued at -16, 16", "Loading Baseplate 32 x 32, Green…"],
   },
 ] as const)("states $name", (row) => {
   const { placement, tone, lines } = row;
@@ -383,15 +383,16 @@ function read(view: PlacementView) {
   };
 }
 
-it("reads an unsettled assist hover or a wait on connector data as neutral, never as precise's refusal, and the settled hover or failed load as its verdict", () => {
+it("reads an unsettled assist hover or a wait on part shapes as neutral, never as precise's refusal, and the settled hover as its verdict", () => {
   const provisional = hover({ accepted: false, hit: HIT, settled: false });
   const settled = hover({ accepted: false, hit: HIT, settled: true });
-  const waiting = hover({ ...WAITING, waitingOn: { placed: ROAD, failed: false } });
-  const failed = hover({ ...WAITING, settled: true, waitingOn: { placed: ROAD, failed: true } });
+  const unsettled = hover(WAITING).hover?.placement ?? null;
+  const waiting = hover(WAITING, {
+    hover: { refusal: null, waiting: SHAPES_WAIT, placement: unsettled },
+  });
   expect({
     provisional: read(provisional),
     waiting: read(waiting).ghost,
-    failed: read(failed).ghost,
     settled: read(settled),
   }).toEqual({
     provisional: {
@@ -400,12 +401,9 @@ it("reads an unsettled assist hover or a wait on connector data as neutral, neve
       ghost: { tone: null, hit: null, precise: false },
     },
     waiting: { tone: null, hit: null, precise: false },
-    failed: { tone: "refused", hit: null, precise: false },
     settled: {
       tone: "refused",
-      lines: [
-        `${HELD} would overlap Technic Brick 1 x 2 with Hole's bounds in Market Street at cell 16, -7`,
-      ],
+      lines: [`${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`],
       ghost: {
         tone: "refused",
         hit: { minX: 320, minY: 8, minZ: -140, maxX: 340, maxY: 24, maxZ: -120 },
@@ -437,9 +435,9 @@ function holdingGroup(refusal: string | null): PlacementView {
 }
 
 it.each([
-  "brick-2x4 would overlap Plate 2 x 8's bounds in 10014-1 Caboose (2001) at cell 3, -2",
-  "MILS Basic Terrain Module would overlap Technic Brick 1 x 4 with Holes's bounds in MILS Basic Terrain Module at cell -11, 64",
-  "brick-2x4 has nothing to rest on here: none of its connectors mate, and it isn't on the table",
+  "brick-2x4 overlaps Plate 2 x 8 in 10014-1 Caboose (2001)",
+  "terrain-module overlaps Technic Brick 1 x 4 with Holes in terrain-module",
+  "brick-2x4: nothing to rest on",
 ])("presents a held group's refusal as it reads, %s, and never a snap or a mate", (refusal) => {
   expect(read(holdingGroup(refusal))).toEqual({
     tone: "refused",

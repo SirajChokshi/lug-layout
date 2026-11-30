@@ -18,6 +18,7 @@ import {
   runMoves,
   solveClosure,
   type TrackSegment,
+  type TurnSign,
 } from "@brr/domain";
 import {
   addZeta16,
@@ -53,6 +54,7 @@ import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
 import {
   TrackDrawing,
   type ClosureState,
+  type LoopClosureView,
   type TrackBlockView,
   type TrackDragView,
   type TrackEndView,
@@ -60,6 +62,7 @@ import {
   type TrackRefusal,
   type TrackRouteView,
 } from "./track-drawing.ts";
+import { LoopCloser } from "./loop-closer.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import {
   EVERY_MODEL,
@@ -85,6 +88,7 @@ import { DragField } from "./track-drag.ts";
 import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -131,6 +135,7 @@ class PlanOnlyBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}
@@ -186,7 +191,9 @@ function commitDrag(layout: TrackDrawing) {
 }
 
 function layPiece(layout: TrackDrawing, catalogIndex: number, placement: Pose16): void {
-  layout.applyTrack(layout.pieceChange(catalogIndex, placement, 0));
+  layout.applyTrack(
+    layout.arrangementChange(layout.arrangementOfPiece(catalogIndex), placement, 0),
+  );
 }
 
 const container = new Container();
@@ -541,8 +548,8 @@ it(
           [1_000_003, -999_999],
         ] as const) {
           for (let heading = 0; heading < 16; heading += QUARTER_TURN_STEPS) {
-            const snap = yard.snapPiece(
-              part.catalogIndex,
+            const snap = yard.snapArrangement(
+              yard.arrangementOfPiece(part.catalogIndex),
               held,
               nowhere,
               nowhere,
@@ -598,7 +605,15 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const curve = index("ldraw:74747");
   if (left === null) throw new Error("the right switch has no mirror");
   const snapAt = (piece: number, connector: number, end: { xLdu: number; zLdu: number }) => {
-    const snap = siding.snapPiece(piece, connector, end.xLdu, end.zLdu, 0, 0, 0);
+    const snap = siding.snapArrangement(
+      siding.arrangementOfPiece(piece),
+      connector,
+      end.xLdu,
+      end.zLdu,
+      0,
+      0,
+      0,
+    );
     expect(snap.end).not.toBeNull();
     layPiece(siding, piece, snap.placement);
   };
@@ -1058,7 +1073,7 @@ it.each<
     80,
   ],
 ])(
-  "names why the open end ahead can't be joined when it is %s, and suggests a single piece instead",
+  "names why the open end ahead can't be joined when it is %s, suggests a single piece instead, and offers no close between the two ends",
   async (_, starts, obstacle, refusal, studs) => {
     const bundle = await trackAndRoadBundle();
     const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
@@ -1066,7 +1081,12 @@ it.each<
       layRun(layout, studPose(x, z, 0), [{ kind: "straight", count: 3 }]);
     const rect = obstacle(bundle.parts);
     if (rect) layout.setBands(everyBand(plateObstacles(rect)));
-    focusEnd(layout, endAt(layout, 48, 0));
+    const [, facing] = starts;
+    if (!facing) throw new Error("the case lays no second run");
+    const from = endAt(layout, 48, 0);
+    const to = endAt(layout, facing[0], facing[1]);
+    focusEnd(layout, from);
+    layout.closer.advance(Number.POSITIVE_INFINITY);
 
     const view = layout.extension.view();
 
@@ -1076,8 +1096,168 @@ it.each<
     expect(view?.choices.some((choice) => choice.kind === "join" && choice.curves === 0)).toBe(
       false,
     );
+    expect(layout.closer.checked).toBeGreaterThan(0);
+    expect(offerBetween(layout, from, to)).toBeUndefined();
   },
 );
+
+function offerBetween(
+  layout: TrackDrawing,
+  a: TrackEndView,
+  b: TrackEndView,
+): LoopClosureView | undefined {
+  return layout
+    .loops()
+    .closures.find(
+      (offer) =>
+        (sameEnd(offer.from, a) && sameEnd(offer.to, b)) ||
+        (sameEnd(offer.from, b) && sameEnd(offer.to, a)),
+    );
+}
+
+const GAP_STRAIGHTS = 2;
+const STRAIGHT_STUDS = 16;
+const EAST = 0;
+const WEST = 8;
+
+function uTurn(sign: TurnSign): Run {
+  return [
+    { kind: "straight", count: 2 },
+    { kind: "turn", sign, curves: HALF_TURN_CURVES },
+    { kind: "straight", count: 2 },
+  ];
+}
+
+async function openOval(): Promise<() => TrackDrawing> {
+  const bundle = await trackAndRoadBundle();
+  return () => {
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    layRun(layout, studPose(0, 0, EAST), uTurn(1));
+    layRun(layout, studPose(-GAP_STRAIGHTS * STRAIGHT_STUDS, 0, WEST), uTurn(-1));
+    return layout;
+  };
+}
+
+function layOffer(layout: TrackDrawing, key: string) {
+  const plan = layout.loopPlan(key);
+  if (!plan) throw new Error(`nothing is offered as ${key}`);
+  const openEnds = layout.openEnds().length;
+  const joins = layout.joinedPairs();
+  layout.applyTrack(plan.change);
+  return {
+    joinsGoal: layout.joinsAt(plan.closure.goal),
+    endsClosed: openEnds - layout.openEnds().length,
+    joinsAdded: layout.joinedPairs() - joins,
+    laid: plan.change.lay.length,
+  };
+}
+
+it("offers every pair of open ends it can close exactly, nearest first with the pieces each would lay, and each offer laid joins its two ends, so two clicks close an oval", async () => {
+  const opened = await openOval();
+  const layout = opened();
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const { closures } = layout.loops();
+  const laid = closures.map((offer) => {
+    const fresh = opened();
+    fresh.closer.advance(Number.POSITIVE_INFINITY);
+    return layOffer(fresh, offer.key);
+  });
+  const oval = opened();
+  const clicks = [0, 1].map(() => {
+    oval.closer.advance(Number.POSITIVE_INFINITY);
+    const [nearest] = oval.closer.closures();
+    if (!nearest) throw new Error("the oval has no gap left to close");
+    return layOffer(oval, nearest.key);
+  });
+
+  expect(closures.map((offer) => offer.gapLdu)).toEqual(
+    closures.map((offer) => offer.gapLdu).toSorted((a, b) => a - b),
+  );
+  expect(
+    closures.slice(0, 2).map((offer) => ({
+      gapStuds: offer.gapLdu / STUD_LDU,
+      pieces: offer.pieces,
+      parts: offer.parts.map((line) => [line.part, line.count]),
+    })),
+  ).toEqual(
+    Array.from({ length: 2 }, () => ({
+      gapStuds: GAP_STRAIGHTS * STRAIGHT_STUDS,
+      pieces: GAP_STRAIGHTS,
+      parts: [[NINE_VOLT_STRAIGHT.replace("ldraw:", ""), GAP_STRAIGHTS]],
+    })),
+  );
+  expect(laid).toEqual(
+    closures.map((offer) => ({
+      joinsGoal: true,
+      endsClosed: 2,
+      joinsAdded: offer.pieces + 1,
+      laid: offer.pieces,
+    })),
+  );
+  expect(clicks.map((click) => click.joinsGoal)).toEqual([true, true]);
+  expect(oval.openEnds()).toHaveLength(0);
+  expect(oval.joinedPairs()).toBe(oval.pieceCount);
+});
+
+it("scans at least one pair of ends per slice, stops each slice at its deadline, and finds the same closes as a scan run to the end at once", async () => {
+  const layout = (await openOval())();
+  const sliced = new LoopCloser(layout);
+  const checkedAfterEachSlice: number[] = [];
+  while (sliced.advance(Number.NEGATIVE_INFINITY)) checkedAfterEachSlice.push(sliced.checked);
+  const whole = new LoopCloser(layout);
+  const wholeAdvanced = whole.advance(Number.POSITIVE_INFINITY);
+
+  expect(wholeAdvanced).toBe(true);
+  expect(whole.scanning).toBe(false);
+  expect(whole.advance(Number.POSITIVE_INFINITY)).toBe(false);
+  expect(whole.checked).toBe(whole.pairCount);
+  expect(checkedAfterEachSlice).toEqual(
+    Array.from({ length: whole.checked }, (_, slice) => slice + 1),
+  );
+  expect(sliced.closures().map((offer) => offer.key)).toEqual(
+    whole.closures().map((offer) => offer.key),
+  );
+});
+
+it("holds back every close while a model's studs are still being checked, says how many pairs wait, and offers them once the checked studs land", async () => {
+  const layout = (await openOval())();
+  layout.setBands(() => ({ obstacles: NO_TRACK_OBSTACLES, pending: true }));
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const pending = layout.loops();
+  layout.setBands(() => ({ obstacles: NO_TRACK_OBSTACLES, pending: false }));
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const checked = layout.loops();
+
+  expect(pending.closures).toEqual([]);
+  expect(pending.waiting).toBe(pending.pairs);
+  expect(checked.waiting).toBe(0);
+  expect(checked.closures.length).toBeGreaterThanOrEqual(2);
+});
+
+it("drops its offers and the preview while the ends change, offers again once a rescan finds the same ends, previewing the same pair, and drops the preview of a pair it closed", async () => {
+  const layout = (await openOval())();
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const [offer] = layout.closer.closures();
+  if (!offer) throw new Error("the open oval offers nothing to close");
+  layout.closer.preview(offer.key);
+  const shown = { ghost: layout.ghost()?.instances.count, key: layout.loops().previewed };
+  layPiece(layout, placeableIndex(layout, NINE_VOLT_STRAIGHT), studPose(0, 400, 0));
+  const changed = {
+    offers: layout.loops().closures.length,
+    ghost: layout.ghost(),
+    key: layout.loops().previewed,
+  };
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const rescanned = { ghost: layout.ghost()?.instances.count, key: layout.loops().previewed };
+  layOffer(layout, offer.key);
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+
+  expect(shown).toEqual({ ghost: offer.moves.length, key: offer.key });
+  expect(changed).toEqual({ offers: 0, ghost: null, key: null });
+  expect(rescanned).toEqual(shown);
+  expect(layout.loops().previewed).toBeNull();
+  expect(layout.ghost()).toBeNull();
+});
 
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
@@ -1100,7 +1280,15 @@ function placeableIndex(layout: TrackDrawing, id: string): number {
 
 function snapOnto(layout: TrackDrawing, id: string, connector: number, end: TrackEndView): void {
   const piece = placeableIndex(layout, id);
-  const snap = layout.snapPiece(piece, connector, end.xLdu, end.zLdu, 0, 0, 0);
+  const snap = layout.snapArrangement(
+    layout.arrangementOfPiece(piece),
+    connector,
+    end.xLdu,
+    end.zLdu,
+    0,
+    0,
+    0,
+  );
   if (snap.end === null) throw new Error(`${id} did not snap onto the open end`);
   layPiece(layout, piece, snap.placement);
 }
@@ -1189,6 +1377,52 @@ it(
   },
   CLOSURE_SEARCH_TIMEOUT_MS,
 );
+
+const RAISED_PLATES = 3;
+
+function appendFromLibrary(layout: TrackDrawing, id: string): void {
+  const { def } = layout.pieceByIndex(placeableIndex(layout, id));
+  if (!layout.extension.append(def)) throw new Error(`no end is being continued to lay ${id} on`);
+}
+
+function previewedChoice(layout: TrackDrawing) {
+  const view = layout.extension.view();
+  const choice = view?.choices[view.index];
+  return { kind: choice?.kind ?? null, blocked: choice?.blocked?.kind ?? null };
+}
+
+it("lays a library piece level at the height of the end it is appended to, where the kit's straight ramps toward the drawing height", async () => {
+  const bundle = await trackAndRoadBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const end = layRun(layout, studPose(0, 0, 0), [{ kind: "straight", count: 2 }]);
+  layout.setDrawingPlates(RAISED_PLATES);
+  layout.extension.continueFrom(end);
+  layout.extension.focusOn(null);
+  const heights = () => layout.extensionPlan()?.change.lay.map((at) => [at.yPlates, at.rise]);
+
+  const straight = heights();
+  appendFromLibrary(layout, RIGHT_SWITCH);
+  const library = heights();
+
+  expect(straight).toEqual([[0, 1]]);
+  expect(library).toEqual([[0, 0]]);
+});
+
+it("previews a library piece that would run into a road plate as blocked on the end it was clicked for, and the same piece as clear without the plate", async () => {
+  const bundle = await trackAndRoadBundle();
+  const clear = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const walled = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  walled.setBands(everyBand(plateObstacles(plateRect(bundle.parts, ROAD_BASEPLATE_32, 112, 0))));
+  for (const layout of [clear, walled]) {
+    const end = layRun(layout, studPose(56, 0, 0), [{ kind: "straight", count: 2 }]);
+    layout.extension.continueFrom(end);
+    appendFromLibrary(layout, RIGHT_SWITCH);
+  }
+
+  expect(previewedChoice(clear)).toEqual({ kind: "piece", blocked: null });
+  expect(previewedChoice(walled)).toEqual({ kind: "piece", blocked: "model" });
+  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({ kind: "model" });
+});
 
 it("closes gaps in parallel straights laid at the switch's parallel spacing", async () => {
   const bundle = await trackAndRoadBundle();
@@ -1311,7 +1545,7 @@ interface GroundItem {
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
   const history = new EditHistory(new World());
-  const placed = new PlacedChunks(new PlanOnlyBackend());
+  const placed = new PlacedChunks(new PlanOnlyBackend(), new RecordingPlanScene());
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {
     const placeable = refs[refId];
@@ -1326,6 +1560,8 @@ function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedMode
       z: item.z,
       yPlates: item.yPlates ?? 0,
       rot: 0,
+      layer: 0,
+      group: null,
     });
     placed.apply(edit, refOf);
   });
@@ -2251,7 +2487,10 @@ async function bareDrawing(): Promise<TrackDrawing> {
 function layAt(layout: TrackDrawing, pose: Pose16, yPlates: number, rise = 0): number {
   const index = layout.pieceCount;
   const piece = placeableIndex(layout, NINE_VOLT_STRAIGHT);
-  layout.applyTrack({ lift: [], lay: [{ index, piece, pose, yPlates, rise }] });
+  layout.applyTrack({
+    lift: [],
+    lay: [{ index, piece, pose, yPlates, rise, layer: 0, group: null }],
+  });
   return index;
 }
 
@@ -2386,7 +2625,7 @@ it("lists a bridge lower than the measured train as a plan clearance issue that 
   plans.apply(delta);
   const lifted = clearanceIssues(plans, planId);
   plans.removePlan(planId);
-  const finding = `needs ${lowPlates + 1} plates, this bridge has ${lowPlates}.`;
+  const finding = `needs ${lowPlates + 1} plates, has ${lowPlates}`;
 
   expect([...low.keys()]).toEqual([bridge]);
   expect(beforeRow).toEqual([]);
@@ -2883,7 +3122,8 @@ it("plays the rails on the graph of exactly the layout it hands them, after ever
         const at = ends[Math.floor(random() * ends.length)] ?? studPose(0, 0, 0);
         const piece = pieces[Math.floor(random() * pieces.length)] ?? straight;
         const count = 1 + Math.floor(random() * 3);
-        if (piece === switchPiece) layout.applyTrack(layout.pieceChange(piece, at, 0));
+        if (piece === switchPiece)
+          layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(piece), at, 0));
         else if (piece === straight) layRun(layout, at, [{ kind: "straight", count }]);
         else layRun(layout, at, [{ kind: "turn", sign: random() < 0.5 ? 1 : -1, curves: count }]);
       } else if (roll < LIFT_CHANCE) {

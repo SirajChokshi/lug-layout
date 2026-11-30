@@ -4,29 +4,36 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile::authored::AUTHORED_RULE_VERSION;
-use brick_compile::bake::{FarVoxels, LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, Colour};
+use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
+use brick_compile::colors::{parse_ldconfig, translucent_codes};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
 use brick_compile::connect::{
-    lattice_receptors, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
-    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
-    CONNECTIVITY_LICENSE,
+    lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
+    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
+    TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
+use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
 use brick_compile::lattice::ModelLattice;
-use brick_compile::ldraw::{normalize_reference, parse as parse_ldraw, Header};
+use brick_compile::ldraw::{parse as parse_ldraw, Header};
 use brick_compile::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
 };
-use brick_compile::vehicle::{GuideKind, RailHeadBand, Vehicle, VehicleSignatures};
+use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
-use brick_compile_cli::errata::{apply_omr_errata, parse_omr_errata, OmrErratum, PinnedModel};
-use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::rails::{rail_head_texts, rail_heads};
+use brick_compile_cli::shipped::{
+    acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
+};
+use brick_compile_cli::{
+    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+};
 use serde_json::{json, Value};
 
 const DISCLAIMER: &str =
@@ -40,37 +47,6 @@ const PATCH_MANIFEST: &str = "manifest.json";
 const SHADOW_AUTHORS: &str = "Roland Melkert and the LDCad Shadow Library contributors";
 const PATCH_ATTRIBUTION: &str =
     "Brick Railroad shadow patches (tools/asset-pipeline/shadow-patches), CC BY-SA 4.0";
-
-struct FsLibrary {
-    files: HashMap<String, String>,
-}
-
-impl Library for FsLibrary {
-    fn source(&self, path: &str) -> Option<&str> {
-        self.files.get(path).map(String::as_str)
-    }
-}
-
-fn collect(root: &Path, dir: &Path, files: &mut HashMap<String, String>) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect(root, &path, files)?;
-            continue;
-        }
-        let relative = path
-            .strip_prefix(root)
-            .map_err(std::io::Error::other)?
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_lowercase();
-        files.insert(
-            relative,
-            String::from_utf8_lossy(&fs::read(&path)?).into_owned(),
-        );
-    }
-    Ok(())
-}
 
 struct Args {
     ldraw: PathBuf,
@@ -88,6 +64,10 @@ struct Args {
     lod: Lod,
     compiler: Option<PathBuf>,
     cover_cache: Option<PathBuf>,
+    third_party: Option<PathBuf>,
+    third_party_root: Option<PathBuf>,
+    track_catalog: Option<PathBuf>,
+    part_roles: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -120,14 +100,11 @@ fn parse_args() -> Result<Args, String> {
         cover_cache: values.get("--cover-cache").map(PathBuf::from),
         lod,
         compiler: values.get("--compiler").map(PathBuf::from),
+        third_party: values.get("--third-party").map(PathBuf::from),
+        third_party_root: values.get("--third-party-root").map(PathBuf::from),
+        track_catalog: values.get("--track-catalog").map(PathBuf::from),
+        part_roles: take("--part-roles")?.into(),
     })
-}
-
-fn read_errata(path: &Path) -> Result<Vec<OmrErratum>, String> {
-    let file: Value =
-        serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_omr_errata(&file).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn errata_json(applied: &[&OmrErratum]) -> Value {
@@ -161,10 +138,6 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
             "lineKind": columns.excluded_line_kind,
         },
     })
-}
-
-fn stem(reference: &str) -> String {
-    reference.trim_end_matches(".dat").replace('/', "-")
 }
 
 fn part_summary(part: &CompiledPart) -> Value {
@@ -257,112 +230,70 @@ fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     seen
 }
 
+const LDRAW_NAMESPACE: &str = "ldraw";
+const TRACK_ROLE: &str = "track";
+
+struct Compiled {
+    summary: Value,
+    shape: LatticeShape,
+    dominant_color: Option<u32>,
+}
+
+fn dominant_color(part: &CompiledPart) -> Option<u32> {
+    let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+    for group in &part.mesh.groups {
+        *counts.entry(group.color).or_default() += group.indices.len();
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(color, count)| (count, std::cmp::Reverse(color)))
+        .map(|(color, _)| color)
+}
+
+struct PartRef<'a> {
+    namespace: &'a str,
+    reference: &'a str,
+}
+
 fn compile_entry(
     library: &FsLibrary,
-    reference: &str,
+    PartRef {
+        namespace,
+        reference,
+    }: PartRef<'_>,
     role: &Value,
     options: &CompileOptions,
     out: &Path,
     credits: &mut BTreeMap<String, Value>,
     diagnostics: &mut BTreeMap<String, Value>,
-) -> Result<(Value, LatticeShape), String> {
+) -> Result<Compiled, String> {
     let compiled = compile_part(library, reference, options).map_err(|e| e.to_string())?;
     let id = stem(reference);
-    let file = format!("{id}.glb");
+    let file = if namespace == LDRAW_NAMESPACE {
+        format!("{id}.glb")
+    } else {
+        format!("{namespace}-{id}.glb")
+    };
     fs::write(out.join(&file), compiled.to_glb()).map_err(|e| e.to_string())?;
     record_credits(credits, &compiled);
     let rows = compiled.rolling_diagnostics();
     if !rows.is_empty() {
-        diagnostics.insert(format!("ldraw:{id}"), json!(rows));
+        diagnostics.insert(format!("{namespace}:{id}"), json!(rows));
     }
     let header = &compiled.flattened_files[0].header;
     let mut summary = part_summary(&compiled);
-    summary["id"] = json!(format!("ldraw:{id}"));
+    summary["id"] = json!(format!("{namespace}:{id}"));
     summary["path"] = json!(compiled.path);
     summary["role"] = role.clone();
     summary["file"] = json!(file);
     summary["title"] = json!(header.title);
     summary["author"] = json!(header.author);
     summary["license"] = json!(header.license);
-    Ok((summary, LatticeShape::of(&compiled)))
-}
-
-fn acknowledged_not_drawn(entry: &Value, file: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut acknowledged = BTreeMap::new();
-    for item in entry["notDrawn"].as_array().cloned().unwrap_or_default() {
-        let (Some(section), Some(reason)) = (item["section"].as_str(), item["reason"].as_str())
-        else {
-            return Err(format!(
-                "{file}: notDrawn entries need a section and a reason"
-            ));
-        };
-        acknowledged.insert(normalize_reference(section), reason.to_string());
-    }
-    Ok(acknowledged)
-}
-
-fn string_list(value: &Value, label: &str) -> Result<Vec<String>, String> {
-    value
-        .as_array()
-        .ok_or(format!("{label} must be an array"))?
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .map(str::to_string)
-                .ok_or(format!("{label} must hold strings"))
-        })
-        .collect()
-}
-
-fn vehicle_signatures(palette: &Value) -> Result<VehicleSignatures, String> {
-    let parts = &palette["vehicleParts"];
-    Ok(VehicleSignatures {
-        bogie_pivots: string_list(&parts["bogiePivots"], "vehicleParts.bogiePivots")?,
-        pivot_pins: string_list(&parts["pivotPins"], "vehicleParts.pivotPins")?,
-        wheelsets: string_list(&parts["wheelsets"], "vehicleParts.wheelsets")?,
-        wheels: string_list(&parts["wheels"], "vehicleParts.wheels")?,
-        couplers: string_list(&parts["couplers"], "vehicleParts.couplers")?,
+    Ok(Compiled {
+        summary,
+        shape: LatticeShape::of(&compiled),
+        dominant_color: dominant_color(&compiled),
     })
-}
-
-fn is_positive_decimal(text: &str) -> bool {
-    !text.starts_with('-') && text.bytes().any(|digit| (b'1'..=b'9').contains(&digit))
-}
-
-struct RailHeadText {
-    rail_part: String,
-    inner: String,
-    outer: String,
-}
-
-fn rail_head_texts(geometry: &Value) -> Result<Vec<RailHeadText>, String> {
-    geometry["rails"]
-        .as_array()
-        .ok_or("geometry.rails must be an array")?
-        .iter()
-        .map(|rail| {
-            let part = rail["part"]
-                .as_str()
-                .ok_or("rails[].part must be a string")?;
-            let heads = rail["railHeads"]
-                .as_array()
-                .ok_or("rails[].railHeads must be an array")?;
-            let text = |head: &Value, end: &str| {
-                head[end].as_str().map(str::to_string).ok_or(format!(
-                    "rail {part}: railHeads[].{end} must be a decimal string"
-                ))
-            };
-            let outward = heads
-                .iter()
-                .find(|head| head["from"].as_str().is_some_and(is_positive_decimal))
-                .ok_or(format!("rail {part} has no rail head on the +z side"))?;
-            Ok(RailHeadText {
-                rail_part: format!("ldraw:{}", stem(part)),
-                inner: text(outward, "from")?,
-                outer: text(outward, "to")?,
-            })
-        })
-        .collect()
 }
 
 fn vehicle_json(vehicle: &Vehicle) -> Value {
@@ -386,7 +317,11 @@ fn vehicle_json(vehicle: &Vehicle) -> Value {
     })
 }
 
-const OPAQUE_ALPHA: u8 = 255;
+fn glyph_file(out: &Path, file: String, glyph: Result<Glyph, BakeError>) -> Result<Value, String> {
+    let bytes = glyph.map_err(|e| format!("{file}: {e}"))?.encode();
+    fs::write(out.join(&file), bytes).map_err(|e| format!("{file}: {e}"))?;
+    Ok(json!({ "file": file }))
+}
 
 fn far_mesh(
     baker: &mut ModelBaker<FsLibrary>,
@@ -545,17 +480,95 @@ fn connector_records<L: Library, S: Library>(
     Ok(indexes)
 }
 
-fn translucent_codes(colors: &[Colour]) -> HashSet<u32> {
-    colors
+fn derived_track_parts(
+    catalog: &Option<PathBuf>,
+    palette_parts: &[Value],
+) -> Result<BTreeSet<String>, String> {
+    let Some(catalog) = catalog else {
+        return Ok(BTreeSet::new());
+    };
+    let prefix = format!("{LDRAW_NAMESPACE}:");
+    let track: BTreeSet<String> = read_json(catalog)?["pieces"]
+        .as_array()
+        .ok_or("trackCatalog.pieces must be an array")?
         .iter()
-        .filter(|c| c.alpha < OPAQUE_ALPHA)
-        .map(|c| c.code)
+        .filter_map(|piece| piece["part"].as_str()?.strip_prefix(&prefix))
+        .map(str::to_string)
+        .collect();
+    let listed: BTreeSet<&str> = palette_parts
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    let unlisted: Vec<&str> = track
+        .iter()
+        .map(String::as_str)
+        .filter(|part| !listed.contains(part))
+        .collect();
+    if !unlisted.is_empty() {
+        return Err(format!(
+            "the track catalog derives track for {}, which the palette doesn't list",
+            unlisted.join(", ")
+        ));
+    }
+    Ok(track)
+}
+
+fn derived_roles(path: &Path) -> Result<HashMap<String, String>, String> {
+    read_json(path)?["parts"]
+        .as_array()
+        .ok_or(format!("{}: parts must be an array", path.display()))?
+        .iter()
+        .map(
+            |entry| match (entry["part"].as_str(), entry["role"].as_str()) {
+                (Some(part), Some(role)) => Ok((part.to_string(), role.to_string())),
+                _ => Err(format!(
+                    "{}: every part needs a part id and a role",
+                    path.display()
+                )),
+            },
+        )
         .collect()
+}
+
+fn palette_role(
+    id: &str,
+    roles: &HashMap<String, String>,
+    derived_track: &BTreeSet<String>,
+) -> Result<Value, String> {
+    let role = roles
+        .get(&format!("{LDRAW_NAMESPACE}:{id}"))
+        .ok_or(format!(
+            "the derived part roles give palette part {id} no role"
+        ))?;
+    match (role == TRACK_ROLE, derived_track.contains(id)) {
+        (true, false) => Err(format!(
+            "palette part {id} has derived role track, but the track catalog derives no track piece from it"
+        )),
+        (false, true) => Err(format!(
+            "palette part {id} has derived role {role}, but the track catalog derives a track piece from it"
+        )),
+        _ => Ok(json!(role)),
+    }
 }
 
 fn run(args: &Args) -> Result<(), String> {
     let mut files = HashMap::new();
     collect(&args.ldraw, &args.ldraw, &mut files).map_err(|e| e.to_string())?;
+    let third_party = third_party_parts(
+        match (
+            &args.third_party,
+            &args.third_party_root,
+            &args.track_catalog,
+        ) {
+            (Some(config), Some(root), Some(catalog)) => Some(ThirdPartyInputs {
+                config,
+                root,
+                catalog,
+            }),
+            _ => None,
+        },
+        &mut files,
+    )?;
     let library = FsLibrary { files };
     let palette: Value = serde_json::from_slice(
         &fs::read(&args.palette).map_err(|e| format!("{}: {e}", args.palette.display()))?,
@@ -671,16 +684,24 @@ fn run(args: &Args) -> Result<(), String> {
     let mut parts = Vec::new();
     let mut shapes: Vec<LatticeShape> = Vec::new();
     let mut part_index: HashMap<String, usize> = HashMap::new();
-    for entry in palette["parts"]
+    let palette_parts = palette["parts"]
         .as_array()
-        .ok_or("palette.parts must be an array")?
-    {
+        .ok_or("palette.parts must be an array")?;
+    let derived_track = derived_track_parts(&args.track_catalog, palette_parts)?;
+    let roles = derived_roles(&args.part_roles)?;
+    for entry in palette_parts {
         let id = entry["id"].as_str().ok_or("part id must be a string")?;
         let reference = format!("{id}.dat");
-        let (mut summary, shape) = compile_entry(
+        let role = palette_role(id, &roles, &derived_track)?;
+        let Compiled {
+            mut summary, shape, ..
+        } = compile_entry(
             &library,
-            &reference,
-            &entry["role"],
+            PartRef {
+                namespace: LDRAW_NAMESPACE,
+                reference: &reference,
+            },
+            &role,
             &part_options,
             &args.out,
             &mut credits,
@@ -692,37 +713,24 @@ fn run(args: &Args) -> Result<(), String> {
         if !entry["producedColors"].is_null() {
             summary["producedColors"] = entry["producedColors"].clone();
         }
+        summary["glyph"] = glyph_file(
+            &args.out,
+            format!("{}.glyph", stem(&reference)),
+            baker.part_glyph(&reference),
+        )?;
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
         part_index.insert(reference, parts.len());
         parts.push(summary);
         shapes.push(shape);
     }
 
-    for entry in geometry["trackEnds"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-    {
-        let Some(id) = entry["part"].as_str() else {
-            continue;
-        };
-        if let Some(&index) = part_index.get(&format!("{id}.dat")) {
-            parts[index]["trackEnds"] = entry["relative"].clone();
-        }
-    }
-
-    let signatures = vehicle_signatures(&palette)?;
     let rail_texts = rail_head_texts(&geometry)?;
-    let rails = rail_texts
-        .iter()
-        .map(|rail| RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer))
-        .collect::<Result<Vec<_>, _>>()?;
+    let rails = rail_heads(&rail_texts)?;
     let mut compiler = compiler;
     if let Some(entry) = compiler.as_object_mut() {
         entry.insert(
             "vehicles".into(),
             json!({
-                "parts": palette["vehicleParts"],
                 "railHeads": rail_texts
                     .iter()
                     .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer }))
@@ -842,12 +850,6 @@ fn run(args: &Args) -> Result<(), String> {
                 })
             })
             .collect();
-        let vehicles: Vec<Value> = baker
-            .vehicles(&drawn, &signatures, &rails)
-            .map_err(|e| format!("{file}: {e}"))?
-            .iter()
-            .map(vehicle_json)
-            .collect();
         let mut model_parts: Vec<Value> = Vec::new();
         let mut model_part_index: HashMap<usize, usize> = HashMap::new();
         let mut instance_parts = Vec::with_capacity(drawn.len());
@@ -860,9 +862,12 @@ fn run(args: &Args) -> Result<(), String> {
             let index = match part_index.get(&instance.part) {
                 Some(&index) => index,
                 None => {
-                    let (summary, shape) = compile_entry(
+                    let Compiled { summary, shape, .. } = compile_entry(
                         &library,
-                        &instance.part,
+                        PartRef {
+                            namespace: LDRAW_NAMESPACE,
+                            reference: &instance.part,
+                        },
                         &json!("model"),
                         &part_options,
                         &args.out,
@@ -889,6 +894,30 @@ fn run(args: &Args) -> Result<(), String> {
             part_transforms.extend(instance.matrix.m);
             of_part.push(submodel_index(instance.submodel));
         }
+        let mut faces_of_part: HashMap<usize, Vec<PartFace>> = HashMap::new();
+        for &index in &instance_global_parts {
+            if faces_of_part.contains_key(&index) {
+                continue;
+            }
+            let path = parts[index]["path"]
+                .as_str()
+                .ok_or_else(|| format!("part summary {} needs a path", parts[index]))?;
+            let faces = published_faces(extraction(&mut extractor, &mut extractions, path))
+                .iter()
+                .filter_map(|published| PartFace::of(&published.face))
+                .collect();
+            faces_of_part.insert(index, faces);
+        }
+        let drawn_faces: Vec<&[PartFace]> = instance_global_parts
+            .iter()
+            .map(|index| faces_of_part[index].as_slice())
+            .collect();
+        let vehicles: Vec<Value> = baker
+            .vehicles(&drawn, &drawn_faces, &rails)
+            .map_err(|e| format!("{file}: {e}"))?
+            .iter()
+            .map(vehicle_json)
+            .collect();
         let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
             .iter()
             .map(|&index| &shapes[index])
@@ -941,13 +970,19 @@ fn run(args: &Args) -> Result<(), String> {
             ));
         }
         let lattice_json = match &lattice {
-            Some(lattice) => json!({
-                "phase": lattice.phase,
-                "phaseLayerY": lattice.phase_layer_y,
-                "phaseLayerStuds": lattice.phase_layer_votes,
-                "phaseLayerAgreeing": lattice.phase_layer_agreeing,
-                "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
-            }),
+            Some(lattice) => {
+                let mut value = json!({
+                    "phase": lattice.phase,
+                    "phaseLayerY": lattice.phase_layer_y,
+                    "phaseLayerStuds": lattice.phase_layer_votes,
+                    "phaseLayerAgreeing": lattice.phase_layer_agreeing,
+                    "aabb": { "min": lattice.aabb_min, "max": lattice.aabb_max },
+                });
+                if lattice.framed {
+                    value["framed"] = json!(true);
+                }
+                value
+            }
             None => Value::Null,
         };
         let model_file = format!("model-{}.json", stem(name));
@@ -1005,15 +1040,17 @@ fn run(args: &Args) -> Result<(), String> {
             "vehicles": vehicles.len(),
             "sha256": entry["sha256"],
             "cover": cover_manifest,
+            "glyph": glyph_file(
+                &args.out,
+                format!("model-{}.glyph", stem(name)),
+                baker.glyph(&drawn),
+            )?,
         });
         if !not_drawn.is_empty() {
             manifest_entry["notDrawn"] = json!(not_drawn);
         }
         if !applied_errata.is_empty() {
             manifest_entry["errata"] = errata_json(&applied_errata);
-        }
-        if !entry["role"].is_null() {
-            manifest_entry["role"] = entry["role"].clone();
         }
         if args.lod == Lod::Far {
             let model_ldraw = json!({
@@ -1039,6 +1076,50 @@ fn run(args: &Args) -> Result<(), String> {
         models.push(manifest_entry);
     }
 
+    let mut third_party_options = part_options.clone();
+    third_party_options
+        .unofficial_allowlist
+        .extend(third_party.files.iter().cloned());
+    let mut third_party_baker = ModelBaker::new(
+        &library,
+        stud_primitives.clone(),
+        third_party_options.unofficial_allowlist.clone(),
+        translucent_codes(&parse_ldconfig(ldconfig)),
+        table_depth,
+    )
+    .map_err(|e| e.to_string())?;
+    for part in &third_party.parts {
+        let reference = format!("{}.dat", part.name);
+        let Compiled {
+            mut summary,
+            dominant_color,
+            ..
+        } = compile_entry(
+            &library,
+            PartRef {
+                namespace: &part.namespace,
+                reference: &reference,
+            },
+            &json!(TRACK_ROLE),
+            &third_party_options,
+            &args.out,
+            &mut credits,
+            &mut diagnostics,
+        )?;
+        summary["thirdParty"] = json!({ "source": part.source, "vendor": part.vendor });
+        if let Some(color) = dominant_color {
+            summary["displayColor"] = json!({
+                "ldraw": color,
+                "source": format!("{reference} by {}: the colour most of its faces are drawn in", part.vendor),
+            });
+        }
+        summary["glyph"] = glyph_file(
+            &args.out,
+            format!("{}-{}.glyph", part.namespace, stem(&reference)),
+            third_party_baker.part_glyph(&reference),
+        )?;
+        parts.push(summary);
+    }
     let indexes = connector_records(&mut extractor, &mut extractions, &parts, &args.out)?;
     let connectivity_source = &palette["connectivitySource"];
     let connectivity_index = json!({
@@ -1121,51 +1202,5 @@ fn main() -> ExitCode {
             eprintln!("brick-compile: {message}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rail_head_texts;
-    use serde_json::json;
-
-    fn rail(heads: serde_json::Value) -> serde_json::Value {
-        json!({ "rails": [{ "part": "custom-rail.dat", "railHeads": heads }] })
-    }
-
-    #[test]
-    fn a_rail_is_read_from_its_head_whose_from_is_a_positive_decimal() {
-        let geometry = rail(json!([
-            { "from": "-53.1", "to": "-46.9" },
-            { "from": "46.9", "to": "53.1" }
-        ]));
-        let rails = rail_head_texts(&geometry).expect("the rail has a positive head");
-        let head = &rails[0];
-        assert_eq!(
-            (
-                head.rail_part.as_str(),
-                head.inner.as_str(),
-                head.outer.as_str()
-            ),
-            ("ldraw:custom-rail", "46.9", "53.1")
-        );
-    }
-
-    #[test]
-    fn a_head_above_zero_is_positive_however_small_its_float_would_be() {
-        let tiny = format!("0.{}1", "0".repeat(399));
-        let geometry = rail(json!([{ "from": tiny, "to": "6.2" }]));
-        let rails = rail_head_texts(&geometry).expect("a head above zero is positive");
-        assert_eq!(rails[0].inner, tiny);
-    }
-
-    #[test]
-    fn a_rail_whose_heads_start_at_zero_or_below_is_refused() {
-        let geometry = rail(json!([
-            { "from": "-53.1", "to": "-46.9" },
-            { "from": "0", "to": "6.2" },
-            { "from": "0.000", "to": "6.2" }
-        ]));
-        assert!(rail_head_texts(&geometry).is_err());
     }
 }

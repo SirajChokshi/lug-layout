@@ -1,6 +1,6 @@
 mod connectors;
+mod faces;
 mod frame;
-mod receptors;
 mod reply;
 mod request;
 mod session;

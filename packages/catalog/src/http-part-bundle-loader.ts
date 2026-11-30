@@ -1,5 +1,6 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 import { AssetStalledError } from "./asset-stalled-error.ts";
+import { retryAfterMs } from "./asset-retry.ts";
 import {
   ConnectorRecords,
   type ConnectorIndexPaths,
@@ -16,6 +17,7 @@ import {
   CreditTableFile,
   CrosswalkFile,
   LibraryPartsFile,
+  OmrSetsFile,
   ModelFile,
   PartShape,
   PartTableFile,
@@ -34,6 +36,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { inject, injectable } from "inversify";
 import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
+import { importTrackContext } from "./import-track-context.ts";
 import { modelPartCells } from "./model-part-cells.ts";
 import {
   parseFarMeshGlb,
@@ -102,7 +105,13 @@ const FAR_LOD: BundleLod = "far";
 function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
   if (lattice === null) return null;
   const [phaseX, phaseZ] = lattice.phase;
-  return { phaseX, phaseZ, aabbMin: lattice.aabb.min, aabbMax: lattice.aabb.max };
+  return {
+    phaseX,
+    phaseZ,
+    aabbMin: lattice.aabb.min,
+    aabbMax: lattice.aabb.max,
+    framed: lattice.framed === true,
+  };
 }
 
 function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCells | null {
@@ -201,7 +210,9 @@ async function download(
 ): Promise<ArrayBuffer> {
   const response = await fetch(url, { signal });
   link.markProgress();
-  if (!response.ok) throw new AssetResponseError(url, response.status);
+  if (!response.ok) {
+    throw new AssetResponseError(url, response.status, retryAfterMs(response.headers));
+  }
   if (response.body === null) return new ArrayBuffer(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -256,6 +267,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly rollingDiagnosticsFiles = new Map<
     BundleLod,
     Promise<RollingDiagnosticsFile | null>
@@ -364,24 +376,36 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   async loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    const [index, shape] = await Promise.all([
+    const [index, shape, glyph] = await Promise.all([
       this.loadIndex(lod),
       this.json(PartShape, `${lod}/${part.shape.file}`),
+      this.glyph(lod, part.glyph),
     ]);
-    return shapeRecord(shape, studPrimitiveNamesOf(index));
+    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
     const index = await this.loadIndex(lod);
     const entry = index.models.find((model) => model.name === name);
     if (!entry) throw new Error(`model "${name}" is not in the bundle`);
-    const file = await this.json(ModelFile, `${lod}/${entry.file}`);
+    const [file, glyph] = await Promise.all([
+      this.json(ModelFile, `${lod}/${entry.file}`),
+      this.glyph(lod, entry.glyph),
+    ]);
     const names = studPrimitiveNamesOf(index);
     return {
       entry,
-      model: partModel(file),
+      model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
     };
+  }
+
+  private async glyph(
+    lod: BundleLod,
+    ref: { readonly file: string } | undefined,
+  ): Promise<{ readonly glyph?: Uint8Array }> {
+    if (ref === undefined) return {};
+    return { glyph: new Uint8Array(await this.bytes(`${lod}/${ref.file}`, "structural")) };
   }
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
@@ -536,6 +560,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
         .map((color) => color.code),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
+      track: importTrackContext(manifest),
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
@@ -666,6 +691,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.json(LibraryPartsFile, `${lod}/${libraryParts.file}`);
   }
 
+  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    return this.cached(this.omrSetFiles, lod, async () => {
+      const { omrSets } = await this.loadIndex(lod);
+      if (omrSets === undefined) return null;
+      return this.json(OmrSetsFile, `${lod}/${omrSets.file}`);
+    });
+  }
+
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
     return this.cached(this.rollingDiagnosticsFiles, lod, async () => {
       const { rollingDiagnostics } = await this.loadIndex(lod);
@@ -683,7 +716,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    return crosswalkMaps(await this.crosswalkFile(lod));
+    const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
+    return crosswalkMaps(file, manifest.parts);
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
@@ -794,7 +828,6 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     boundsMax: shape.bounds.max,
     producedColor: shape.displayColor?.ldraw,
     producedColors: shape.producedColors,
-    trackEnds: shape.trackEnds,
     meshFile: shape.file,
     ...studArrays(shape.id, shape.studs, studPrimitiveNames),
     technic: shape.technic ?? null,
@@ -838,10 +871,7 @@ function partModel(file: ModelFile): PartModel {
 }
 
 function toPartAsset(
-  part: Pick<
-    ManifestPart,
-    "id" | "title" | "role" | "bounds" | "displayColor" | "producedColors" | "trackEnds"
-  >,
+  part: Pick<ManifestPart, "id" | "title" | "role" | "bounds" | "displayColor" | "producedColors">,
   bytes: ArrayBuffer,
   studPrimitiveNames: ReadonlyArray<string>,
 ): PartAsset {
@@ -853,7 +883,6 @@ function toPartAsset(
     boundsMin: part.bounds.min,
     producedColor: part.displayColor?.ldraw,
     producedColors: part.producedColors,
-    trackEnds: part.trackEnds,
     boundsMax: part.bounds.max,
     mesh: readPartMesh(glb, part.id),
     ...studArrays(part.id, glb.document.extras.studs, studPrimitiveNames),

@@ -53,10 +53,22 @@ import {
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
+import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
 import { TimeSpent } from "./time-spent.ts";
-import { bakeReceptors, type BakeReceptors } from "./bake-receptors.ts";
+import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
+import {
+  importedTrack,
+  NO_IMPORTED_TRACK,
+  placedLibraryReport,
+  trackReport,
+  withoutExtension,
+  type ImportedTrack,
+  type ImportTrackInputs,
+  type PoolWheelset,
+  type TrackPartReport,
+} from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
 
 export interface ImportJob {
@@ -74,6 +86,7 @@ export interface ImportJob {
   readonly translucentColors: ReadonlyArray<number>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
+  readonly track: ImportTrackInputs | null;
 }
 
 interface Counted {
@@ -164,6 +177,7 @@ export interface ImportTimings {
   readonly compileMs: number;
   readonly ldrawFetchMs: number;
   readonly shadowFetchMs: number;
+  readonly trackMs: number;
   readonly bakePhases: BakePhases | null;
   readonly coverPhases: BakePhases | null;
 }
@@ -186,10 +200,12 @@ export interface ImportReport {
   readonly bakeRounds: number;
   readonly bakeIssue: string | null;
   readonly bakeHelpersFailed: number;
+  readonly glyphFromCache: boolean;
   readonly fetched: MirrorStats;
   readonly records: RecordReport | null;
   readonly shadowLibrary: RecordStats | null;
   readonly timings: ImportTimings;
+  readonly track: ReadonlyArray<TrackPartReport>;
 }
 
 export interface RecordReport {
@@ -215,9 +231,9 @@ export interface CompiledGlb {
 
 export type ModelBake = Omit<BakedModel, "status" | "recordedParts" | "resumedParts" | "phases">;
 
-export type PlacementBake = Omit<ModelBake, "studCover">;
+export type PlacementBake = Omit<ModelBake, "studCover" | "glyph" | "glyphIssue">;
 
-export interface PlacedImport extends Omit<ImportResult, "bake" | "report" | "studio"> {
+export interface PlacedImport extends Omit<ImportResult, "bake" | "report" | "studio" | "track"> {
   readonly sections: ReadonlyArray<LdrawHeader>;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bake: PlacementBake;
@@ -247,6 +263,7 @@ export interface ImportResult {
   readonly compiled: ReadonlyArray<CompiledGlb>;
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
+  readonly track: ImportedTrack;
   readonly studio?: StudioReport;
 }
 
@@ -284,6 +301,7 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
 
 function bitCount(word: number): number {
   let bits = word - ((word >>> 1) & 0x55555555);
@@ -309,12 +327,17 @@ function asksForHeldFiles(outcome: BakeOutcome, library: ImportLibrary): boolean
   );
 }
 
-function joinedShards(primary: BakedModel, others: ReadonlyArray<BakedModel>): ModelBake {
+function joinedShards(
+  primary: BakedModel,
+  others: ReadonlyArray<BakedModel>,
+): Omit<ModelBake, "glyph" | "glyphIssue"> {
   const {
     status: _baked,
     recordedParts: _recorded,
     resumedParts: _resumed,
     phases: _phases,
+    glyph: _glyph,
+    glyphIssue: _glyphIssue,
     ...bake
   } = primary;
   const { studs } = primary.studCover;
@@ -364,16 +387,18 @@ interface ImportLibrary extends LibraryFiles {
 }
 
 interface Assembled {
-  readonly result: Omit<ImportResult, "bake" | "report" | "connectors"> & {
+  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track"> & {
     readonly report: Omit<
       ImportReport,
       | "bakeRounds"
       | "bakeIssue"
       | "bakeHelpersFailed"
+      | "glyphFromCache"
       | "fetched"
       | "records"
       | "shadowLibrary"
       | "timings"
+      | "track"
       | "withoutConnectorRecords"
       | "refusedConnectorRecords"
     >;
@@ -383,7 +408,7 @@ interface Assembled {
 
 interface DrawnInstances {
   readonly mask: Uint8Array;
-  readonly receptors: Promise<BakeReceptors>;
+  readonly faces: Promise<BakeFaces>;
 }
 
 interface BakeRounds {
@@ -391,6 +416,7 @@ interface BakeRounds {
   readonly issue: string | null;
   readonly rounds: number;
   readonly helpersFailed: number;
+  readonly glyphFromCache: boolean;
   readonly recordedParts: number;
   readonly phases: BakePhases | null;
   readonly coverPhases: BakePhases | null;
@@ -411,6 +437,7 @@ interface CustomCompiled {
 interface CustomPass {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly compiled: ReadonlyMap<string, CustomCompiled>;
+  readonly paths: ReadonlyMap<string, string>;
   readonly bakeSource: string;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly rounds: number;
@@ -534,6 +561,9 @@ function libraryKey(source: MirrorSource): string {
 }
 
 export class ModelImportEngine {
+  private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
+    null;
+
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -542,6 +572,7 @@ export class ModelImportEngine {
     private readonly now: () => number,
     private readonly helpers: ReadonlyArray<IBakeHelper>,
     private readonly shadowLibrary: IShadowLibrary | null,
+    private readonly glyphs: PlanGlyphCache | null = null,
   ) {}
 
   async importText(
@@ -587,10 +618,10 @@ export class ModelImportEngine {
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
       ),
     );
-    const receptors = loading.then((loads) =>
-      bakeReceptors(assembled.result.partIndex, loadedConnectors(loads)),
+    const faces = loading.then((loads) =>
+      bakeFaces(assembled.result.partIndex, loadedConnectors(loads)),
     );
-    receptors.catch(() => undefined);
+    faces.catch(() => undefined);
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
     );
@@ -609,7 +640,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, receptors },
+      { mask: assembled.drawn, faces },
       recordFiles,
       custom,
       spent,
@@ -617,12 +648,14 @@ export class ModelImportEngine {
     );
     const loads = await loading;
     const connectors = loadedConnectors(loads);
+    const track = await this.deriveTrack(job, library, custom, spent);
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
       ...assembled.result,
       connectors,
       bake: baked.bake,
+      track,
       report: {
         ...assembled.result.report,
         withoutConnectorRecords: assembled.result.partIds.filter(
@@ -632,6 +665,7 @@ export class ModelImportEngine {
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
         bakeHelpersFailed: baked.helpersFailed,
+        glyphFromCache: baked.glyphFromCache,
         fetched: this.mirror.stats(),
         records:
           this.records === null
@@ -642,6 +676,7 @@ export class ModelImportEngine {
                 ...this.records.stats(),
               },
         shadowLibrary: this.shadowLibrary?.stats() ?? null,
+        track: [...placedLibraryReport(assembled.result.partIds, job.track), ...trackReport(track)],
         timings: {
           readMs: readAt - started,
           resolveMs: resolvedAt - readAt,
@@ -654,6 +689,89 @@ export class ModelImportEngine {
         },
       },
     };
+  }
+
+  private async deriveTrack(
+    job: ImportJob,
+    library: ImportLibrary,
+    custom: CustomPass,
+    spent: TimeSpent,
+  ): Promise<ImportedTrack> {
+    const inputs = job.track;
+    if (inputs === null) return NO_IMPORTED_TRACK;
+    const catalog = new Set(inputs.catalogParts.map((reference) => bundlePartId(reference)));
+    const surveyed = new Set(inputs.endFaceParts);
+    const placedBy = new Set(inputs.placedBy.map(({ part }) => part));
+    const candidates = new Map<string, string>();
+    for (const part of custom.parts) {
+      if (part.kind === "custom") {
+        const path = custom.paths.get(part.partId);
+        if (path !== undefined) candidates.set(withoutExtension(path), part.partId);
+      } else if (
+        (part.kind === "bundle" || part.kind === "compiled") &&
+        surveyed.has(part.partId) &&
+        !catalog.has(part.partId) &&
+        !placedBy.has(part.partId)
+      ) {
+        candidates.set(withoutExtension(part.official), part.partId);
+      }
+    }
+    if (candidates.size === 0) return NO_IMPORTED_TRACK;
+    const wheelsets = await this.poolWheelsets(job, library, inputs, spent);
+    const query = {
+      op: "import-pieces" as const,
+      parts: [...candidates.keys()],
+      catalogParts: inputs.catalogParts,
+      rails: inputs.rails.map((rail) => ({
+        part: rail.part,
+        heads: rail.heads.map(([from, to]): [string, string] => [from, to]),
+      })),
+      wheelsets: wheelsets.map(({ surfaces, wheelset }) => ({ surfaces: [...surfaces], wheelset })),
+      interlock: inputs.interlock,
+    };
+    for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
+      const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
+      if (reply.status === "geometry") return importedTrack(reply.result, candidates);
+      await this.fetchNeeded(library, new Set(reply.paths), spent);
+    }
+    throw new Error(`track closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async poolWheelsets(
+    job: ImportJob,
+    library: ImportLibrary,
+    inputs: ImportTrackInputs,
+    spent: TimeSpent,
+  ): Promise<ReadonlyArray<PoolWheelset>> {
+    const key = JSON.stringify(inputs.railwayWheelsets);
+    if (this.pool?.key === key) return this.pool.wheelsets;
+    const references = [
+      ...new Set(inputs.railwayWheelsets.map(({ reference }) => `${reference}${PART_EXTENSION}`)),
+    ];
+    const closure = await this.compileClosure(
+      { ...job, lod: RECORDED_LOD },
+      library,
+      {
+        parts: references,
+        inlineChecks: [],
+        unofficialAllowlist: job.unofficialAllowlist,
+        infer: NOTHING_INFERRED,
+        shadowPatchManifest: null,
+      },
+      spent,
+    );
+    const surfaces = new Map(
+      references.map(
+        (reference) =>
+          [withoutExtension(reference), rollingSurfaces(closure.parts.get(reference))] as const,
+      ),
+    );
+    const wheelsets = inputs.railwayWheelsets.flatMap(({ reference, wheelset }) => {
+      const found = surfaces.get(reference);
+      return found ? [{ surfaces: found, wheelset }] : [];
+    });
+    this.pool = { key, wheelsets };
+    return wheelsets;
   }
 
   private async fetchNeeded(
@@ -719,6 +837,7 @@ export class ModelImportEngine {
       return {
         parts,
         compiled: new Map(),
+        paths: new Map(),
         bakeSource: job.text,
         unofficialAllowlist: job.unofficialAllowlist,
         rounds: 0,
@@ -764,6 +883,7 @@ export class ModelImportEngine {
       spent,
     );
     const compiled = new Map<string, CustomCompiled>();
+    const paths = new Map<string, string>();
     const renames = new Map<string, string>();
     for (const { index, origin, closure: custom } of candidates) {
       const part = parts[index];
@@ -791,6 +911,7 @@ export class ModelImportEngine {
           ? inferredLoad(custom.partId, outcome.connectors, outcome.header.license ?? "")
           : inference.load;
       compiled.set(custom.partId, { glb: outcome.glb, connectors });
+      paths.set(custom.partId, custom.path);
       renames.set(part.reference, custom.path);
       resolved[index] = {
         kind: "custom",
@@ -807,6 +928,7 @@ export class ModelImportEngine {
     return {
       parts: resolved,
       compiled,
+      paths,
       bakeSource: renameReferences(job.text, renames),
       unofficialAllowlist,
       rounds: outcomes.rounds,
@@ -881,6 +1003,7 @@ export class ModelImportEngine {
         issue: "nothing in the file is drawn",
         rounds: 0,
         helpersFailed: 0,
+        glyphFromCache: false,
         recordedParts: 0,
         phases: null,
         coverPhases: null,
@@ -896,19 +1019,21 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
     };
+    const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
     const visibility = (from: number, slices: number): VisibilityBakeRequest => ({
       ...inputs,
       shard: { from, to: from + slices, of, visibilityOnly: true },
     });
-    const primaryCoverRequest = visibility(0, PRIMARY_SLICES);
+    const primaryCoverRequest = { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null };
     const helped = this.helpers.map((helper, index) => ({
       helper,
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
     }));
     let helpersFailed = 0;
+    const faces = await drawn.faces;
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
-      const needs = this.compiler.bakeNeeds(inputs, library, records);
+      const needs = this.compiler.bakeNeeds({ ...inputs, faces }, library, records);
       if (needs.status === "need") {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
@@ -919,7 +1044,7 @@ export class ModelImportEngine {
       }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
-        receptors: await drawn.receptors,
+        faces,
         shard: { from: 0, to: 0, of, visibilityOnly: false },
         keepParts: true,
       };
@@ -967,6 +1092,7 @@ export class ModelImportEngine {
               issue: withoutReservedPaths(outcome.message),
               rounds,
               helpersFailed,
+              glyphFromCache: false,
               recordedParts: 0,
               phases: null,
               coverPhases: null,
@@ -982,14 +1108,21 @@ export class ModelImportEngine {
       }
       const [first, ...others] = baked;
       if (!first) throw new Error("the bake round returned no shard");
+      const cover = primaryCover?.status === "baked" ? primaryCover : null;
+      if (cached.glyph === null && cover?.glyph) await cached.keep(cover.glyph);
       return {
-        bake: joinedShards(first, others),
+        bake: {
+          ...joinedShards(first, others),
+          glyph: cached.glyph ?? cover?.glyph ?? null,
+          glyphIssue: cover?.glyphIssue ?? null,
+        },
         issue: null,
         rounds,
         helpersFailed,
+        glyphFromCache: cached.glyph !== null,
         recordedParts: first.recordedParts,
         phases: first.phases,
-        coverPhases: primaryCover?.status === "baked" ? primaryCover.phases : null,
+        coverPhases: cover?.phases ?? null,
         placedAt,
       };
     }
@@ -1111,6 +1244,19 @@ export class ModelImportEngine {
   }
 }
 
+const PART_EXTENSION = ".dat";
+
+function rollingSurfaces(
+  outcome: Exclude<PartOutcome, { status: "need" }> | undefined,
+): PoolWheelset["surfaces"] | null {
+  if (outcome?.status !== "compiled") return null;
+  const glb = outcome.glb;
+  const bytes = glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength);
+  return (
+    parseGlb(bytes as ArrayBuffer, outcome.reference).document.extras.rolling?.surfaces ?? null
+  );
+}
+
 function compiledFromGlb(
   reference: string,
   glb: Uint8Array,
@@ -1123,6 +1269,7 @@ function compiledFromGlb(
       reference,
       glb,
       record: null,
+      glyph: null,
       file: ldraw.file,
       header: {
         name: ldraw.name,

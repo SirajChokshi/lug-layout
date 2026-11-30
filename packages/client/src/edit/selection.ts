@@ -38,7 +38,12 @@ export interface SelectionTally {
   readonly trains: number;
 }
 
-export interface SelectionView {
+export interface SelectionGrouping {
+  readonly groups: ReadonlyArray<string>;
+  readonly loose: number;
+}
+
+export interface SelectionView extends SelectionGrouping {
   readonly primary: SelectionItemView;
   readonly members: ReadonlyArray<SelectionItemView>;
   readonly box: WorldBox;
@@ -55,6 +60,7 @@ export type SelectionMember =
 export interface SelectionViews {
   piece(placement: number): TrackSelectionView;
   train(train: ConsistHandle): TrainSelectionView | null;
+  grouping(members: ReadonlyArray<SelectionMember>): SelectionGrouping;
 }
 
 function modelView(model: PlacedModel): ModelSelectionView {
@@ -68,7 +74,7 @@ function modelView(model: PlacedModel): ModelSelectionView {
   };
 }
 
-function sameMember(a: SelectionMember, b: SelectionMember): boolean {
+export function sameMember(a: SelectionMember, b: SelectionMember): boolean {
   switch (a.kind) {
     case "model":
       return b.kind === "model" && a.model === b.model;
@@ -201,11 +207,11 @@ export class Selection {
     this.pivot = pivot;
   }
 
-  toggle(member: SelectionMember): void {
+  toggle(member: SelectionMember, together: ReadonlyArray<SelectionMember> = [member]): void {
     this.replace(
       this.has(member)
-        ? this.picked.filter((picked) => !sameMember(picked, member))
-        : [...this.picked.filter((picked) => picked.kind !== "train"), member],
+        ? this.picked.filter((picked) => !together.some((other) => sameMember(other, picked)))
+        : [...this.picked.filter((picked) => picked.kind !== "train"), ...together],
       null,
     );
   }
@@ -246,11 +252,7 @@ export class Selection {
   }
 
   turnPivot(views: SelectionViews): LatticePoint | null {
-    const [only, second] = this.picked;
-    if (!only || !this.movable) return null;
-    if (this.pivot) return this.pivot;
-    if (only.kind === "model" && !second) return { x: only.model.handle.x, z: only.model.handle.z };
-    return latticeCentre(unionBox(this.boxes(views)));
+    return this.pivotWithin(() => unionBox(this.boxes(views)));
   }
 
   boxes(views: SelectionViews): ReadonlyArray<WorldBox> {
@@ -261,14 +263,24 @@ export class Selection {
     const members = itemViewsOf(this.picked, views);
     const primary = members.at(-1);
     if (!primary) return null;
-    const pivot = this.turnPivot(views);
+    const box = unionBox(members.map((member) => member.box));
+    const pivot = this.pivotWithin(() => box);
     return {
       primary,
       members,
-      box: unionBox(members.map((member) => member.box)),
+      box,
       tally: tallyOf(this.picked),
+      ...views.grouping(this.picked),
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
     };
+  }
+
+  private pivotWithin(box: () => WorldBox): LatticePoint | null {
+    const [only, second] = this.picked;
+    if (!only || !this.movable) return null;
+    if (this.pivot) return this.pivot;
+    if (only.kind === "model" && !second) return { x: only.model.handle.x, z: only.model.handle.z };
+    return latticeCentre(box());
   }
 }

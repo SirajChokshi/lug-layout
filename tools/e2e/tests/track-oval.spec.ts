@@ -123,7 +123,7 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   const end = { x: -320, z: 0 };
   const offset = { x: -260, z: 40 };
   await editor.dragTrack({ x: -960, z: 0 }, end);
-  await editor.dragTrack(offset, { x: 380, z: 40 });
+  await editor.dragTrack({ x: 380, z: 40 }, offset);
   await editor.escape();
   const laid = (await editor.laidTrack()).length;
 
@@ -140,12 +140,12 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   await editor.clickAt(end);
 
   expect(pointed).toContain("Next piece: straight (blocked)");
-  expect(pointed).toContain("can't be joined: no exact join reaches it");
+  expect(pointed).toContain("studs ahead: no exact join");
   expect(released.lastCommit).toBe("refused-impossible");
   expect(releasedHint).toContain("Nothing laid");
-  expect(releasedHint).toContain("no exact join reaches that end");
+  expect(releasedHint).toContain("no exact join");
   expect(pressed).toContain("Nothing laid");
-  expect(pressed).toContain("the next piece would cross the track laid there");
+  expect(pressed).toContain("would cross the track laid there");
   expect(held).toContain("would cross the track laid there");
   expect(held).toContain("refused here");
   expect(await editor.laidTrack()).toHaveLength(laid);

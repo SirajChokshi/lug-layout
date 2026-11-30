@@ -43,11 +43,11 @@ function useComparison(
 function missingText(row: UnknownOwnedPart): string {
   switch (row.missing) {
     case "part":
-      return "no LDraw part has this Rebrickable part id";
+      return "unknown part";
     case "color":
-      return "no LDraw colour has this Rebrickable colour id";
+      return "unknown colour";
     case "part-and-color":
-      return "neither id is in the crosswalk";
+      return "unknown part and colour";
     default: {
       const unhandled: never = row.missing;
       throw new Error(`unhandled missing mapping ${String(unhandled)}`);
@@ -68,7 +68,7 @@ function OwnedSummary({
         {owned.name}: {integer.format(owned.total)} parts in {integer.format(owned.parts.length)}{" "}
         lines.{" "}
         <button type="button" onClick={() => void ownedParts.clear()}>
-          Forget these parts
+          Forget
         </button>
       </p>
       {owned.rejected.length > 0 && (
@@ -77,8 +77,7 @@ function OwnedSummary({
           <ul>
             {owned.rejected.map((row) => (
               <li key={row.line}>
-                line {row.line}: "{row.text}" is not a part id, a colour id and a whole quantity
-                above 0
+                line {row.line}: "{row.text}"
               </li>
             ))}
           </ul>
@@ -93,18 +92,14 @@ function Report({ report, stem }: { readonly report: OwnVsBuyReport; readonly st
   return (
     <>
       <p>
-        You own {integer.format(report.own)} of the {integer.format(needed)} parts in this list;{" "}
-        {integer.format(report.buy)} to buy.
-        {report.unmatched > 0 &&
-          ` ${integer.format(report.unmatched)} of them have no Rebrickable part or colour id, so they count as to buy.`}
-        {report.custom > 0 &&
-          ` ${integer.format(report.custom)} custom ${report.custom === 1 ? "part isn't" : "parts aren't"} buyable, so own and buy leave ${report.custom === 1 ? "it" : "them"} out.`}
+        Own {integer.format(report.own)} of {integer.format(needed)} · buy{" "}
+        {integer.format(report.buy)}
+        {report.unmatched > 0 && ` · ${integer.format(report.unmatched)} unmapped`}
+        {report.custom > 0 && ` · ${integer.format(report.custom)} custom`}
       </p>
       {report.unknown.length > 0 && (
         <details>
-          <summary>
-            Owned rows not in the catalog's crosswalk ({integer.format(report.unknown.length)})
-          </summary>
+          <summary>Unmapped owned rows ({integer.format(report.unknown.length)})</summary>
           <ul>
             {report.unknown.map((row) => (
               <li key={`${row.part} ${row.color}`}>
@@ -115,7 +110,7 @@ function Report({ report, stem }: { readonly report: OwnVsBuyReport; readonly st
         </details>
       )}
       <details>
-        <summary>Own and buy per line ({integer.format(report.lines.length)})</summary>
+        <summary>Per line ({integer.format(report.lines.length)})</summary>
         <table className="own-buy-lines">
           <thead>
             <tr>
@@ -177,8 +172,8 @@ export function OwnVsBuy({
       data-unknown={report?.unknown.length ?? ""}
     >
       <h3>Own vs buy</h3>
-      <label>
-        Parts I own: a CSV with Part, Color and Quantity columns in Rebrickable ids
+      <label title="Rebrickable CSV: Part, Color, Quantity">
+        Parts I own
         <input
           type="file"
           accept=".csv,text/csv"

@@ -2,15 +2,15 @@
   "starters": [
     {
       "world": "train-loop",
-      "summary": "An oval of 9V track on green baseplates, with a locomotive standing on the rails ready to run."
+      "summary": "9V oval with a locomotive"
     },
     {
       "world": "main-street",
-      "summary": "Three modular buildings side by side along a street of road plates."
+      "summary": "Three modulars on a road"
     },
     {
       "world": "station-stop",
-      "summary": "A longer loop round a train station, with a steam locomotive standing at the platform."
+      "summary": "Station loop with a steam locomotive"
     }
   ]
 }

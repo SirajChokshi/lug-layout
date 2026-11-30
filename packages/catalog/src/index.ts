@@ -5,6 +5,7 @@ export { catalogModule } from "./catalog.module.ts";
 export { DIRECT_COLOR_ALPHA, directColorSrgb, isDirectColor } from "./colors.ts";
 export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
 export { DEFAULT_LINK_SILENCE_LIMIT_MS } from "./http-part-bundle-loader.ts";
+export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
 export {
   reportingFetch,
@@ -27,6 +28,7 @@ export {
   INHERIT_COLOR,
 } from "./part-bundle.ts";
 export { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS, modelPartCells } from "./model-part-cells.ts";
+export { RetryingAssetFetcher } from "./retrying-asset-fetcher.ts";
 export { undrawnPart } from "./undrawn-part.ts";
 export type {
   BricklinkPartCandidates,
@@ -40,6 +42,8 @@ export type {
   FilterablePart,
   IAssetFetcher,
   ImportContext,
+  ImportTrackContext,
+  ImportTrackRail,
   IPartBundleLoader,
   MeshArrays,
   ModelBundle,
@@ -75,4 +79,5 @@ export {
   LINK_SILENCE_LIMIT_MS,
   NETWORK_ASSET_FETCHER,
   PART_BUNDLE_LOADER,
+  RETRIED_ASSET_FETCHER,
 } from "./tokens.ts";

@@ -59,6 +59,7 @@ function compiledManifest() {
         instances: 0,
         lattice: null,
         vehicles: 0,
+        trackPieces: 0,
         sha256: SHA256_ZERO,
         cover: { studs: 0, coveredStuds: 0, keptOpenBelow: 0, cells: null },
       },
@@ -68,7 +69,7 @@ function compiledManifest() {
     catalogParts: [],
     trackCatalog: { n: 16, pieces: [] },
     trackShapes: [],
-    tablePlane: { part: "3811", depthBelowTopLdu: 4 },
+    tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },
     compiler: null as { file: string; unofficialAllowlist: string[]; cavityProbe: string } | null,
     crosswalk: { file: "crosswalk.json" },
@@ -363,6 +364,27 @@ function withRollingWheel() {
 }
 
 const LIBRARY_PARTS = "library-parts.json";
+const OMR_SETS = "omr-sets.json";
+const MODEL_GLYPH = "model-scene.glyph";
+const GLYPH_MAGIC = "BRRGLYF1";
+const EMPTY_GLYPH_BYTES = 38;
+const GLYPH_PIXELS_PER_STUD = 8;
+const GLYPH_SAMPLES_PER_PIXEL_SIDE = 4;
+
+function emptyGlyph(): Buffer {
+  const bytes = Buffer.alloc(EMPTY_GLYPH_BYTES);
+  bytes.write(GLYPH_MAGIC, 0, "latin1");
+  bytes.writeUInt8(GLYPH_PIXELS_PER_STUD, GLYPH_MAGIC.length);
+  bytes.writeUInt8(GLYPH_SAMPLES_PER_PIXEL_SIDE, GLYPH_MAGIC.length + 1);
+  return bytes;
+}
+
+function withModelGlyph(bytes: Buffer) {
+  return ({ manifest, files }: CompiledBundle) => {
+    for (const model of manifest.models) Object.assign(model, { glyph: { file: MODEL_GLYPH } });
+    files.set(MODEL_GLYPH, bytes);
+  };
+}
 
 function withLibraryParts(colors: ReadonlyArray<number>) {
   return ({ manifest, files }: CompiledBundle) => {
@@ -378,6 +400,28 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
     };
     const file = { format: 1, sources: {}, categories: ["Brick"], parts };
     files.set(LIBRARY_PARTS, Buffer.from(JSON.stringify(file)));
+  };
+}
+
+function withOmrSets(modelSet: number) {
+  return ({ manifest, files }: CompiledBundle) => {
+    Object.assign(manifest, { omrSets: { file: OMR_SETS } });
+    const file = {
+      format: 1,
+      source: { kind: "github-mirror", repo: "anteloc/ldraw-lib", commit: "c", root: "models" },
+      baseUrl: "https://raw.githubusercontent.com/anteloc/ldraw-lib/c/models/",
+      sources: {},
+      themes: [["Train"]],
+      sets: { number: ["4551-1"], name: ["Crocodile"], year: [1991], theme: [0], parts: [314] },
+      models: {
+        file: ["4551-1.mpd"],
+        variant: [""],
+        sha256: ["a".repeat(64)],
+        bytes: [1],
+        set: [modelSet],
+      },
+    };
+    files.set(OMR_SETS, Buffer.from(JSON.stringify(file)));
   };
 }
 
@@ -708,6 +752,15 @@ describe("publishBundle", () => {
     expect(await readFile(join(directory, thumbnail.file))).toEqual(png(THUMBNAIL_PX));
   });
 
+  it("publishes each model's plan glyph under its content address, which the manifest names", async () => {
+    const { directory, published } = await publish(withModelGlyph(emptyGlyph()));
+    expect(published.files).toBe(13);
+    const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
+    const [model] = manifest.models;
+    expect(model.glyph.file).toMatch(/^model-scene\.[0-9a-f]{16}\.glyph$/u);
+    expect(await readFile(join(directory, model.glyph.file))).toEqual(emptyGlyph());
+  });
+
   it("publishes the library part index under its content address", async () => {
     const { directory, published } = await publish(withLibraryParts([4, 1]));
     expect(published.files).toBe(13);
@@ -724,6 +777,11 @@ describe("publishBundle", () => {
       refusal: "library part columns are inconsistent",
     },
     {
+      file: "an OMR set index whose model names a set it doesn't list",
+      edit: withOmrSets(1),
+      refusal: "OMR set columns are inconsistent",
+    },
+    {
       file: "a thumbnail of the wrong size",
       edit: withThumbnail(png(THUMBNAIL_PX / 2)),
       refusal: `thumb/ldraw-3811-2.png is 56×56, not ${THUMBNAIL_PX}×${THUMBNAIL_PX}`,
@@ -732,6 +790,11 @@ describe("publishBundle", () => {
       file: "a thumbnail that is not a PNG",
       edit: withThumbnail(Buffer.from("not an image, just some text bytes")),
       refusal: "thumb/ldraw-3811-2.png is not a PNG file",
+    },
+    {
+      file: "a plan glyph cut short",
+      edit: withModelGlyph(emptyGlyph().subarray(0, EMPTY_GLYPH_BYTES - 1)),
+      refusal: `${MODEL_GLYPH}: $: the plan glyph ends early`,
     },
     {
       file: "an unreferenced file in a subdirectory",

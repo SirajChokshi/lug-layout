@@ -11,7 +11,10 @@ import {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
+  floorRects,
+  isMarker,
   LABEL_NUMBERED,
+  lowestFreeTableNumber,
   MODEL_SEGMENT,
   mmRectFromWorld,
   mmRectInWorld,
@@ -21,6 +24,7 @@ import {
   regionAround,
   regionOf,
   roomRect,
+  tableName,
   TRACK_SEGMENT,
   uncheckedPlan,
   type LduRect,
@@ -32,7 +36,8 @@ import {
   type PlanState,
   type PlacementFacts,
 } from "@brr/domain";
-import { CHUNK_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
+import { OBSTACLE_KINDS } from "@brr/schema/world";
 import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
@@ -52,10 +57,10 @@ import {
   DEFAULT_TABLE_HEIGHT_MM,
   PlanService,
   type NewPlan,
-  type ObstacleInput,
   type PlacedForPlan,
   type PlanPatch,
   type TableInput,
+  type VenueInput,
 } from "./plan-service.ts";
 
 interface PlanSnapshot {
@@ -212,6 +217,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
     this.boxes = boxes;
   }
   setGuides(): void {}
+  setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}
@@ -353,8 +359,10 @@ class TodaysPlanService {
       footprint: {
         roomWidthMm: plan.roomWidthMm,
         roomDepthMm: plan.roomDepthMm,
+        rooms: [],
         tables: [],
         obstacles: [],
+        aisles: [],
       },
       maxOverhangMm: DEFAULT_MAX_OVERHANG_MM,
       maxReachMm: DEFAULT_MAX_REACH_MM,
@@ -398,7 +406,13 @@ class TodaysPlanService {
     const id = this.newId("table");
     this.replacePlan(planId, (plan) => ({
       ...plan,
-      footprint: { ...plan.footprint, tables: [...plan.footprint.tables, { ...table, id }] },
+      footprint: {
+        ...plan.footprint,
+        tables: [
+          ...plan.footprint.tables,
+          { ...table, id, number: lowestFreeTableNumber(plan.footprint.tables) },
+        ],
+      },
     }));
     return id;
   }
@@ -429,9 +443,11 @@ class TodaysPlanService {
     this.replacePlan(planId, (plan) => {
       const grown = regionAround(plan, rect);
       const { tables } = grown.footprint;
+      const number = lowestFreeTableNumber(tables);
       const table = {
         id: tableId,
-        name: `Table ${tables.length + 1}`,
+        number,
+        name: tableName(number),
         rect: mmRectFromWorld(grown, rect),
         heightMm: tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
       };
@@ -472,8 +488,8 @@ class TodaysPlanService {
     this.commit({ plans: state.regions, activePlanId: state.activePlanId });
   }
 
-  addObstacle(planId: string, obstacle: ObstacleInput): string {
-    const id = this.newId("obstacle");
+  addVenueItem(planId: string, _list: "obstacles", obstacle: VenueInput<"obstacles">): string {
+    const id = this.newId("obstacles");
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -484,7 +500,12 @@ class TodaysPlanService {
     return id;
   }
 
-  updateObstacle(planId: string, obstacleId: string, patch: Partial<ObstacleInput>): void {
+  updateVenueItem(
+    planId: string,
+    _list: "obstacles",
+    obstacleId: string,
+    patch: Partial<VenueInput<"obstacles">>,
+  ): void {
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -496,7 +517,7 @@ class TodaysPlanService {
     }));
   }
 
-  removeObstacle(planId: string, obstacleId: string): void {
+  removeVenueItem(planId: string, _list: "obstacles", obstacleId: string): void {
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -587,12 +608,16 @@ class TodaysPlanService {
         maxX: top.surface.maxX,
         maxY: tableTopY,
         maxZ: top.surface.maxZ,
+        srgb: null,
       }));
-      const obstacles = (check?.obstacles ?? []).map((rect) => ({
-        ...rect,
-        minY: floorY,
-        maxY: tableTopY,
-      }));
+      const obstacles: WorldBox[] = [];
+      const markers: WorldBox[] = [];
+      (check?.obstacles ?? []).forEach((rect, j) => {
+        const obstacle = plan.footprint.obstacles[j];
+        const column = { ...rect, minY: floorY, maxY: tableTopY };
+        (obstacle && isMarker(obstacle) ? markers : obstacles).push(column);
+      });
+      const onFloor = (rect: LduRect) => ({ ...rect, minY: floorY, maxY: floorY });
       const room = check?.room;
       return {
         room: {
@@ -603,8 +628,14 @@ class TodaysPlanService {
           maxY: floorY,
           maxZ: room?.maxZ ?? 0,
         },
+        floors: floorRects(plan).map(onFloor),
         tables,
         obstacles,
+        markers,
+        aisles: plan.footprint.aisles.map((aisle) => ({
+          ...onFloor(mmRectInWorld(plan, aisle.rect)),
+          crew: aisle.side === "crew",
+        })),
         active: plan.id === activePlanId,
       };
     });
@@ -663,7 +694,7 @@ function todaysEntry(model: PlanModelSource): PlacedForPlan {
   return {
     key: { chunkKey: model.handle.chunkKey, slot: model.handle.slot },
     ref: model.placeable.id,
-    label: `${model.placeable.label} at ${model.handle.x}, ${model.handle.z}`,
+    label: `${model.placeable.label} at stud ${model.handle.x / STUD_LDU}, ${model.handle.z / STUD_LDU}`,
     box: model.box,
   };
 }
@@ -899,7 +930,7 @@ export class Pair {
     this.view([model], [replacement]);
   }
 
-  road(): void {
+  batch(): void {
     const removed: TestModel[] = [];
     for (let k = this.int(3); k > 0 && this.models.length > 0; k--) {
       const [model] = this.models.splice(this.int(this.models.length), 1);
@@ -1041,10 +1072,11 @@ export class Pair {
     };
   }
 
-  obstacle(): ObstacleInput {
+  obstacle(): VenueInput<"obstacles"> {
     return {
       name: `Pillar ${this.int(9)}`,
       rect: { x: this.mm(), z: this.mm(), width: 100 + this.int(400), depth: 100 + this.int(400) },
+      kind: this.pick(OBSTACLE_KINDS),
     };
   }
 
@@ -1082,7 +1114,11 @@ export class Pair {
   }
 
   sutState(): PlanState {
-    return { regions: this.sut.plans(), activePlanId: this.sut.activePlanId() };
+    return {
+      regions: this.sut.plans(),
+      activePlanId: this.sut.activePlanId(),
+      tableTypes: this.sut.tableTypes(),
+    };
   }
 
   regionEdit(): void {
@@ -1108,7 +1144,7 @@ export class Pair {
       (s) => s.updatePlan(planId, patch),
       (s) => s.updatePlan(planId, { name }),
       (s) => s.addTable(planId, table),
-      (s) => s.addObstacle(planId, obstacle),
+      (s) => s.addVenueItem(planId, "obstacles", obstacle),
       (s) => s.activatePlan(planId),
       (s) => s.activatePlan(null),
       (s) => s.drawTable(drawn),
@@ -1121,8 +1157,10 @@ export class Pair {
       edits.push((s) => s.placeTable(planId, tableId, drawn));
     }
     if (obstacleId) {
-      edits.push((s) => s.updateObstacle(planId, obstacleId, { rect: obstacle.rect }));
-      edits.push((s) => s.removeObstacle(planId, obstacleId));
+      edits.push((s) =>
+        s.updateVenueItem(planId, "obstacles", obstacleId, { rect: obstacle.rect }),
+      );
+      edits.push((s) => s.removeVenueItem(planId, "obstacles", obstacleId));
     }
     if (this.next() < 0.08) edits.push((s) => s.removePlan(planId));
     this.both(this.pick(edits));
@@ -1133,7 +1171,7 @@ export class Pair {
     if (roll < 0.26 && this.models.length < MAX_MODELS) return this.place();
     if (roll < 0.38) return this.models.length > 0 ? this.remove() : this.place();
     if (roll < 0.46) return this.models.length > 0 ? this.rotate() : this.place();
-    if (roll < 0.51) return this.road();
+    if (roll < 0.51) return this.batch();
     if (roll < 0.55) return this.undo();
     if (roll < 0.57) return this.models.length > 0 ? this.redo() : this.place();
     if (roll < 0.62 && this.track.pieces.length < MAX_PIECES) return this.trackLay();
@@ -1289,7 +1327,7 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       p.rotate(0);
     },
   },
-  { name: "road stroke", run: (p) => p.road() },
+  { name: "a batch edit", run: (p) => p.batch() },
   {
     name: "undo and redo",
     run: (p) => {
@@ -1431,12 +1469,12 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
     run: (p) => {
       const id = withPlan(p);
       const obstacle = p.obstacle();
-      p.both((s) => s.addObstacle(id, obstacle));
+      p.both((s) => s.addVenueItem(id, "obstacles", obstacle));
       const obstacleId = p.firstObstacle(id);
       if (!obstacleId) return;
       const rect = p.obstacle().rect;
-      p.both((s) => s.updateObstacle(id, obstacleId, { rect }));
-      p.both((s) => s.removeObstacle(id, obstacleId));
+      p.both((s) => s.updateVenueItem(id, "obstacles", obstacleId, { rect }));
+      p.both((s) => s.removeVenueItem(id, "obstacles", obstacleId));
     },
   },
   {
@@ -1495,7 +1533,7 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
         q.place();
         q.remove(0);
         q.rotate(q.models.length - 1);
-        q.road();
+        q.batch();
         q.undo();
         q.redo();
         q.trackLay(1);
@@ -1504,7 +1542,7 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
         const table = q.table();
         q.both((s) => s.addTable(id, table));
         const obstacle = q.obstacle();
-        q.both((s) => s.addObstacle(id, obstacle));
+        q.both((s) => s.addVenueItem(id, "obstacles", obstacle));
         q.both((s) => s.updatePlan(id, { name: "While unchecked" }));
         q.both((s) => s.activatePlan(id));
         q.both((s) => s.setTableTopY(16));

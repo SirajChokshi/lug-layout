@@ -389,6 +389,7 @@ mod tests {
             phase_layer_agreeing: 1,
             aabb_min: [30.0, 0.0, -30.0],
             aabb_max: [50.0, 24.0, -10.0],
+            framed: false,
         };
         let grid = voxelize(&[part], &lattice, &HashSet::new()).expect("voxelizes");
         assert_eq!(grid.origin, [30, 0, -30]);

@@ -4,7 +4,6 @@ import type {
   ConnectorKindView,
   HoverMateCount,
   HoverRefusalHit,
-  HoverWait,
   IEditor,
   PlacementHover,
   PlacementMode,
@@ -39,6 +38,8 @@ const LOAD_POLL_MS = 10;
 const LOAD_TIMEOUT_MS = 60_000;
 const NO_TIME = 0;
 const SETTLE_FRAME_LIMIT = 1_000;
+const WAIT_FRAME_LIMIT = 30_000;
+const DRAG_STEP_LDU = 160;
 
 export interface Pose {
   readonly x: number;
@@ -153,14 +154,6 @@ function describeMates(mates: ReadonlyArray<HoverMateCount>): string {
     .join("; ");
 }
 
-function describeWait(wait: HoverWait | null): string {
-  if (!wait) return "";
-  const placed = `${wait.placed.label} at ${describePose(wait.placed.pose)}`;
-  return wait.failed
-    ? `, ${placed} failed to load its connector data`
-    : `, waiting on ${placed} to load its connector data`;
-}
-
 function describeHover(hover: PlacementHover | null): string {
   if (!hover) return "no placement hover";
   const verdict = hover.accepted ? "accepted" : "refused";
@@ -171,7 +164,7 @@ function describeHover(hover: PlacementHover | null): string {
     ? `, magnetised by (${hover.magnet.dxLdu}, ${hover.magnet.dzLdu}) LDU`
     : "";
   const unsettled = unsettledFlags(settleFlags(hover));
-  return `${hover.mode} ${verdict}${unsettled.length === 0 ? "" : ` (${unsettled.join(" and ")} false)`} at ${describePose(hover.pose)}${magnet}${hover.lifted ? ", lifted" : ""}${hit}${describeWait(hover.waitingOn)}; ${describeMates(hover.mates)}`;
+  return `${hover.mode} ${verdict}${unsettled.length === 0 ? "" : ` (${unsettled.join(" and ")} false)`} at ${describePose(hover.pose)}${magnet}${hover.lifted ? ", lifted" : ""}${hit}; ${describeMates(hover.mates)}`;
 }
 
 function settleFlags(hover: PlacementHover | null): SettleFlags | null {
@@ -185,11 +178,36 @@ function unsettledFlags(flags: SettleFlags | null): ReadonlyArray<string> {
 
 export class EditorPath {
   constructor(
-    private readonly editor: IEditor,
+    readonly editor: IEditor,
     private readonly backend: AimedBackend,
     private readonly frame: () => Promise<void>,
     private readonly clock: SliceClock,
   ) {}
+
+  drag(fromX: number, fromZ: number, toX: number, toZ: number): void {
+    this.backend.aim(fromX, fromZ);
+    this.editor.pointerMove(0, 0);
+    this.editor.dragStart(0, 0);
+    const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / DRAG_STEP_LDU));
+    for (let step = 1; step <= steps; step++) {
+      this.backend.aim(
+        fromX + ((toX - fromX) * step) / steps,
+        fromZ + ((toZ - fromZ) * step) / steps,
+      );
+      this.editor.dragMove(0, 0);
+    }
+    this.editor.dragEnd(0, 0, NO_TIME);
+  }
+
+  async waitFor(done: () => boolean, what: string): Promise<void> {
+    for (let frames = 0; !done(); frames++) {
+      if (frames >= WAIT_FRAME_LIMIT) {
+        throw new Error(`${what} didn't happen within ${WAIT_FRAME_LIMIT} frames`);
+      }
+      await this.frame();
+      await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
+    }
+  }
 
   async importModel(model: ModelInput): Promise<string> {
     const imported = await this.editor.importModelFile({
@@ -218,6 +236,7 @@ export class EditorPath {
 
   async hold(item: string, turns = 0): Promise<void> {
     this.editor.pointerLeave();
+    this.editor.dropTrackEnd();
     this.editor.chooseItem(item);
     const deadline = performance.now() + LOAD_TIMEOUT_MS;
     while (
@@ -1096,11 +1115,8 @@ function roadSnapMoved({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
 
 function keepsJoins({ roadsOff, roadsOn }: RoadSnapCompared): boolean {
   if (stepVerdict(roadsOn) === stepVerdict(roadsOff)) return true;
-  return (
-    roadsOff.hover?.accepted === true &&
-    roadsOn.hover?.accepted === true &&
-    jointsOf(roadsOn) >= jointsOf(roadsOff)
-  );
+  if (roadsOn.hover?.accepted !== true) return false;
+  return roadsOff.hover?.accepted !== true || jointsOf(roadsOn) >= jointsOf(roadsOff);
 }
 
 export async function roadSnapCheck(
@@ -1130,11 +1146,11 @@ export async function roadSnapCheck(
     keepsJoins,
     ({ at, roadsOff, roadsOn }) =>
       `${describeOffset(at)}: road snap off ${outcome(roadsOff)}; on ${outcome(roadsOn)}`,
-    `${compared.length} offsets: road snap moved ${moved} accepted poses, each to an accepted pose with at least as many joints, and left the rest as they were`,
+    `${compared.length} offsets: road snap moved ${moved} poses, each to one the solver accepts and never with fewer joints than an accepted pose had, and left the rest as they were`,
   );
   const settled = settledCheck(log.steps);
   return {
-    label: `Road snap beside the ${placedLabel} module never moves a refused assist pose, and never moves an accepted one onto a pose the solver refuses; every hover settles on the first frame`,
+    label: `Road snap beside the ${placedLabel} module moves a pose only onto one the solver accepts, and an accepted one only with at least as many joints; every hover settles on the first frame`,
     passed: sweep.passed && settled.passed,
     detail: `${sweep.detail}; ${settled.detail}`,
   };

@@ -1,0 +1,253 @@
+use std::cmp::Ordering;
+use std::f64::consts::PI;
+
+use num_bigint::BigInt;
+
+use crate::exact::{Decimal, ExactRational};
+use crate::exact_tree::{FlatPolygon, PlanPoint};
+use crate::rail_scan::{level_scans_from_top, merged_intervals, scan_line_along, Interval};
+use crate::trig::{cos, sin};
+
+const SCAN_LEAD_LDU: i64 = 20;
+const BANDS_PER_PAIR: usize = 2;
+const RESIDUAL_TEXT: &str = "0.0005";
+
+#[derive(Clone, Debug)]
+pub struct MeasuredRail {
+    pub part: String,
+    pub band_ends: Vec<ExactRational>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EndFaceLine {
+    pub centre: PlanPoint,
+    pub outward: f64,
+    pub extremes: [PlanPoint; 2],
+}
+
+#[derive(Clone, Debug)]
+pub enum RailReason {
+    NoRailHead,
+    BandCount(usize),
+    Identified,
+    Ambiguous(usize),
+    Unmatched(Option<(String, ExactRational)>),
+}
+
+#[derive(Clone, Debug)]
+pub struct EndRail {
+    pub rail_part: Option<String>,
+    pub bands: Vec<Interval>,
+    pub deviation: Option<ExactRational>,
+    pub reason: RailReason,
+}
+
+pub fn residual_limit() -> ExactRational {
+    ExactRational::from_exact(
+        &Decimal::parse(RESIDUAL_TEXT)
+            .expect("the residual limit is a decimal")
+            .exact(),
+    )
+}
+
+pub fn rational_from_f64(value: f64) -> ExactRational {
+    if value == 0.0 || !value.is_finite() {
+        return ExactRational::integer(0);
+    }
+    let bits = value.to_bits();
+    let negative = bits >> 63 == 1;
+    let exponent = i64::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, power) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), exponent - 1075)
+    };
+    let mantissa = BigInt::from(mantissa);
+    let signed = if negative { -mantissa } else { mantissa };
+    let (numerator, denominator) = if power >= 0 {
+        (signed << power.unsigned_abs(), BigInt::from(1u32))
+    } else {
+        (signed, BigInt::from(1u32) << power.unsigned_abs())
+    };
+    ExactRational::new(numerator, denominator).expect("a power of two is never zero")
+}
+
+pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<MeasuredRail> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut rails = Vec::new();
+    for (part, heads) in profiles {
+        let key = heads
+            .iter()
+            .map(|(from, to)| format!("{from} {to}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        rails.push(MeasuredRail {
+            part: part.clone(),
+            band_ends: heads
+                .iter()
+                .flat_map(|(from, to)| [from, to])
+                .map(|text| {
+                    ExactRational::from_exact(
+                        &Decimal::parse(text)
+                            .expect("a measured rail head is a decimal")
+                            .exact(),
+                    )
+                })
+                .collect(),
+        });
+    }
+    rails
+}
+
+fn absolute(value: &ExactRational) -> ExactRational {
+    if value.sign() == Ordering::Less {
+        value.neg()
+    } else {
+        value.clone()
+    }
+}
+
+pub fn face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
+    let inward = face.outward + PI;
+    let direction = PlanPoint {
+        x: rational_from_f64(cos(inward)),
+        z: rational_from_f64(sin(inward)),
+    };
+    let lead = ExactRational::integer(SCAN_LEAD_LDU);
+    let start = PlanPoint {
+        x: face.centre.x.sub(&direction.x.mul(&lead)),
+        z: face.centre.z.sub(&direction.z.mul(&lead)),
+    };
+    let line = scan_line_along(&start, &direction, &face.extremes);
+    let all: Vec<&FlatPolygon> = flat.iter().collect();
+    let levels = level_scans_from_top(&all, &line);
+    levels
+        .first()
+        .map(|top| merged_intervals(&top.intervals))
+        .unwrap_or_default()
+}
+
+pub fn closed_under_half_turn(bands: &[Interval]) -> Vec<Interval> {
+    let residual = residual_limit();
+    let images = bands.iter().map(|band| Interval {
+        from: band.to.neg(),
+        to: band.from.neg(),
+    });
+    let mut all: Vec<Interval> = bands.iter().cloned().chain(images).collect();
+    all.sort_by(|a, b| a.from.compare(&b.from));
+    let mut closed: Vec<Interval> = Vec::new();
+    for band in all {
+        match closed.last_mut() {
+            Some(last) if band.from.sub(&last.to).compare(&residual) != Ordering::Greater => {
+                if band.to.compare(&last.to) == Ordering::Greater {
+                    last.to = band.to;
+                }
+            }
+            _ => closed.push(band),
+        }
+    }
+    closed
+}
+
+pub fn end_face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
+    closed_under_half_turn(&face_bands(flat, face))
+}
+
+fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
+    bands
+        .iter()
+        .flat_map(|band| [&band.from, &band.to])
+        .enumerate()
+        .fold(ExactRational::integer(0), |largest, (at, end)| {
+            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
+            if deviation.compare(&largest) == Ordering::Greater {
+                deviation
+            } else {
+                largest
+            }
+        })
+}
+
+pub fn identify_end_rail(
+    flat: &[FlatPolygon],
+    face: &EndFaceLine,
+    rails: &[MeasuredRail],
+) -> EndRail {
+    let raw = face_bands(flat, face);
+    if raw.is_empty() {
+        return EndRail {
+            rail_part: None,
+            bands: Vec::new(),
+            deviation: None,
+            reason: RailReason::NoRailHead,
+        };
+    }
+    let bands = closed_under_half_turn(&raw);
+    if bands.len() != BANDS_PER_PAIR {
+        let count = bands.len();
+        return EndRail {
+            rail_part: None,
+            bands,
+            deviation: None,
+            reason: RailReason::BandCount(count),
+        };
+    }
+    let residual = residual_limit();
+    let deviations: Vec<(&MeasuredRail, ExactRational)> = rails
+        .iter()
+        .map(|rail| (rail, largest_deviation(&bands, rail)))
+        .collect();
+    let within: Vec<&(&MeasuredRail, ExactRational)> = deviations
+        .iter()
+        .filter(|(_, deviation)| deviation.compare(&residual) != Ordering::Greater)
+        .collect();
+    if let [only] = within.as_slice() {
+        return EndRail {
+            rail_part: Some(only.0.part.clone()),
+            bands,
+            deviation: Some(only.1.clone()),
+            reason: RailReason::Identified,
+        };
+    }
+    if within.len() > 1 {
+        let count = within.len();
+        return EndRail {
+            rail_part: None,
+            bands,
+            deviation: None,
+            reason: RailReason::Ambiguous(count),
+        };
+    }
+    let mut sorted: Vec<&(&MeasuredRail, ExactRational)> = deviations.iter().collect();
+    sorted.sort_by(|a, b| a.1.compare(&b.1));
+    let nearest = sorted
+        .first()
+        .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
+    EndRail {
+        rail_part: None,
+        bands,
+        deviation: None,
+        reason: RailReason::Unmatched(nearest),
+    }
+}
+
+pub fn midpoint_of(extremes: &[PlanPoint; 2]) -> PlanPoint {
+    let two = ExactRational::integer(2);
+    PlanPoint {
+        x: extremes[0]
+            .x
+            .add(&extremes[1].x)
+            .div(&two)
+            .expect("two is not zero"),
+        z: extremes[0]
+            .z
+            .add(&extremes[1].z)
+            .div(&two)
+            .expect("two is not zero"),
+    }
+}
