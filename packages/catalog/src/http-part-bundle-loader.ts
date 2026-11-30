@@ -828,7 +828,6 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     boundsMax: shape.bounds.max,
     producedColor: shape.displayColor?.ldraw,
     producedColors: shape.producedColors,
-    trackEnds: shape.trackEnds,
     meshFile: shape.file,
     ...studArrays(shape.id, shape.studs, studPrimitiveNames),
     technic: shape.technic ?? null,
@@ -872,10 +871,7 @@ function partModel(file: ModelFile): PartModel {
 }
 
 function toPartAsset(
-  part: Pick<
-    ManifestPart,
-    "id" | "title" | "role" | "bounds" | "displayColor" | "producedColors" | "trackEnds"
-  >,
+  part: Pick<ManifestPart, "id" | "title" | "role" | "bounds" | "displayColor" | "producedColors">,
   bytes: ArrayBuffer,
   studPrimitiveNames: ReadonlyArray<string>,
 ): PartAsset {
@@ -887,7 +883,6 @@ function toPartAsset(
     boundsMin: part.bounds.min,
     producedColor: part.displayColor?.ldraw,
     producedColors: part.producedColors,
-    trackEnds: part.trackEnds,
     boundsMax: part.bounds.max,
     mesh: readPartMesh(glb, part.id),
     ...studArrays(part.id, glb.document.extras.studs, studPrimitiveNames),

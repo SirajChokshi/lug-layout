@@ -298,13 +298,12 @@ interface LdcadSnapCheck {
   readonly maxMidpointToNearestEndLdu: number | null;
 }
 
-export function crossCheckLdcadTrackSnaps(
+function ldcadTrackSnapsBySubfile(
   library: LdrawLibrary,
   shadow: LdrawLibrary,
   part: string,
-  ends: ReadonlyArray<{ readonly x: number; readonly z: number }>,
-): LdcadSnapCheck {
-  const midpoints: Vec3[] = [];
+): ReadonlyArray<ReadonlyArray<Vec3>> {
+  const bySubfile: Vec3[][] = [];
   walkPart(library, `${part}.dat`, {
     reference: (placed) => {
       const patch = shadow.load(placed.file);
@@ -313,16 +312,31 @@ export function crossCheckLdcadTrackSnaps(
         .filter((match) => match !== null)
         .map((match): Vec3 => [Number(match[1]), Number(match[2]), Number(match[3])])
         .map((local) => applyToPoint(placed.world, local));
-      const [first, second] = positions;
-      if (positions.length === 2 && first !== undefined && second !== undefined) {
-        midpoints.push([
-          (first[0] + second[0]) / 2,
-          (first[1] + second[1]) / 2,
-          (first[2] + second[2]) / 2,
-        ]);
-      }
+      if (positions.length > 0) bySubfile.push(positions);
       return "descend";
     },
+  });
+  return bySubfile;
+}
+
+export function hasLdcadTrackSnaps(
+  library: LdrawLibrary,
+  shadow: LdrawLibrary,
+  part: string,
+): boolean {
+  return ldcadTrackSnapsBySubfile(library, shadow, part).length > 0;
+}
+
+export function crossCheckLdcadTrackSnaps(
+  library: LdrawLibrary,
+  shadow: LdrawLibrary,
+  part: string,
+  ends: ReadonlyArray<{ readonly x: number; readonly z: number }>,
+): LdcadSnapCheck {
+  const midpoints = ldcadTrackSnapsBySubfile(library, shadow, part).flatMap((positions): Vec3[] => {
+    const [first, second] = positions;
+    if (positions.length !== 2 || first === undefined || second === undefined) return [];
+    return [[(first[0] + second[0]) / 2, (first[1] + second[1]) / 2, (first[2] + second[2]) / 2]];
   });
   const distances = midpoints.map(([x, , z]) =>
     Math.min(...ends.map((end) => Math.hypot(end.x - x, end.z - z))),

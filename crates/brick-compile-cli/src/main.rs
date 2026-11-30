@@ -724,19 +724,6 @@ fn run(args: &Args) -> Result<(), String> {
         shapes.push(shape);
     }
 
-    for entry in geometry["trackEnds"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-    {
-        let Some(id) = entry["part"].as_str() else {
-            continue;
-        };
-        if let Some(&index) = part_index.get(&format!("{id}.dat")) {
-            parts[index]["trackEnds"] = entry["relative"].clone();
-        }
-    }
-
     let rail_texts = rail_head_texts(&geometry)?;
     let rails = rail_heads(&rail_texts)?;
     let mut compiler = compiler;

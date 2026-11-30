@@ -2924,7 +2924,9 @@ it.each([
       [userModel],
     );
     const straight = manifest.catalogParts.find((part) => part.id === TRACK_STRAIGHT);
-    const straightLdu = (straight?.trackEnds?.[1]?.xStuds ?? 0) * STUD_LDU;
+    const exit = manifest.trackCatalog.pieces.find((piece) => piece.part === TRACK_STRAIGHT)
+      ?.connectors[1]?.pose.position;
+    const straightLdu = (exit ? zeta16ToStuds(exit).x : 0) * STUD_LDU;
     await loadCatalogItem(catalog, `omr:${userModel}`);
     expect((await placer(editor, backend)(`omr:${userModel}`, 1600, 1600)).placements).toBe(1);
     editor.chooseItem(TRACK_ITEM_ID);

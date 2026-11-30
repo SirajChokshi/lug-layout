@@ -559,7 +559,6 @@ export const ManifestPart = v.object({
   license: v.nullable(v.string()),
   displayColor: v.optional(DisplayColor),
   producedColors: v.optional(ProducedColors),
-  trackEnds: v.optional(v.array(TrackEnd)),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
 });
@@ -861,7 +860,6 @@ export const PartShape = v.object({
   studs: v.array(StudRecord),
   displayColor: v.optional(DisplayColor),
   producedColors: v.optional(ProducedColors),
-  trackEnds: v.optional(v.array(TrackEnd)),
   technic: v.optional(PartTechnic),
   rolling: v.optional(PartRolling),
   topSurface: v.optional(PartTopSurface),

@@ -63,7 +63,6 @@ function trackPart(): PartAsset {
     boundsMax: [20, 8, 20],
     producedColor: undefined,
     producedColors: undefined,
-    trackEnds: undefined,
     mesh: { positions: new Float32Array(0), normals: new Float32Array(0), groups: [] },
     studPrimitiveIndex: new Uint8Array(0),
     studColors: new Uint16Array(0),
