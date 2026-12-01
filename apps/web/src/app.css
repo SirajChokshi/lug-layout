@@ -618,10 +618,18 @@ footer {
 }
 
 .scaled-field input {
-  width: 100%;
-  min-width: 0;
+  flex: 1 1 0;
+  box-sizing: content-box;
+  width: 0;
+  min-width: 3ch;
   padding-inline: var(--space-2);
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.scaled-field input::-webkit-inner-spin-button,
+.scaled-field input::-webkit-outer-spin-button {
+  appearance: none;
 }
 
 .scaled-unit {
