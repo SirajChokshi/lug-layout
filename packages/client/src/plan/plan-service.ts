@@ -504,10 +504,9 @@ export class PlanService implements IPlanService {
     this.movesQueued = true;
     whenIdle((hasTime) => {
       this.movesQueued = false;
-      if (this.evaluation.settleMoves(hasTime) > 0) {
-        this.textChanges++;
-        this.textListeners.forEach(this.deliver);
-      }
+      this.evaluation.settleMoves(hasTime);
+      this.textChanges++;
+      this.textListeners.forEach(this.deliver);
       this.settleMovesWhenIdle();
     });
   }

@@ -208,17 +208,14 @@ class RegionState {
     });
   }
 
-  settleMoves(hasTime: () => boolean): number {
-    if (!this.cacheCurrent()) return 0;
-    let settled = 0;
+  settleMoves(hasTime: () => boolean): void {
+    if (!this.cacheCurrent()) return;
     for (const at of this.seamIssues) {
       const row = this.cached[at];
       if (row === undefined || !movesPending(row)) continue;
-      if (!hasTime()) break;
+      if (!hasTime()) return;
       settleMessage(row);
-      settled++;
     }
-    return settled;
   }
 }
 
@@ -382,13 +379,8 @@ export class PlanEvaluation {
     return this.regions.some((state) => state.hasPendingMoves());
   }
 
-  settleMoves(hasTime: () => boolean): number {
-    let settled = 0;
-    for (const state of this.regions) {
-      if (!hasTime()) break;
-      settled += state.settleMoves(hasTime);
-    }
-    return settled;
+  settleMoves(hasTime: () => boolean): void {
+    for (const state of this.regions) state.settleMoves(hasTime);
   }
 
   private readonly runOf: RunOf = (row) => {

@@ -16313,7 +16313,7 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
   });
 }, 120_000);
 
-it("puts the moves a selection change left unworked into the plan state export, though the panel hasn't shown them: with both loops of a double oval selected each row's move is the both-loops one, and the panel's rows fill in at idle with nothing reading them", async () => {
+it("puts the moves a selection change left unworked into the plan state export, though the panel hasn't shown them: with both loops of a double oval selected each row's move is the both-loops one, the panel shows the exported moves once idle, and after the next selection change its rows fill in at idle with nothing reading them", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
@@ -16347,18 +16347,24 @@ it("puts the moves a selection change left unworked into the plan state export, 
   ).checks[0]?.issues
     .filter((issue) => issue.rule === "trackSeam")
     .map((issue) => SEAM_MOVE.exec(issue.message)?.[0] ?? null);
+  const idle = async (): Promise<void> => {
+    const textVersion = plans.issueTextVersion();
+    await vi.waitFor(() => expect(plans.issueTextVersion()).toBeGreaterThan(textVersion));
+  };
+  await idle();
+  const shownOnceExported = shownMoves();
   editor.selectPlacements([]);
   const shownOnClearing = shownMoves();
-  const textVersion = plans.issueTextVersion();
-  await vi.waitFor(() => expect(plans.issueTextVersion()).toBeGreaterThan(textVersion));
+  await idle();
   await vi.waitFor(() => expect(shownMoves()).not.toContain(null));
   const shownAtIdle = shownMoves();
   const readAtIdle = seamRows().map((issue) => SEAM_MOVE.exec(issue.message)?.[0] ?? null);
 
   const bothLoops = 'Move 48 studs toward "Table 2"';
-  expect({ shownOnSelecting, exported, shownOnClearing }).toEqual({
+  expect({ shownOnSelecting, exported, shownOnceExported, shownOnClearing }).toEqual({
     shownOnSelecting: [null, null, null, null],
     exported: [bothLoops, bothLoops, bothLoops, bothLoops],
+    shownOnceExported: exported,
     shownOnClearing: [null, null, null, null],
   });
   expect(shownAtIdle).toEqual(readAtIdle);
