@@ -1231,7 +1231,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 1;
+export const LIBRARY_PARTS_FORMAT = 2;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1241,6 +1241,7 @@ export const LibraryPartColumns = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
+  inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
 });
 export type LibraryPartColumns = v.InferOutput<typeof LibraryPartColumns>;
 
@@ -1259,6 +1260,7 @@ export const LibraryPartsFile = v.pipe(
       parts.keywords,
       parts.rebrickable,
       parts.colorCount,
+      parts.inventoryCount,
     ];
     const colors = parts.colorCount.reduce((sum, colorCount) => sum + colorCount, 0);
     return (
