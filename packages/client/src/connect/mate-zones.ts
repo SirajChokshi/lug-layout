@@ -27,8 +27,8 @@ import {
   type TechnicSet,
   type VolumeIndex,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
-import { PART_BOX_FLOATS, type PartBoxes } from "./part-boxes.ts";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { PART_BOX_FLOATS, posedBox, type PartBoxes } from "./part-boxes.ts";
 
 export interface PlacedParts {
   readonly boxes: PartBoxes;
@@ -38,7 +38,6 @@ export interface PlacedParts {
 
 const AXES = 3;
 const X = 0;
-const Y = 1;
 const Z = 2;
 const PARTNER = 0;
 const OWN = 1;
@@ -53,36 +52,6 @@ const ZONE_INTS = WAIVER + TECHNIC_WAIVER_INTS;
 const DEFERRED_INTS = 4;
 const INITIAL_ZONES = 16;
 const NO_ZONE = -1;
-
-function cosOf(pose: LatticePose): number {
-  return isRot90(pose.rot) ? rot90Cos(pose.rot) : 1;
-}
-
-function sinOf(pose: LatticePose): number {
-  return isRot90(pose.rot) ? rot90Sin(pose.rot) : 0;
-}
-
-function poseBox(
-  boxes: Float64Array,
-  instance: number,
-  pose: LatticePose,
-  out: Float64Array,
-): void {
-  const b = instance * PART_BOX_FLOATS;
-  const cos = cosOf(pose);
-  const sin = sinOf(pose);
-  const loX = boxes[b + X] ?? 0;
-  const loZ = boxes[b + Z] ?? 0;
-  const hiX = boxes[b + AXES + X] ?? 0;
-  const hiZ = boxes[b + AXES + Z] ?? 0;
-  const yLdu = pose.yPlates * PLATE_LDU;
-  out[X] = Math.min(cos * loX, cos * hiX) + Math.min(sin * loZ, sin * hiZ) + pose.x;
-  out[AXES + X] = Math.max(cos * loX, cos * hiX) + Math.max(sin * loZ, sin * hiZ) + pose.x;
-  out[Z] = Math.min(-sin * loX, -sin * hiX) + Math.min(cos * loZ, cos * hiZ) + pose.z;
-  out[AXES + Z] = Math.max(-sin * loX, -sin * hiX) + Math.max(cos * loZ, cos * hiZ) + pose.z;
-  out[Y] = (boxes[b + Y] ?? 0) + yLdu;
-  out[AXES + Y] = (boxes[b + AXES + Y] ?? 0) + yLdu;
-}
 
 function intersect(a: Float64Array, b: Float64Array, out: Float64Array): boolean {
   for (let k = 0; k < AXES; k++) {
@@ -173,8 +142,8 @@ export class MateZones implements PairExcuse {
       const theirs = report.partnerInstance[k] ?? NO_INSTANCE;
       const other = partner === NO_PARTNER ? undefined : placed.get(partner);
       if (!other || own === NO_INSTANCE || theirs === NO_INSTANCE) continue;
-      poseBox(boxes.boxes, own, pose, this.ownBox);
-      poseBox(other.boxes.boxes, theirs, other.pose, this.theirBox);
+      posedBox(boxes.boxes, own, pose, this.ownBox);
+      posedBox(other.boxes.boxes, theirs, other.pose, this.theirBox);
       if (!intersect(this.ownBox, this.theirBox, this.region)) continue;
       const engaged = report.engagement[k * ENGAGEMENT_FLOATS + ENGAGED_AXIS] ?? NOT_ENGAGED;
       if (engaged !== NOT_ENGAGED && !this.cutToEngagement(report, k)) continue;

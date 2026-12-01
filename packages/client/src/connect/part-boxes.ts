@@ -1,7 +1,16 @@
-import { CERTIFIED_RESIDUAL_LIMIT_LDU, STUD_LDU } from "@brr/math";
+import type { LatticePose } from "@brr/domain";
+import {
+  CERTIFIED_RESIDUAL_LIMIT_LDU,
+  PLATE_LDU,
+  STUD_LDU,
+  isRot90,
+  rot90Cos,
+  rot90Sin,
+} from "@brr/math";
 
 export const PART_BOX_FLOATS = 6;
 const X = 0;
+const Y = 1;
 const Z = 2;
 const MAX = 3;
 
@@ -26,6 +35,37 @@ function firstCell(lo: number): number {
 
 function endCell(hi: number): number {
   return Math.ceil(hi / STUD_LDU);
+}
+
+function cosOf(pose: LatticePose): number {
+  return isRot90(pose.rot) ? rot90Cos(pose.rot) : 1;
+}
+
+function sinOf(pose: LatticePose): number {
+  return isRot90(pose.rot) ? rot90Sin(pose.rot) : 0;
+}
+
+export function posedBox(
+  boxes: Float64Array,
+  instance: number,
+  pose: LatticePose,
+  out: Float64Array,
+  at = 0,
+): void {
+  const b = instance * PART_BOX_FLOATS;
+  const cos = cosOf(pose);
+  const sin = sinOf(pose);
+  const loX = boxes[b + X] ?? 0;
+  const loZ = boxes[b + Z] ?? 0;
+  const hiX = boxes[b + MAX + X] ?? 0;
+  const hiZ = boxes[b + MAX + Z] ?? 0;
+  const yLdu = pose.yPlates * PLATE_LDU;
+  out[at + X] = Math.min(cos * loX, cos * hiX) + Math.min(sin * loZ, sin * hiZ) + pose.x;
+  out[at + MAX + X] = Math.max(cos * loX, cos * hiX) + Math.max(sin * loZ, sin * hiZ) + pose.x;
+  out[at + Z] = Math.min(-sin * loX, -sin * hiX) + Math.min(cos * loZ, cos * hiZ) + pose.z;
+  out[at + MAX + Z] = Math.max(-sin * loX, -sin * hiX) + Math.max(cos * loZ, cos * hiZ) + pose.z;
+  out[at + Y] = (boxes[b + Y] ?? 0) + yLdu;
+  out[at + MAX + Y] = (boxes[b + MAX + Y] ?? 0) + yLdu;
 }
 
 export function partBoxes(measured: ArrayLike<number>): PartBoxes {
