@@ -8,6 +8,7 @@ import {
   type HotbarSlotView,
   type IHotbar,
   type PlaySnapshot,
+  type ShellMode,
   type ToolHint,
   type ToolHintView,
   type ToolSpeech,
@@ -23,7 +24,7 @@ interface ToolHudProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly hotbar: IHotbar;
-  readonly hotbarShown: boolean;
+  readonly shellMode: ShellMode;
 }
 
 interface HotbarSlotsProps {
@@ -207,8 +208,8 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, hotbarShown }: ToolHudProps) {
-  const view = toolHints(snapshot, play);
+export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
+  const view = toolHints(snapshot, play, shellMode);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
@@ -220,7 +221,7 @@ export function ToolHud({ snapshot, play, hotbar, hotbarShown }: ToolHudProps) {
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        {hotbarShown && slots.length > 0 && (
+        {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
         )}
         <div
