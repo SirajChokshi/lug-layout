@@ -4,6 +4,8 @@ mod frame;
 mod reply;
 mod request;
 mod session;
+#[cfg(test)]
+mod session_tests;
 mod tracking;
 
 use std::cell::RefCell;
