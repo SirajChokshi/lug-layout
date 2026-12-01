@@ -3,7 +3,8 @@ import type { ICatalogSearch } from "../catalog/catalog-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { IPaletteCatalog } from "../catalog/palette-catalog.ts";
 import type { IPaletteMemory } from "../catalog/palette-memory.ts";
-import { COMMAND_CATALOG_SEARCH, PALETTE_CATALOG, PALETTE_MEMORY } from "../tokens.ts";
+import type { IEditor } from "../edit/editor.ts";
+import { COMMAND_CATALOG_SEARCH, EDITOR, PALETTE_CATALOG, PALETTE_MEMORY } from "../tokens.ts";
 import { searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
@@ -32,6 +33,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     private readonly catalog: Pick<IPaletteCatalog, "snapshot" | "subscribe">,
     @inject(COMMAND_CATALOG_SEARCH) private readonly catalogSearch: ICatalogSearch,
     @inject(PALETTE_MEMORY) private readonly memory: Pick<IPaletteMemory, "snapshot" | "subscribe">,
+    @inject(EDITOR) private readonly editor: Pick<IEditor, "placedCopies">,
   ) {
     this.state = this.searched();
     catalog.subscribe(() => this.update());
@@ -61,8 +63,10 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     const { catalog, index } = this.catalog.snapshot();
     const recent = this.memory.snapshot().recents;
     const remote = this.catalogSearch.view();
+    const placed = (items: ReadonlySet<string>) => this.editor.placedCopies(items);
     return {
-      find: (query, enabled) => searchPalette(query, { catalog, index, recent, remote, enabled }),
+      find: (query, enabled) =>
+        searchPalette(query, { catalog, index, recent, remote, enabled, placed }),
     };
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
+import type { PlacedCopy } from "../edit/editor.ts";
 import { searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
@@ -118,6 +119,7 @@ function search(
   query: string,
   recent: ReadonlyArray<string> = [],
   remote: CatalogSearchView = SERVER_OFF,
+  placed: ReadonlyArray<PlacedCopy> = [],
 ) {
   return searchPalette(query, {
     catalog,
@@ -125,12 +127,28 @@ function search(
     recent,
     remote,
     enabled: (id: CommandId) => id !== "delete",
+    placed: (items) => placed.filter((copy) => items.has(copy.item)),
   });
 }
 
 function name(result: PaletteResult | undefined): string {
   if (!result) return "nothing";
-  return result.kind === "item" ? result.item.id : result.spec.id;
+  switch (result.kind) {
+    case "item":
+      return result.item.id;
+    case "command":
+      return result.spec.id;
+    case "placed":
+      return result.label;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
+}
+
+function copyOf(item: string, slot: number, x: number, z: number): PlacedCopy {
+  return { item, key: { chunkKey: 0, slot }, x, z };
 }
 
 describe("palette search", () => {
@@ -210,6 +228,23 @@ describe("palette search", () => {
     expect(search("road", [], served("roa", ["ldraw:3811@1"])).map(name)).toEqual(
       search("road").map(name),
     );
+  });
+
+  it("lists each placed copy of a matching part at its stud, ranked with its own colour's row, and no copy of a part that doesn't match", () => {
+    const placed = [
+      copyOf("ldraw:3811@10", 1, 640, 0),
+      copyOf("ldraw:3811@2", 2, 0, -320),
+      copyOf("ldraw:3867@2", 3, 0, 0),
+    ];
+    const names = search("green 32x32", [], SERVER_OFF, placed).map(name);
+
+    expect(names.filter((found) => found.includes("3811"))).toEqual([
+      "ldraw:3811@2",
+      "3811 Baseplate 32 x 32, Green at stud 0, -16",
+      "ldraw:3811@10",
+      "3811 Baseplate 32 x 32, Bright_Green at stud 32, 0",
+    ]);
+    expect(names.filter((found) => found.includes("3867"))).toEqual([]);
   });
 
   it("lists every matching part once before any part's other colours", () => {
