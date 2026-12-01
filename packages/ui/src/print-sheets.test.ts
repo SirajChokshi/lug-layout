@@ -245,3 +245,25 @@ it("asks for an image at the largest pixels per stud that fits one image until a
     { kind: "image", pixelsPerStud: "auto" },
   ]);
 });
+
+it("says each saved file as polite status, and says it again when the same sheet is downloaded again", async () => {
+  setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+  const status = screen.getByRole("status");
+  const before = status.textContent;
+  fireEvent.click(download);
+  const whileSaving = status.textContent;
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+  const saved = status.textContent;
+  fireEvent.click(download);
+  const again = status.textContent;
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+
+  expect({ before, whileSaving, saved, again, savedAgain: status.textContent }).toEqual({
+    before: "",
+    whileSaving: "",
+    saved: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
+    again: "",
+    savedAgain: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
+  });
+});

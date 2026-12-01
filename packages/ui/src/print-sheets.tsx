@@ -345,11 +345,12 @@ export function PrintSheets({
           data-action="download-sheets"
           disabled={problems.length > 0}
           title="With title block, legend and key"
-          onClick={() =>
+          onClick={() => {
+            setSaved([]);
             void sheets
               .download(editor, plan.id, requestOf(chosen))
-              .then((file) => save(file, chosen.format))
-          }
+              .then((file) => save(file, chosen.format));
+          }}
         >
           Download sheet
         </button>
@@ -358,11 +359,12 @@ export function PrintSheets({
           data-action="download-all-sheets"
           disabled={!allValid}
           title="Every sheet in one file"
-          onClick={() =>
+          onClick={() => {
+            setSaved([]);
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
-              .then((file) => save(file, chosen.format))
-          }
+              .then((file) => save(file, chosen.format));
+          }}
         >
           Download all sheets
         </button>
@@ -382,11 +384,13 @@ export function PrintSheets({
           Delete sheet
         </button>
       </div>
-      {saved.map((line) => (
-        <p key={line} className="plan-meta">
-          {line}
-        </p>
-      ))}
+      <div role="status">
+        {saved.map((line) => (
+          <p key={line} className="plan-meta">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }

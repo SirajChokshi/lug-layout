@@ -179,3 +179,20 @@ for (const viewport of [
     expect(spill).toBe(0);
   });
 }
+
+test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  const bom = page.getByRole("region", { name: "Parts list" });
+  const status = bom.getByRole("status");
+  const before = (await status.allTextContents()).map((text) => text.trim());
+  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom.locator("dl")).toHaveCount(1);
+
+  expect({ before, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    before: [""],
+    totals: ["Placements", "Parts (lines)", "Rebrickable", "BrickLink"],
+  });
+});

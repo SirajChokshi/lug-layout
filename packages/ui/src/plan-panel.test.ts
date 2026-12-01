@@ -9,10 +9,10 @@ import {
   SHEET_SETS,
   type HeldItemView,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 
 afterEach(cleanup);
@@ -235,4 +235,31 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
     { plan: "Winter show", field: "Winter show", glance: "Winter show" },
     { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
   ]);
+});
+
+it("repeats a changed verdict line as polite status once it has held for a second, and not before", () => {
+  vi.useFakeTimers();
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const heard = () => within(checks).getByRole("status").textContent;
+  const opened = heard();
+  act(() => plans.updatePlan(planId, { roomWidthMm: 100 }));
+  const shown = within(checks).getByRole("heading").textContent;
+  const atOnce = heard();
+  act(() => vi.advanceTimersByTime(999));
+  const justBefore = heard();
+  act(() => vi.advanceTimersByTime(1));
+  const held = heard();
+  vi.useRealTimers();
+
+  expect({ opened, shown, atOnce, justBefore, held }).toEqual({
+    opened: "Plan rules: No errors yet",
+    shown: "Plan rules: 1 error",
+    atOnce: "Plan rules: No errors yet",
+    justBefore: "Plan rules: No errors yet",
+    held: "Plan rules: 1 error",
+  });
 });
