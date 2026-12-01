@@ -26,6 +26,7 @@ export interface GearModelSource {
   readonly sha256: string;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly instanceBoxes: Float64Array;
+  readonly obsoleteMagnets: ReadonlyArray<ReadonlyArray<string>>;
 }
 
 export interface GearBox {
@@ -41,7 +42,10 @@ export interface GearBox {
   readonly coupler: boolean;
 }
 
+export type CouplerEnd = "front" | "rear";
+
 export interface GearCoupler {
+  readonly end: CouplerEnd;
   readonly instance: number;
   readonly face: Vec3;
   readonly bogie: number | null;
@@ -60,6 +64,7 @@ export interface GearView {
   readonly pivots: ReadonlyArray<Vec3>;
   readonly axles: ReadonlyArray<Vec3>;
   readonly couplers: ReadonlyArray<GearCoupler>;
+  readonly obsoleteMagnets: ReadonlyArray<string>;
   readonly spec: VehicleSpec | null;
   readonly detectedSpec: VehicleSpec;
   readonly issues: ReadonlyArray<string>;
@@ -388,10 +393,15 @@ export class RunningGearEditor implements IRunningGear {
       this.box(source, detected, instance, owner, wheelsets, couplerInstances),
     );
     const draftFaces = new Map((this.draft?.couplers ?? []).map((c) => [c.instance, c.face]));
-    const couplers: GearCoupler[] = [detected.frontCoupler, detected.rearCoupler].flatMap((c) => {
+    const ends: ReadonlyArray<readonly [CouplerEnd, PartVehicle["frontCoupler"]]> = [
+      ["front", detected.frontCoupler],
+      ["rear", detected.rearCoupler],
+    ];
+    const couplers: GearCoupler[] = ends.flatMap(([end, c]) => {
       if (!c) return [];
       return [
         {
+          end,
           instance: c.instance,
           face: draftFaces.get(c.instance) ?? c.face,
           bogie: owner.get(c.instance) ?? null,
@@ -421,6 +431,7 @@ export class RunningGearEditor implements IRunningGear {
       pivots: draftBogies.map((bogie) => bogie.pivot),
       axles,
       couplers,
+      obsoleteMagnets: source.obsoleteMagnets[selected.vehicle] ?? [],
       spec,
       detectedSpec: vehicleSpec(detected, false),
       issues,
