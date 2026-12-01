@@ -94,6 +94,38 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("custom-module.ldr");
+  await writeFile(file, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator('.model-import[data-file="custom-module.ldr"] .model-import-report');
+  await report.locator("summary").click();
+  const stats = page.locator('.editor-hud [aria-label="Last import"]');
+
+  await expect(report).toContainText("lug-layout e2e (generated at test time)");
+  await expect(report).toContainText("CC BY 4.0");
+  await expect(report.locator("dt", { hasText: "Instances drawn" })).toBeVisible();
+  await expect(report.locator("dt", { hasText: "Unique parts" })).toBeVisible();
+  for (const pipeline of [
+    "compile rounds",
+    "KiB fetched",
+    "from the bundle",
+    "compiled from LDraw",
+  ]) {
+    await expect(report).not.toContainText(pipeline);
+    await expect(stats).toContainText(pipeline);
+  }
+  await expect(stats).toContainText("custom-module.ldr");
+});
+
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({
   page,
 }) => {

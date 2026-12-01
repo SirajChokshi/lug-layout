@@ -864,6 +864,7 @@ export const PartShape = v.object({
   rolling: v.optional(PartRolling),
   topSurface: v.optional(PartTopSurface),
   outline: v.optional(PlanOutline),
+  cells: v.optional(ModelFileCells),
 });
 export type PartShape = v.InferOutput<typeof PartShape>;
 
