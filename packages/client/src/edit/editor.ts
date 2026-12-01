@@ -179,6 +179,7 @@ import {
   heldPieces,
   heldRuns,
   latticeFrame,
+  latticeFrameHeading,
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
@@ -225,11 +226,11 @@ import {
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
-  type MovedTrackPiece,
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
 import { PlanReach } from "./plan-reach.ts";
+import { MovedTrackEnds } from "./moved-track-ends.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import {
@@ -1737,6 +1738,7 @@ export class Editor implements IEditor, IEditedWorld {
   private active: Placeable | null = null;
   private activeRefId = -1;
   private readonly selection = new Selection();
+  private readonly movedEnds = new MovedTrackEnds();
   private readonly grouping = new GroupSelection({
     table: () => this.groupTable,
     models: () => this.placed.models(),
@@ -6394,24 +6396,35 @@ export class Editor implements IEditor, IEditedWorld {
   private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
     const track = this.trackWorld.drawing();
     if (!track || placement.refusal !== null) return 0;
-    const moved: MovedTrackPiece[] = [];
-    held.pieces.forEach(({ index, piece, yPlates, rise }, member) => {
+    const moved = this.movedEnds;
+    moved.clear();
+    for (let member = 0; member < held.pieces.length; member++) {
+      const piece = held.pieces[member];
       const pose = placement.piecePoses[member];
-      if (index !== null && pose) moved.push({ catalogIndex: piece, pose, yPlates, rise });
-    });
-    held.models.forEach(({ model, placeable }, member) => {
+      if (!piece || piece.index === null || !pose) continue;
+      const spec = track.pieceSpec(piece.piece);
+      if (!spec) continue;
+      const moving = held.trackSkip.moving;
+      const outer = track.outerConnectors(moving, piece.index, spec.connectors.length);
+      moved.addPiece(spec, pose, piece.yPlates, piece.rise, outer);
+    }
+    for (let member = 0; member < held.models.length; member++) {
+      const carrier = held.models[member];
       const target = placement.modelPoses[member];
-      const carried = model === null ? null : this.trackWorld.modelTrack(placeable);
-      const frame = target && carried ? latticeFrame(target.x, target.z, target.rot) : null;
-      if (!target || !carried || !frame) return;
-      for (const { catalogIndex, placement: pose, yPlates } of heldPieces(
-        carried,
-        frame,
-        target.yPlates,
-      )) {
-        moved.push({ catalogIndex, pose, yPlates, rise: 0 });
+      if (!carrier || carrier.model === null || !target) continue;
+      const carried = this.trackWorld.modelTrack(carrier.placeable);
+      const xStuds = target.x / STUD_LDU;
+      const zStuds = target.z / STUD_LDU;
+      if (!carried || !Number.isInteger(xStuds) || !Number.isInteger(zStuds)) continue;
+      const heading = latticeFrameHeading(target.rot);
+      for (let index = 0; index < carried.pieces.length; index++) {
+        const piece = carried.pieces[index];
+        const spec = piece ? track.pieceSpec(piece.catalogIndex) : undefined;
+        if (!piece || !spec) continue;
+        const yPlates = target.yPlates + piece.yPlates;
+        moved.addLatticeFramedPiece(spec, xStuds, zStuds, heading, piece.placement, yPlates);
       }
-    });
+    }
     return track.opensJoins(held.trackSkip.moving, moved);
   }
 
