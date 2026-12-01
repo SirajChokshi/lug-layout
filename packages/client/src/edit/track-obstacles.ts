@@ -314,6 +314,38 @@ export function obstaclesOver<M extends SupportModel>(
   );
 }
 
+export function withVacated(
+  obstacles: TrackObstacles,
+  vacated: ReadonlyArray<SupportModel>,
+  [bottom]: readonly [number, number],
+): TrackObstacles {
+  const list = new ObstacleList();
+  const base = obstacles.labels.length;
+  vacated.forEach((model, k) => {
+    const boxes = model.worldPartBoxes();
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if ((boxes[b + 4] ?? 0) !== bottom) continue;
+      list.pushUnseated(
+        base + k,
+        obstacles.seats,
+        boxes[b] ?? 0,
+        boxes[b + 2] ?? 0,
+        boxes[b + 3] ?? 0,
+        boxes[b + 5] ?? 0,
+      );
+    }
+  });
+  const added = list.obstacles([], obstacles.seats);
+  if (added.rects.length === 0) return obstacles;
+  return {
+    ...obstacles,
+    rects: Float64Array.from([...obstacles.rects, ...added.rects]),
+    owners: Int32Array.from([...obstacles.owners, ...added.owners]),
+    unseated: Uint8Array.from([...obstacles.unseated, ...added.unseated]),
+    labels: [...obstacles.labels, ...vacated.map((model) => model.placeable.label)],
+  };
+}
+
 export function withStanding(
   band: { readonly obstacles: TrackObstacles; readonly pending: boolean },
   [bottom, top]: readonly [number, number],

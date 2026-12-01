@@ -259,6 +259,7 @@ import {
   obstaclesOver,
   seatsPending,
   supportModelAt,
+  withVacated,
   type SupportModel,
   type TrackPartsOf,
 } from "./track-obstacles.ts";
@@ -3383,6 +3384,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (pieces.length === 0) return TRACK_KEPT;
     const held = supportModelAt(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
     const staying = this.placed.models().filter((model) => !lifted.has(model));
+    const vacated = [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
     return track.supportAfter(pieces, (range, reach) => {
@@ -3391,7 +3393,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (within.reaches(held.box)) models.push(held);
       const reaching = new Uint8Array(models.length).fill(REACHES);
       return {
-        obstacles: obstaclesOver(models, range, trackParts, reaching),
+        obstacles: withVacated(obstaclesOver(models, range, trackParts, reaching), vacated, range),
         pending: seatsPending(models, range),
       };
     });
