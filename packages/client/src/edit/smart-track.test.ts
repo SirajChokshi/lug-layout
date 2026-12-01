@@ -166,6 +166,25 @@ function laidTurnouts(
     .map((piece) => ({ id: piece.piece, zStuds: piece.zLdu / STUD_LDU }));
 }
 
+function lineToLine(apart: number) {
+  const layout = drawing(true);
+  layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+  layLine(layout, [0, apart], 0, LINE_STRAIGHTS);
+  const drawn = stroke(
+    layout,
+    polyline([
+      [20, 0.4],
+      [60, apart / 2],
+      [100, apart - 0.4],
+    ]),
+  );
+  return { drawn, layout, faults: endsJoinedOrOpen(layout, allPieces(layout)) };
+}
+
+function allPieces(layout: TrackDrawing): ReadonlyArray<number> {
+  return Array.from({ length: layout.pieceCount }, (_v, p) => p);
+}
+
 function isCrossing(id: string): boolean {
   const piece = bundle.trackCatalog.pieces.find((candidate) => candidate.id === id);
   if (!piece) return false;
@@ -465,23 +484,8 @@ it(
   "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing stops short saying no part fits",
   () => {
     const spacing = crossoverSpacingStuds();
-    const across = (apart: number) => {
-      const layout = drawing(true);
-      layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-      layLine(layout, [0, apart], 0, LINE_STRAIGHTS);
-      const drawn = stroke(
-        layout,
-        polyline([
-          [20, 0.4],
-          [60, apart / 2],
-          [100, apart - 0.4],
-        ]),
-      );
-      const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
-      return { drawn, layout, faults: endsJoinedOrOpen(layout, all) };
-    };
-    const exact = across(spacing);
-    const wider = across(spacing + 8);
+    const exact = lineToLine(spacing);
+    const wider = lineToLine(spacing + 8);
 
     expect(exact.drawn.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
@@ -549,15 +553,13 @@ it(
         [60, -0.4],
       ]),
     );
-    const pieces = (layout: TrackDrawing) =>
-      Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
     expect(left.view).toMatchObject({ replaces: 2, noFit: false });
     expect(laidTurnouts(leaving)).toHaveLength(1);
-    expect(endsJoinedOrOpen(leaving, pieces(leaving))).toEqual([]);
+    expect(endsJoinedOrOpen(leaving, allPieces(leaving))).toEqual([]);
     expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
     expect(laidTurnouts(crossing)).toHaveLength(2);
-    expect(endsJoinedOrOpen(crossing, pieces(crossing))).toEqual([]);
+    expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
   },
   TIMEOUT_MS,
 );

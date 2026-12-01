@@ -1077,6 +1077,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private smartPartList: ReadonlyArray<SmartPart> | null = null;
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
   private readonly smartOutlines = new Map<number, Float64Array>();
+  private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
 
@@ -1623,6 +1624,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (this.smartFitsVersion === this.changes && this.smartFitsBands === this.bandsVersion) return;
     this.smartFits.clear();
     this.smartOutlines.clear();
+    this.smartNeighbours.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
   }
@@ -1661,6 +1663,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private runNeighbours(placement: number): ReadonlyArray<number> {
+    this.freshSmartFits();
+    const known = this.smartNeighbours.get(placement);
+    if (known) return known;
     const { graph } = this;
     const found = [placement];
     for (let at = 0; at < found.length && found.length < SMART_SITE_PIECES; at++) {
@@ -1673,7 +1678,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         if (next < this.layout.count && !found.includes(next)) found.push(next);
       }
     }
-    return found.slice(0, SMART_SITE_PIECES);
+    const near = found.slice(0, SMART_SITE_PIECES);
+    this.smartNeighbours.set(placement, near);
+    return near;
   }
 
   private fitsThrough(
