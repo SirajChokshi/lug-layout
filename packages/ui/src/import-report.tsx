@@ -355,6 +355,12 @@ export function ImportReportDetails({
           </dd>
         </div>
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
+        {report.vehicleIssue !== null && (
+          <div data-kind="vehicleIssue">
+            <dt>Train</dt>
+            <dd>Won&apos;t run on the rails: {report.vehicleIssue}.</dd>
+          </div>
+        )}
         {report.refusedConnectorRecords.length > 0 && (
           <div data-kind="refusedConnectorRecords">
             <dt>Connector records refused or unreadable</dt>
