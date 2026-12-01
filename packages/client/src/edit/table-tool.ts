@@ -1,14 +1,13 @@
 import {
   mmRectInWorld,
   tableTypeRect,
-  tableTypeSize,
   type LduRect,
   type PlanArea,
   type PlanRegion,
   type TableTop,
   type TableTurn,
 } from "@brr/domain";
-import { lduFromMm, STUD_LDU } from "@brr/math";
+import { STUD_LDU } from "@brr/math";
 import { GUIDE_GRID_STUDS, type GuideSegment } from "@brr/render";
 import type { IPlanService, PlanView } from "../plan/plan-service.ts";
 import { rulerGuides, type Ruler } from "./measure-tool.ts";
@@ -98,13 +97,21 @@ function snappedStart(
 }
 
 function snappedRect(
-  raw: LduRect,
+  rect: LduRect,
+  dx: number,
+  dz: number,
   others: ReadonlyArray<LduRect>,
-  onGridX: number,
-  onGridZ: number,
 ): LduRect {
-  const width = raw.maxX - raw.minX;
-  const depth = raw.maxZ - raw.minZ;
+  const width = rect.maxX - rect.minX;
+  const depth = rect.maxZ - rect.minZ;
+  const raw = {
+    minX: rect.minX + dx,
+    maxX: rect.maxX + dx,
+    minZ: rect.minZ + dz,
+    maxZ: rect.maxZ + dz,
+  };
+  const onGridX = rect.minX + snapToGuideGrid(dx);
+  const onGridZ = rect.minZ + snapToGuideGrid(dz);
   const minX = snappedStart(raw.minX, width, neighbourEdges(raw, "x", others), onGridX);
   const minZ = snappedStart(raw.minZ, depth, neighbourEdges(raw, "z", others), onGridZ);
   return { minX, minZ, maxX: minX + width, maxZ: minZ + depth };
@@ -184,17 +191,7 @@ function movedRect(
   dz: number,
   others: ReadonlyArray<LduRect>,
 ): LduRect {
-  if (isMove(edges)) {
-    const raw = {
-      minX: rect.minX + dx,
-      maxX: rect.maxX + dx,
-      minZ: rect.minZ + dz,
-      maxZ: rect.maxZ + dz,
-    };
-    const onGridX = rect.minX + snapToGuideGrid(dx);
-    const onGridZ = rect.minZ + snapToGuideGrid(dz);
-    return snappedRect(raw, others, onGridX, onGridZ);
-  }
+  if (isMove(edges)) return snappedRect(rect, dx, dz, others);
   const edgesX = neighbourEdges(rect, "x", others);
   const edgesZ = neighbourEdges(rect, "z", others);
   return {
@@ -466,20 +463,8 @@ export class TableTool {
     const armed = this.armed;
     const type = this.plans.tableTypes().find((t) => t.id === armed?.typeId);
     if (!armed || !type) return null;
-    const size = tableTypeSize(type, armed.turn);
-    const raw = tableTypeRect(
-      type,
-      armed.turn,
-      x - lduFromMm(size.widthMm) / 2,
-      z - lduFromMm(size.depthMm) / 2,
-    );
-    const corner = snappedRect(
-      raw,
-      this.otherSurfaces(null),
-      snapToGuideGrid(raw.minX),
-      snapToGuideGrid(raw.minZ),
-    );
-    return tableTypeRect(type, armed.turn, corner.minX, corner.minZ);
+    const sized = tableTypeRect(type, armed.turn, 0, 0);
+    return snappedRect(sized, x - sized.maxX / 2, z - sized.maxZ / 2, this.otherSurfaces(null));
   }
 
   private otherSurfaces(tableId: string | null): ReadonlyArray<LduRect> {

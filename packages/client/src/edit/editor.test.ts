@@ -69,7 +69,7 @@ import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { CHUNK_LDU, ZETA16_ORDER } from "@brr/math";
+import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
@@ -6901,6 +6901,116 @@ it("lays club tables whose size is off the 8-stud grid flush against the tables 
   expect(moved).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(2 * width, 0)]);
   expect(issues).toEqual(["seam"]);
 }, 240_000);
+
+const POINTER_OFFSETS_IN_REACH: ReadonlyArray<readonly [number, number]> = [
+  [0.3, 0.6],
+  [12.7, -3.1],
+  [-41.45, 27.9],
+  [66.15, 70.35],
+  [-0.05, -77.2],
+  [33.33, 5.55],
+  [-79.6, -18.4],
+  [7.125, 48.875],
+  [-23.9, -61.7],
+  [51.4, -35.85],
+  [-58.25, 79.1],
+  [74.9, 0.15],
+];
+
+const TABLE_BLOCK_CHUNKS: ReadonlyArray<readonly [number, number]> = [
+  [-20, -11],
+  [0, -2],
+  [40, 20],
+];
+
+it.each([
+  { name: "Club table", widthMm: 1280, depthMm: 768, turned: false },
+  { name: "Folding board", widthMm: 1100, depthMm: 650, turned: true },
+])(
+  "places and moves a user's $name (turned: $turned) flush into the corner between the tables behind and beside it, wherever they stand and from any pointer position, in whole millimetres and still of its type",
+  async ({ name, widthMm, depthMm, turned }) => {
+    const { editor, backend, container } = await startEditor([]);
+    const plans = container.get(PLAN_SERVICE);
+    const stamp = (x: number, z: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      editor.dragEnd(0, 0, 0);
+    };
+    const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(...to);
+      editor.dragMove(0, 0);
+      editor.dragEnd(0, 0, 0);
+    };
+    const tables = () =>
+      (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+        ({ rect, typeId }) => ({ ...rect, typeId }),
+      );
+    const added = plans.addTableType({
+      name,
+      widthMm,
+      depthMm,
+      heightMm: 900,
+      color: "#c8a165",
+      owned: 6,
+    });
+    if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+    const typeId = added.value;
+    const arm = (): void => {
+      editor.armTableType(typeId);
+      if (turned) editor.rotate(0);
+    };
+    const width = turned ? depthMm : widthMm;
+    const depth = turned ? widthMm : depthMm;
+    const across = lduFromMm(width);
+    const down = lduFromMm(depth);
+    const grab = [0.4, -0.7] as const;
+
+    const laidBlocks = TABLE_BLOCK_CHUNKS.map(([chunkX, chunkZ]) => {
+      const x0 = chunkX * CHUNK_LDU;
+      const z0 = chunkZ * CHUNK_LDU;
+      const pocketX = x0 + across + across / 2;
+      const pocketZ = z0 + down + down / 2;
+      plans.activatePlan(null);
+      arm();
+      stamp(x0 + across / 2, z0 + down / 2);
+      stamp(pocketX, z0 + down / 2);
+      stamp(x0 + across / 2, pocketZ);
+      const placed = POINTER_OFFSETS_IN_REACH.map(([dx, dz]) => {
+        arm();
+        stamp(pocketX + dx, pocketZ + dz);
+        const laid = tables();
+        editor.undo(0);
+        return laid;
+      });
+      const parkedX = x0 + 20 * CHUNK_LDU + across / 2;
+      arm();
+      stamp(parkedX, z0 + down / 2);
+      editor.cancelGesture();
+      const moved = POINTER_OFFSETS_IN_REACH.map(([dx, dz]) => {
+        drag(
+          [parkedX + grab[0], z0 + down / 2 + grab[1]],
+          [pocketX + dx + grab[0], pocketZ + dz + grab[1]],
+        );
+        const laid = tables();
+        editor.undo(0);
+        return laid;
+      });
+      return { placed, moved };
+    });
+
+    const table = (x: number, z: number) => ({ x, z, width, depth, typeId });
+    const cornered = [table(0, 0), table(width, 0), table(0, depth), table(width, depth)];
+    const everyPointer = POINTER_OFFSETS_IN_REACH.map(() => cornered);
+    expect(laidBlocks).toEqual(
+      TABLE_BLOCK_CHUNKS.map(() => ({ placed: everyPointer, moved: everyPointer })),
+    );
+  },
+  240_000,
+);
 
 it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway and without catalog ids, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
