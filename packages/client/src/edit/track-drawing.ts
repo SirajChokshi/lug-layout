@@ -61,6 +61,7 @@ import {
   arranged,
   pieceArrangement,
   ovalBlueprint,
+  doubleOvalBlueprint,
   crossoverBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
@@ -586,8 +587,15 @@ function latticePose(latticeX: number, latticeZ: number, heading: number): Pose1
   );
 }
 
-export const TRACK_BLUEPRINTS = ["oval", "passing-siding", "crossover", "reversing-loop"] as const;
+export const TRACK_BLUEPRINTS = [
+  "oval",
+  "double-oval",
+  "passing-siding",
+  "crossover",
+  "reversing-loop",
+] as const;
 export type TrackBlueprint = (typeof TRACK_BLUEPRINTS)[number];
+const SMALLEST_BLUEPRINT = 0;
 
 function centredPlacement({ pieces }: TrackArrangement, free: Pose16): Pose16 {
   const studs = pieces.map(({ placement }) => zeta16ToStuds(placement.position));
@@ -2395,16 +2403,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   blueprints(system: string): ReadonlyArray<TrackBlueprint> {
-    return TRACK_BLUEPRINTS.filter(
-      (blueprint) => blueprint === "oval" || this.turnouts(system, 0) !== null,
-    );
+    return TRACK_BLUEPRINTS.filter((blueprint) => this.offers(system, blueprint));
+  }
+
+  private offers(system: string, blueprint: TrackBlueprint): boolean {
+    switch (blueprint) {
+      case "oval":
+        return true;
+      case "double-oval": {
+        const kit = this.systemKits.get(system);
+        return (
+          kit !== undefined && this.blueprintIn(kit, blueprint, SMALLEST_BLUEPRINT, 0) !== null
+        );
+      }
+      case "passing-siding":
+      case "crossover":
+      case "reversing-loop":
+        return this.turnouts(system, 0) !== null;
+      default: {
+        const unhandled: never = blueprint;
+        throw new Error(`unhandled blueprint ${String(unhandled)}`);
+      }
+    }
   }
 
   blueprint(blueprint: TrackBlueprint, size: number, hand: number): TrackArrangement | null {
-    const key = `${this.active.system}:${blueprint}:${size}:${hand}`;
+    return this.blueprintIn(this.active, blueprint, size, hand);
+  }
+
+  private blueprintIn(
+    systemKit: SystemKit,
+    blueprint: TrackBlueprint,
+    size: number,
+    hand: number,
+  ): TrackArrangement | null {
+    const key = `${systemKit.system}:${blueprint}:${size}:${hand}`;
     const cached = this.blueprintArrangements.get(key);
     if (cached !== undefined) return cached;
-    const placed = this.blueprintPieces(blueprint, size, hand);
+    const placed = this.blueprintPieces(systemKit, blueprint, size, hand);
     const made =
       placed.length === 0
         ? null
@@ -2415,20 +2451,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private blueprintPieces(
+    { system, kit }: SystemKit,
     blueprint: TrackBlueprint,
     size: number,
     hand: number,
   ): ReadonlyArray<PlacedPiece> {
-    const pair = this.turnouts(this.active.system, hand);
+    const pair = this.turnouts(system, hand);
     switch (blueprint) {
       case "oval":
-        return ovalBlueprint(this.kit, size);
+        return ovalBlueprint(kit, size);
+      case "double-oval":
+        return pair ? doubleOvalBlueprint(kit, pair[0], pair[1], size) : [];
       case "passing-siding":
-        return pair ? passingSidingBlueprint(this.kit, pair[0], pair[1], size, CLOSURE_BUDGET) : [];
+        return pair ? passingSidingBlueprint(kit, pair[0], pair[1], size, CLOSURE_BUDGET) : [];
       case "crossover":
-        return pair ? crossoverBlueprint(this.kit, pair[0]) : [];
+        return pair ? crossoverBlueprint(kit, pair[0]) : [];
       case "reversing-loop":
-        return pair ? reversingLoopBlueprint(this.kit, pair[0], CLOSURE_BUDGET) : [];
+        return pair ? reversingLoopBlueprint(kit, pair[0], CLOSURE_BUDGET) : [];
       default: {
         const unhandled: never = blueprint;
         throw new Error(`unhandled blueprint ${String(unhandled)}`);
