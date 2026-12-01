@@ -159,6 +159,7 @@ import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
   InThreadModelImporter,
+  pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
@@ -5964,6 +5965,42 @@ it("stops showing a builder's import as in progress once it fails, as when the p
     first: [["progress", "Importing my-tree.ldr…"]],
     modelImport: null,
     shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
+  });
+}, 120_000);
+
+it("says which part the part library didn't answer for when a builder's import can't reach it, and stops saying so once the same file imports", async () => {
+  let reachable = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const notices = container.get(NOTICES);
+  const errors = () =>
+    notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text);
+  const file = {
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  };
+
+  const whileUnreachable = await editor.importModelFile(file);
+  const told = { fileError: editor.snapshot().fileError, errors: errors() };
+  reachable = true;
+  const onceReachable = await editor.importModelFile(file);
+
+  const unanswered =
+    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
+  expect({ whileUnreachable, told }).toEqual({
+    whileUnreachable: false,
+    told: { fileError: unanswered, errors: [unanswered] },
+  });
+  expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
+    onceReachable: true,
+    fileError: null,
+    errors: [],
   });
 }, 120_000);
 

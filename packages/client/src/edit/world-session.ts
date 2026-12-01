@@ -11,6 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -400,6 +401,7 @@ export class WorldSession implements IWorldSession {
   private lease: WorldLease | null = null;
   private saveFailed = false;
   private lastSaveError: string | null = null;
+  private actionFailure: { readonly action: string; readonly fileError: string } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -910,6 +912,7 @@ export class WorldSession implements IWorldSession {
     task: () => Promise<void>,
     keepsCurrentEdits = false,
     savesFirst = true,
+    failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
   ): Promise<boolean> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
@@ -920,12 +923,22 @@ export class WorldSession implements IWorldSession {
       }
       try {
         await task();
+        this.clearOwnFailure(action);
         return true;
       } catch (error) {
-        this.update({ fileError: `${action} failed: ${errorText(error)}` });
+        const fileError = failureText(error);
+        this.actionFailure = { action, fileError };
+        this.update({ fileError });
         return false;
       }
     });
+  }
+
+  private clearOwnFailure(action: string): void {
+    const failure = this.actionFailure;
+    if (failure?.action !== action) return;
+    this.actionFailure = null;
+    if (this.state.fileError === failure.fileError) this.update({ fileError: null });
   }
 
   worldNameIssue(name: string): string | null {
@@ -1349,6 +1362,10 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
+      (error) =>
+        error instanceof PartLibraryUnanswered
+          ? `Couldn't import ${input.name}: the part library didn't answer for ${error.part}. Try again.`
+          : `model import failed: ${errorText(error)}`,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }
