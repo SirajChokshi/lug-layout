@@ -1,3 +1,4 @@
+import { NO_TRAIN } from "./blocks/block-keeper.ts";
 import type { BlockTopology } from "./blocks/block-map.ts";
 import { VEHICLE_POSE_FLOATS, type SimTrack } from "@brr/domain";
 import {
@@ -40,6 +41,7 @@ export interface SimScenario {
 export type SimSessionFactory = (scenario: SimScenario) => SimSession;
 
 const ROUTE_STATE_CODES = { manual: 0, waiting: 1, routed: 2, arrived: 3, reversing: 4 } as const;
+const NOT_HELD = 0;
 
 export interface SimFrameLayout {
   readonly poseFloatsPerVehicle: number;
@@ -63,6 +65,8 @@ export interface SimFrameLayout {
   readonly trainDerailSpeedStart: number;
   readonly bogiesOffTrackStart: number;
   readonly trainBlockedStart: number;
+  readonly trainHeldStart: number;
+  readonly switchHeldStart: number;
   readonly floats: number;
 }
 
@@ -83,6 +87,8 @@ export function simFrameLayout(vehicles: number, trains: number, switches: numbe
   const trainDerailSpeedStart = trainFacingStart + trains;
   const bogiesOffTrackStart = trainDerailSpeedStart + trains;
   const trainBlockedStart = bogiesOffTrackStart + vehicles;
+  const trainHeldStart = trainBlockedStart + trains;
+  const switchHeldStart = trainHeldStart + trains;
   return {
     poseFloatsPerVehicle: POSE_FLOATS_PER_VEHICLE,
     vehicles,
@@ -105,7 +111,9 @@ export function simFrameLayout(vehicles: number, trains: number, switches: numbe
     trainDerailSpeedStart,
     bogiesOffTrackStart,
     trainBlockedStart,
-    floats: trainBlockedStart + trains,
+    trainHeldStart,
+    switchHeldStart,
+    floats: switchHeldStart + switches,
   };
 }
 
@@ -138,13 +146,15 @@ export class SimSession {
       out[layout.trainBlockedStart + t] = sim.trainBlockedBy[t] ?? 0;
     }
     sim.writeBogiesOffTrack(out, layout.bogiesOffTrackStart);
+    const keeper = sim.keeper;
     for (let s = 0; s < layout.switches; s++) {
       out[layout.switchStart + s] = sim.switchStates[s] ?? 0;
+      out[layout.switchHeldStart + s] = keeper ? keeper.switchHolder(s) + 1 : NOT_HELD;
     }
-    const keeper = sim.keeper;
     for (let t = 0; t < layout.trains; t++) {
       out[layout.arrivalsStart + t] = keeper?.arrivals[t] ?? 0;
       out[layout.routeStateStart + t] = keeper ? ROUTE_STATE_CODES[keeper.routeState(t)] : 0;
+      out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
     }
     const separation = sim.separationCounters;
     out[layout.sharedPieceTicksIndex] = separation[0] ?? 0;

@@ -1087,6 +1087,78 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   return gear.snapshot().error;
 }
 
+const SWITCH_IN_OVAL_X = 0;
+const HOLD_TICKS = 60 * 60;
+
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(SWITCH_IN_OVAL_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the switch wasn't dropped into the oval");
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({
+    name: "my-container-and-tank-wagons.ldr",
+    bytes: await readFile(MY_WAGONS),
+  });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(wagons, lever.xLdu, lever.zLdu);
+  const curve = curveFarthestFrom(editor, [{ x: lever.xLdu, z: lever.zLdu }]);
+  await place(LOCOMOTIVE, curve.x, curve.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+
+  await play.start();
+  const labels = play.snapshot().trains.map((train) => train.label);
+  const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  const approaching = labels.indexOf(LOCOMOTIVE_LABEL);
+  play.chooseDriven(onTheSwitch);
+  play.drive(0);
+  play.chooseDriven(approaching);
+  sim.advance(HOLD_TICKS);
+  play.chooseDriven(approaching);
+  const held = play.snapshot();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
+  const { notice, switches } = play.snapshot();
+  play.stop();
+
+  expect(labels.toSorted()).toEqual([LOCOMOTIVE_LABEL, "my-container-and-tank-wagons.ldr"]);
+  expect({
+    readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
+    trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
+    notice,
+  }).toEqual({
+    readout: [0, TRAIN_SPEED_LDU_PER_S, "my-container-and-tank-wagons.ldr"],
+    trains: expect.arrayContaining([
+      [LOCOMOTIVE_LABEL, 0, "my-container-and-tank-wagons.ldr"],
+      ["my-container-and-tank-wagons.ldr", 0, null],
+    ]),
+    notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
+  });
+}, 240_000);
+
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each setting off forward at 10 studs/s with the throttle untouched, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
