@@ -11,6 +11,8 @@ import {
   type PlanOutline,
   type CatalogSourceUse,
   type CrosswalkFile,
+  ElementExistence,
+  type OmrErratum,
   type Palette,
   type PaletteModel,
 } from "@brr/schema/bundle";
@@ -43,8 +45,10 @@ import {
   inventoryPartsPath,
   readCrosswalkInputs,
   readElementsAndRelationships,
+  readInventoryTables,
   readSetCatalog,
 } from "./catalog/inputs.ts";
+import { inventoryColourErrata } from "./catalog/inventory-errata.ts";
 import {
   deriveLibraryParts,
   readInventoryColorCounts,
@@ -98,6 +102,7 @@ import {
   deriveOmrSets,
   fetchOmrLibrary,
   omrLibraryProblems,
+  omrModelSet,
   type DerivedOmrSets,
 } from "./catalog/omr-sets.ts";
 import {
@@ -392,6 +397,78 @@ async function verifyCommand(): Promise<void> {
   process.stdout.write(
     "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, third-party track matches third-party-track.json\n",
   );
+}
+
+function erratumKey({ model, line }: OmrErratum): string {
+  return `${model}\u0000${line}`;
+}
+
+async function inventoryErrataCommand(check: boolean): Promise<void> {
+  await restoreCommand();
+  const lock = await readLock();
+  const catalog = catalogLock(lock);
+  const palette = await readPalette(palettePath);
+  const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
+  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const existence = new ElementExistence(
+    deriveElementExistence(
+      { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+      {},
+    ).file,
+  );
+  const models = await Promise.all(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      if (set === null) return [];
+      return [
+        readFile(modelPath(model, modelRoots)).then((bytes) => ({
+          name: model.name,
+          file: model.file,
+          sha256: model.sha256,
+          set,
+          text: new TextDecoder("latin1").decode(bytes),
+        })),
+      ];
+    }),
+  );
+  const generated = inventoryColourErrata({
+    models,
+    crosswalk,
+    existence,
+    ...(await readInventoryTables(catalog, catalogRoot)),
+  });
+  const committedText = await readFile(omrErrataPath, "utf8");
+  const committed = await readOmrErrata(omrErrataPath);
+  const kept = committed.errata.filter(({ evidence }) => evidence.kind !== "inventory-colour");
+  const taken = new Set(kept.map(erratumKey));
+  const clashing = generated.errata.filter((erratum) => taken.has(erratumKey(erratum)));
+  const added = generated.errata.filter((erratum) => !taken.has(erratumKey(erratum)));
+  const text = `${JSON.stringify({ errata: [...kept, ...added] }, null, 2)}\n`;
+  for (const erratum of clashing) {
+    process.stdout.write(
+      `${erratum.model} line ${erratum.line}: left out, another erratum already edits this line\n`,
+    );
+  }
+  for (const pair of generated.skipped) {
+    process.stdout.write(
+      `${pair.model}: ${pair.part} in LDraw ${pair.ldrawColor} ×${pair.quantity} was never produced and gets no erratum: ${pair.reason}\n`,
+    );
+  }
+  const summary = `${added.length} inventory-colour errata on ${new Set(added.map((e) => e.model)).size} models; ${generated.skipped.length} never-produced pairs left without one`;
+  if (!check) {
+    await writeFile(omrErrataPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrErrata}: ${summary}\n`);
+    return;
+  }
+  if (text !== committedText) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.omrErrata} differs from the inventory-colour errata the pinned inventories give (${summary}); run inventory-errata and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.omrErrata} matches: ${summary}\n`);
 }
 
 async function sectionVocabularyCommand(check: boolean): Promise<void> {
@@ -1286,6 +1363,9 @@ switch (command) {
   case "section-vocabulary":
     await sectionVocabularyCommand(process.argv.includes("--check"));
     break;
+  case "inventory-errata":
+    await inventoryErrataCommand(process.argv.includes("--check"));
+    break;
   case "colors":
     await colorsCommand(
       process.argv.slice(3).find((arg) => !arg.startsWith("--")),
@@ -1315,7 +1395,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|colors [--check]|sets <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
     );
     process.exitCode = 2;
 }

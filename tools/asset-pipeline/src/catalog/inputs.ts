@@ -19,6 +19,8 @@ const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
 const INVENTORY_SOURCE = "rebrickable-inventories";
 const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
 const ELEMENTS_FILE = "elements.csv.gz";
+const INVENTORIES_FILE = "inventories.csv.gz";
+const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
@@ -60,6 +62,26 @@ export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSou
 
 export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
+}
+
+export async function readInventoryTables(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<{
+  readonly inventories: ReadonlyArray<CsvRecord>;
+  readonly inventoryParts: ReadonlyArray<CsvRecord>;
+  readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
+}> {
+  const [inventories, inventoryParts, inventoryMinifigs] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE].map((file) =>
+      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+    ),
+  );
+  return {
+    inventories: inventories ?? [],
+    inventoryParts: inventoryParts ?? [],
+    inventoryMinifigs: inventoryMinifigs ?? [],
+  };
 }
 
 export async function readElementsAndRelationships(
