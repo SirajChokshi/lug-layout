@@ -42,7 +42,7 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
   const rebrickable = toCatalog(counter.lines(), crosswalk, "rebrickable");
 
   expect(rebrickable.lines).toEqual([
-    { part: "3001", color: 4, quantity: 2, fromKeywordOnly: false },
+    { part: "3001", color: 4, quantity: 2, fromKeywordOnly: false, stickerSheet: false },
   ]);
   expect(rebrickable.unmapped).toEqual([]);
   expect(rebrickable.custom).toEqual([
@@ -55,4 +55,59 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
     DISCLAIMER,
   ).split("\r\n");
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
+});
+
+it("asks BrickLink for one sticker sheet however many of its stickers the parts use, and remarks every lot whose id came from an LDraw keyword only", () => {
+  const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
+  const stickers: Crosswalk = {
+    parts: new Map([
+      ["ldraw:4174735a", { ...sheet, stickerSheet: true }],
+      ["ldraw:4174735b", { ...sheet, stickerSheet: true }],
+      [
+        "ldraw:973p8o",
+        { rebrickable: "973pb0278", bricklink: "973pb0278", bricklinkFromKeywordOnly: true },
+      ],
+      ["ldraw:3001", { rebrickable: "3001", bricklink: "3001" }],
+    ]),
+    colors: new Map([
+      [0, { rebrickable: 0, bricklink: 11 }],
+      [4, { rebrickable: 4, bricklink: 5 }],
+    ]),
+  };
+  const counter = new BomCounter(
+    ["ldraw:4174735a", "ldraw:4174735b", "ldraw:973p8o", "ldraw:3001"],
+    [0, 4],
+  );
+  counter.add(0, 0, 3);
+  counter.add(1, 0, 1);
+  counter.add(2, 4, 2);
+  counter.add(3, 4, 5);
+
+  const xml = brickLinkWantedListXml(
+    toCatalog(counter.lines(), stickers, "bricklink").lines,
+    DISCLAIMER,
+  );
+
+  expect(xml.split("\n").slice(3, -2)).toEqual([
+    "  <ITEM>",
+    "    <ITEMTYPE>P</ITEMTYPE>",
+    "    <ITEMID>10020stk01</ITEMID>",
+    "    <COLOR>11</COLOR>",
+    "    <MINQTY>1</MINQTY>",
+    "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+    "  </ITEM>",
+    "  <ITEM>",
+    "    <ITEMTYPE>P</ITEMTYPE>",
+    "    <ITEMID>3001</ITEMID>",
+    "    <COLOR>5</COLOR>",
+    "    <MINQTY>5</MINQTY>",
+    "  </ITEM>",
+    "  <ITEM>",
+    "    <ITEMTYPE>P</ITEMTYPE>",
+    "    <ITEMID>973pb0278</ITEMID>",
+    "    <COLOR>5</COLOR>",
+    "    <MINQTY>2</MINQTY>",
+    "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
+    "  </ITEM>",
+  ]);
 });

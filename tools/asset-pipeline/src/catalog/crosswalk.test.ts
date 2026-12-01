@@ -31,7 +31,7 @@ const inputs: CrosswalkInputs = {
     { r: "37364c04pr0001", b: ["970cm00pb018"], l: ["37364p01"] },
   ],
   apiColors: [],
-  rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001"]),
+  rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001", "43822"]),
   ldrawParts: new Map([
     ["3001", facts("Brick  2 x  4")],
     ["72841", facts("=Brick  2 x  4 with Bottom Tubes", "BrickLink 3001")],
@@ -52,6 +52,11 @@ const inputs: CrosswalkInputs = {
     ["4032a", facts("Plate  2 x  2 Round with Axlehole", "BrickLink 4032")],
     ["4032b", facts("Plate  2 x  2 Round with Reduced Axlehole", "BrickLink 4032")],
     ["973p8o", facts("Minifig Torso with Safety Vest Pattern", "Bricklink 973pb0278")],
+    [
+      "4174735a",
+      facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
+    ],
+    ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -74,6 +79,7 @@ const inputs: CrosswalkInputs = {
       },
     ],
   ]),
+  stickers: new Set(["4174735a", "4125165i"]),
   ldrawColors: [],
 };
 
@@ -96,6 +102,13 @@ describe("crosswalk derivation", () => {
       bricklink: "973pb0278",
       via: { rebrickable: "bricklink-keyword" },
     });
+  });
+
+  it("marks a sticker whose own keywords give both catalogs' ids as naming its whole sheet, and nothing else", () => {
+    const sheets = Object.entries(crosswalk.parts)
+      .filter(([, part]) => part.stickerSheet === true)
+      .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
+    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
   });
 
   it("expands an unmapped shortcut into the parts its own file names", () => {

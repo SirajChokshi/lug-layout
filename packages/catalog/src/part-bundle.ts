@@ -251,6 +251,7 @@ export interface CatalogPartIds {
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<CatalogPartComponent>;
+  readonly stickerSheet?: boolean;
 }
 
 export interface CatalogColorIds {

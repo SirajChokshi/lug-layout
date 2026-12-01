@@ -21,6 +21,7 @@ export function crosswalkMaps(
             ? { bricklinkFromKeywordOnly: true }
             : {}),
           ...(ids.components ? { components: ids.components } : {}),
+          ...(ids.stickerSheet ? { stickerSheet: true } : {}),
         },
       ]),
     ),

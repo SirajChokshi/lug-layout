@@ -3,6 +3,7 @@ import type { CatalogLine, Crosswalk, PartCrosswalkEntry, ResolvedLine } from ".
 
 const CSV_SPECIAL = /[",\r\n]/u;
 const BRICKLINK_PART_ITEM_TYPE = "P";
+const KEYWORD_ONLY_NOTE = "BrickLink id from an LDraw keyword only";
 
 function csvCell(value: string | number | null): string {
   if (value === null) return "";
@@ -47,6 +48,7 @@ export function brickLinkWantedListXml(
       `    <ITEMID>${xmlText(line.part)}</ITEMID>`,
       `    <COLOR>${xmlText(line.color)}</COLOR>`,
       `    <MINQTY>${xmlText(line.quantity)}</MINQTY>`,
+      ...(line.fromKeywordOnly ? [`    <REMARKS>${xmlText(KEYWORD_ONLY_NOTE)}</REMARKS>`] : []),
       "  </ITEM>",
     ].join("\n"),
   );
@@ -68,7 +70,6 @@ export interface UncountedItem {
   readonly reason: string;
 }
 
-const KEYWORD_ONLY_NOTE = "BrickLink id from an LDraw keyword only";
 const CUSTOM_PART_NOTE = "custom part from an imported file, not buyable";
 
 function lineNote(

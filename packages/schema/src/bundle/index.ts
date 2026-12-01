@@ -1199,6 +1199,7 @@ export const CrosswalkPart = v.object({
   bricklinkAlternatives: v.optional(v.array(v.string())),
   rejectedAssemblyIds: v.optional(RejectedAssemblyIds),
   components: v.optional(v.array(CrosswalkComponent)),
+  stickerSheet: v.optional(v.literal(true)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 

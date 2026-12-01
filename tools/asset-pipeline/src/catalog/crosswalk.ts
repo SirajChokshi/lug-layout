@@ -13,6 +13,7 @@ export const LDRAW_NAMESPACE = "ldraw:";
 const MOVED_PREFIX = "~Moved to ";
 const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
+const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 
 export interface ApiPart {
   readonly r: string;
@@ -47,6 +48,7 @@ export interface CrosswalkInputs {
   readonly apiColors: ReadonlyArray<ApiColor>;
   readonly rebrickableParts: ReadonlySet<string>;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly stickers: ReadonlySet<string>;
   readonly ldrawColors: ReadonlyArray<{ readonly code: number; readonly name: string }>;
 }
 
@@ -267,19 +269,29 @@ class PartResolver {
     const bricklinkAlternatives = sortedUnique(bricklinkCandidates).filter(
       (other) => other !== bricklink,
     );
+    const via: CrosswalkPart["via"] = {
+      rebrickable: found?.via ?? null,
+      bricklink:
+        bricklink === null ? null : apiBrickLink.length > 0 ? "rebrickable-api" : "ldraw-keyword",
+    };
     return {
       rebrickable,
       bricklink,
-      via: {
-        rebrickable: found?.via ?? null,
-        bricklink:
-          bricklink === null ? null : apiBrickLink.length > 0 ? "rebrickable-api" : "ldraw-keyword",
-      },
+      via,
       ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
       ...this.components(id, rebrickable, bricklink),
+      ...(this.namesItsSheet(id, via) ? { stickerSheet: true as const } : {}),
     };
+  }
+
+  private namesItsSheet(id: string, via: CrosswalkPart["via"]): boolean {
+    return (
+      this.inputs.stickers.has(id) &&
+      via.rebrickable === LDRAW_KEYWORD_VIA &&
+      via.bricklink === LDRAW_KEYWORD_VIA
+    );
   }
 
   private components(

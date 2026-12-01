@@ -13,9 +13,11 @@ export interface PartCrosswalkEntry {
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<PartComponent>;
+  readonly stickerSheet?: boolean;
 }
 
 export const INHERITED_COLOR = 16;
+const ONE_SHEET = 1;
 const MAX_COMPONENT_DEPTH = 8;
 
 export interface ColorCrosswalkEntry {
@@ -34,6 +36,7 @@ export interface CatalogLine {
   readonly color: number;
   readonly quantity: number;
   readonly fromKeywordOnly: boolean;
+  readonly stickerSheet: boolean;
 }
 
 export type MissingMapping = "part" | "color" | "part-and-color";
@@ -136,11 +139,14 @@ export function catalogOf(
     const key = `${part}\u0000${color}`;
     const existing = merged.get(key);
     const fromKeywordOnly = system === "bricklink" && entry?.bricklinkFromKeywordOnly === true;
+    const stickerSheet =
+      (existing?.stickerSheet ?? false) || (system === "bricklink" && entry?.stickerSheet === true);
     merged.set(key, {
       part,
       color,
-      quantity: (existing?.quantity ?? 0) + line.quantity,
+      quantity: stickerSheet ? ONE_SHEET : (existing?.quantity ?? 0) + line.quantity,
       fromKeywordOnly: (existing?.fromKeywordOnly ?? false) || fromKeywordOnly,
+      stickerSheet,
     });
   }
   const sorted = [...merged.values()].toSorted((a, b) =>
