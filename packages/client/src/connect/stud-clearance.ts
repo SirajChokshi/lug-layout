@@ -34,6 +34,7 @@ export type Bystander = (owner: number) => boolean;
 export interface IStudClearance {
   add(placement: number, studs: StudSolids, pose: LatticePose): void;
   remove(placement: number): void;
+  clear(): void;
   pushesIn(
     studs: StudSolids,
     volumes: CellVolumes,
@@ -161,6 +162,12 @@ export class StudClearance implements IStudClearance, PairExcuse {
     this.reach.remove(placed.row);
     this.grids.release(placed.studs, placed.rot, placed.grid);
     this.rows.delete(placement);
+  }
+
+  clear(): void {
+    this.reach.clear();
+    this.rows.clear();
+    this.grids.clear();
   }
 
   pushesIn(

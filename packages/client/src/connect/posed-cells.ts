@@ -136,4 +136,9 @@ export class TurnedGrids<Key extends object> {
     }
     this.grids.delete(key);
   }
+
+  clear(): void {
+    this.grids.clear();
+    this.uses.clear();
+  }
 }
