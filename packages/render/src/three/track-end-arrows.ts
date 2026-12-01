@@ -19,6 +19,7 @@ import {
   type Node,
   type Sphere,
 } from "three/webgpu";
+import { ACCENT_SRGB } from "../design-tokens.ts";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
@@ -41,7 +42,7 @@ const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
   target: 0x1fbf4a,
-  joinable: 0x1e88e5,
+  joinable: ACCENT_SRGB,
 };
 const ARROW_RADIUS_LDU = 16;
 const ARROW_LIFT_LDU = 44;
