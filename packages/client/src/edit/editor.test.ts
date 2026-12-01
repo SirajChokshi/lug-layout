@@ -3055,10 +3055,14 @@ describe("replacing an updated module", () => {
     await place(BASEPLATE, 0, 1280);
     for (const x of [0, 400, 800]) await place(old, x, 0);
     await place(old, 0, 1280);
+    editor.setPlacementMode("precise");
+    for (const x of [1600, 1680]) await place(old, x, 640);
+    editor.setPlacementMode("assist");
     await place(bobs, 1200, 0);
     await place(shed, 1600, 0);
     await place(HELD_BRICK, 400, -20);
     await place(HELD_BRICK, 800, 20);
+    await place(HELD_BRICK, 1640, 620);
     editor.chooseItem(null);
     const before = posesOf(editor);
     const depth = editor.snapshot().history.undoDepth;
@@ -3085,32 +3089,29 @@ describe("replacing an updated module", () => {
     const shedOffer = editor.snapshot().modelImport?.replaces;
 
     const swapped = (pose: string) =>
-      [`${old} 0,0 `, `${old} 0,1280 `].some((copy) => pose.startsWith(copy))
+      [`${old} 0,0 `, `${old} 0,1280 `, `${old} 1600,640 `].some((copy) => pose.startsWith(copy))
         ? pose.replace(old, updated)
         : pose;
-    expect(offered).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
+    expect(offered).toEqual({ name: MODULE_FILE, copies: 6, authorStated: true });
     expect(outcome?.replaces).toBeUndefined();
+    const floating = expect.stringMatching(
+      /rests on it or connects through it, and the new .* wouldn't hold/u,
+    );
     expect(outcome?.replaced).toEqual({
       name: MODULE_FILE,
-      replaced: 2,
+      replaced: 3,
       kept: [
-        {
-          label: MODULE_FILE,
-          x: 400,
-          z: 0,
-          reason: expect.stringMatching(
-            /rests on it or connects through it, and the new .* wouldn't hold/u,
-          ),
-        },
+        { label: MODULE_FILE, x: 400, z: 0, reason: floating },
         { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
+        { label: MODULE_FILE, x: 1680, z: 640, reason: floating },
       ],
     });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 2 placed copies of ${MODULE_FILE}. Left 2 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 3 placed copies of ${MODULE_FILE}. Left 3 as they were: ${MODULE_FILE} at x 400, z 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
-      label: "replace 2 placed copies",
+      label: "replace 3 placed copies",
       depth: depth + 1,
     });
     expect({ undone, redone }).toEqual({ undone: before, redone: replaced });
