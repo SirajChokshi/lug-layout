@@ -136,8 +136,7 @@ impl<T: ?Sized> Sealed<T> {
     }
 
     pub fn get_mut(&mut self, id: PluginId) -> Option<&mut T> {
-        let at = self.position(id.as_str())?;
-        Some(self.entries[at].1.as_mut())
+        self.named_mut(id.as_str())
     }
 
     pub fn named(&self, id: &str) -> Option<&T> {
@@ -145,13 +144,28 @@ impl<T: ?Sized> Sealed<T> {
         Some(self.entries[at].1.as_ref())
     }
 
+    pub fn named_mut(&mut self, id: &str) -> Option<&mut T> {
+        let at = self.position(id)?;
+        Some(self.entries[at].1.as_mut())
+    }
+
     pub fn admit(&self, id: &str, format: u32) -> Result<&T, Refusal> {
+        let at = self.admitted(id, format)?;
+        Ok(self.entries[at].1.as_ref())
+    }
+
+    pub fn admit_mut(&mut self, id: &str, format: u32) -> Result<&mut T, Refusal> {
+        let at = self.admitted(id, format)?;
+        Ok(self.entries[at].1.as_mut())
+    }
+
+    fn admitted(&self, id: &str, format: u32) -> Result<usize, Refusal> {
         let at = self
             .position(id)
             .ok_or_else(|| Refusal::Unknown { id: id.to_string() })?;
-        let (descriptor, entry) = &self.entries[at];
+        let descriptor = &self.entries[at].0;
         if descriptor.format == format {
-            Ok(entry.as_ref())
+            Ok(at)
         } else {
             Err(Refusal::Format {
                 id: descriptor.id,

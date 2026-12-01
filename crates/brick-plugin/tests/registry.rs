@@ -4,11 +4,14 @@ use brick_plugin::{
 
 trait Extension: Described {
     fn tag(&self) -> u32;
+    fn take(&mut self, words: &[u32]);
+    fn taken(&self) -> &[u32];
 }
 
 struct Plugin {
     descriptor: Descriptor,
     tag: u32,
+    taken: Vec<u32>,
 }
 
 impl Described for Plugin {
@@ -21,6 +24,14 @@ impl Extension for Plugin {
     fn tag(&self) -> u32 {
         self.tag
     }
+
+    fn take(&mut self, words: &[u32]) {
+        self.taken.extend_from_slice(words);
+    }
+
+    fn taken(&self) -> &[u32] {
+        &self.taken
+    }
 }
 
 const BASE: PluginId = PluginId::new("base");
@@ -30,7 +41,11 @@ const STUDS: PluginId = PluginId::new("studs");
 const TRACK: PluginId = PluginId::new("track");
 
 fn plugin(descriptor: Descriptor, tag: u32) -> Box<dyn Extension> {
-    Box::new(Plugin { descriptor, tag })
+    Box::new(Plugin {
+        descriptor,
+        tag,
+        taken: Vec::new(),
+    })
 }
 
 fn descriptors() -> [Descriptor; 5] {
@@ -133,7 +148,7 @@ fn refuses_to_seal_while_a_required_plugin_is_missing() {
 }
 
 #[test]
-fn admits_data_only_from_a_registered_plugin_in_the_format_it_reads() {
+fn hands_data_only_to_the_plugin_named_in_the_format_it_reads() {
     let mut registry: Registry<dyn Extension> = Registry::new();
     for descriptor in descriptors() {
         registry
@@ -147,26 +162,57 @@ fn admits_data_only_from_a_registered_plugin_in_the_format_it_reads() {
             sealed.admit(id, descriptor.format).map(Extension::tag),
             Ok(descriptor.format)
         );
+        let wrong = Err(Refusal::Format {
+            id: descriptor.id,
+            expected: descriptor.format,
+            found: descriptor.format + 1,
+        });
         assert_eq!(
             sealed.admit(id, descriptor.format + 1).map(Extension::tag),
-            Err(Refusal::Format {
-                id: descriptor.id,
-                expected: descriptor.format,
-                found: descriptor.format + 1,
-            })
+            wrong
         );
-        assert!(sealed.get_mut(descriptor.id).is_some());
-    }
-    for unknown in ["magnets", "", "Pins", "pins "] {
         assert_eq!(
-            sealed.admit(unknown, 1).map(Extension::tag),
-            Err(Refusal::Unknown {
-                id: unknown.to_string()
-            })
+            sealed
+                .admit_mut(id, descriptor.format + 1)
+                .map(|found| found.take(&[99])),
+            wrong.map(|_: u32| ())
+        );
+    }
+    sealed
+        .admit_mut("pins", 2)
+        .expect("pins reads format 2")
+        .take(&[1, 2]);
+    sealed
+        .named_mut("roads")
+        .expect("roads is registered")
+        .take(&[3]);
+    let taken: Vec<(&str, Vec<u32>)> = sealed
+        .descriptors()
+        .zip(sealed.iter())
+        .map(|(descriptor, found)| (descriptor.id.as_str(), found.taken().to_vec()))
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            ("base", vec![]),
+            ("pins", vec![1, 2]),
+            ("roads", vec![3]),
+            ("studs", vec![]),
+            ("track", vec![]),
+        ]
+    );
+    for unknown in ["magnets", "", "Pins", "pins "] {
+        let refused = Err(Refusal::Unknown {
+            id: unknown.to_string(),
+        });
+        assert_eq!(sealed.admit(unknown, 1).map(Extension::tag), refused);
+        assert_eq!(
+            sealed.admit_mut(unknown, 1).map(|found| found.tag()),
+            refused
         );
         assert!(sealed.named(unknown).is_none());
+        assert!(sealed.named_mut(unknown).is_none());
     }
-    assert_eq!(sealed.iter_mut().count(), 5);
 }
 
 #[test]
