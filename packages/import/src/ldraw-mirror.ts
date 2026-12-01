@@ -1,3 +1,5 @@
+import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
+
 export interface MirrorSource {
   readonly repo: string;
   readonly commit: string;
@@ -75,12 +77,17 @@ export class LdrawMirror {
     return text;
   }
 
-  async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
+  async probe(
+    paths: ReadonlyArray<string>,
+    concurrency: number,
+    progress: ProbeProgress = NO_PROBE_PROGRESS,
+  ): Promise<Probe> {
     const groups = new Map<string, string[]>();
     for (const path of paths) {
       const key = referenceOf(path);
       groups.set(key, [...(groups.get(key) ?? []), path]);
     }
+    progress.asked(groups.size);
     const found = new Map<string, string>();
     const absent: string[] = [];
     const queue = [...groups.values()].map((group) =>
@@ -97,6 +104,7 @@ export class LdrawMirror {
           found.set(path, text);
           break;
         }
+        progress.settled();
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));

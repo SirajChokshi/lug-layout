@@ -1,6 +1,7 @@
 import type {
   ImportResult,
   ImportWorkerPlaced,
+  ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
   PlacedImport,
@@ -47,8 +48,8 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced> = {
+  notify(body: ImportWorkerPlaced | ImportWorkerProgress): void {
+    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: 2_000,
@@ -167,6 +168,26 @@ it("rejects the import in flight when the primary crashes, and runs the next one
 function placement(name: string): PlacedImport {
   return { partIds: [name] } as unknown as PlacedImport;
 }
+
+it("hands each import only the progress its own worker request posted, and none after its result", async () => {
+  const { pool, primary } = poolOfFakes();
+  const heard: string[] = [];
+  const running = pool.run(run, [], undefined, (resolved, total) =>
+    heard.push(`${resolved} of ${total}`),
+  );
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const [request] = primary().imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  const { ticket } = request.body;
+  primary().notify({ kind: "progress", ticket: ticket + 1, resolved: 9, total: 9 });
+  primary().notify({ kind: "progress", ticket, resolved: 3, total: 40 });
+  primary().notify({ kind: "progress", ticket, resolved: 12, total: 57 });
+  primary().answer(request, imported(0));
+  await running;
+  primary().notify({ kind: "progress", ticket, resolved: 57, total: 57 });
+
+  expect(heard).toEqual(["3 of 40", "12 of 57"]);
+});
 
 it("hands each import only the placement its own worker request announced, before its result, and none after it", async () => {
   const { pool, primary } = poolOfFakes();

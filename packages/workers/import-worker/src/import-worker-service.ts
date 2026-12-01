@@ -2,6 +2,7 @@ import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
   BundleThenLibraryConnectors,
   IGNORE_PLACEMENT,
+  IGNORE_PROGRESS,
   importStudioFile,
   LibraryBakeStore,
   LibraryConnectorStore,
@@ -11,6 +12,7 @@ import {
   type BrickCompiler,
   type FetchFunction,
   type IBakeHelper,
+  type ImportProgressListener,
   type ImportResult,
   type PlacementListener,
   type ImportWorkerRequest,
@@ -40,7 +42,11 @@ import {
 } from "./tokens.ts";
 
 export interface IImportWorkerService {
-  run(request: ImportWorkerRequest, onPlaced?: PlacementListener): Promise<ImportResult>;
+  run(
+    request: ImportWorkerRequest,
+    onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+  ): Promise<ImportResult>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
 }
@@ -147,6 +153,7 @@ export class ImportWorkerService implements IImportWorkerService {
   async run(
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
+    onProgress: ImportProgressListener = IGNORE_PROGRESS,
   ): Promise<ImportResult> {
     const compiler = await this.compilers.load(request.compilerUrl);
     const helpers = this.bakeHelpers.helpers(request.compilerUrl);
@@ -167,9 +174,9 @@ export class ImportWorkerService implements IImportWorkerService {
     );
     switch (input.kind) {
       case "ldraw":
-        return engine.importText(input.job, onPlaced);
+        return engine.importText(input.job, onPlaced, [], onProgress);
       case "studio":
-        return importStudioFile(engine, compiler, mirror, input, onPlaced);
+        return importStudioFile(engine, compiler, mirror, input, onPlaced, onProgress);
       default: {
         const unhandled: never = input;
         throw new Error(`unhandled import input ${JSON.stringify(unhandled)}`);

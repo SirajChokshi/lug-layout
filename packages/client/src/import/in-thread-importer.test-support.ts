@@ -7,7 +7,11 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
+  IGNORE_PLACEMENT,
+  IGNORE_PROGRESS,
   type FetchFunction,
+  type ImportProgressListener,
+  type PlacementListener,
   type ImportResult,
   type LayoutPart,
   type PartConnectorSource,
@@ -98,6 +102,8 @@ export class InThreadModelImporter implements IModelImporter {
     fileName: string,
     text: string,
     lod: BundleLod = "standard",
+    _onPlaced?: PlacementListener,
+    onProgress: ImportProgressListener = IGNORE_PROGRESS,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
@@ -109,23 +115,28 @@ export class InThreadModelImporter implements IModelImporter {
       [],
       null,
     );
-    return engine.importText({
-      fileName,
-      text,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      translucentColors: context.translucentCodes,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
-    });
+    return engine.importText(
+      {
+        fileName,
+        text,
+        lod,
+        source: context.source,
+        studPrimitives: context.studPrimitiveNames,
+        unofficialAllowlist: context.unofficialAllowlist,
+        primitives: context.primitives,
+        sectionVocabulary: context.sectionVocabulary.vocabulary,
+        cavityProbe: context.cavityProbe,
+        bundlePartIds: context.partIds,
+        ldconfigCodes: context.ldconfigCodes,
+        translucentColors: context.translucentCodes,
+        tableDepthLdu: context.tableDepthLdu,
+        vehicles: context.vehicles,
+        track: context.track,
+      },
+      IGNORE_PLACEMENT,
+      [],
+      onProgress,
+    );
   }
 
   importStudio(fileName: string): Promise<ImportResult> {

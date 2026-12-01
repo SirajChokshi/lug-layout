@@ -60,6 +60,7 @@ export {
   type MirrorStats,
 } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
+export { IGNORE_PROGRESS, type ImportProgressListener } from "./import-progress.ts";
 export { layoutParts, type LayoutPart } from "./layout-parts.ts";
 export {
   bundlePartId,
@@ -109,6 +110,7 @@ export {
   transferablesOf,
   type ImportInput,
   type ImportWorkerPlaced,
+  type ImportWorkerProgress,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
