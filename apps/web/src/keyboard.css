@@ -238,6 +238,19 @@
   text-align: center;
 }
 
+.editor[data-layout="narrow"] .tool-hud {
+  right: 0;
+  bottom: var(--statusbar-height);
+  left: 0;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  border-width: 3px 0 0;
+  border-top-color: var(--tone);
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .tool-hud[data-tone="select"] {
   --tone: var(--tool-select);
 }

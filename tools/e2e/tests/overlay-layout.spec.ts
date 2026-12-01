@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseShellMode, startEmpty } from "./editor-page.ts";
+import {
+  EditorPage,
+  chooseShellMode,
+  closeDrawers,
+  showDrawer,
+  startEmpty,
+} from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
@@ -13,6 +19,8 @@ const VIEWPORTS = [
 const PHONE_VIEWPORTS = [
   { width: 393, height: 852 },
   { width: 852, height: 393 },
+  { width: 412, height: 915 },
+  { width: 915, height: 412 },
 ] as const;
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
@@ -71,6 +79,7 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(toolHud).toHaveAttribute("data-tone", "idle");
       return;
     case "place":
+      await showDrawer(page, "toggle-library");
       await page.locator('.palette [data-section="baseplates"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
       return;
@@ -79,14 +88,17 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(toolHud).toHaveAttribute("data-tone", "track");
       return;
     case "road": {
+      await showDrawer(page, "toggle-library");
       await page.locator('.palette [data-section="road"] [data-item]').first().click();
       await expect(toolHud).toHaveAttribute("data-tone", "place");
       return;
     }
     case "plan":
       await chooseShellMode(page, "plan");
+      await showDrawer(page, "toggle-side-panel");
       await page.locator('[data-action="new-plan"]').click();
       await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+      await closeDrawers(page);
       await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
       await expect(page.locator(".scale-bar")).toBeVisible();
       return;
@@ -170,6 +182,7 @@ async function settle(page: Page): Promise<void> {
 }
 
 async function expectLibraryListInView(page: Page, viewport: Viewport): Promise<void> {
+  await showDrawer(page, "toggle-library");
   await settle(page);
   const list = await page.locator(".library .palette-list").boundingBox();
   expect(list, "the library list is laid out").not.toBeNull();
@@ -292,7 +305,7 @@ for (const viewport of PHONE_VIEWPORTS) {
   });
 }
 
-for (const viewport of VIEWPORTS) {
+for (const viewport of [...VIEWPORTS, ...PHONE_VIEWPORTS]) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
     for (const mode of MODES) {
@@ -316,6 +329,7 @@ for (const viewport of VIEWPORTS) {
     }) => {
       await openEditor(page, "station-stop");
       await chooseShellMode(page, "play");
+      await showDrawer(page, "toggle-side-panel");
       const cab = page.locator("section.play-panel");
       await expect(cab).toBeVisible();
       await expect(page.locator(".library")).toBeHidden();

@@ -17,6 +17,12 @@
   display: none;
 }
 
+.editor[data-layout="narrow"] .library {
+  right: 0;
+  width: auto;
+  border-right: 0;
+}
+
 .library[data-open="false"] {
   bottom: auto;
   width: auto;
@@ -118,6 +124,15 @@
   gap: var(--space-4);
   padding: var(--space-5) var(--space-5) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.editor[data-layout="narrow"] .palette-head {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.editor[data-layout="narrow"] .palette-search-field {
+  flex: 1 1 200px;
 }
 
 .palette-title-row {

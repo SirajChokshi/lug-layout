@@ -52,8 +52,12 @@ function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidat
       lostArea: (heightPx - panel.top + PANEL_GAP_PX) * widthPx,
     },
   ];
-  const nearest = Math.min(...candidates.map((candidate) => candidate.edgeDistance));
-  return candidates
+  const leavingRoom = candidates.filter(
+    ({ side, inset }) => inset < (side === "left" || side === "right" ? widthPx : heightPx),
+  );
+  const sides = leavingRoom.length > 0 ? leavingRoom : candidates;
+  const nearest = Math.min(...sides.map((candidate) => candidate.edgeDistance));
+  return sides
     .filter((candidate) => candidate.edgeDistance <= nearest + SAME_EDGE_DISTANCE_PX)
     .reduce((best, candidate) => (candidate.lostArea < best.lostArea ? candidate : best));
 }

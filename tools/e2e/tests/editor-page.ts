@@ -293,6 +293,21 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export type DrawerToggle = "toggle-library" | "toggle-side-panel";
+
+export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
+  const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+  if ((await button.count()) === 0) return;
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function closeDrawers(page: Page): Promise<void> {
+  for (const open of await page.locator('.drawer-toggles [aria-expanded="true"]').all()) {
+    await open.click();
+  }
+}
+
 const Z_COEFFICIENT = 4;
 
 export function shiftedPosition(position: ReadonlyArray<string>, dx: number, dz: number): string[] {
@@ -518,6 +533,7 @@ export class EditorPage {
   }
 
   async openStats(): Promise<Locator> {
+    await showDrawer(this.page, "toggle-side-panel");
     const stats = this.page.locator(".editor-hud");
     if ((await stats.getAttribute("open")) === null) await stats.locator("> summary").click();
     await expect(stats).toHaveAttribute("open", "");
@@ -535,6 +551,7 @@ export class EditorPage {
     await this.page.getByLabel("Go to x (LDU)").fill(String(target.x));
     await this.page.getByLabel("Go to z (LDU)").fill(String(target.z));
     await this.page.getByRole("button", { name: "Go to x, z" }).click();
+    await closeDrawers(this.page);
     await this.settle();
     this.forgetView();
   }
@@ -567,6 +584,7 @@ export class EditorPage {
   }
 
   async pick(item: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
