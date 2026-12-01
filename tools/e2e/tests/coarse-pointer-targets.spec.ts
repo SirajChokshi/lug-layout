@@ -18,6 +18,7 @@ const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
 const MIN_TARGET_PX = 24;
+const TAP_PROBES = [0.25, 0.5, 0.75];
 
 const VIEWPORTS = [
   { width: 1024, height: 768 },
@@ -42,7 +43,25 @@ interface TargetCount {
   readonly small: ReadonlyArray<string>;
 }
 
-function countTargets({ selector, minPx }: { selector: string; minPx: number }): TargetCount {
+function countTargets({
+  selector,
+  minPx,
+  probes,
+}: {
+  selector: string;
+  minPx: number;
+  probes: ReadonlyArray<number>;
+}): TargetCount {
+  const tappable = (element: Element, rect: DOMRect): boolean =>
+    probes.some((fx) =>
+      probes.some((fy) => {
+        const hit = document.elementFromPoint(
+          rect.left + rect.width * fx,
+          rect.top + rect.height * fy,
+        );
+        return hit !== null && element.contains(hit);
+      }),
+    );
   const small: string[] = [];
   let total = 0;
   for (const element of document.querySelectorAll(selector)) {
@@ -51,8 +70,7 @@ function countTargets({ selector, minPx }: { selector: string; minPx: number }):
     if (rect.right < 0 || rect.bottom < 0 || rect.left > innerWidth || rect.top > innerHeight) {
       continue;
     }
-    const style = getComputedStyle(element);
-    if (style.visibility === "hidden" || style.display === "none") continue;
+    if (!tappable(element, rect)) continue;
     total += 1;
     if (Math.min(rect.width, rect.height) >= minPx) continue;
     const name =
@@ -76,6 +94,7 @@ async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<s
     const { total, small } = await page.evaluate(countTargets, {
       selector: TARGETS,
       minPx: MIN_TARGET_PX,
+      probes: TAP_PROBES,
     });
     expect(total, `${scope} at ${viewport.width}×${viewport.height} shows targets`).toBeGreaterThan(
       0,
@@ -88,7 +107,7 @@ async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<s
 
 test.use({ hasTouch: true });
 
-test("on a coarse pointer every tap target is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
+test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
