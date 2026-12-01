@@ -11690,6 +11690,83 @@ it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 1
   });
 }, 240_000);
 
+const MY_STEPPED_PLATE = [
+  "0 My stepped plate",
+  "0 Name: my-stepped-plate.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
+  "1 1 -100 -8 -100 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+const MY_BASEPLATE_WITH_A_BRICK = [
+  "0 My baseplate with a brick",
+  "0 Name: my-baseplate-with-a-brick.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("never counts the studs of a model a lift sets aside as support: a user's baseplate with a brick, held where a user's stepped plate's raised corner is in the way, rests one plate up on that corner's studs instead of lifting the plate and floating", async () => {
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const encoder = new TextEncoder();
+  const stepped = await importUserFile(
+    editor,
+    "my-stepped-plate.ldr",
+    encoder.encode(MY_STEPPED_PLATE),
+  );
+  const held = await importUserFile(
+    editor,
+    "my-baseplate-with-a-brick.ldr",
+    encoder.encode(MY_BASEPLATE_WITH_A_BRICK),
+  );
+  await placer(editor, backend)(stepped, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await chosen(editor, held);
+  backend.aim(-100, 100);
+  editor.pointerMove(0, 0);
+  const placement = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    offered: {
+      accepted: placement?.accepted,
+      yPlates: placement?.pose.yPlates,
+      lifts: placement?.lifts.length,
+    },
+    placed: posesOf(editor),
+    notHeld: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+  }).toEqual({
+    offered: { accepted: true, yPlates: 3, lifts: 0 },
+    placed: [`${held} -100,100 y3`, `${stepped} 0,0 y0`].toSorted(),
+    notHeld: [],
+  });
+}, 120_000);
+
 async function supportChecked(editor: IEditor): Promise<void> {
   await vi.waitFor(() => {
     expect(editor.dump().studChecks).toBe(0);

@@ -491,7 +491,6 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
   private readonly liftedPose = new Pose();
-  private readonly notMoving = (owner: number): boolean => owner === this.moving;
   private readonly hit = placementChoice().overlap;
   private readonly contact: VolumeHit = {
     owner: NO_PLACEMENT,
@@ -773,7 +772,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private restsOnTops(volumes: FrozenVolumes, pose: LatticePose): boolean {
-    return this.studClearance.restsOnTops(volumes.underside, pose, this.notMoving);
+    return this.studClearance.restsOnTops(volumes.underside, pose, this.bystands);
   }
 
   private prepareMemo(model: ModelConnectors, count: number): void {
