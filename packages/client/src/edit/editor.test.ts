@@ -3546,6 +3546,132 @@ it("never road-snaps a dragged road plate into a user's brick standing at the fl
   expect(placedXs(editor)).toEqual([320, 500, 680]);
 }, 120_000);
 
+function startConnectingEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+}
+
+const OBSTACLES = [
+  {
+    obstacle: "stack of three 2×4 bricks",
+    lines: [0, -24, -48].map((y) => `1 4 0 ${y} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+    at: [500, 320],
+  },
+  {
+    obstacle: "1×6×5 brick",
+    lines: ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3754.dat"],
+    at: [510, 320],
+  },
+] as const;
+
+it.each(
+  OBSTACLES.flatMap((entry) => [
+    { ...entry, surface: "the bare table", onBaseplate: false },
+    { ...entry, surface: "a user's own baseplate", onBaseplate: true },
+  ]),
+)(
+  "road snap never moves a held plate into a non-road model, though the join would keep its joints: a user's $obstacle beside the flush pose, on $surface",
+  async ({ lines, at: [x, z], onBaseplate }) => {
+    const { editor, backend, frame } = await startConnectingEditor();
+    const place = placer(editor, backend);
+    if (onBaseplate) {
+      const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
+      await place(await importUserFile(editor, "my-baseplate.ldr", baseplate), 320, 320);
+    }
+    await place(RECESSED_ROAD_PLATE, 320, 320);
+    const obstacle = await importUserFile(
+      editor,
+      "my-obstacle.ldr",
+      userRoadFile("my-obstacle.ldr", lines),
+    );
+    await chosen(editor, RECESSED_ROAD_PLATE);
+    const withoutObstacle = await settledAt(editor, backend, frame, 680, 320);
+    await place(obstacle, x, z);
+    await chosen(editor, RECESSED_ROAD_PLATE);
+    const settled = await settledAt(editor, backend, frame, 680, 320);
+    const joints = editor.snapshot().hover?.placement?.joints ?? 0;
+    expect({ withoutObstacle, withObstacle: settled, mated: joints > 0 }).toEqual({
+      withoutObstacle: { pose: [640, 320], snap: "snapped" },
+      withObstacle: { pose: [680, 320], snap: expect.not.stringMatching(/^snapped$/u) },
+      mated: onBaseplate,
+    });
+  },
+  120_000,
+);
+
+it("road snap checks a join at the height the held plate rests at: beside a road plate on a user's raised platform, it snaps flush on the platform", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const place = placer(editor, backend);
+  const legs = [-280, 280].flatMap((x) =>
+    [-280, 280].map((z) => `1 4 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+  );
+  const platform = userRoadFile("my-platform.ldr", [
+    "1 2 0 -8 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ...legs,
+  ]);
+  await place(await importUserFile(editor, "my-platform.ldr", platform), 320, 320);
+  await place(RECESSED_ROAD_PLATE, 160, 320);
+  const { refs, placements } = editor.dump();
+  const roadPlateRow = placements.refId.findIndex((ref) => refs[ref] === RECESSED_ROAD_PLATE);
+  const platformTop = placements.yPlates[roadPlateRow];
+  await chosen(editor, RECESSED_ROAD_PLATE);
+  const outcomes = [];
+  for (const x of [500, 520]) {
+    const settled = await settledAt(editor, backend, frame, x, 320);
+    outcomes.push({ ...settled, yPlates: editor.snapshot().hover?.placement?.pose.yPlates });
+  }
+  expect(platformTop).toBeGreaterThan(0);
+  expect(outcomes).toEqual(
+    [500, 520].map(() => ({ pose: [480, 320], snap: "snapped", yPlates: platformTop })),
+  );
+}, 120_000);
+
+const HELD_AT = [660, 660] as const;
+const NEAREST_FLUSH = [720, 640] as const;
+
+async function holdingUserRoadPlate(onBaseplate: boolean) {
+  const started = await startConnectingEditor();
+  const place = placer(started.editor, started.backend);
+  if (onBaseplate) {
+    const baseplate = userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]);
+    await place(await importUserFile(started.editor, "my-baseplate.ldr", baseplate), 320, 320);
+  }
+  const road = userRoadFile("my-road-plate.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat"]);
+  const roadPlate = await importUserFile(started.editor, "my-road-plate.ldr", road);
+  await place(roadPlate, 720, 320);
+  await chosen(started.editor, roadPlate);
+  return started;
+}
+
+it("road snap moves a held user's road plate where the assist settled with no joints: on the bare table, to the flush pose nearest the cursor", async () => {
+  const { editor, backend, frame } = await holdingUserRoadPlate(false);
+  expect(await settledAt(editor, backend, frame, ...HELD_AT)).toEqual({
+    pose: [...NEAREST_FLUSH],
+    snap: "snapped",
+  });
+}, 120_000);
+
+it("road snap never moves a held user's road plate to a join mating fewer studs than where the assist settled: on a user's own baseplate, it passes over the nearest flush pose, which mates fewer", async () => {
+  const { editor, backend, frame } = await holdingUserRoadPlate(true);
+  const jointsShown = () => editor.snapshot().hover?.placement?.joints;
+  editor.setSnapRoads(false);
+  await settledAt(editor, backend, frame, ...HELD_AT);
+  const settledJoints = jointsShown();
+  editor.setPlacementMode("precise");
+  await settledAt(editor, backend, frame, ...NEAREST_FLUSH);
+  const nearestFlushJoints = jointsShown();
+  editor.setPlacementMode("assist");
+  editor.setSnapRoads(true);
+  const { pose } = await settledAt(editor, backend, frame, ...HELD_AT);
+  expect(settledJoints).toBeGreaterThan(0);
+  expect(nearestFlushJoints).toBeLessThan(settledJoints ?? 0);
+  expect(pose).not.toEqual([...NEAREST_FLUSH]);
+  expect(jointsShown()).toBeGreaterThanOrEqual(settledJoints ?? 0);
+}, 120_000);
+
 it.each([
   { baseplateZ: 320, landsAt: 160 },
   { baseplateZ: -20, landsAt: 140 },
@@ -13782,3 +13908,96 @@ describe("track read from a part's own geometry at import", () => {
     ]);
   }, 240_000);
 });
+
+const JUMPER_STEP = [
+  "0 A jumper beside a plate, a step built for the stud intrusion test",
+  "0 Name: my-jumper-step.ldr",
+  "0 Author: lug-layout tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3794b.dat",
+  "1 1 0 0 20 1 0 0 0 1 0 0 0 1 3023.dat",
+  "",
+].join("\n");
+
+function onePartFile(name: string, part: string): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 One ${part}, a user's file built for the stud intrusion test`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout tests",
+      "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+      `1 15 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat`,
+      "",
+    ].join("\n"),
+  );
+}
+
+it("refuses a held model where a stud off the stud lattice would push into another part, held or placed, and takes it where that stud mates or stays clear: a 2 x 2 plate over a user's jumper step, a jumper on the step's jumper, and a side-stud brick beside a brick", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const step = await importUserFile(
+    editor,
+    "my-jumper-step.ldr",
+    new TextEncoder().encode(JUMPER_STEP),
+  );
+  const plate = await importUserFile(editor, "my-plate.ldr", onePartFile("my-plate.ldr", "3022"));
+  const jumper = await importUserFile(
+    editor,
+    "my-jumper.ldr",
+    onePartFile("my-jumper.ldr", "15573"),
+  );
+  const sideStud = await importUserFile(
+    editor,
+    "my-side-stud.ldr",
+    onePartFile("my-side-stud.ldr", "87087"),
+  );
+  const brick = await importUserFile(editor, "my-brick.ldr", onePartFile("my-brick.ldr", "3005"));
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(step, 100, 100);
+  await place(brick, 300, 100);
+  editor.setPlacementMode("precise");
+  const heldAt = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: [placement?.pose.x, placement?.pose.z, placement?.pose.yPlates],
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      hits: placement?.hit ? `${placement.hit.partLabel} in ${placement.hit.placed.label}` : null,
+    };
+  };
+  const theJumper = "Plate 1 x 2 with Groove with 1 Centre Stud in my-jumper-step.ldr";
+
+  expect({
+    plateOverTheJumper: await heldAt(plate, 100, 100),
+    plateOnThePlateBesideIt: await heldAt(plate, 100, 80),
+    jumperOnTheJumper: await heldAt(jumper, 100, 110),
+    jumperHalfOnTheJumper: await heldAt(jumper, 110, 110),
+    sideStudIntoTheBrick: await heldAt(sideStud, 290, 70),
+    sideStudAwayFromTheBrick: await heldAt(sideStud, 290, 110),
+  }).toEqual({
+    plateOverTheJumper: { pose: [100, 100, 1], accepted: false, joints: 2, hits: theJumper },
+    plateOnThePlateBesideIt: { pose: [100, 80, 1], accepted: true, joints: 2, hits: null },
+    jumperOnTheJumper: { pose: [100, 120, 1], accepted: true, joints: 1, hits: null },
+    jumperHalfOnTheJumper: { pose: [120, 120, 1], accepted: false, joints: 0, hits: theJumper },
+    sideStudIntoTheBrick: {
+      pose: [300, 80, 0],
+      accepted: false,
+      joints: 1,
+      hits: "Brick 1 x 1 in my-brick.ldr",
+    },
+    sideStudAwayFromTheBrick: { pose: [300, 120, 0], accepted: true, joints: 1, hits: null },
+  });
+}, 180_000);
