@@ -278,8 +278,8 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       await readOmrErrata(omrErrataPath),
     ),
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
-    await renderBlueBrickAttribution(repoRoot),
     await renderCompilerWireAttribution(repoRoot, connectivityLock(lock)),
+    await renderBlueBrickAttribution(repoRoot),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
 }
