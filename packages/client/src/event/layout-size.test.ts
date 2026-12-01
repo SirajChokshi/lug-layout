@@ -10,6 +10,7 @@ import { sizeMeasures } from "./layout-size.ts";
 function placed(id: number, ref: string, box: WorldBox): PlanModelSource {
   return {
     id,
+    order: id,
     handle: { chunkKey: id, slot: 0, x: box.minX, z: box.minZ },
     placeable: { id: ref, label: ref },
     box,

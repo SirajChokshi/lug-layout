@@ -27,7 +27,7 @@ it("finds every live model row, and no removed one, through long probe clusters 
     if (keys.length < target) {
       const id = nextId++;
       keys.push(id);
-      rowOf.set(id, rows.add(MODEL_SEGMENT, id));
+      rowOf.set(id, rows.add(MODEL_SEGMENT, id, id));
       continue;
     }
     const at = next(keys.length);

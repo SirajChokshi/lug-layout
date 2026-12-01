@@ -94,6 +94,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     [
       {
         id: 1,
+        order: 1,
         handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
         placeable: { id: "ldraw:3811", label: "3811" },
         box: unreadable,
