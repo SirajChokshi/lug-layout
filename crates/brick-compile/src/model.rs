@@ -189,7 +189,8 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
-    SubmodelCycle { name: String },
+    SubmodelLoop { files: Vec<String> },
+    SubmodelTooDeep { file: String },
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -213,7 +214,15 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
-            ModelError::SubmodelCycle { name } => write!(f, "submodel nesting too deep at {name}"),
+            ModelError::SubmodelLoop { files } => write!(
+                f,
+                "submodels refer to each other in a loop: {}",
+                files.join(" → ")
+            ),
+            ModelError::SubmodelTooDeep { file } => write!(
+                f,
+                "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
         }
     }
 }
@@ -349,7 +358,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         &Affine::IDENTITY,
         INHERIT_COLOR,
         None,
-        0,
+        &mut Vec::new(),
         &mut out,
     )?;
     let WalkOutput {
@@ -462,7 +471,7 @@ fn walk(
     matrix: &Affine,
     color: u32,
     holder: Option<usize>,
-    depth: usize,
+    open: &mut Vec<usize>,
     out: &mut WalkOutput,
 ) -> Result<(), ModelError> {
     let Some(current) = model.sections.get(section) else {
@@ -472,11 +481,12 @@ fn walk(
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
     }
-    if depth > MAX_SUBMODEL_DEPTH {
-        return Err(ModelError::SubmodelCycle {
-            name: current.header.name.clone(),
+    if open.len() > MAX_SUBMODEL_DEPTH {
+        return Err(ModelError::SubmodelTooDeep {
+            file: model.names[section].clone(),
         });
     }
+    open.push(section);
     for line in &current.lines {
         let Line::Subfile {
             color: line_color,
@@ -517,6 +527,15 @@ fn walk(
                 });
             }
             Some(&child) => {
+                if let Some(start) = open.iter().position(|&opened| opened == child) {
+                    return Err(ModelError::SubmodelLoop {
+                        files: open[start..]
+                            .iter()
+                            .chain([&child])
+                            .map(|&looped| model.names[looped].clone())
+                            .collect(),
+                    });
+                }
                 out.submodels.push(SubmodelInstance {
                     parent: holder,
                     matrix: child_matrix,
@@ -528,7 +547,7 @@ fn walk(
                     &child_matrix,
                     child_color,
                     instance,
-                    depth + 1,
+                    open,
                     out,
                 )?;
             }
@@ -541,6 +560,7 @@ fn walk(
             }),
         }
     }
+    open.pop();
     Ok(())
 }
 
@@ -740,6 +760,68 @@ mod tests {
         let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
         assert_eq!(baked.instances[0].matrix.m[3], 10.02);
         assert!(baked.authored_identification.is_none());
+    }
+
+    const PLACED: &str = "1 0 0 0 1 0 0 0 1";
+
+    fn placing(section: &str, children: &[&str]) -> String {
+        let lines: String = children
+            .iter()
+            .map(|child| format!("1 16 0 -24 0 {PLACED} {child}\n"))
+            .collect();
+        format!("0 FILE {section}\n1 4 0 0 0 {PLACED} 3001.dat\n{lines}")
+    }
+
+    #[test]
+    fn submodels_that_place_each_other_are_refused_naming_the_loop_by_file() {
+        let source = [
+            placing("Loop.mpd", &["left.ldr"]),
+            placing("left.ldr", &["right.ldr"]),
+            placing("right.ldr", &["left.ldr"]),
+        ]
+        .concat();
+        let refused = bake_model(&source).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err("submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr".into())
+        );
+    }
+
+    #[test]
+    fn a_submodel_placed_from_two_branches_is_no_loop() {
+        let source = [
+            placing("main.ldr", &["a.ldr", "b.ldr"]),
+            placing("a.ldr", &["shared.ldr"]),
+            placing("b.ldr", &["shared.ldr"]),
+            placing("shared.ldr", &[]),
+        ]
+        .concat();
+        let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(baked.instances.len(), 5);
+    }
+
+    #[test]
+    fn nesting_deeper_than_the_limit_is_refused_naming_the_file_where_it_stops() {
+        let depth = MAX_SUBMODEL_DEPTH + 2;
+        let source: String = (0..depth)
+            .map(|level| {
+                let children = [format!("level{}.ldr", level + 1)];
+                let child: Vec<&str> = if level + 1 < depth {
+                    children.iter().map(String::as_str).collect()
+                } else {
+                    Vec::new()
+                };
+                placing(&format!("level{level}.ldr"), &child)
+            })
+            .collect();
+        let refused = bake_model(&source).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at level{}.ldr",
+                MAX_SUBMODEL_DEPTH + 1
+            ))
+        );
     }
 
     #[test]
