@@ -319,6 +319,35 @@ describe("how far track across a seam must move to put a joint on it, from its e
     ]);
   });
 
+  it("a run near a table edge: a move that would take track off the tables is dropped, and with both edges near none is left", () => {
+    const run = [STRAIGHT, STRAIGHT, STRAIGHT];
+    const narrow = (westLdu: number) =>
+      outlineRows(
+        laidIn(
+          [
+            { ...WEST_TABLE, minX: westLdu },
+            { ...EAST_TABLE, maxX: SEAM_LDU + 400 },
+          ],
+          studPose(SEAM_STUDS - 29n, 50n, EAST),
+          run,
+        ),
+      );
+    expect([narrow(0), narrow(SEAM_LDU - 600)]).toEqual([
+      [
+        across(
+          "Train Track 9V Straight #2",
+          'Move it 3 studs toward "A" to put a joint on the seam.',
+        ),
+      ],
+      [
+        across(
+          "Train Track 9V Straight #2",
+          "No move puts a joint on the seam without taking track off the tables.",
+        ),
+      ],
+    ]);
+  });
+
   it("between tables whose seam is off the stud grid, no move puts a joint on it", () => {
     const seamLdu = SEAM_LDU + 10;
     const plan = laidIn(
@@ -488,6 +517,20 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     expect([besideFrom(SEAM_STUDS - 24n), besideFrom(SEAM_STUDS - 28n)]).toEqual([
       [carriedAcross(EIGHT_EITHER_WAY)],
       [carriedAcross('Move it 24 studs toward "A" or 28 toward "B" to put a joint on the seam.')],
+    ]);
+  });
+
+  it("a move that would take the model's own footing off the tables is dropped, though its track would still fit", () => {
+    const wall = wallAt(SEAM_LDU + 360);
+    const plan = carriedIn([WEST_TABLE, { ...EAST_TABLE, maxX: SEAM_LDU + 400 }], {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+      body: wall,
+      footing: wall,
+    });
+    expect(outlineRows(plan)).toEqual([
+      carriedAcross('Move it 8 studs toward "A" to put a joint on the seam.'),
     ]);
   });
 
