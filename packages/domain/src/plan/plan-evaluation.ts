@@ -23,6 +23,7 @@ import {
   CoverageScratch,
   bomMappingIssueCount,
   bomMappingIssues,
+  laidTrackSeamIssue,
   placementInside,
   placementIssueCount,
   placementIssues,
@@ -90,6 +91,7 @@ class RegionState {
   nextTrackInside = new Uint8Array(0);
   trackCount = 0;
   issueVersion = 0;
+  seamVersion = 0;
   roadJoined = 0;
   roadMismatched = 0;
   unmeasured = 0;
@@ -99,6 +101,9 @@ class RegionState {
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
+  private seamsAt = -1;
+  private readonly seamIssues: number[] = [];
+  private readonly seamRows: number[] = [];
 
   constructor(ctx: PlanRegionContext, capacity: number) {
     this.ctx = ctx;
@@ -138,18 +143,47 @@ class RegionState {
   }
 
   issueList(rows: PlanRows, track: TrackIssueRows, runOf: RunOf): ReadonlyArray<PlanIssue> {
-    if (this.cachedAt === this.issueVersion) return this.cached;
+    if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
+      return this.cached;
+    }
+    if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf)) return this.cached;
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
+    this.seamIssues.length = 0;
+    this.seamRows.length = 0;
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
+      const before = issues.length;
       placementIssues(this.ctx, placementOf(rows, row, runOf(row)), issues);
+      if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
+      for (let k = before; k < issues.length; k++) {
+        if (issues[k]?.rule !== "trackSeam") continue;
+        this.seamIssues.push(k);
+        this.seamRows.push(row);
+      }
     }
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
     }
     this.cached = issues;
     this.cachedAt = this.issueVersion;
+    this.seamsAt = this.seamVersion;
     return issues;
+  }
+
+  private refreshSeams(rows: PlanRows, runOf: RunOf): boolean {
+    const issues = [...this.cached];
+    for (let k = 0; k < this.seamIssues.length; k++) {
+      const row = this.seamRows[k] ?? NO_ROW;
+      const outline = rows.outline[row] ?? null;
+      const at = this.seamIssues[k] ?? 0;
+      if (outline === null) return false;
+      const crossing = laidTrackSeamIssue(this.ctx, placementOf(rows, row, runOf(row)), outline);
+      if (crossing === null) return false;
+      issues[at] = crossing;
+    }
+    this.cached = issues;
+    this.seamsAt = this.seamVersion;
+    return true;
   }
 }
 
@@ -301,7 +335,8 @@ export class PlanEvaluation {
   }
 
   issueVersion(region: number): number {
-    return this.state(region).issueVersion;
+    const state = this.state(region);
+    return state.issueVersion + state.seamVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
@@ -418,7 +453,7 @@ export class PlanEvaluation {
         const source = rows.source[row] ?? 0;
         if (rows.segment[row] !== TRACK_SEGMENT || source >= nextCount) continue;
         if (changed[this.trackRuns[source] ?? source] !== 1) continue;
-        state.issueVersion++;
+        state.seamVersion++;
         break;
       }
     }
