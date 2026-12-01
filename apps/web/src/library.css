@@ -321,6 +321,25 @@
   background: var(--accent-soft);
 }
 
+.numbered-caption {
+  display: inline-flex;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.numbered-caption-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.numbered-caption-number {
+  flex-shrink: 0;
+  font-weight: var(--weight-strong);
+}
+
 .palette-dot {
   flex-shrink: 0;
   width: 10px;
