@@ -8997,6 +8997,75 @@ it("slices assist around the frame's render: a slow render shrinks the slice, ne
   });
 }, 240_000);
 
+const ON_TIME_FRAME_GAP_MS = 0;
+const LONG_FRAME_GAP_MS = 1_000;
+const TURNS_WITHOUT_FRAMES = 10_000;
+
+async function turnsToSettleWithoutFrames(editor: IEditor, turns: number): Promise<number> {
+  let turn = 0;
+  while (turn < turns && unsettled(editor.snapshot().hover?.placement)) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    turn++;
+  }
+  return turn;
+}
+
+async function hoverAfterFramesApart(frameGapMs: number, turns: number) {
+  const scene = await setTwoStudsIntoSet();
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+  try {
+    await scene.frame();
+    now += frameGapMs;
+    await scene.frame();
+    scene.editor.pointerMove(0, 0);
+    const startedUnsettled = unsettled(scene.editor.snapshot().hover?.placement);
+    const turnsTaken = await turnsToSettleWithoutFrames(scene.editor, turns);
+    const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+    const framesAfter = await framesToSettle(scene.editor, scene.frame);
+    return {
+      startedUnsettled,
+      turnsTaken,
+      settledWithoutFrames,
+      framesAfter,
+      hover: scene.editor.snapshot().hover?.placement,
+    };
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+it("keeps an unsettled assist search going between frames while frames run long, leaves it to the frames while they come on time, and settles on the hover a whole search gives either way", async () => {
+  const whole = await setTwoStudsIntoSet();
+  whole.editor.pointerMove(0, 0);
+  const wholeHover = (await settledHover(whole.editor, whole.frame))?.placement;
+  const late = await hoverAfterFramesApart(LONG_FRAME_GAP_MS, TURNS_WITHOUT_FRAMES);
+  const onTime = await hoverAfterFramesApart(ON_TIME_FRAME_GAP_MS, late.turnsTaken);
+
+  expect({
+    late: {
+      startedUnsettled: late.startedUnsettled,
+      settledWithoutFrames: late.settledWithoutFrames,
+      framesAfter: late.framesAfter,
+      hover: late.hover,
+    },
+    onTime: {
+      startedUnsettled: onTime.startedUnsettled,
+      settledWithoutFrames: onTime.settledWithoutFrames,
+      settledByFrames: onTime.framesAfter > 0,
+      hover: onTime.hover,
+    },
+  }).toEqual({
+    late: { startedUnsettled: true, settledWithoutFrames: true, framesAfter: 0, hover: wholeHover },
+    onTime: {
+      startedUnsettled: true,
+      settledWithoutFrames: false,
+      settledByFrames: true,
+      hover: wholeHover,
+    },
+  });
+}, 240_000);
+
 it("commits the settled assist pose for a click made before the search settles, made at once or queued while the held set's tables load", async () => {
   const setPoses = (editor: IEditor) => posesOf(editor).filter((pose) => pose.startsWith(SET));
   const atOnce = async (sliced: boolean) => {
