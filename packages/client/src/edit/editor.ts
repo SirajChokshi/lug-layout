@@ -7348,7 +7348,10 @@ export class Editor implements IEditor, IEditedWorld {
   private pieceRef(record: ConsistPieceV1): TrackPieceRef | null {
     switch (record.on) {
       case "track":
-        return laidPieceRef(this.trackWorld.pieceCatalog(), record);
+        return laidPieceRef(this.trackWorld.pieceCatalog(), {
+          ...record,
+          ref: this.trackWorld.drawing()?.movedPieceId(record.ref) ?? record.ref,
+        });
       case "model": {
         const target = this.catalog.resolveRef(record.ref, record.color);
         if (!target) return null;
@@ -7534,7 +7537,7 @@ export class Editor implements IEditor, IEditedWorld {
       allowThirdParty,
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),
-      loadNote: this.movedNote(stored.shards),
+      loadNote: this.movedNote(stored),
       unloadedNote: this.unloadedNote(restored.value.unresolved),
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
@@ -7630,18 +7633,25 @@ export class Editor implements IEditor, IEditedWorld {
     return color ? colorDisplayName(color.name) : `colour ${code}`;
   }
 
-  private movedNote(shards: StoredContents["shards"]): string | null {
+  private movedNote({ shards, consists }: StoredContents): string | null {
     const moved = new Map<string, string>();
     const track = this.trackWorld.drawing();
+    const noteCatalogRef = (ref: string): void => {
+      const to = this.catalog.movedRef(ref);
+      if (to !== null) moved.set(ref, to);
+    };
+    const noteTrackRef = (ref: string): void => {
+      const to = track?.movedPieceId(ref) ?? null;
+      if (to !== null) moved.set(ref, to);
+    };
     for (const shard of shards) {
-      for (const { ref } of shard.placements) {
-        const to = this.catalog.movedRef(ref);
-        if (to !== null) moved.set(ref, to);
-      }
-      for (const { ref } of shard.track) {
-        const to = track?.movedPieceId(ref) ?? null;
-        if (to !== null) moved.set(ref, to);
-      }
+      for (const { ref } of shard.placements) noteCatalogRef(ref);
+      for (const { ref } of shard.track) noteTrackRef(ref);
+    }
+    for (const consist of consists) {
+      for (const { ref } of [consist, ...(consist.coupled ?? [])]) noteCatalogRef(ref);
+      if (consist.track.on === "track") noteTrackRef(consist.track.ref);
+      else noteCatalogRef(consist.track.ref);
     }
     if (moved.size === 0) return null;
     return [...moved]
