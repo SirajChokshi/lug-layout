@@ -219,6 +219,8 @@ export class HolePins implements IHolePins {
   private nextKey = 1;
   private readonly pins = new Map<number, PinPart>();
   private readonly placed = new Map<number, Placed>();
+  private readonly mirrored = new Map<number, Placed>();
+  private readonly stale = new Set<number>();
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
@@ -241,17 +243,16 @@ export class HolePins implements IHolePins {
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
-    this.remove(placement);
     this.placed.set(placement, { model, pose });
-    this.mirror(placement, model, pose);
+    this.stale.add(placement);
   }
 
   remove(placement: number): void {
-    if (this.placed.delete(placement)) this.kernel?.unplace(placement);
+    if (this.placed.delete(placement)) this.stale.add(placement);
   }
 
   clear(): void {
-    for (const placement of this.placed.keys()) this.kernel?.unplace(placement);
+    for (const placement of this.placed.keys()) this.stale.add(placement);
     this.placed.clear();
   }
 
@@ -296,6 +297,7 @@ export class HolePins implements IHolePins {
   ): KernelProposals | null {
     const kernel = this.kernel;
     if (!kernel) return null;
+    this.flush(kernel);
     const part = this.keyOf(kernel, model);
     const box = this.boxOf(model);
     if (part === null || box === null) return null;
@@ -336,15 +338,26 @@ export class HolePins implements IHolePins {
       const key = this.keyOf(kernel, table);
       if (key !== null) this.pins.set(key, pin);
     }
-    for (const [placement, { model, pose }] of this.placed) this.mirror(placement, model, pose);
+    for (const placement of this.placed.keys()) this.stale.add(placement);
     return true;
   }
 
-  private mirror(placement: number, model: FaceColumns, pose: LatticePose): void {
-    const kernel = this.kernel;
-    if (!kernel) return;
-    const key = this.keyOf(kernel, model);
-    if (key !== null) kernel.place(placement, key, pose);
+  private flush(kernel: LayoutKernel): void {
+    for (const placement of this.stale) {
+      const wanted = this.placed.get(placement);
+      const shown = this.mirrored.get(placement);
+      if (wanted === shown) continue;
+      if (shown) {
+        kernel.unplace(placement);
+        this.mirrored.delete(placement);
+      }
+      if (!wanted) continue;
+      const key = this.keyOf(kernel, wanted.model);
+      if (key !== null && kernel.place(placement, key, wanted.pose) === "placed") {
+        this.mirrored.set(placement, wanted);
+      }
+    }
+    this.stale.clear();
   }
 
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {

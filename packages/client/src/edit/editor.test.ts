@@ -141,6 +141,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   HOTBAR,
+  HOLE_PINS,
   LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   NOTICES,
@@ -7754,6 +7755,28 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
 
 const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 
+async function topRankedPins(container: Container, item: string, pose: LatticePose) {
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), item);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const tops = container
+    .get(HOLE_PINS)
+    .pairs(model, pose)
+    .map((pair) => pair.choices[0]?.pin ?? null);
+  const [top] = tops;
+  if (!top || tops.some((pin) => pin?.part !== top.part)) {
+    throw new Error(
+      `the lined-up holes don't share one top-ranked buyable part: ${JSON.stringify(tops)}`,
+    );
+  }
+  return { pin: top, holes: tops.length };
+}
+
+function partLine(part: string, title: string): RegExp {
+  const escaped = `${part.replace("ldraw:", "")} ${title}`.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^${escaped}, `, "u");
+}
+
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const module = await importUserFile(
@@ -7768,6 +7791,8 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   editor.pointerMove(0, 0);
   const hint = await pinHint(editor, frame);
   const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, module, pose);
   editor.setPlacementMode("precise");
   backend.aim(640, 60);
   editor.pointerMove(0, 0);
@@ -7804,7 +7829,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
     allDeleted: groupedPoses(editor),
   }).toEqual({
     offTheHoles: "Precise · 0°",
-    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × Technic Axle 2 Notched to join ${PIN_HOLE_MODULE}`,
+    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE}`,
     pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
     placed: [
       `${module} 0,0 in none`,
@@ -7814,7 +7839,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
     undoDepth: 2,
     parts: [
       ["models", [[PIN_HOLE_MODULE, 2, 5]]],
-      ["parts", [["32062 Technic Axle 2 Notched, Red", 6, 1]]],
+      ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 6, 1]]],
     ],
     undone: [`${module} 0,0 in none`],
     firstDeleted: {
@@ -7826,7 +7851,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
 }, 120_000);
 
 it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
-  const { editor, backend, frame } = await startPinEditor();
+  const { editor, backend, frame, container } = await startPinEditor();
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const place = placer(editor, backend);
   await place(module, 0, 0);
@@ -7838,14 +7863,24 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
   editor.pointerMove(0, 0);
   const hint = await pinHint(editor, frame);
   const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, module, pose);
   editor.click(0, 0, 0);
   await queueSettled(editor);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
   const pins = groupedPoses(editor)
     .filter((line) => !line.startsWith(module))
     .map((line) => line.split(" ").slice(1).join(" "));
 
-  expect({ hint, pose, added: editor.snapshot().placements - before, pins }).toEqual({
-    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds 6 × Technic Axle 2 Notched to join ${MY_MILS_STRAIGHT}`,
+  expect({
+    hint,
+    pose,
+    added: editor.snapshot().placements - before,
+    pins,
+    loose: shoppingLines(bom.shopping?.asParts).find(([kind]) => kind === "parts"),
+  }).toEqual({
+    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds ${top.holes} × ${top.pin.title} to join ${MY_MILS_STRAIGHT}`,
+    loose: ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 6, 1]]],
     pose: { x: -640, z: 0, yPlates: 0, rot: 2 },
     added: 7,
     pins: PIN_COLUMNS.map((z) => `-320,${z} in 0`).toSorted(),

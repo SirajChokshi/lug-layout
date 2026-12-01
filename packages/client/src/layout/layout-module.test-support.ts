@@ -5,8 +5,8 @@ import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const BUILT_MODULE = new URL("../../../layout-wasm/dist/brick-layout.wasm", import.meta.url);
 
-export function layoutModuleBytes(): Promise<Uint8Array> {
-  return readFile(BUILT_MODULE);
+export async function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await readFile(BUILT_MODULE));
 }
 
 export async function layoutKernelForTests(): Promise<LayoutKernel> {
