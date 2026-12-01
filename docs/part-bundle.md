@@ -311,9 +311,10 @@ The index is two levels, so a reader fetches only what its parts need:
   - the scripts themselves;
   - the lockfiles;
   - `ci.yml`.
-- **On `main`:** every push runs `library-bake-parity` and `track-geometry-parity` in full. When both pass, the run saves a marker to the Actions cache under that key.
-- **On a pull request:** CI skips those two steps (and the native `track-geometry` build) only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full.
-- **What always runs:** `library-bake --check`, `wheelset-rides-parity` and the editor scenarios run every time.
+- **On `main`:** every run (each push, the nightly schedule, and a dispatch) runs the three sweeps in full: `library-bake-parity`, `wheelset-rides-parity` and `track-geometry-parity`. When all three pass and no marker exists for the key yet, the run saves one to the Actions cache under it. The nightly has its own concurrency group, so it never cancels a push run or is cancelled by one.
+- **On a pull request:** CI skips the three sweeps, and the WASM, `wheelset-rides` and `track-geometry` builds only they use, only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full.
+- **What always runs:** `library-bake --check`, the editor scenarios and the `glyph-parity` job run every time.
+- **A failed sweep on `main`** shows as a red run there. It deletes no marker: a pull request can still reuse an earlier marker for the same key until the key changes or the marker goes unused for 7 days.
 - **The guard:** `parity-key.test.ts` fails when a file under an input could change without the key changing, when an input no longer matches a tracked file, or when a gated step loads a module or reads a repository file the key doesn't hash.
 
 The `compile` op returns records only at the standard LOD, and refuses `records` at any other.
