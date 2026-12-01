@@ -169,6 +169,8 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  connections(placement: number): number;
+  keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
   restsOnStudTops(placement: number): boolean;
@@ -1279,6 +1281,31 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  connections(placement: number): number {
+    const { model, pose } = this.placedAt(placement);
+    return this.connectionsAt(model, pose);
+  }
+
+  keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean {
+    const { model, pose } = this.placedAt(placement);
+    return this.withdrawn(new Set([placement]), () => {
+      const now = this.connectionsAt(model, pose);
+      if (now === 0) return true;
+      const moved = { x: pose.x + dxLdu, z: pose.z + dzLdu, yPlates: pose.yPlates, rot: pose.rot };
+      return this.connectionsAt(model, moved) >= now;
+    });
+  }
+
+  private connectionsAt(model: ModelConnectors, pose: LatticePose): number {
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    let connections = 0;
+    for (let k = 0; k < report.count; k++) {
+      if (report.family[k] !== TRACK_FAMILY) connections++;
+    }
+    return connections;
   }
 
   overlapOf(placement: number): number {
