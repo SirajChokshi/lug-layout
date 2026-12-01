@@ -37,6 +37,7 @@ export interface ApiColor {
 export interface LdrawComponent {
   readonly id: string;
   readonly color: number;
+  readonly placement?: string;
 }
 
 export interface LdrawPartFacts {

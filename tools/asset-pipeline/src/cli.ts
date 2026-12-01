@@ -48,7 +48,7 @@ import {
   readInventoryTables,
   readSetCatalog,
 } from "./catalog/inputs.ts";
-import { inventoryColourErrata } from "./catalog/inventory-errata.ts";
+import { inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
 import {
   deriveLibraryParts,
   readInventoryColorCounts,
@@ -86,6 +86,7 @@ import {
   verifyConnectivity,
   verifyModels,
   verifyOmrErrata,
+  withErrata,
   type CatalogLock,
   type ConnectivityLock,
   type InputLock,
@@ -254,8 +255,14 @@ async function fetchCommand(): Promise<void> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
+  const { errata } = await readOmrErrata(omrErrataPath);
   const modelSources = await Promise.all(
-    models.map((model) => readFile(modelPath(model, modelRoots), "utf8")),
+    models.map(async (model) =>
+      withErrata(
+        await readFile(modelPath(model, modelRoots), "utf8"),
+        errata.filter((erratum) => model.origin === "omr" && erratum.model === model.name),
+      ),
+    ),
   );
   const inferred = await inferredConnectors();
   const { closure, connectivity } = await fetchClosure(
@@ -414,11 +421,9 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
   const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const existence = new ElementExistence(
-    deriveElementExistence(
-      { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
-      {},
-    ).file,
+    deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
   );
   const models = await Promise.all(
     palette.models.flatMap((model) => {
@@ -435,15 +440,17 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
       ];
     }),
   );
-  const generated = inventoryColourErrata({
+  const generated = inventoryErrata({
     models,
     crosswalk,
+    ldrawParts: crosswalkInputs.ldrawParts,
+    relationships: elementsAndRelationships.relationships,
     existence,
     ...(await readInventoryTables(catalog, catalogRoot)),
   });
   const committedText = await readFile(omrErrataPath, "utf8");
   const committed = await readOmrErrata(omrErrataPath);
-  const kept = committed.errata.filter(({ evidence }) => evidence.kind !== "inventory-colour");
+  const kept = committed.errata.filter((erratum) => !isInventoryErratum(erratum));
   const taken = new Set(kept.map(erratumKey));
   const clashing = generated.errata.filter((erratum) => taken.has(erratumKey(erratum)));
   const added = generated.errata.filter((erratum) => !taken.has(erratumKey(erratum)));
@@ -458,7 +465,8 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
       `${pair.model}: ${pair.part} in LDraw ${pair.ldrawColor} ×${pair.quantity} was never produced and gets no erratum: ${pair.reason}\n`,
     );
   }
-  const summary = `${added.length} inventory-colour errata on ${new Set(added.map((e) => e.model)).size} models; ${generated.skipped.length} never-produced pairs left without one`;
+  const kinds = (kind: string): number => added.filter((e) => e.evidence.kind === kind).length;
+  const summary = `${kinds("inventory-colour")} inventory-colour and ${kinds("inventory-part")} inventory-part errata on ${new Set(added.map((e) => e.model)).size} models; ${generated.skipped.length} never-produced pairs left without one`;
   if (!check) {
     await writeFile(omrErrataPath, text);
     process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrErrata}: ${summary}\n`);
@@ -466,7 +474,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   }
   if (text !== committedText) {
     process.stderr.write(
-      `${BUNDLE_DATA_FILES.omrErrata} differs from the inventory-colour errata the pinned inventories give (${summary}); run inventory-errata and review the change\n`,
+      `${BUNDLE_DATA_FILES.omrErrata} differs from the inventory errata the pinned inventories give (${summary}); run inventory-errata and review the change\n`,
     );
     process.exitCode = 1;
     return;
