@@ -219,6 +219,7 @@ export function EditorApp({
     [editor],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
+  useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
