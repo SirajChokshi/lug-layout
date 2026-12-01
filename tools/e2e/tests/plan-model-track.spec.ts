@@ -9,7 +9,7 @@ const STUD_LDU = 20;
 const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements.`;
 
 function toward(first: string, second: string): string {
-  return `Move it ${first} toward "Table 1" or ${second} toward "Table 2" to put a joint on the seam.`;
+  return `Move ${first} toward "Table 1" or ${second} toward "Table 2".`;
 }
 const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
 
