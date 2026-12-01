@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+use brick_compile::wire;
+
 use crate::reply::{Blobs, Reply};
 use crate::request::{Envelope, Range};
 
-const HEADER_LENGTH_BYTES: usize = 4;
+const HEADER_LENGTH_BYTES: usize = wire::frame::HEADER_LENGTH_BYTES;
 const UNENCODABLE_REPLY: &[u8] =
     br#"{"status":"error","message":"brick-compile could not encode its reply header"}"#;
 

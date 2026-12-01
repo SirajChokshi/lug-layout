@@ -1,22 +1,23 @@
 use crate::affine::Vec3;
 use crate::identify::sixteenths;
+use crate::wire;
 
 use super::{
     column, direction_code, Bounding, Connector, Gender, GenericMatch, SectionShape, Shape, Source,
     Status,
 };
 
-pub const CAP_ROOT: u8 = 1;
-pub const CAP_FAR: u8 = 2;
+pub const CAP_ROOT: u8 = wire::cap::ROOT;
+pub const CAP_FAR: u8 = wire::cap::FAR;
 
-pub const ROUND: u8 = 0;
-pub const AXLE: u8 = 1;
-pub const SQUARE: u8 = 2;
-pub const FLARE_JOINS_PREVIOUS: u8 = 3;
-pub const FLARE_JOINS_NEXT: u8 = 4;
-pub const MALE_FINGER: u8 = 5;
-pub const FEMALE_FINGER: u8 = 6;
-pub const FINGER_RADIUS_UNSTATED: f64 = 0.0;
+pub const ROUND: u8 = wire::section::ROUND;
+pub const AXLE: u8 = wire::section::AXLE;
+pub const SQUARE: u8 = wire::section::SQUARE;
+pub const FLARE_JOINS_PREVIOUS: u8 = wire::section::FLARE_JOINS_PREVIOUS;
+pub const FLARE_JOINS_NEXT: u8 = wire::section::FLARE_JOINS_NEXT;
+pub const MALE_FINGER: u8 = wire::section::MALE_FINGER;
+pub const FEMALE_FINGER: u8 = wire::section::FEMALE_FINGER;
+pub const FINGER_RADIUS_UNSTATED: f64 = wire::section_size::FINGER_RADIUS_UNSTATED;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceSection {

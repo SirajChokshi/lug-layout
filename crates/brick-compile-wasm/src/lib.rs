@@ -5,6 +5,8 @@ mod reply;
 mod request;
 mod session;
 mod tracking;
+#[cfg(test)]
+mod wire_corpus;
 
 use std::cell::RefCell;
 

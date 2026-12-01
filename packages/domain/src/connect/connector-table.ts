@@ -1,29 +1,31 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { ConnectorColumns } from "./connector-columns.ts";
 import { NO_GROUP, SECTION_FEMALE_FINGER, type SnapShapes } from "./snap-shapes.ts";
 
-export const GENDER_MALE = 0;
-export const GENDER_FEMALE = 1;
-export const SOURCE_SHADOW = 1;
-export const SOURCE_PRIMITIVE = 2;
-export const SOURCE_INFERRED = 4;
-export const SOURCE_PATCH = 8;
+export const GENDER_MALE = COMPILER_WIRE.gender.male;
+export const GENDER_FEMALE = COMPILER_WIRE.gender.female;
+export const SOURCE_SHADOW = COMPILER_WIRE.source.shadow;
+export const SOURCE_PRIMITIVE = COMPILER_WIRE.source.primitive;
+export const SOURCE_INFERRED = COMPILER_WIRE.source.inferred;
+export const SOURCE_PATCH = COMPILER_WIRE.source.patch;
 export const SOURCES: ReadonlyArray<number> = [
   SOURCE_SHADOW,
   SOURCE_PRIMITIVE,
   SOURCE_INFERRED,
   SOURCE_PATCH,
 ];
-export const STATUS_VERIFIED = 0;
-export const STATUS_UNVERIFIED = 1;
+export const STATUS_VERIFIED = COMPILER_WIRE.status.verified;
+export const STATUS_UNVERIFIED = COMPILER_WIRE.status.unverified;
 export const STATUSES: ReadonlyArray<number> = [STATUS_VERIFIED, STATUS_UNVERIFIED];
-export const AXIS_FREE = -1;
-export const AXIS_POS_X = 0;
-export const AXIS_NEG_X = 1;
-export const AXIS_POS_Y = 2;
-export const AXIS_NEG_Y = 3;
-export const AXIS_POS_Z = 4;
-export const AXIS_NEG_Z = 5;
+export const AXIS_FREE = COMPILER_WIRE.free.axis;
+export const AXIS_POS_X = COMPILER_WIRE.axis.posX;
+export const AXIS_NEG_X = COMPILER_WIRE.axis.negX;
+export const AXIS_POS_Y = COMPILER_WIRE.axis.posY;
+export const AXIS_NEG_Y = COMPILER_WIRE.axis.negY;
+export const AXIS_POS_Z = COMPILER_WIRE.axis.posZ;
+export const AXIS_NEG_Z = COMPILER_WIRE.axis.negZ;
+export const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 export const VECTOR_FLOATS = 3;
 const LAST_SECTION_CODE = SECTION_FEMALE_FINGER;
 

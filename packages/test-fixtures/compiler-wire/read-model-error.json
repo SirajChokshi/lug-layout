@@ -1,0 +1,4 @@
+{
+  "reply": {"message":"the request has no source segment","status":"error"},
+  "request": {"request":{"op":"readModel"},"segments":{}}
+}
