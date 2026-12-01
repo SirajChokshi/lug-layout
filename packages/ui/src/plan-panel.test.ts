@@ -7,9 +7,10 @@ import {
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
+  UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
@@ -46,6 +47,10 @@ function addTableType(values: Readonly<Record<string, string>>): void {
     fireEvent.change(namedField(`new-table-type-${key}`), { target: { value } });
   }
   fireEvent.submit(screen.getByRole("form", { name: "New table type" }));
+}
+
+function inGroup(group: string, role: string, name: string): boolean {
+  return within(screen.getByRole("group", { name: group })).queryByRole(role, { name }) !== null;
 }
 
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
@@ -235,4 +240,30 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
     { plan: "Winter show", field: "Winter show", glance: "Winter show" },
     { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
   ]);
+});
+
+it("names each table, table type, obstacle and aisle's group after its own heading, so a field is that item's and not just the first one's", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.drawTable({ minX: 0, minZ: 1280, maxX: 640, maxZ: 1920 });
+  const rect = { x: 0, z: 0, width: 400, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", { name: "Pillar", rect, kind: UNSTATED_OBSTACLE_KIND });
+  plans.addVenueItem(planId, "aisles", { name: "Crew", rect, side: "crew" });
+  renderPanel(container);
+  addTableType({ name: "Club 6ft", widthMm: "1830", depthMm: "760" });
+
+  expect({
+    secondTableWidth: inGroup("2 · Table 2", "spinbutton", "Width in studs"),
+    pillarKind: inGroup("Pillar", "combobox", "Kind"),
+    crewSide: inGroup("Crew", "combobox", "Side"),
+    clubTableOwned: inGroup("Club 6ft", "spinbutton", "Owned"),
+    openPlanFile: inGroup("Plan files", "button", "Open plan file"),
+  }).toEqual({
+    secondTableWidth: true,
+    pillarKind: true,
+    crewSide: true,
+    clubTableOwned: true,
+    openPlanFile: true,
+  });
 });

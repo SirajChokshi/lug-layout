@@ -34,7 +34,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -429,6 +429,7 @@ function TablesEditor({
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
 }) {
+  const ids = useId();
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -441,10 +442,17 @@ function TablesEditor({
       />
       {plan.footprint.tables.map((table) => {
         const type = plans.tableTypes().find((t) => t.id === table.typeId);
+        const headId = `${ids}-${table.id}`;
         return (
-          <div className="plan-item" key={table.id} data-table={table.id}>
+          <div
+            className="plan-item"
+            key={table.id}
+            data-table={table.id}
+            role="group"
+            aria-labelledby={headId}
+          >
             <div className="plan-item-head">
-              <strong data-table-number={table.number}>
+              <strong id={headId} data-table-number={table.number}>
                 {type && <span className="table-swatch" style={{ background: type.color }} />}
                 {table.number} · {table.name}
               </strong>
@@ -552,7 +560,13 @@ function TableLibrary({
         const update = (patch: Partial<TableTypeInput>): void =>
           report(plans.updateTableType(type.id, patch));
         return (
-          <div className="plan-item" key={type.id} data-table-type={type.id}>
+          <div
+            className="plan-item"
+            key={type.id}
+            data-table-type={type.id}
+            role="group"
+            aria-label={type.name}
+          >
             <div className="plan-item-head">
               <input
                 key={type.color}
@@ -713,13 +727,21 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly newItem: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
 }) {
+  const ids = useId();
   return (
     <section className="plan-section" aria-label={title}>
       <h3>{title}</h3>
       {items.map((item) => (
-        <div className="plan-item" key={item.id} data-venue={list} data-venue-item={item.id}>
+        <div
+          className="plan-item"
+          key={item.id}
+          data-venue={list}
+          data-venue-item={item.id}
+          role="group"
+          aria-labelledby={`${ids}-${item.id}`}
+        >
           <div className="plan-item-head">
-            <strong>{item.name}</strong>
+            <strong id={`${ids}-${item.id}`}>{item.name}</strong>
             <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
               Remove
             </button>
@@ -1095,7 +1117,7 @@ function PlanFiles({
       });
   };
   return (
-    <div className="plan-actions" aria-label="Plan files">
+    <div className="plan-actions" role="group" aria-label="Plan files">
       {plan && (
         <button
           type="button"
