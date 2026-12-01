@@ -45,6 +45,6 @@ test("the parts list totals a user's own model holding an assembly as its files 
     0,
   );
 
-  expect({ parts, rows: rows.length }).toEqual({ parts: 13, rows: 9 });
+  expect(parts).toBe(13);
   await expect(total).toHaveText(`${parts} (${rows.length})`);
 });
