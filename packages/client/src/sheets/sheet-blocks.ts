@@ -83,6 +83,55 @@ export function verdictText({ verdict }: PlanSheet): string {
   return reasons.length > 0 ? reasons.join(" · ") : "Not buildable as planned yet";
 }
 
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+const ISO_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u;
+
+interface CalendarDay {
+  readonly year: string;
+  readonly month: string;
+  readonly day: string;
+}
+
+function calendarDay(iso: string): CalendarDay {
+  const groups = ISO_DATE.exec(iso)?.groups;
+  const month = MONTHS[Number(groups?.["month"]) - 1];
+  if (!groups || month === undefined) throw new Error(`${iso} is not an ISO date`);
+  return { year: groups["year"] ?? "", month, day: String(Number(groups["day"])) };
+}
+
+function datesText(startDate: string, endDate: string | null): string {
+  const start = calendarDay(startDate);
+  const end = endDate === null || endDate === startDate ? null : calendarDay(endDate);
+  if (end === null) return `${start.day} ${start.month} ${start.year}`;
+  if (start.year !== end.year) {
+    return `${start.day} ${start.month} ${start.year} – ${end.day} ${end.month} ${end.year}`;
+  }
+  if (start.month !== end.month) {
+    return `${start.day} ${start.month} – ${end.day} ${end.month} ${end.year}`;
+  }
+  return `${start.day}–${end.day} ${end.month} ${end.year}`;
+}
+
+export function eventText({ event }: PlanSheet): string | null {
+  if (event === null) return null;
+  const dates = event.startDate === null ? null : datesText(event.startDate, event.endDate);
+  const parts = [event.title, dates].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
 export function partsListText({ partsList }: PlanSheet): string {
   if (partsList === null) return "Parts list: not counted while the plan rules can't be checked";
   const uncounted =
