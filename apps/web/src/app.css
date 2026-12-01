@@ -199,6 +199,27 @@ footer {
   anchor-scope: --tool-button;
 }
 
+.skip-links a {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--layer-overlay);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--text-on-accent);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.skip-links a:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .tool-tip {
   display: none;
   position: fixed;
