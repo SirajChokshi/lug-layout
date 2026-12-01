@@ -238,6 +238,7 @@ export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
+const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
 const BETWEEN_CANDIDATES = 3;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
@@ -947,6 +948,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
   private bomList: ReadonlyArray<TrackBomLine> | null = null;
   private endStudFloats: Float64Array | null = null;
+  private openEndKeys: Map<string, number[]> | null = null;
   private lastSnap: PieceSnap | null = null;
   private snapArrangementOf: TrackArrangement | null = null;
   private snapConnector = 0;
@@ -1389,6 +1391,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...lines.values()].filter(
       (line) => line.count > 0 || this.kitParts().some((k) => k.piece.part === line.piece),
     );
+  }
+
+  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
+    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
+      const open = this.ends[index];
+      return open !== undefined && posesJoin16(open, end);
+    });
+  }
+
+  private openEndsAt(key: string): ReadonlyArray<number> {
+    let keyed = this.openEndKeys;
+    if (!keyed) {
+      keyed = new Map();
+      for (let index = 0; index < this.ends.length; index++) {
+        const open = this.ends[index];
+        if (!open) continue;
+        const at = endKeyOf(open, this.endPlates[index] ?? GROUND_PLATES);
+        const list = keyed.get(at);
+        if (list) list.push(index);
+        else keyed.set(at, [index]);
+      }
+      this.openEndKeys = keyed;
+    }
+    return keyed.get(key) ?? NO_OPEN_ENDS;
   }
 
   private endStuds(): Float64Array {
@@ -3389,6 +3415,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.leverViews = null;
     this.bomList = null;
     this.endStudFloats = null;
+    this.openEndKeys = null;
     this.endsChanged();
   }
 

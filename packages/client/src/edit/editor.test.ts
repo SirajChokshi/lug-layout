@@ -6967,6 +6967,7 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    track: "",
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
@@ -6976,10 +6977,11 @@ it.each([
         MY_FIXED_TRACK_MODULE_FILE,
         new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
       ),
+    track: " · track joins at 0 of 2 ends",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold }) => {
+  async ({ hold, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -7007,8 +7009,8 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click lifts 2 plates" },
-      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click lifts 1 plate" },
+      beyondReach: { at: [100, 0], hint: `Magnetic · 0° · Click lifts 2 plates${track}` },
+      offACell: { at: [0, 0], hint: `Magnetic · 0° · Click lifts 1 plate${track}` },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,
@@ -7020,6 +7022,87 @@ it.each([
   },
   120_000,
 );
+
+const MY_MILS_STRAIGHT_FILE = "my-mils-straight.ldr";
+const MY_MILS_PLAIN_FILE = "my-mils-plain.ldr";
+const MODULE_LDU = 32 * STUD;
+const LDRAW_IDENTITY = "1 0 0 0 1 0 0 0 1";
+const LDRAW_QUARTER_TURN = "0 0 1 0 1 0 -1 0 0";
+const CORNERS = [-1, 1].flatMap((sx) => [-1, 1].map((sz) => [sx, sz] as const));
+
+function ldrawLine(color: number, x: number, y: number, z: number, matrix: string, part: string) {
+  return `1 ${color} ${x} ${y} ${z} ${matrix} ${part}`;
+}
+
+function milsModule(name: string, track: boolean): Uint8Array {
+  return userRoadFile(name, [
+    ldrawLine(2, 0, 0, 0, LDRAW_IDENTITY, "3811.dat"),
+    ...CORNERS.flatMap(([sx, sz]) => [
+      ldrawLine(72, 300 * sx, -24, 300 * sz, LDRAW_IDENTITY, "3003.dat"),
+      ldrawLine(0, 240 * sx, -24, 310 * sz, LDRAW_IDENTITY, "3701.dat"),
+      ldrawLine(0, 310 * sx, -24, 240 * sz, LDRAW_QUARTER_TURN, "3701.dat"),
+      ldrawLine(71, 100 * sx, -24, 160 * sz, LDRAW_IDENTITY, "3001.dat"),
+      ldrawLine(71, 220 * sx, -24, 160 * sz, LDRAW_IDENTITY, "3001.dat"),
+      ldrawLine(2, 160 * sx, -32, 160 * sz, LDRAW_IDENTITY, "91405.dat"),
+    ]),
+    ...(track
+      ? [-160, 160].map((x) => ldrawLine(72, x, -40, -160, LDRAW_IDENTITY, "74746.dat"))
+      : []),
+    ...[-240, 240].map((z) => ldrawLine(0, 320, -14, z, LDRAW_IDENTITY, "2780.dat")),
+  ]);
+}
+
+it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const module = await importUserFile(
+    editor,
+    MY_MILS_STRAIGHT_FILE,
+    milsModule(MY_MILS_STRAIGHT_FILE, true),
+  );
+  const plain = await importUserFile(
+    editor,
+    MY_MILS_PLAIN_FILE,
+    milsModule(MY_MILS_PLAIN_FILE, false),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const endsAlone = editor.dump().trackEnds.length;
+  const heldAt = async (x: number, z: number) => {
+    await chosen(editor, module);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+
+  const flush = await heldAt(MODULE_LDU, 0);
+  await place(module, MODULE_LDU, 0);
+  const endsJoined = editor.dump().trackEnds.length;
+  await place(plain, 0, 2 * MODULE_LDU);
+  const besidePlain = await heldAt(MODULE_LDU, 2 * MODULE_LDU);
+
+  expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
+    flush: {
+      at: [MODULE_LDU, 0],
+      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+    },
+    besidePlain: {
+      at: [MODULE_LDU, 2 * MODULE_LDU],
+      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+    },
+    ends: [2, 2],
+  });
+}, 120_000);
 
 it("measures in studs and cm: a user's model reads its size held and selected, a drag lays a ruler, a click lays none, and Delete or Escape drops a ruler mid-drag before lifting a laid one", async () => {
   const { editor, backend, catalog } = await startEditor(
