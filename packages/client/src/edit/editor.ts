@@ -749,6 +749,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
+  setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
   setShowGrid(show: boolean): void;
   setSnapRoads(snap: boolean): void;
@@ -1705,6 +1706,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
   private activeTrain: PlayModel | null = null;
   private trainAim: RailAim | null = null;
+  private playView = false;
   private ghostOnRails = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private readonly tileRay = new Float64Array(RAY_FLOATS);
@@ -5076,9 +5078,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showMarkers(): void {
-    const joins: EdgeMarker[] = this.state.showJoins
-      ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
-      : [];
+    const joins: EdgeMarker[] =
+      this.state.showJoins && !this.playView
+        ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
+        : [];
     this.backend.setMarkers(joins);
   }
 
@@ -5502,6 +5505,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   setShowJoins(show: boolean): void {
     this.update({ showJoins: show });
+    this.showMarkers();
+  }
+
+  setPlayView(on: boolean): void {
+    if (on === this.playView) return;
+    this.playView = on;
     this.showMarkers();
   }
 
