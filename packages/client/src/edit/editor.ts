@@ -1226,7 +1226,7 @@ const GROUPING_REFUSED: Readonly<Record<GroupingAction, string>> = {
   ungroup: "Nothing selected is in a group.",
 };
 const DELETE_REFUSED = "Can't delete.";
-const MIXED_PLACE_MORE_REFUSED = "Can't place more of a mix. Copy and paste it instead.";
+const MIXED_PLACE_MORE_REFUSED = "Mixed selection · copy and paste instead";
 const NO_SELECTION_NOTES = { selectionRefusal: null, selectionNote: null } as const;
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";

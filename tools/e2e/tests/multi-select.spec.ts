@@ -292,7 +292,7 @@ test("Ctrl+D with two copies of one model selected holds another like them, and 
     held: true,
   });
   await expect(editor.root).toHaveAttribute("data-mode", "select");
-  await expect(page.locator(".tool-hud")).toContainText("Can't place more of a mix.");
+  await expect(page.locator(".tool-hud")).toContainText("Mixed selection · copy and paste instead");
 });
 
 test("a refusal leaves the HUD at the next command", async ({ page }) => {
