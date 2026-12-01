@@ -53,6 +53,7 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
@@ -330,7 +331,7 @@ export function EditorApp({
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <PlanScaleBar scaleBar={scaleBar} />
-      <div className="side-panel">
+      <SidePanel panels={panels} compact={compact}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
@@ -392,7 +393,7 @@ export function EditorApp({
             <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
           </ShellSection>
         )}
-      </div>
+      </SidePanel>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}

@@ -62,7 +62,8 @@
   color: var(--text-primary);
 }
 
-.library[data-open="false"] .library-toggle {
+.library[data-open="false"] .library-toggle,
+.side-panel[data-open="false"] .library-toggle {
   border-color: var(--border-control);
   color: var(--accent-ink);
 }
