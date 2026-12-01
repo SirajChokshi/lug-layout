@@ -546,6 +546,10 @@ const LABELS = noteShards([
 ]);
 const PLATE: PlacementRecordV2 = { ref: BASEPLATE, color: 2, x: 0, z: 0, yPlates: 0, rot: 0 };
 
+function worldNames(session: IWorldSession): ReadonlyArray<string> {
+  return session.view().worlds.map((world) => world.name);
+}
+
 function showArchive(
   repository: IWorldRepository,
   placements: ReadonlyArray<PlacementRecordV2>,
@@ -795,14 +799,49 @@ describe("imported world names", () => {
         .toSorted(),
     ).toEqual(
       [
-        "World 1",
         "Show",
         "Show (2)",
-        "World 1 (2)",
+        "World 1",
         longest,
         `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
       ].toSorted(),
     );
+  });
+
+  it("opens a world exported as World 1 in a fresh profile under that name, in place of the empty World 1 the profile starts with, storing exactly the archive's world, and keeps a World 1 that holds anything", async () => {
+    const exported = { ...SHOW, name: "World 1" };
+    const fresh = await sessionOnIndexedDb();
+    const archive = showArchive(fresh.repository, [PLATE], exported);
+    const sent = await fresh.repository.readArchive(archive);
+    if (!sent.ok) throw new Error("the archive doesn't read back");
+    const startedWith = worldNames(fresh.session);
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    const used = await sessionOnIndexedDb();
+    used.session.placementsEdited(used.edited.place(1));
+    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
+    expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
+      true,
+    );
+
+    expect({
+      startedWith,
+      worlds: worldNames(fresh.session),
+      open: fresh.session.view().world?.name,
+      manifest: stored.value.manifest,
+      shards: stored.value.shards,
+      notes: stored.value.notes,
+    }).toEqual({
+      startedWith: ["World 1"],
+      worlds: ["World 1"],
+      open: "World 1",
+      manifest: sent.value.manifest,
+      shards: sent.value.shards,
+      notes: sent.value.notes,
+    });
+    expect(worldNames(used.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
   });
 
   it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {

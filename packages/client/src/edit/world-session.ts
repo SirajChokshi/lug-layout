@@ -237,6 +237,8 @@ export type ModelFileOutcome =
 const CAMERA_SAVE_DELAY_MS = 500;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
+const REPLACES_UNTOUCHED_FIRST_WORLD = true;
+const KEEPS_OPEN_WORLD = false;
 const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
@@ -1019,11 +1021,14 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.importArchive(() => this.repository.readArchive(bytes));
+    return this.importArchive(
+      () => this.repository.readArchive(bytes),
+      REPLACES_UNTOUCHED_FIRST_WORLD,
+    );
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files));
+    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
@@ -1281,7 +1286,10 @@ export class WorldSession implements IWorldSession {
     return this.creditsView;
   }
 
-  private importArchive(read: () => Promise<Decoded<WorldFiles>>): Promise<boolean> {
+  private importArchive(
+    read: () => Promise<Decoded<WorldFiles>>,
+    replacesUntouchedFirstWorld: boolean,
+  ): Promise<boolean> {
     return this.fileAction("import", async () => {
       const started = performance.now();
       const archive = await read();
@@ -1303,18 +1311,35 @@ export class WorldSession implements IWorldSession {
         await this.loadShards(null, archive.value, stored, started);
         return;
       }
+      const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
+      const kept = (await this.repository.list()).filter((world) => world.id !== replaced);
+      const header = worldHeader(manifest);
       const summary = await this.repository.create(
-        await this.unclashedHeader(worldHeader(manifest)),
+        { ...header, name: unusedWorldName(header.name, kept) },
         shards,
         notes,
       );
       await this.openStored(summary.id);
+      if (replaced !== null) await this.repository.remove(replaced);
       await this.refreshWorlds();
     });
   }
 
-  private async unclashedHeader(header: WorldHeader): Promise<WorldHeader> {
-    return { ...header, name: unusedWorldName(header.name, await this.repository.list()) };
+  private async untouchedFirstWorld(): Promise<string | null> {
+    const current = this.current;
+    if (!current?.id || current.name !== FIRST_WORLD_NAME || this.state.readOnly) return null;
+    const stored = await this.repository.list();
+    if (stored.length !== 1 || stored[0]?.id !== current.id) return null;
+    const { world, track, consists, notes, groups } = this.editedWorld().contents();
+    const holdsNothing =
+      world.size === 0 &&
+      track.length === 0 &&
+      consists.length === 0 &&
+      notes.length === 0 &&
+      groups.groups.length === 0 &&
+      this.plans.regions.length === 0 &&
+      this.events.event() === null;
+    return holdsNothing ? current.id : null;
   }
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {
