@@ -62,6 +62,7 @@ import {
   type TrackInsertion,
   arranged,
   pieceArrangement,
+  pieceEnds,
   ovalBlueprint,
   doubleOvalBlueprint,
   crossoverBlueprint,
@@ -576,6 +577,7 @@ export interface LaidPieceView {
   readonly heading: number;
   readonly chunkKey: number;
   readonly box: WorldBox;
+  readonly lever: Lever | null;
 }
 
 const RAY_ORIGIN_X = 0;
@@ -652,6 +654,20 @@ interface FreedEnds {
   readonly poses: ReadonlyArray<Pose16>;
   readonly plates: ReadonlyArray<number>;
   readonly owners: ReadonlyArray<number>;
+}
+
+export interface MovedTrackPiece {
+  readonly catalogIndex: number;
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
+interface MovingBoundary {
+  readonly graph: TrackGraph;
+  readonly moving: ReadonlySet<number>;
+  readonly joins: number;
+  readonly openAfter: ReadonlyMap<string, ReadonlyArray<Pose16>>;
 }
 
 function sameStuds(ax: number, az: number, bx: number, bz: number): boolean {
@@ -905,6 +921,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private support: TrackSupport | null = null;
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
+  private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly bands: TrackBands;
@@ -1836,6 +1853,59 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     return joined;
+  }
+
+  opensJoins(moving: ReadonlySet<number>, moved: ReadonlyArray<MovedTrackPiece>): number {
+    if (moving.size === 0) return 0;
+    const { joins, openAfter } = this.movingBoundary(moving);
+    if (joins === 0) return 0;
+    const landed = new Map<string, Pose16[]>();
+    for (const { catalogIndex, pose, yPlates, rise } of moved) {
+      const spec = this.combined.pieces[catalogIndex];
+      if (!spec) continue;
+      const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
+      for (const end of pieceEnds(spec, placement).ends) {
+        const here = landed.get(end.key);
+        if (here) here.push(end.pose);
+        else landed.set(end.key, [end.pose]);
+      }
+    }
+    let kept = 0;
+    for (const [key, [mine, ...others] = []] of landed) {
+      const [theirs, ...more] = openAfter.get(key) ?? [];
+      if (mine && theirs && others.length === 0 && more.length === 0 && posesJoin16(mine, theirs)) {
+        kept++;
+      }
+    }
+    return Math.max(0, joins - kept);
+  }
+
+  private movingBoundary(moving: ReadonlySet<number>): MovingBoundary {
+    const graph = this.graph;
+    const cached = this.boundary;
+    if (cached?.graph === graph && cached.moving === moving) return cached;
+    let joins = 0;
+    const openAfter = new Map<string, Pose16[]>();
+    for (let end = 0; end < graph.endPartner.length; end++) {
+      const owner = graph.endPlacement[end] ?? 0;
+      const partner = graph.endPartner[end] ?? NO_END;
+      const partnerMoves = partner !== NO_END && moving.has(graph.endPlacement[partner] ?? 0);
+      if (moving.has(owner)) {
+        if (partner !== NO_END && !partnerMoves) joins++;
+        continue;
+      }
+      if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
+      if (partner !== NO_END && !partnerMoves) continue;
+      const at = this.placementEnds.of(this.placements.at(owner), this.combined.pieces).ends[
+        graph.endConnector[end] ?? 0
+      ];
+      if (!at) continue;
+      const here = openAfter.get(at.key);
+      if (here) here.push(at.pose);
+      else openAfter.set(at.key, [at.pose]);
+    }
+    this.boundary = { graph, moving, joins, openAfter };
+    return this.boundary;
   }
 
   private freedEnds(moving: ReadonlySet<number>): FreedEnds {
@@ -3417,6 +3487,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       heading: placed.placement.heading,
       chunkKey: this.chunkOfPlaced(placed),
       box: partBox(placed),
+      lever: this.pieceSet.lever(this.layout.piece(placement)),
     };
   }
 

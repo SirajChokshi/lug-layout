@@ -249,7 +249,7 @@ export interface ITrackEditSession {
   closeLoop(key: string | null): TrackLayRequest | null;
   placeHeld(latticeX: number, latticeZ: number): HeldPlacement;
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
-  throwSwitch(piece: number, hitX: number, hitZ: number): SwitchAttempt;
+  throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
   finishLay(lay: TrackLayRequest): void;
   settleLay(lay: TrackLayRequest): void;
@@ -972,7 +972,7 @@ export class TrackEditSession implements ITrackEditSession {
     return placement === null ? NOTHING : this.throwSwitch(placement, hitX, hitZ);
   }
 
-  throwSwitch(piece: number, hitX: number, hitZ: number): SwitchAttempt {
+  private throwSwitch(piece: number, hitX: number, hitZ: number): SwitchAttempt {
     const track = this.trackWorld.drawing();
     if (!track || this.worldSession.view().readOnly) return NOTHING;
     const refusal = this.switchRefusal(piece, hitX, hitZ);
@@ -985,6 +985,32 @@ export class TrackEditSession implements ITrackEditSession {
         change: thrown.change,
         sample: { item: `switch #${piece + 1}`, rot: 0, x: Math.round(hitX), z: Math.round(hitZ) },
         lever: thrown.lever,
+      },
+    };
+  }
+
+  throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt {
+    const track = this.trackWorld.drawing();
+    if (!track) return NOTHING;
+    const levers = track.switchLevers();
+    const attempts: SwitchThrowRequest[] = [];
+    for (const lever of levers) {
+      if (!pieces.includes(lever.placement)) continue;
+      const attempt = this.throwSwitch(lever.placement, lever.xLdu, lever.zLdu);
+      if (attempt.kind === "refused") return attempt;
+      if (attempt.kind === "throw") attempts.push(attempt.thrown);
+    }
+    const [first] = attempts;
+    if (first === undefined) return NOTHING;
+    return {
+      kind: "throw",
+      thrown: {
+        change: {
+          lift: attempts.flatMap((thrown) => thrown.change.lift),
+          lay: attempts.flatMap((thrown) => thrown.change.lay),
+        },
+        sample: first.sample,
+        lever: first.lever,
       },
     };
   }
