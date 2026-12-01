@@ -2,6 +2,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { SHEET_SETS } from "../tokens.ts";
+import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
 
 function sheetSets() {
   const container = new Container();
@@ -14,6 +15,14 @@ function sheetSets() {
   );
   return container.get(SHEET_SETS);
 }
+
+const A3_AUTO = {
+  paper: "a3",
+  orientation: "auto",
+  denominator: 1,
+  overlapMm: DEFAULT_OVERLAP_MM,
+  pixelsPerStud: "auto",
+};
 
 it("starts every plan with a main plan and a table plan, both fitted to one A3 page, as named layer sets", () => {
   const sets = sheetSets();
@@ -35,6 +44,7 @@ it("starts every plan with a main plan and a table plan, both fitted to one A3 p
         "numbers",
       ],
       layout: { kind: "fit", paper: "a3", orientation: "auto" },
+      choices: A3_AUTO,
       format: "pdf",
     },
     {
@@ -43,6 +53,7 @@ it("starts every plan with a main plan and a table plan, both fitted to one A3 p
       content: "tables",
       layers: ["room", "aisles", "tables", "obstacles", "dimensions", "table-numbers"],
       layout: { kind: "fit", paper: "a3", orientation: "auto" },
+      choices: A3_AUTO,
       format: "pdf",
     },
   ]);

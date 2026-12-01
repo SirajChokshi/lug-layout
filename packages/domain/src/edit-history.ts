@@ -66,7 +66,7 @@ export interface EventChange {
 
 export type EditSummary =
   | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
-  | { readonly kind: "throw-switch"; readonly switchAt: number }
+  | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
   | { readonly kind: "fill"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
@@ -248,7 +248,7 @@ function summary(edit: Edit): EditSummary {
     case "event":
       return { kind: edit.kind };
     case "throw-switch":
-      return { kind: edit.kind, switchAt: edit.track.lay[0]?.index ?? 0 };
+      return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":
       return { kind: edit.kind, placements: edit.changes.length };
     case "lay-track":
@@ -375,11 +375,15 @@ export class EditHistory {
     });
   }
 
-  replaceConsist(consist: ConsistRef, pose: ConsistPose): AppliedEdit {
+  replaceConsist(
+    consist: ConsistRef,
+    pose: ConsistPose,
+    kind: "place" | "move" = "place",
+  ): AppliedEdit {
     const ref = this.ownConsist(consist);
     if (!ref.handle?.live) throw new Error("consist is not on the layout");
     return this.record({
-      kind: "place",
+      kind,
       changes: [],
       consists: [{ ref, before: ref.handle.pose, after: pose }],
       track: NO_TRACK_CHANGE,
