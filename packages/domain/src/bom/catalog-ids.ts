@@ -86,13 +86,23 @@ function expand(
   }
 }
 
+function resolvedKey({ part, ldrawColor, expandedFrom }: ResolvedLine): string {
+  return `${part}\u0000${ldrawColor}\u0000${expandedFrom ?? ""}`;
+}
+
 export function resolveLines(
   lines: ReadonlyArray<BomLine>,
   crosswalk: Crosswalk,
 ): ReadonlyArray<ResolvedLine> {
-  const out: ResolvedLine[] = [];
-  for (const line of lines) expand(line, null, crosswalk, 0, out);
-  return out;
+  const expanded: ResolvedLine[] = [];
+  for (const line of lines) expand(line, null, crosswalk, 0, expanded);
+  const merged = new Map<string, ResolvedLine>();
+  for (const line of expanded) {
+    const key = resolvedKey(line);
+    const existing = merged.get(key);
+    merged.set(key, existing ? { ...existing, quantity: existing.quantity + line.quantity } : line);
+  }
+  return [...merged.values()];
 }
 
 export function toCatalog(

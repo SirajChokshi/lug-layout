@@ -208,6 +208,7 @@ function ToolButton({
     <button
       type="button"
       className="tool-button"
+      aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
       {...button}
@@ -219,6 +220,10 @@ function ToolButton({
       </span>
     </button>
   );
+}
+
+function clearRulersText(rulers: number): string {
+  return `Clear ${rulers} ${rulers === 1 ? "ruler" : "rulers"}`;
 }
 
 const NOTE_TOOL_BUTTONS: ReadonlyArray<{
@@ -294,12 +299,11 @@ export function PlacementToolbar({
               type="button"
               className="tool-button"
               data-action="clear-rulers"
+              aria-label={clearRulersText(snapshot.rulers)}
               onClick={() => editor.clearRulers()}
             >
               <Icon name="ruler" />
-              <span className="tool-label">
-                Clear {snapshot.rulers} {snapshot.rulers === 1 ? "ruler" : "rulers"}
-              </span>
+              <span className="tool-label">{clearRulersText(snapshot.rulers)}</span>
             </button>
           )}
           <span className="toolbar-divider" />
@@ -564,12 +568,12 @@ function studs(ldu: number): string {
   return integer.format(ldu / STUD_LDU);
 }
 
-function itemsText(snapshot: EditorSnapshot, items: ReadonlyArray<string>): string {
+function itemsText(labels: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
-  for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
   const listed = [...counts]
     .toSorted(([, a], [, b]) => b - a)
-    .map(([item, count]) => `${count > 1 ? `${count} × ` : ""}${itemLabel(snapshot, item)}`);
+    .map(([label, count]) => `${count > 1 ? `${count} × ` : ""}${label}`);
   const more = listed.length - LISTED_ITEMS;
   return [...listed.slice(0, LISTED_ITEMS), ...(more > 0 ? [`${more} more`] : [])].join(", ");
 }
@@ -580,18 +584,12 @@ function lowestPlates(members: ReadonlyArray<SelectionItemView>): number {
   );
 }
 
-function TrainFacts({
-  snapshot,
-  train,
-}: {
-  readonly snapshot: EditorSnapshot;
-  readonly train: TrainSelectionView;
-}) {
+function TrainFacts({ train }: { readonly train: TrainSelectionView }) {
   return (
     <dl>
       <div>
         <dt>Train</dt>
-        <dd>{itemLabel(snapshot, train.item)}</dd>
+        <dd>{train.label}</dd>
       </div>
       <div>
         <dt>Stands</dt>
@@ -690,10 +688,7 @@ export function SelectionPanel({
     onClick: (event: { readonly timeStamp: number }) => onEditorAction(id, event.timeStamp),
   });
   const size = `${studs(box.maxX - box.minX)} × ${studs(box.maxZ - box.minZ)} studs`;
-  const items = itemsText(
-    snapshot,
-    members.map((member) => member.item),
-  );
+  const items = itemsText(members.map((member) => member.label));
   const owner = pivotStuds
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
     : primary.item;
@@ -702,7 +697,7 @@ export function SelectionPanel({
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
       {primary.kind === "train" ? (
-        <TrainFacts snapshot={snapshot} train={primary} />
+        <TrainFacts train={primary} />
       ) : (
         <>
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
@@ -772,6 +767,11 @@ export function SelectionPanel({
         <button type="button" {...action("focus")}>
           Frame <kbd>{shortcutText("focus")}</kbd>
         </button>
+        {members.some((member) => member.kind === "track" && member.lever !== null) && (
+          <button type="button" data-action="throw-switch" {...action("throw-switch")}>
+            Throw
+          </button>
+        )}
         <button type="button" className="selection-delete" {...action("delete")}>
           Delete
         </button>
