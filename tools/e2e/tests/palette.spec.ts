@@ -6,6 +6,7 @@ const TAN_BASEPLATE = "ldraw:3811@19";
 const CROSSROADS = "ldraw:44343p03@72";
 const PALETTE_SET = "omr:7936-1";
 const PALETTE_SET_NUMBER = "7936";
+const MORE_SETS_ONLY = "rattle";
 const RELOAD_TIMEOUT_MS = 150_000;
 
 test("a swatch dragged out of palette search lands where it is dropped, and the tool picked before comes back", async ({
@@ -97,7 +98,7 @@ test("mirroring a held switch shows only the mirrored switch as picked", async (
   await expect(pressed).not.toHaveAttribute("data-item", chosen ?? "");
 });
 
-test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own and the other tabs are offered as Also on, and no tab is offered when each tab keeps its own search", async ({
+test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own and the other tabs are offered as Also on except on All, which already lists them, and no tab is offered when each tab keeps its own search", async ({
   page,
 }) => {
   await EditorPage.open(page);
@@ -158,6 +159,13 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await expect(nothing.locator('[data-show-tab="road"]')).toBeVisible();
   const { offers, chips } = await offersAndChips();
   expect(offers).toEqual(chips);
+
+  await tab("all").click();
+  await search.fill(MORE_SETS_ONLY);
+  await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
+  await expect(results).toHaveCount(0);
+  await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
+  await expect(alsoOn).toHaveCount(0);
 
   await tab("road").click();
   await search.fill(PALETTE_SET_NUMBER);
