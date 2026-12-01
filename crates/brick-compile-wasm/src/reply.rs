@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use brick_compile::affine::Vec3;
 use brick_compile::authored::AUTHORED_RULE_VERSION;
+use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::cover::{CellsCause, ModelCover};
 use brick_compile::flatten::FlattenError;
@@ -136,6 +137,8 @@ pub enum Reply {
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
     BlueBrickRejected { kind: &'static str, message: String },
+    #[serde(rename = "relayed")]
+    BlueBrickRelayed { relay: Relay },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
