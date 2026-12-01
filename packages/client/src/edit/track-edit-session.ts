@@ -348,6 +348,10 @@ const TRACK_TITLE_WORDS = ["Train", "Track"];
 const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
+const JOINABLE_CANDIDATES = 8;
+const VERDICT_UNKNOWN = 0;
+const VERDICT_JOINS = 1;
+const VERDICT_REFUSED = 2;
 const NO_MARKERS: ReadonlyArray<TrackEndMarker> = [];
 
 type HeldSource =
@@ -428,6 +432,7 @@ function endMarkers(
   track: TrackDrawing,
   targets: ReadonlyArray<number>,
   misses: ReadonlyArray<number>,
+  joinables: ReadonlyArray<number>,
 ): ReadonlyArray<TrackEndMarker> {
   const gapped = track.gappedEnds();
   return track.openEnds().map((end, index) => ({
@@ -437,9 +442,11 @@ function endMarkers(
     headingRadians: end.heading * TRACK_HEADING_RADIANS,
     kind: targets.includes(index)
       ? "target"
-      : gapped.has(index) || misses.includes(index)
-        ? "gap"
-        : "open",
+      : joinables.includes(index)
+        ? "joinable"
+        : gapped.has(index) || misses.includes(index)
+          ? "gap"
+          : "open",
   }));
 }
 
@@ -468,6 +475,17 @@ export class TrackEditSession implements ITrackEditSession {
   private endsVersion = -1;
   private endsTargets: ReadonlyArray<number> | null = null;
   private endsMisses: ReadonlyArray<number> | null = null;
+  private endsJoinables: ReadonlyArray<number> | null = null;
+  private joinableShown: number | null = null;
+  private joinableEnds: ReadonlyArray<number> = NO_ENDS;
+  private readonly nearestEnds = new Int32Array(JOINABLE_CANDIDATES);
+  private readonly nearestDistances = new Float64Array(JOINABLE_CANDIDATES);
+  private verdicts = new Uint8Array(0);
+  private verdictsArrangement: TrackArrangement | null = null;
+  private verdictsConnector = -1;
+  private verdictsVersion = -1;
+  private verdictsBands = -1;
+  private verdictsLayers: LayerTable | null = null;
   private endsShown: ReadonlyArray<TrackEndMarker> = NO_MARKERS;
   private lastEditView: TrackEditView | null = null;
   private lastTrack: TrackView | null = null;
@@ -640,8 +658,58 @@ export class TrackEditSession implements ITrackEditSession {
     this.showGhost(
       track.arrangementGhost(held.arrangement, snap.placement, snap.yPlates, blocked !== null),
     );
-    this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses);
+    const joinable =
+      snap.end !== null && blocked === null ? null : this.joinableEnd(track, held, hitX, hitZ);
+    this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses, this.joinablesOf(joinable));
     return this.view();
+  }
+
+  private joinableEnd(
+    track: TrackDrawing,
+    held: HeldPiece,
+    hitX: number,
+    hitZ: number,
+  ): number | null {
+    const { arrangement } = held;
+    const ends = arrangement.ends.length;
+    if (ends === 0) return null;
+    const connector = ((held.connector % ends) + ends) % ends;
+    this.trackWorld.ensureObstacles();
+    const layers = this.layers.table();
+    if (
+      arrangement !== this.verdictsArrangement ||
+      connector !== this.verdictsConnector ||
+      track.version !== this.verdictsVersion ||
+      track.bandsVersion !== this.verdictsBands ||
+      layers !== this.verdictsLayers
+    ) {
+      if (this.verdicts.length < track.endCount) this.verdicts = new Uint8Array(track.endCount);
+      this.verdicts.fill(VERDICT_UNKNOWN);
+      this.verdictsArrangement = arrangement;
+      this.verdictsConnector = connector;
+      this.verdictsVersion = track.version;
+      this.verdictsBands = track.bandsVersion;
+      this.verdictsLayers = layers;
+    }
+    const count = track.nearestEnds(hitX, hitZ, this.nearestEnds, this.nearestDistances);
+    for (let k = 0; k < count; k++) {
+      const end = this.nearestEnds[k] ?? 0;
+      if (this.verdicts[end] === VERDICT_UNKNOWN) {
+        const snap = track.endSnap(arrangement, connector, end);
+        this.verdicts[end] =
+          this.snapBlock(track, held, snap) === null ? VERDICT_JOINS : VERDICT_REFUSED;
+      }
+      if (this.verdicts[end] === VERDICT_JOINS) return end;
+    }
+    return null;
+  }
+
+  private joinablesOf(end: number | null): ReadonlyArray<number> {
+    if (end !== this.joinableShown) {
+      this.joinableShown = end;
+      this.joinableEnds = end === null ? NO_ENDS : [end];
+    }
+    return this.joinableEnds;
   }
 
   refreshPreview(
@@ -1215,14 +1283,19 @@ export class TrackEditSession implements ITrackEditSession {
     return this.snapTargets;
   }
 
-  private showTrackEnds(targets: ReadonlyArray<number>, misses: ReadonlyArray<number>): void {
+  private showTrackEnds(
+    targets: ReadonlyArray<number>,
+    misses: ReadonlyArray<number>,
+    joinables: ReadonlyArray<number> = NO_ENDS,
+  ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     if (
       track === this.endsDrawing &&
       track.version === this.endsVersion &&
       targets === this.endsTargets &&
-      misses === this.endsMisses
+      misses === this.endsMisses &&
+      joinables === this.endsJoinables
     ) {
       this.backend.setTrackEnds(this.endsShown);
       return;
@@ -1231,15 +1304,17 @@ export class TrackEditSession implements ITrackEditSession {
     this.endsVersion = track.version;
     this.endsTargets = targets;
     this.endsMisses = misses;
-    this.endsShown = endMarkers(track, targets, misses);
+    this.endsJoinables = joinables;
+    this.endsShown = endMarkers(track, targets, misses, joinables);
     this.backend.setTrackEnds(this.endsShown);
   }
 
   private targetTrackEnds(
     targets: ReadonlyArray<number>,
     misses: ReadonlyArray<number> = NO_ENDS,
+    joinables: ReadonlyArray<number> = NO_ENDS,
   ): void {
-    this.showTrackEnds(targets, misses);
+    this.showTrackEnds(targets, misses, joinables);
   }
 
   private trackPieceIndex(track: TrackDrawing, id: string): number | null {

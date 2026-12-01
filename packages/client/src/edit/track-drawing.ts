@@ -2701,6 +2701,37 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return snap;
   }
 
+  endSnap(arrangement: TrackArrangement, connector: number, end: number): PieceSnap {
+    if (this.ends[end] === undefined) throw new RangeError(`there is no open end ${end}`);
+    return this.buildSnap(arrangement, connector, end, 0, 0, 0, null);
+  }
+
+  nearestEnds(xLdu: number, zLdu: number, into: Int32Array, distances: Float64Array): number {
+    const studs = this.endStuds();
+    const most = Math.min(into.length, distances.length);
+    let count = 0;
+    for (let slot = 0; slot + 1 < studs.length; slot += 2) {
+      const distance = planeHypot(
+        xLdu - (studs[slot] ?? 0) * STUD_LDU,
+        zLdu - (studs[slot + 1] ?? 0) * STUD_LDU,
+      );
+      if (count === most && distance >= (distances[most - 1] ?? 0)) continue;
+      let at = count < most ? count++ : most - 1;
+      while (at > 0 && (distances[at - 1] ?? 0) > distance) {
+        distances[at] = distances[at - 1] ?? 0;
+        into[at] = into[at - 1] ?? 0;
+        at--;
+      }
+      distances[at] = distance;
+      into[at] = slot >> 1;
+    }
+    return count;
+  }
+
+  get endCount(): number {
+    return this.ends.length;
+  }
+
   private buildSnap(
     arrangement: TrackArrangement,
     connector: number,

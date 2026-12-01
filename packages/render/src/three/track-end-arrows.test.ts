@@ -24,6 +24,7 @@ const ARROW_COLORS_SRGB: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
   target: 0x1fbf4a,
+  joinable: 0x1e88e5,
 };
 
 function marker(
