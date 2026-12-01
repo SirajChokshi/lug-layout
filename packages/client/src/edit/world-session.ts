@@ -78,13 +78,7 @@ import type {
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
 import type { IEventDetails } from "../event/event-details.ts";
-import {
-  NO_PLANS,
-  PLAN_NO_LONGER_OPEN,
-  planRecord,
-  planStateOf,
-  withPlanState,
-} from "../plan/plan-document.ts";
+import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -420,7 +414,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
-    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed">,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
   view(): WorldSessionView {
@@ -1037,15 +1031,18 @@ export class WorldSession implements IWorldSession {
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
     let followed: string | null = planId;
+    let name = this.planService.plans().find((plan) => plan.id === planId)?.name ?? planId;
     const unfollow = this.planService.onRenamed((renames) => {
-      if (followed !== null) followed = followedPlanId(followed, renames);
+      if (followed === null) return;
+      name = renames.dropped.get(followed)?.name ?? name;
+      followed = followedPlanId(followed, renames);
     });
     let exported: ExportedWorld | null = null;
     try {
       await this.fileAction(
         "saving the plan",
         async () => {
-          if (followed === null) throw new Error(issueText([PLAN_NO_LONGER_OPEN]));
+          if (followed === null) throw new Error(`"${name}" is no longer open`);
           exported = await this.packPlan(followed);
           this.update({ fileError: null });
         },
