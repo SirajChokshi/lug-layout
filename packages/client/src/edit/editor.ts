@@ -29,7 +29,9 @@ import {
   type ConsistPose,
   type ConsistRef,
   NO_TRACK_CHANGE,
+  tableNeeds,
   tableTypeSize,
+  type TableNeeds,
   layOnLayer,
   type GroupAction as GroupingAction,
   type GroupTableChange,
@@ -322,6 +324,7 @@ import type {
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { errorText } from "./error-text.ts";
+import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
@@ -846,6 +849,7 @@ interface BomContents extends PlacementContents {
 interface ScopedBom {
   readonly name: string;
   readonly placements: number;
+  readonly tables: TableNeeds | null;
 }
 
 interface PlacementCheck {
@@ -1326,9 +1330,6 @@ function restoredMembers(
     ...track.lay.map((at): SelectionMember => ({ kind: "track", placement: at.index })),
   ];
 }
-
-const EDITOR_WORLD_NAME = "editor-world";
-const FILE_NAME_UNSAFE = /[^A-Za-z0-9.-]+/gu;
 
 interface EditSample {
   readonly item: string;
@@ -5229,6 +5230,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ hover: this.hoverView(), snap, ghostRot: this.placeRot });
   }
 
+  worldName(): string {
+    return this.state.world?.name ?? "";
+  }
+
   planSheetShapes(): PlanSheetShapes {
     const models = new Map(this.placed.models().map((model) => [model.id, model]));
     const track = this.trackWorld.drawing();
@@ -5302,11 +5307,12 @@ export class Editor implements IEditor, IEditedWorld {
         track.countPiece(counter, placement);
       },
     };
-    const { name, placements } = this.scopedBom(scope, counter, contents);
+    const { name, placements, tables } = this.scopedBom(scope, counter, contents);
     return {
       name,
       lod: "standard",
       placements,
+      tables,
       counter,
       uncounted: [...placedCounts].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
@@ -5376,7 +5382,10 @@ export class Editor implements IEditor, IEditedWorld {
       contents.addTo(counter, handle.pose.refId, handle.pose.colorId);
       placements++;
     }
-    return { name: EDITOR_WORLD_NAME, placements };
+    const scope = region
+      ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
+      : [];
+    return { name: exportFileStem(this.worldName(), ...scope), placements, tables: null };
   }
 
   private planBom(planId: string, counter: BomCounter, contents: BomContents): ScopedBom {
@@ -5408,7 +5417,11 @@ export class Editor implements IEditor, IEditedWorld {
       }
       placements++;
     }
-    return { name: `plan-${plan.name.replace(FILE_NAME_UNSAFE, "_")}`, placements };
+    return {
+      name: exportFileStem(this.worldName(), plan.name),
+      placements,
+      tables: tableNeeds(plan, this.plans.tableTypes()),
+    };
   }
 
   private selectionBom(counter: BomCounter, contents: BomContents): ScopedBom {
@@ -5426,12 +5439,11 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     const [only, second] = items;
     if (only === undefined) throw new Error("nothing is selected");
+    const scope = second === undefined ? `selection-${only}` : `selection-${items.length}-items`;
     return {
-      name:
-        second === undefined
-          ? `selection-${only.replace(FILE_NAME_UNSAFE, "_")}`
-          : `selection-${items.length}-items`,
+      name: exportFileStem(this.worldName(), scope),
       placements: items.length,
+      tables: null,
     };
   }
 
