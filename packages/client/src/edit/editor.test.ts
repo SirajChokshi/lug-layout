@@ -1318,7 +1318,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await play.start();
   const labels = play.snapshot().trains.map((train) => train.label);
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
-  const approaching = labels.indexOf(LOCOMOTIVE_LABEL);
+  const approaching = labels.indexOf(LOCOMOTIVE_NAME);
   play.chooseDriven(onTheSwitch);
   play.drive(0);
   play.chooseDriven(approaching);
@@ -1330,7 +1330,7 @@ it("names the train that holds another at a switch: the held train's readout and
   const { notice, switches } = play.snapshot();
   play.stop();
 
-  expect(labels.toSorted()).toEqual([LOCOMOTIVE_LABEL, "my-container-and-tank-wagons.ldr"]);
+  expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
     trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
@@ -1338,7 +1338,7 @@ it("names the train that holds another at a switch: the held train's readout and
   }).toEqual({
     readout: [0, TRAIN_SPEED_LDU_PER_S, "my-container-and-tank-wagons.ldr"],
     trains: expect.arrayContaining([
-      [LOCOMOTIVE_LABEL, 0, "my-container-and-tank-wagons.ldr"],
+      [LOCOMOTIVE_NAME, 0, "my-container-and-tank-wagons.ldr"],
       ["my-container-and-tank-wagons.ldr", 0, null],
     ]),
     notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
