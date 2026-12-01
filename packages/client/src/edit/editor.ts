@@ -5843,6 +5843,7 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       kind: "track",
       item: `${TRACK_PIECE_PREFIX}${piece.piece}`,
+      label: piece.label,
       centreX: piece.xLdu,
       centreZ: piece.zLdu,
       yPlates: piece.yPlates,
@@ -5855,9 +5856,11 @@ export class Editor implements IEditor, IEditedWorld {
     const box = this.railYard.box(handle);
     const train = this.railYard.trains().find((candidate) => candidate.handle === handle);
     if (!box || !train) return null;
+    const lead = this.placeableAt(handle.pose.refId);
     return {
       kind: "train",
-      item: this.placeableAt(handle.pose.refId).id,
+      item: lead.id,
+      label: lead.label,
       vehicles: train.consist.vehicles.length,
       lengthLdu: train.consist.vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
       box,
