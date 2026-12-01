@@ -3,9 +3,14 @@ import {
   STUD_LDU,
   attachPose16,
   composePose16,
+  normalizeHeading16,
   planeHypot,
   pose16,
   pose16Equals,
+  rotateZeta16,
+  subtractZeta16,
+  zeta16ImaginarySign,
+  zeta16RealSign,
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
@@ -21,6 +26,7 @@ export interface TrackInsertion {
   readonly replaces: ReadonlySet<number>;
   readonly joins: number;
   readonly ends: InsertionEnds;
+  readonly offJointStuds: number | null;
 }
 
 interface RunLink {
@@ -84,6 +90,13 @@ export function trackInsertions(
             replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
             joins: joined(graph, entry) + joined(graph, exit) + others.joins,
             ends: [held, other],
+            offJointStuds:
+              others.replaces.size > 0
+                ? null
+                : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
+                    held,
+                    other,
+                  ]),
           });
         }
       }
@@ -127,6 +140,56 @@ function otherRunsReplaced(
     joins += joined(graph, start) + joined(graph, stretch.end);
   }
   return { replaces, joins };
+}
+
+function offJointStuds(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  yPlates: number,
+  placement: Pose16,
+  connectors: ReadonlyArray<Pose16>,
+  matched: ReadonlyArray<number>,
+): number | null {
+  let nearest: number | null = null;
+  for (let c = 0; c < connectors.length; c++) {
+    const local = connectors[c];
+    if (!local || matched.includes(c)) continue;
+    const off = offJointOf(graph, layout, liftable, yPlates, composePose16(placement, local));
+    if (off !== null && (nearest === null || off < nearest)) nearest = off;
+  }
+  return nearest;
+}
+
+function offJointOf(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  yPlates: number,
+  pose: Pose16,
+): number | null {
+  for (let placement = 0; placement < liftable; placement++) {
+    if (!inRun(graph, layout, liftable, placement, yPlates)) continue;
+    const start = graph.endStart[placement] ?? 0;
+    const off = studsFromNearerEnd(
+      endPose(graph, layout, start),
+      endPose(graph, layout, start + 1),
+      pose,
+    );
+    if (off !== null) return off;
+  }
+  return null;
+}
+
+function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | null {
+  if (normalizeHeading16(far.heading - near.heading) !== HALF_TURN_16) return null;
+  if (normalizeHeading16(pose.heading - far.heading) % HALF_TURN_16 !== 0) return null;
+  const span = rotateZeta16(subtractZeta16(far.position, near.position), -far.heading);
+  const at = rotateZeta16(subtractZeta16(pose.position, near.position), -far.heading);
+  if (zeta16ImaginarySign(span) !== 0 || zeta16ImaginarySign(at) !== 0) return null;
+  if (zeta16RealSign(at) <= 0 || zeta16RealSign(subtractZeta16(span, at)) <= 0) return null;
+  const studs = zeta16ToStuds(at).x;
+  return Math.min(studs, zeta16ToStuds(span).x - studs);
 }
 
 function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
