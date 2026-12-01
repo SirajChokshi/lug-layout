@@ -7,10 +7,16 @@ import {
   type Point,
   type Similarity,
   type TextItem,
+  type TextStyle,
 } from "./draw-list.ts";
+import { HALO_MM } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
-const HALO_MM = 0.4;
+export interface TextExtent {
+  readonly above: number;
+  readonly below: number;
+  readonly margin: number;
+}
 
 function pointsBox(points: ReadonlyArray<Point>, marginMm: number): Box | null {
   let minX = Number.POSITIVE_INFINITY;
@@ -105,24 +111,34 @@ export class DrawBounds {
     }
   }
 
+  textExtent(style: TextStyle, scale = 1): TextExtent {
+    const size = style.sizeMm / scale;
+    const margin = (style.halo ? HALO_MM / 2 : 0) / scale;
+    return {
+      above: this.typeface.ascentMm(size) + margin,
+      below: this.typeface.descentMm(size) + margin,
+      margin,
+    };
+  }
+
   private textBox(item: TextItem, scale: number): Box | null {
     const size = item.style.sizeMm / scale;
     const width = this.typeface.widthMm(item.text, size);
     const start =
       item.style.anchor === "start" ? 0 : item.style.anchor === "middle" ? -width / 2 : -width;
-    const margin = (item.style.halo ? HALO_MM : 0) / scale;
+    const { above, below, margin } = this.textExtent(item.style, scale);
     const [x, y] = item.at;
     const corners: Point[] =
       item.turn === "none"
         ? [
-            [x + start, y - size],
-            [x + start + width, y + size / 2],
+            [x + start - margin, y - above],
+            [x + start + width + margin, y + below],
           ]
         : [
-            [x - size, y - start - width],
-            [x + size / 2, y - start],
+            [x - above, y - start - width - margin],
+            [x + below, y - start + margin],
           ];
-    return pointsBox(corners, margin);
+    return pointsBox(corners, 0);
   }
 }
 

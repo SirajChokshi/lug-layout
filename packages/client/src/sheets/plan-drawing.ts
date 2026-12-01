@@ -1,9 +1,10 @@
-import { isMarker, type LduRect, type OutlineRing } from "@brr/domain";
+import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/domain";
 import { lduFromMm, mmFromLdu } from "@brr/math";
 import { inject, injectable } from "inversify";
 import { cmText, lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
+import { DrawBounds } from "./draw-bounds.ts";
 import {
   group,
   type Box,
@@ -11,7 +12,6 @@ import {
   type Paint,
   type Point,
   type Similarity,
-  type TextStyle,
 } from "./draw-list.ts";
 import {
   AISLE_PAINTS,
@@ -21,6 +21,7 @@ import {
   TEXT_MM,
   textStyle,
 } from "./sheet-paints.ts";
+import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 import type { TableHeights } from "./table-heights.ts";
 
@@ -79,16 +80,21 @@ export interface IPlanDrawing {
 
 const DIMENSION_BAND_MM = 18;
 const PLAIN_BAND_MM = 4;
-const DIMENSION_OFFSET_MM = 7;
 const TICK_MM = 2;
 const LABEL_LIFT_MM = 1;
 const TABLE_TEXT_INSET_MM = 2;
 const VENUE_TEXT_INSET_MM = 1;
 const NUMBER_RADIUS_MM = 3.5;
-const NOTE_LINE_MM = SMALL_MM + LABEL_LIFT_MM;
 const HATCH_SPACING_MM = 4;
 
 const SMALL_HALO = textStyle(SMALL_MM, { halo: true });
+
+type BlockEnd = "top" | "bottom";
+type EdgeSide = "before" | "after";
+const TOP_FIRST: ReadonlyArray<BlockEnd> = ["top", "bottom"];
+const BOTTOM_FIRST: ReadonlyArray<BlockEnd> = ["bottom", "top"];
+const BEFORE_FIRST: ReadonlyArray<EdgeSide> = ["before", "after"];
+const AFTER_FIRST: ReadonlyArray<EdgeSide> = ["after", "before"];
 const SMALL_MIDDLE_HALO = textStyle(SMALL_MM, { anchor: "middle", halo: true });
 const NUMBER_TEXT = textStyle(SMALL_MM, { anchor: "middle", bold: true });
 const TABLE_NUMBER_RADIUS_MM = 5;
@@ -225,6 +231,15 @@ class DrawingFrame {
     return (ldu - this.bounds.minZ) * this.mmPerLdu;
   }
 
+  box(rect: LduRect): Box {
+    return {
+      x: this.x(rect.minX),
+      y: this.z(rect.minZ),
+      width: this.x(rect.maxX) - this.x(rect.minX),
+      height: this.z(rect.maxZ) - this.z(rect.minZ),
+    };
+  }
+
   localBox(rect: LduRect): Box {
     return {
       x: rect.minX - this.sheet.originX,
@@ -271,37 +286,6 @@ function path(role: string, paint: Paint, rings: ReadonlyArray<ReadonlyArray<Poi
   return { kind: "path", role, paint, rings, closed: true };
 }
 
-function dimensionLine(from: Point, to: Point): DrawItem {
-  return { kind: "line", role: "dimension", paint: PAINTS.dimension, from, to };
-}
-
-function text(
-  at: Point,
-  content: string,
-  style: TextStyle,
-  turn: "none" | "counterclockwise" = "none",
-): DrawItem {
-  return { kind: "text", role: "label", style, at, text: content, turn };
-}
-
-function horizontalDimension(x1: number, x2: number, y: number, label: string): DrawItem[] {
-  return [
-    dimensionLine([x1, y], [x2, y]),
-    dimensionLine([x1, y - TICK_MM], [x1, y + TICK_MM]),
-    dimensionLine([x2, y - TICK_MM], [x2, y + TICK_MM]),
-    text([(x1 + x2) / 2, y - LABEL_LIFT_MM], label, SMALL_MIDDLE_HALO),
-  ];
-}
-
-function verticalDimension(x: number, z1: number, z2: number, label: string): DrawItem[] {
-  return [
-    dimensionLine([x, z1], [x, z2]),
-    dimensionLine([x - TICK_MM, z1], [x + TICK_MM, z1]),
-    dimensionLine([x - TICK_MM, z2], [x + TICK_MM, z2]),
-    text([x - LABEL_LIFT_MM, (z1 + z2) / 2], label, SMALL_MIDDLE_HALO, "counterclockwise"),
-  ];
-}
-
 function placementPaint(placement: SheetPlacement): Paint {
   switch (placement.segment) {
     case "model":
@@ -344,49 +328,9 @@ function numbered(
       (placement) => layers.has(segmentLayer(placement.segment)) && drawableRings(placement.rings),
     )
     .map((placement) => {
-      const bounds = ringsBounds(placement.rings);
-      const box = {
-        x: frame.x(bounds.minX),
-        y: frame.z(bounds.minZ),
-        width: frame.x(bounds.maxX) - frame.x(bounds.minX),
-        height: frame.z(bounds.maxZ) - frame.z(bounds.minZ),
-      };
+      const box = frame.box(ringsBounds(placement.rings));
       return { placement, box, centre: [box.x + box.width / 2, box.y + box.height / 2] };
     });
-}
-
-function numberBox([x, y]: Point): Box {
-  return {
-    x: x - NUMBER_RADIUS_MM,
-    y: y - NUMBER_RADIUS_MM,
-    width: 2 * NUMBER_RADIUS_MM,
-    height: 2 * NUMBER_RADIUS_MM,
-  };
-}
-
-function horizontalEdges({ x, y, width, height }: Box): ReadonlyArray<Box> {
-  return [
-    { x, y, width, height: 0 },
-    { x, y: y + height, width, height: 0 },
-  ];
-}
-
-function liftClearOf(avoided: ReadonlyArray<Box>, notes: Box, ceiling: number): number | null {
-  const bottom = notes.y + notes.height;
-  const covering = (lift: number): Box | undefined =>
-    avoided.find(
-      (box) =>
-        box.x + box.width + LABEL_LIFT_MM > notes.x &&
-        box.x - LABEL_LIFT_MM < notes.x + notes.width &&
-        box.y + box.height + LABEL_LIFT_MM > notes.y - lift &&
-        box.y - LABEL_LIFT_MM < bottom - lift,
-    );
-  let lift = 0;
-  for (let box = covering(lift); box; box = covering(lift)) {
-    lift = bottom - (box.y - LABEL_LIFT_MM);
-    if (notes.y - lift < ceiling) return null;
-  }
-  return lift;
 }
 
 function placementRole(placement: SheetPlacement): string {
@@ -395,7 +339,11 @@ function placementRole(placement: SheetPlacement): string {
 
 @injectable()
 export class PlanDrawing implements IPlanDrawing {
-  constructor(@inject(SHEET_TYPEFACE) private readonly typeface: ISheetTypeface) {}
+  private readonly bounds: DrawBounds;
+
+  constructor(@inject(SHEET_TYPEFACE) private readonly typeface: ISheetTypeface) {
+    this.bounds = new DrawBounds(typeface);
+  }
 
   extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box {
     return new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers)).extent;
@@ -534,109 +482,116 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
   ): DrawItem[] {
-    const drawn = numbered(sheet, frame, layers);
-    const numbers = layers.has("numbers") ? drawn.map(({ centre }) => numberBox(centre)) : [];
-    const edges = drawn.flatMap(({ box }) => horizontalEdges(box));
+    const placer = new LabelPlacer(this.bounds, frame.extent, this.keptClear(sheet, frame, layers));
     const items: DrawItem[] = [];
-    for (const table of sheet.tables) {
-      const { surface, studs } = table;
-      if (!isFiniteRect(surface)) continue;
-      const left = frame.x(surface.minX);
-      const right = frame.x(surface.maxX);
-      const top = frame.z(surface.minZ);
-      const bottom = frame.z(surface.maxZ);
-      items.push(
-        ...horizontalDimension(
-          left,
-          right,
-          top - DIMENSION_OFFSET_MM,
-          lengthText(surface.maxX - surface.minX),
-        ),
-        ...verticalDimension(
-          left - DIMENSION_OFFSET_MM,
-          top,
-          bottom,
-          lengthText(surface.maxZ - surface.minZ),
-        ),
-        ...this.tableNotes(
-          [
-            `${table.name} · ${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`,
-            `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`,
-          ],
-          { x: left, y: top, width: right - left, height: bottom - top },
-          numbers,
-          edges,
-        ),
-      );
+    const add = (spots: ReadonlyArray<LabelSpot>): void => {
+      items.push(...placer.place(spots));
+    };
+    const tables = sheet.tables.filter((table) => isFiniteRect(table.surface));
+    for (const table of tables) add(this.tableSpots(sheet, table, frame));
+    for (const { rect, name, side } of sheet.aisles) {
+      if (!isFiniteRect(rect)) continue;
+      add(this.insideSpots(frame.box(rect), [`${name} · ${side}`], VENUE_TEXT_INSET_MM, TOP_FIRST));
+    }
+    for (const { rect, name } of sheet.obstacles) {
+      if (!isFiniteRect(rect)) continue;
+      const box = frame.box(rect);
+      add([
+        ...this.insideSpots(box, [name], VENUE_TEXT_INSET_MM, TOP_FIRST),
+        ...this.outsideSpots(box, name),
+      ]);
     }
     const { room } = sheet;
     if (isFiniteRect(room)) {
-      items.push(
-        ...horizontalDimension(
-          frame.x(room.minX),
-          frame.x(room.maxX),
-          frame.z(room.maxZ) + DIMENSION_OFFSET_MM + SMALL_MM,
-          `room ${lengthText(room.maxX - room.minX)}`,
-        ),
-        ...verticalDimension(
-          frame.x(room.maxX) + DIMENSION_OFFSET_MM + SMALL_MM,
-          frame.z(room.minZ),
-          frame.z(room.maxZ),
-          `room ${lengthText(room.maxZ - room.minZ)}`,
-        ),
-      );
+      const box = frame.box(room);
+      const across = `room ${lengthText(room.maxX - room.minX)}`;
+      const down = `room ${lengthText(room.maxZ - room.minZ)}`;
+      add(this.dimensionSpots(TextFrame.flat(box), across, AFTER_FIRST));
+      add(this.dimensionSpots(TextFrame.turned(box), down, AFTER_FIRST));
     }
-    const venueLabels = [
-      ...sheet.obstacles.map(({ rect, name }) => ({ rect, label: name })),
-      ...sheet.aisles.map(({ rect, name, side }) => ({ rect, label: `${name} · ${side}` })),
-    ];
-    for (const { rect, label } of venueLabels) {
-      if (!isFiniteRect(rect)) continue;
-      items.push(
-        text(
-          [
-            frame.x(rect.minX) + VENUE_TEXT_INSET_MM,
-            frame.z(rect.minZ) + SMALL_MM + VENUE_TEXT_INSET_MM,
-          ],
-          label,
-          SMALL_HALO,
-        ),
-      );
+    for (const { surface } of tables) {
+      const box = frame.box(surface);
+      const across = lengthText(surface.maxX - surface.minX);
+      const down = lengthText(surface.maxZ - surface.minZ);
+      add(this.dimensionSpots(TextFrame.flat(box), across, BEFORE_FIRST));
+      add(this.dimensionSpots(TextFrame.turned(box), down, BEFORE_FIRST));
     }
     return items;
   }
 
-  private tableNotes(
+  private keptClear(
+    sheet: PlanSheet,
+    frame: DrawingFrame,
+    layers: ReadonlySet<SheetLayerId>,
+  ): ReadonlyArray<Box> {
+    const badges = [
+      ...(layers.has("numbers") ? this.numberItems(sheet, frame, layers) : []),
+      ...(layers.has("table-numbers") ? this.tableNumberItems(sheet, frame) : []),
+    ];
+    return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
+  }
+
+  private tableSpots(sheet: PlanSheet, table: TableTop, frame: DrawingFrame): LabelSpot[] {
+    const { surface, studs, name } = table;
+    const box = frame.box(surface);
+    const details = `${name} · ${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
+    const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
+    return [
+      ...[[details, walls], [details], [name]].flatMap((lines) =>
+        this.insideSpots(box, lines, TABLE_TEXT_INSET_MM, BOTTOM_FIRST),
+      ),
+      ...this.outsideSpots(box, name),
+    ];
+  }
+
+  private insideSpots(
+    box: Box,
     lines: ReadonlyArray<string>,
-    table: Box,
-    numbers: ReadonlyArray<Box>,
-    edges: ReadonlyArray<Box>,
-  ): DrawItem[] {
-    const width = table.width - 2 * TABLE_TEXT_INSET_MM;
-    const rows = Math.floor((table.height - TABLE_TEXT_INSET_MM) / NOTE_LINE_MM);
-    const shown = lines
-      .slice(0, Math.max(0, rows))
-      .map((line) => this.typeface.fitted(line, SMALL_MM, width));
-    const left = table.x + TABLE_TEXT_INSET_MM;
-    const lowest = table.y + table.height - TABLE_TEXT_INSET_MM;
-    const above = (shown.length - 1) * NOTE_LINE_MM + this.typeface.capHeightMm(SMALL_MM);
-    const notes = {
-      x: left,
-      y: lowest - above,
-      width: Math.max(0, ...shown.map((line) => this.typeface.widthMm(line, SMALL_MM))),
-      height: above + LABEL_LIFT_MM,
-    };
-    const ceiling = table.y + TABLE_TEXT_INSET_MM;
-    const lift =
-      liftClearOf([...numbers, ...edges], notes, ceiling) ??
-      liftClearOf(numbers, notes, ceiling) ??
-      0;
-    const bottom = lowest - lift;
-    return shown.flatMap((line, i) =>
-      line === ""
-        ? []
-        : [text([left, bottom - (shown.length - 1 - i) * NOTE_LINE_MM], line, SMALL_HALO)],
-    );
+    inset: number,
+    ends: ReadonlyArray<BlockEnd>,
+  ): LabelSpot[] {
+    const along = TextFrame.alongLongSide(box);
+    const { above, below } = this.bounds.textExtent(SMALL_HALO);
+    const pitch = above + below;
+    const block = (lines.length - 1) * pitch;
+    return ends.map((end) => {
+      const first = end === "top" ? inset + above : along.depth - inset - below - block;
+      return {
+        inside: box,
+        items: lines.map((line, i) => along.text(inset, first + i * pitch, line, SMALL_HALO)),
+      };
+    });
+  }
+
+  private outsideSpots(box: Box, name: string): LabelSpot[] {
+    const along = TextFrame.alongLongSide(box);
+    const { above, below } = this.bounds.textExtent(SMALL_HALO);
+    return BEFORE_FIRST.map((side) => ({
+      inside: null,
+      items: [along.text(0, side === "before" ? -below : along.depth + above, name, SMALL_HALO)],
+    }));
+  }
+
+  private dimensionSpots(
+    edge: TextFrame,
+    label: string,
+    sides: ReadonlyArray<EdgeSide>,
+  ): LabelSpot[] {
+    const { above } = this.bounds.textExtent(SMALL_MIDDLE_HALO);
+    const end = edge.length;
+    return sides.map((side) => {
+      const line = side === "before" ? -TICK_MM : edge.depth + TICK_MM;
+      const baseline = side === "before" ? line - LABEL_LIFT_MM : line + LABEL_LIFT_MM + above;
+      return {
+        inside: null,
+        items: [
+          edge.line("dimension", PAINTS.dimension, [0, line], [end, line]),
+          edge.line("dimension", PAINTS.dimension, [0, line - TICK_MM], [0, line + TICK_MM]),
+          edge.line("dimension", PAINTS.dimension, [end, line - TICK_MM], [end, line + TICK_MM]),
+          edge.text(end / 2, baseline, label, SMALL_MIDDLE_HALO),
+        ],
+      };
+    });
   }
 
   private tableNumberItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
