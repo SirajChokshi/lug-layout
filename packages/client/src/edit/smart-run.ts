@@ -102,6 +102,15 @@ interface Crossed {
   readonly owner: number;
 }
 
+interface Window {
+  readonly fromArc: number;
+  readonly toArc: number;
+}
+
+interface CrossedAt {
+  readonly crossed: Crossed | null;
+}
+
 interface Composed {
   readonly start: Pose16;
   readonly moves: ReadonlyArray<TrackMove>;
@@ -137,6 +146,31 @@ function angleBetween(a: number, b: number): number {
   return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
 }
 
+function sameMoves(a: ReadonlyArray<TrackMove>, b: ReadonlyArray<TrackMove>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameSet(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
+  return (
+    pose16Equals(a.start, b.start) &&
+    sameMoves(a.moves, b.moves) &&
+    a.blockedMove === b.blockedMove &&
+    a.blocker === b.blocker &&
+    a.closure === b.closure &&
+    a.withheld === b.withheld &&
+    a.noFit === b.noFit &&
+    sameSet(a.replaces, b.replaces)
+  );
+}
+
 function bounded<V>(cache: Map<string, V>, key: string, value: V): V {
   if (cache.size >= CACHED_SOLVES) cache.clear();
   cache.set(key, value);
@@ -149,8 +183,11 @@ export class SmartRun {
   private readonly leads = new Map<string, TrackRun | null>();
   private readonly wholes = new Map<string, ClosureResult>();
   private readonly lifts = new Map<number, boolean>();
+  private readonly crossedAt = new Map<string, CrossedAt>();
+  private readonly fitsNear = new Map<number, ReadonlyArray<SmartFit>>();
   private readonly headingWeightLdu: number;
   private solvedIn: DragField | null = null;
+  private lastRoute: SmartRoute | null = null;
 
   constructor(
     private readonly router: StrokeRouter,
@@ -169,11 +206,26 @@ export class SmartRun {
     followed: FollowedRun,
     goal: StrokeGoal | null,
   ): SmartRoute | null {
+    const route = this.planned(start, stroke, field, followed, goal);
+    const last = this.lastRoute;
+    if (route && last && sameRoute(route, last)) return last;
+    this.lastRoute = route;
+    return route;
+  }
+
+  private planned(
+    start: SmartStart,
+    stroke: StrokePath,
+    field: DragField,
+    followed: FollowedRun,
+    goal: StrokeGoal | null,
+  ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
     if (first === null) return null;
     if (field !== this.solvedIn) {
       this.leads.clear();
       this.wholes.clear();
+      this.crossedAt.clear();
       this.solvedIn = field;
     }
     const { clearance, support } = field;
@@ -345,9 +397,46 @@ export class SmartRun {
     field: DragField,
     { signature, clearance }: { readonly signature: string; readonly clearance: TrackClearance },
   ): Crossed | null {
-    for (const fit of this.ranked(blocked, stroke, fromArc)) {
+    const window = {
+      fromArc,
+      toArc:
+        (segment.progressLdu[segment.moves.length] ?? fromArc) + 2 * this.outlines.maxLengthLdu,
+    };
+    const settled = stroke.length > window.toArc + this.outlines.maxLengthLdu;
+    const key = `${signature}|${blocked}|${poseKey(anchor)}|${fixed}|${owner}|${movesKey(segment.moves)}|${window.toArc}`;
+    const known = settled ? this.crossedAt.get(key) : undefined;
+    if (known) return this.readded(known.crossed, clearance);
+    const crossed = this.crossFresh(blocked, anchor, fixed, owner, segment, window, stroke, field, {
+      signature,
+      clearance,
+    });
+    if (settled) bounded(this.crossedAt, key, { crossed });
+    return crossed;
+  }
+
+  private readded(crossed: Crossed | null, clearance: TrackClearance): Crossed | null {
+    if (!crossed) return null;
+    const id = clearance.add(crossed.fit.outline);
+    if (id !== crossed.owner)
+      throw new Error("a remembered crossing no longer fits the same clearance");
+    this.addMoves(clearance, crossed.start, crossed.lead);
+    return crossed;
+  }
+
+  private crossFresh(
+    blocked: number,
+    anchor: Pose16,
+    fixed: boolean,
+    owner: number,
+    segment: FollowedRun,
+    window: Window,
+    stroke: StrokePath,
+    field: DragField,
+    { signature, clearance }: { readonly signature: string; readonly clearance: TrackClearance },
+  ): Crossed | null {
+    for (const fit of this.ranked(blocked, stroke, window)) {
       if (![...fit.replaces].every((placement) => this.liftableCached(placement))) continue;
-      const ends = this.carriedEnds(fit, stroke, fromArc);
+      const ends = this.carriedEnds(fit, stroke, window);
       const id = clearance.add(fit.outline);
       const lead = fixed
         ? this.leadFrom(anchor, owner, segment, fit, ends, id, field, signature)
@@ -373,9 +462,14 @@ export class SmartRun {
     return null;
   }
 
-  private ranked(blocked: number, stroke: StrokePath, fromArc: number): ReadonlyArray<SmartFit> {
-    const scored = this.parts.crossingsNear(blocked).map((fit) => {
-      this.project(stroke, fit.centreX, fit.centreZ, fromArc);
+  private ranked(blocked: number, stroke: StrokePath, window: Window): ReadonlyArray<SmartFit> {
+    let near = this.fitsNear.get(blocked);
+    if (!near) {
+      near = this.parts.crossingsNear(blocked);
+      this.fitsNear.set(blocked, near);
+    }
+    const scored = near.map((fit) => {
+      this.project(stroke, fit.centreX, fit.centreZ, window);
       const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
       const distance = this.projection[PROJECTED_DISTANCE] ?? Number.POSITIVE_INFINITY;
       const local = fit.piece.connectors[fit.carries[1]];
@@ -391,12 +485,12 @@ export class SmartRun {
       .map(({ fit }) => fit);
   }
 
-  private carriedEnds(fit: SmartFit, stroke: StrokePath, fromArc: number): CarriedEnds {
+  private carriedEnds(fit: SmartFit, stroke: StrokePath, window: Window): CarriedEnds {
     const [a, b] = fit.carries;
     const poseA = this.connectorPose(fit, a);
     const poseB = this.connectorPose(fit, b);
-    const arcA = this.arcOf(stroke, poseA, fromArc);
-    const arcB = this.arcOf(stroke, poseB, fromArc);
+    const arcA = this.arcOf(stroke, poseA, window);
+    const arcB = this.arcOf(stroke, poseB, window);
     return arcA <= arcB
       ? { entry: a, exit: b, entryPose: poseA, entryArc: arcA, exitArc: arcB }
       : { entry: b, exit: a, entryPose: poseB, entryArc: arcB, exitArc: arcA };
@@ -408,18 +502,18 @@ export class SmartRun {
     return composePose16(fit.placement, local);
   }
 
-  private arcOf(stroke: StrokePath, pose: Pose16, fromArc: number): number {
+  private arcOf(stroke: StrokePath, pose: Pose16, window: Window): number {
     const at = poseLdu(pose);
-    this.project(stroke, at.x, at.z, fromArc);
-    return this.projection[PROJECTED_ARC] ?? fromArc;
+    this.project(stroke, at.x, at.z, window);
+    return this.projection[PROJECTED_ARC] ?? window.fromArc;
   }
 
-  private project(stroke: StrokePath, x: number, z: number, fromArc: number): void {
+  private project(stroke: StrokePath, x: number, z: number, window: Window): void {
     const query = this.query;
     query[QUERY_X] = x;
     query[QUERY_Z] = z;
-    query[QUERY_FROM_ARC] = fromArc;
-    query[QUERY_TO_ARC] = stroke.length;
+    query[QUERY_FROM_ARC] = window.fromArc;
+    query[QUERY_TO_ARC] = window.toArc;
     query[QUERY_TANGENT_HALF_SPAN] = this.outlines.maxLengthLdu / 2;
     stroke.project(query, this.projection);
   }
