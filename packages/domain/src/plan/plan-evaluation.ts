@@ -28,6 +28,7 @@ import {
   placementIssueCount,
   placementIssues,
   regionContext,
+  type ConnectionCheck,
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
@@ -143,11 +144,18 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(rows: PlanRows, track: TrackIssueRows, runOf: RunOf): ReadonlyArray<PlanIssue> {
+  issueList(
+    rows: PlanRows,
+    track: TrackIssueRows,
+    runOf: RunOf,
+    connections: ConnectionCheck | null,
+  ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
     }
-    if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf)) return this.cached;
+    if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
+      return this.cached;
+    }
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
@@ -155,7 +163,7 @@ class RegionState {
     this.seamRows.length = 0;
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row)), issues);
+      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -172,7 +180,7 @@ class RegionState {
     return issues;
   }
 
-  private refreshSeams(rows: PlanRows, runOf: RunOf): boolean {
+  private refreshSeams(rows: PlanRows, runOf: RunOf, connections: ConnectionCheck | null): boolean {
     const issues = [...this.cached];
     for (let k = 0; k < this.seamIssues.length; k++) {
       const row = this.seamRows[k] ?? NO_ROW;
@@ -180,7 +188,8 @@ class RegionState {
       const outline = rows.outline[row] ?? null;
       const at = this.seamIssues[k] ?? 0;
       if (outline === null) return false;
-      const crossing = laidTrackSeamIssue(this.ctx, placementOf(rows, row, runOf(row)), outline);
+      const placement = placementOf(rows, row, runOf(row), connections);
+      const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
       if (crossing === null) return false;
       issues[at] = crossing;
     }
@@ -225,10 +234,13 @@ function placementOf(
   rows: PlanRows,
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
+  connections: ConnectionCheck | null,
 ): PlanPlacement {
   const at = row * BOX_STRIDE;
+  const key = rows.keyOf(row);
+  const carried = rows.carried[row] ?? null;
   return {
-    key: rows.keyOf(row),
+    key,
     ref: rows.refOf(row),
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
@@ -237,7 +249,11 @@ function placementOf(
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
     run,
-    carried: rows.carried[row] ?? null,
+    carried,
+    keepsConnections:
+      connections === null || carried === null
+        ? null
+        : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
     box: {
@@ -291,9 +307,16 @@ export class PlanEvaluation {
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private connections: ConnectionCheck | null = null;
 
   constructor() {
     this.fit();
+  }
+
+  checkConnectionsWith(connections: ConnectionCheck | null): void {
+    this.connections = connections;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   get regionCount(): number {
@@ -344,7 +367,7 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf);
+    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf, this.connections);
   }
 
   private readonly runOf: RunOf = (row) => {

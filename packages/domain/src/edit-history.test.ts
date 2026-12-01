@@ -265,7 +265,7 @@ describe("EditHistory", () => {
 
     expect(history.commit("lay-track", [], run).track).toBe(run);
     expect(history.commit("throw-switch", [], thrown).track).toBe(thrown);
-    expect(history.nextUndo()).toEqual({ kind: "throw-switch", switchAt: 1 });
+    expect(history.nextUndo()).toEqual({ kind: "throw-switch", switches: [1] });
     expect(history.undo()?.track).toEqual({ lift: thrown.lay, lay: thrown.lift });
     expect(history.undo()).toMatchObject({ kind: "lay-track", track: { lift: run.lay, lay: [] } });
     expect(history.nextUndo()?.kind).toBe("place");
