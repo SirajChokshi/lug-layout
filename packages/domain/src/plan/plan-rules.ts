@@ -624,6 +624,20 @@ function outlineOffTable(
   return false;
 }
 
+export function trackOffTables(
+  ctx: PlanRegionContext,
+  box: Float64Array,
+  offset: number,
+  outline: TrackOutline,
+  scratch: CoverageScratch,
+): boolean {
+  return (
+    placementInside(ctx, box, offset) &&
+    fitArm(ctx.coverage, box, offset) === FIT_MEASURED &&
+    outlineOffTable(ctx.coverage, outline, scratch)
+  );
+}
+
 function anyOutlineOffTable(
   coverage: CoverageContext,
   outlines: ReadonlyArray<TrackOutline>,
@@ -729,7 +743,7 @@ export function placementIssueCount(
   const carried = rows.carried[row] ?? null;
   if (arm !== FIT_MEASURED) count++;
   else if (outline !== null) {
-    if (outlineOffTable(ctx.coverage, outline, scratch)) count++;
+    if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
   } else if (carried === null) {
     count += measuredFitIssueCount(ctx.coverage, box, offset, scratch);
   } else {

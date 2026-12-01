@@ -179,32 +179,45 @@ export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClear
   return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
-function dragView(drag: TrackDragView): Omit<HintView, "hints"> {
+function overhangText(overhangs: number): string {
+  return `${pieces(overhangs)} would overhang the tables`;
+}
+
+function withOverhangs(shown: Omit<HintView, "hints">, overhangs: number): Omit<HintView, "hints"> {
+  if (overhangs === 0) return shown;
+  const warning = overhangText(overhangs);
+  return {
+    ...shown,
+    tone: "warn",
+    detail: shown.detail === null ? warning : `${shown.detail}; ${warning}`,
+  };
+}
+
+function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
   switch (drag.closure) {
     case "exact":
-      return { tone: "track", title, detail: "joins exactly" };
+      return withOverhangs({ tone: "track", title, detail: "joins exactly" }, overhangs);
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
-      if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused);
+      if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, overhangs);
       return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
       return { tone: "warn", title: refused, detail: TOO_STEEP };
     case "pending":
-      return withheldDragView(drag, "pending", title, refused);
+      return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
-        return {
-          tone: "warn",
-          title,
-          detail: `stops short: would ${trackBlockText(drag.blocked)}`,
-        };
+        return withOverhangs(
+          { tone: "warn", title, detail: `stops short: would ${trackBlockText(drag.blocked)}` },
+          overhangs,
+        );
       }
-      return { tone: "track", title, detail: null };
+      return withOverhangs({ tone: "track", title, detail: null }, overhangs);
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -217,11 +230,12 @@ function withheldDragView(
   withheld: JoinWithheld,
   title: string,
   refused: string,
+  overhangs: number,
 ): Omit<HintView, "hints"> {
   const reason = withheldJoinText(withheld, drag.blocked);
   return drag.pieces === 0
     ? { tone: "warn", title: refused, detail: reason }
-    : { tone: "warn", title, detail: `${reason}; end left open` };
+    : withOverhangs({ tone: "warn", title, detail: `${reason}; end left open` }, overhangs);
 }
 
 function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
@@ -307,15 +321,22 @@ function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string 
   return choice.kind === "piece" ? libraryPieceEndText(choice.piece) : null;
 }
 
-function extendView(extend: TrackExtendView, released: Omit<HintView, "hints"> | null): HintView {
+function extendView(
+  extend: TrackExtendView,
+  released: Omit<HintView, "hints"> | null,
+  overhangs: number,
+): HintView {
   const choice = extend.choices[extend.index];
   const blocked = choice?.blocked ?? null;
   const shown: Omit<HintView, "hints"> = choice
-    ? {
-        tone: blocked ? "warn" : "track",
-        title: `${extendTitle(choice)}${blocked ? " (blocked)" : ""}`,
-        detail: extendDetail(choice, extend),
-      }
+    ? withOverhangs(
+        {
+          tone: blocked ? "warn" : "track",
+          title: `${extendTitle(choice)}${blocked ? " (blocked)" : ""}`,
+          detail: extendDetail(choice, extend),
+        },
+        overhangs,
+      )
     : { tone: "track", title: "Next piece", detail: null };
   return {
     ...(released ?? shown),
@@ -350,10 +371,16 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
+  const shown = withOverhangs(
+    {
+      tone: blocked || outOfStep !== null ? "warn" : "place",
+      title: `Holding ${held.label}`,
+      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+    },
+    track.overhangs,
+  );
   return {
-    tone: blocked || outOfStep !== null ? "warn" : "place",
-    title: `Holding ${held.label}`,
-    detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+    ...shown,
     hints: [
       gesture("Click", blocked ? "refused here" : "lay it"),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
@@ -644,11 +671,13 @@ function view(snapshot: EditorSnapshot): HintView {
     case "track": {
       const track = snapshot.track;
       const drag = track?.drag ?? null;
-      if (drag) return { ...dragView(drag), hints: [key("select-tool", "stop drawing")] };
+      if (drag && track) {
+        return { ...dragView(drag, track.overhangs), hints: [key("select-tool", "stop drawing")] };
+      }
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released);
+      if (track?.extend) return extendView(track.extend, released, track.overhangs);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),

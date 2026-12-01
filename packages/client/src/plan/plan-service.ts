@@ -31,6 +31,7 @@ import {
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
+  type PlanRegionContext,
   type PlanState,
   type PlanTable,
   type PlanVenue,
@@ -120,6 +121,7 @@ export interface IPlanService {
   activePlanId(): string | null;
   tableTopY(): number;
   regionView(planId: string): PlanView;
+  tablesAt(x: number, z: number): PlanRegionContext | null;
   insideCount(planId: string): number;
   issueCount(planId: string): number;
   joinedRoadCells(planId: string): number;
@@ -374,6 +376,17 @@ export class PlanService implements IPlanService {
 
   regionView(planId: string): PlanView {
     return this.evaluation.context(this.indexOf(planId));
+  }
+
+  tablesAt(x: number, z: number): PlanRegionContext | null {
+    const evaluation = this.evaluation;
+    for (let index = 0; index < evaluation.regionCount; index++) {
+      const ctx = evaluation.context(index);
+      const { room } = ctx;
+      if (ctx.tables.length === 0) continue;
+      if (room.minX <= x && x <= room.maxX && room.minZ <= z && z <= room.maxZ) return ctx;
+    }
+    return null;
   }
 
   insideCount(planId: string): number {
