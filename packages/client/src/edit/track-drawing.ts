@@ -556,6 +556,7 @@ export interface TrackPieceHit {
 
 export interface LaidPieceView {
   readonly piece: string;
+  readonly label: string;
   readonly xLdu: number;
   readonly zLdu: number;
   readonly yPlates: number;
@@ -3289,6 +3290,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const centre = partCentre(placed);
     return {
       piece: placed.part.piece.id,
+      label: this.pieceSet.label(placed.part.catalogIndex),
       xLdu: centre.x,
       zLdu: centre.z,
       yPlates: this.layout.yPlates(placement),
