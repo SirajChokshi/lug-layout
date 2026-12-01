@@ -44,7 +44,7 @@ export async function pngDataUrl(pixels: Uint8Array, sizePx: number): Promise<st
   const image = new ImageData(sizePx, sizePx);
   uprightUnpremultiplied(pixels, sizePx, image.data);
   const canvas = new OffscreenCanvas(sizePx, sizePx);
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("the browser gave no 2D canvas to encode a thumbnail");
   context.putImageData(image, 0, 0);
   return dataUrlOf(await canvas.convertToBlob({ type: "image/png" }));
