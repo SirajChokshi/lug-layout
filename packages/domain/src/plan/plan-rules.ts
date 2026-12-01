@@ -1016,11 +1016,10 @@ interface SeamMove {
 }
 
 function noMoveText(lines: number, offTables: boolean): string {
-  const clears =
-    lines > 1
-      ? "single move puts a joint on every seam the track crosses"
-      : "move puts a joint on the seam";
-  return offTables ? `no ${clears} without taking track off the tables` : `no ${clears}`;
+  if (offTables) return "no move keeps track on the tables";
+  return lines > 1
+    ? "no single move lands joints on every seam"
+    : "no move lands a joint on the seam";
 }
 
 function movesText(
@@ -1029,15 +1028,15 @@ function movesText(
   offTables: boolean,
 ): string {
   if (nearest === undefined) return noMoveText(lines, offTables);
-  const first = `${studsText(nearest.studs)} toward "${nearest.table}"`;
-  if (other === undefined) return `move it ${first} to put a joint on the seam`;
+  const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
+  if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
-  return `move it ${first} or ${studs} toward "${other.table}" to put a joint on the seam`;
+  return `${first} or ${studs} toward "${other.table}"`;
 }
 
 function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
-  const seams = under === 2 ? "both seams: they are" : `all ${under} seams: two are`;
-  return `no single move puts a joint on ${seams} ${apartStuds} studs apart, and the track's joints are ${studsText(pitchStuds)} apart`;
+  const seams = under === 2 ? "seams" : "two seams";
+  return `no single move · ${seams} ${apartStuds} studs apart, joints every ${pitchStuds}`;
 }
 
 function seamMoveClause(
@@ -1049,13 +1048,13 @@ function seamMoveClause(
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
   if (moves.square === 0) {
-    return "none of its ends faces across the seam, so no move puts a joint on it";
+    return "no move · no end faces across the seam";
   }
   if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
-    return "the seam is off the stud grid, so no move puts a joint on it";
+    return "no move · seam off the stud grid";
   }
   if (moves.onGrid === 0) {
-    return "its ends are off the stud grid, so no move puts a joint on the seam";
+    return "no move · ends off the stud grid";
   }
   if (moves.apartStuds > 0) return apartText(moves);
   return movesText(
