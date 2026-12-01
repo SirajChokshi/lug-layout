@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { CompilerEnvelope, CompilerError } from "@brr/schema/bundle";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
-import { decode } from "@brr/schema/decode";
+import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import { describe, expect, it } from "vitest";
 
 const CORPUS = new URL("../../test-fixtures/compiler-wire/", import.meta.url);
@@ -163,6 +163,10 @@ function withUnknownField(reply: unknown, pointer: Pointer): unknown {
   return copy;
 }
 
+function issuesOf(decoded: Decoded<unknown>): ReadonlyArray<Issue> {
+  return decoded.ok ? [] : decoded.issues;
+}
+
 function opOf(exchange: Exchange): keyof typeof CompilerReplies {
   const envelope = decode(CompilerEnvelope, exchange.request);
   if (!envelope.ok) throw new Error(`${exchange.name}: its request does not decode`);
@@ -191,13 +195,13 @@ const corpus: ReadonlyArray<Exchange> = readdirSync(CORPUS)
 
 describe("the compiler wire corpus Rust writes", () => {
   it.each(corpus)("$name: TypeScript's strict request schema accepts the request", (exchange) => {
-    expect(decode(CompilerEnvelope, exchange.request)).toMatchObject({ ok: true });
+    expect(issuesOf(decode(CompilerEnvelope, exchange.request))).toEqual([]);
   });
 
   it.each(corpus)(
     "$name: the reply decodes strictly with the schema it is read with",
     (exchange) => {
-      expect(decode(replySchema(exchange), exchange.reply)).toMatchObject({ ok: true });
+      expect(issuesOf(decode(replySchema(exchange), exchange.reply))).toEqual([]);
     },
   );
 
