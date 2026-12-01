@@ -60,7 +60,8 @@ import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type {
   IEditedWorld,
   IWorldSession,
-  MemberRecords,
+  KitContents,
+  WorldImportCredit,
   ModelFileOutcome,
   PlanContents,
   StoredContents,
@@ -182,6 +183,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  importedCredits(): ReadonlyArray<WorldImportCredit> {
+    return [];
+  }
+
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;
@@ -216,9 +221,9 @@ class BaseplateWorld implements IEditedWorld {
     return [{ path: "plan", message: "is not opened in this test" }];
   }
 
-  selectionContents(): Decoded<MemberRecords> {
+  selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [] } };
+    return { ok: true, value: { placements, track: [], placed: [], imported: [] } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {

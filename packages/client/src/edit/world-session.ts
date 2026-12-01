@@ -73,7 +73,8 @@ import { ViewCamera } from "../camera/view-camera.ts";
 import type { ICredits } from "../credits/credits-service.ts";
 import type {
   CreditsView,
-  CustomPartCredit,
+  ImportPartCredits,
+  PartFileCredit,
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
@@ -95,7 +96,7 @@ import { errorText } from "./error-text.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
-import { creditsForPlan, creditsForWorld } from "./world-credits.ts";
+import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
@@ -147,10 +148,16 @@ export interface StoredContents {
   readonly groups: GroupTable;
 }
 
-export interface PlanImport {
+export interface ModelImportCredit {
   readonly sha256: string;
   readonly credit: ModelCredit;
-  readonly customParts: ReadonlyArray<CustomPartCredit>;
+  readonly parts: ImportPartCredits;
+}
+
+export interface WorldImportCredit {
+  readonly sha256: string;
+  readonly credit: ModelCredit;
+  readonly parts: ImportPartCredits | null;
 }
 
 export interface MemberRecords {
@@ -159,9 +166,13 @@ export interface MemberRecords {
   readonly placed: ReadonlyArray<ModelCredit>;
 }
 
-export interface PlanContents extends MemberRecords {
+export interface KitContents extends MemberRecords {
+  readonly imported: ReadonlyArray<ModelImportCredit>;
+}
+
+export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
-  readonly imported: ReadonlyArray<PlanImport>;
+  readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
 
 export interface StoredPlan {
@@ -172,6 +183,7 @@ export interface StoredPlan {
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   placedCredits(): ReadonlyArray<ModelCredit>;
+  importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addImportedModel(file: LibraryImport, notice: ModelImportNotice): Promise<ModelFileOutcome>;
@@ -179,7 +191,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<ReadonlyArray<Issue>>;
-  selectionContents(): Decoded<MemberRecords>;
+  selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
 }
 
@@ -333,16 +345,16 @@ function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
   });
 }
 
-function bySha256(models: ReadonlyArray<PlanImport>): PlanImport[] {
+function bySha256<T extends { readonly sha256: string }>(models: ReadonlyArray<T>): T[] {
   const sorted = [...models];
   sorted.sort((a, b) => (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0));
   return sorted;
 }
 
-function byReference(parts: ReadonlyArray<CustomPartCredit>): CustomPartCredit[] {
-  const sorted = [...parts];
-  sorted.sort((a, b) => (a.reference < b.reference ? -1 : a.reference > b.reference ? 1 : 0));
-  return sorted;
+function byReference(parts: ReadonlyArray<PartFileCredit>): PartFileCredit[] {
+  const unique = [...new Map(parts.map((part) => [part.reference, part])).values()];
+  unique.sort((a, b) => (a.reference < b.reference ? -1 : a.reference > b.reference ? 1 : 0));
+  return unique;
 }
 
 interface OpenWorld {
@@ -978,8 +990,9 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
+      const imported = this.importedModelCredits(edited.importedCredits());
       const credits = this.credits.exportText(
-        creditsForWorld(await this.loadCredits(), edited.placedCredits()),
+        creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
       const contents = edited.contents();
       const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
@@ -1006,11 +1019,29 @@ export class WorldSession implements IWorldSession {
     shards: ReadonlyArray<WorldShardV2>,
     consists: ReadonlyArray<ConsistRecordV1>,
   ): ImportedFile[] {
-    return [...referencedImports(shards, consists)].map((sha256) => {
-      const file = this.importedFiles.get(sha256);
-      if (!file) throw new Error(`the imported file with sha256 ${sha256} isn't loaded`);
-      return file;
-    });
+    return [...referencedImports(shards, consists)].map((sha256) => this.loadedImport(sha256));
+  }
+
+  private loadedImport(sha256: string): ImportedFile {
+    const file = this.importedFiles.get(sha256);
+    if (!file) throw new Error(`the imported file with sha256 ${sha256} isn't loaded`);
+    return file;
+  }
+
+  private importedModelCredits(
+    models: ReadonlyArray<WorldImportCredit>,
+  ): ReadonlyArray<ImportedModelCredit> {
+    const unique = new Map(bySha256(models).map((model) => [model.sha256, model]));
+    return [...unique.values()].map((model) => ({
+      name: this.loadedImport(model.sha256).name,
+      sha256: model.sha256,
+      authors: [...new Set(model.credit.sections.map((section) => section.author))],
+      licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
+      parts:
+        model.parts === null
+          ? null
+          : { custom: byReference(model.parts.custom), library: byReference(model.parts.library) },
+    }));
   }
 
   importWorld(bytes: Uint8Array): Promise<boolean> {
@@ -1049,21 +1080,11 @@ export class WorldSession implements IWorldSession {
   private async packPlan(planId: string): Promise<ExportedWorld> {
     const read = this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
-    const { region, placements, track, placed, imported } = read.value;
-    const files = bySha256(imported).map((model) => {
-      const file = this.importedFiles.get(model.sha256);
-      if (!file) throw new Error(`the imported file with sha256 ${model.sha256} isn't loaded`);
-      return { model, file };
-    });
-    const credited: ImportedModelCredit[] = files.map(({ model, file }) => ({
-      name: file.name,
-      sha256: file.sha256,
-      authors: [...new Set(model.credit.sections.map((section) => section.author))],
-      licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
-      customParts: byReference(model.customParts),
-    }));
+    const { region, placements, track, placed, imported, trainImports } = read.value;
+    const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
+    const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(
-      creditsForPlan(await this.loadCredits(), placed, credited),
+      creditsForExport(await this.loadCredits(), placed, credited),
     );
     const shards = worldShardsV1(placements, track);
     const manifest = planManifest(
@@ -1082,7 +1103,7 @@ export class WorldSession implements IWorldSession {
         shards,
         credits,
         outputs,
-        imports: files.map(({ file }) => file),
+        imports: files,
       }),
     };
   }
@@ -1151,10 +1172,12 @@ export class WorldSession implements IWorldSession {
         if (!kitName.ok) throw new Error(issueText(kitName.issues));
         const read = this.editedWorld().selectionContents();
         if (!read.ok) throw new Error(issueText(read.issues));
-        const { placements, track, placed } = read.value;
+        const { placements, track, placed, imported } = read.value;
         const shards = worldShards(placements, track);
         const manifest = worldManifest(this.freshHeader(kitName.value), shards.map(shardEntry));
-        const credits = this.credits.exportText(creditsForWorld(await this.loadCredits(), placed));
+        const credits = this.credits.exportText(
+          creditsForExport(await this.loadCredits(), placed, this.importedModelCredits(imported)),
+        );
         const imports = this.loadedImports(shards, []);
         const bytes = this.repository.packArchive({
           manifest,
