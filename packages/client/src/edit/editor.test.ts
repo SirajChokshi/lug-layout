@@ -3030,18 +3030,30 @@ function partsLine(svg: string): string | undefined {
   return sheetTexts(svg).find((text) => text.startsWith("Parts list:"));
 }
 
-it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, for a plan holding a user's own LSynth hose", async () => {
+const NOT_COUNTED_ROW = "not counted (";
+
+function notCountedRows(csv: string | undefined): number {
+  return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
+}
+
+it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding 4557-1's LSynth string and a user's own LSynth hose", async () => {
   const { editor, backend, container } = await startImportingEditor();
+  const station = await importUserFile(
+    editor,
+    "4557-1.mpd",
+    new Uint8Array(await readFile(OFFICIAL_SET_WITH_LSYNTH_STRING)),
+  );
   const pump = await importUserFile(
     editor,
     "my-fuel-pump.ldr",
     new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
   );
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const { planId } = plans.drawTable({ minX: -1920, minZ: -1920, maxX: 3840, maxZ: 1920 });
   const place = placer(editor, backend);
-  await place(pump, 0, 0);
-  await place(pump, 0, 320);
+  await place(station, 0, 0);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
   editor.chooseItem(null);
   await supportChecked(editor);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
@@ -3054,16 +3066,22 @@ it("prints the parts list's own total on a plan's sheet, downloaded or saved in 
   });
   const saved = await editor.exportPlan(planId);
   const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
-  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 2 placements`;
+  const csvNotCounted = notCountedRows(bom.files.plainCsv);
+  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 3 placements, and ${csvNotCounted} items it can't count`;
 
   expect({
-    listed: bom.listed,
+    csvNotCounted,
     downloaded: partsLine(new TextDecoder().decode(downloaded.bytes)),
-    planFile: archive?.ok ? partsLine(archive.value.outputs["plan.svg"]) : archive,
+    planFile: archive?.ok
+      ? {
+          sheet: partsLine(archive.value.outputs["plan.svg"]),
+          csvNotCounted: notCountedRows(archive.value.outputs["parts.csv"]),
+        }
+      : archive,
   }).toEqual({
-    listed: { parts: 10, lines: bom.ldraw.length },
+    csvNotCounted: 2,
     downloaded: listed,
-    planFile: listed,
+    planFile: { sheet: listed, csvNotCounted: 2 },
   });
 }, 240_000);
 

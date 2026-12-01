@@ -169,6 +169,7 @@ export interface BillOfMaterials {
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly notCounted: ReadonlyArray<UncountedItem>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -361,6 +362,7 @@ export class BomService implements IBomService {
       ldraw,
       listed,
       uncounted: input.uncounted,
+      notCounted,
       lsynth,
       shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
       tables: input.tables,

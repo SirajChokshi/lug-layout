@@ -92,7 +92,7 @@ function sheetPartsList(planId: string, bom: BillOfMaterials): SheetPartsList {
     placements: bom.placements,
     parts: bom.listed.parts,
     lines: bom.listed.lines,
-    uncounted: bom.uncounted.length,
+    uncounted: bom.notCounted.length,
   };
 }
 
