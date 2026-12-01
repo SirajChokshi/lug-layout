@@ -7290,23 +7290,24 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
 }, 120_000);
 
 const GREEN_GROCER = "omr:10185-1";
-const MY_FIXED_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
-const MY_FIXED_TRACK_MODULE = [
-  "0 My track module (fixed)",
-  `0 Name: ${MY_FIXED_TRACK_MODULE_FILE}`,
-  "0 Author: Siraj Chokshi",
-  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  "1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
-  "1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
-  "",
-].join("\n");
+const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
+const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const MY_MILS_CORNER = "my-mils-corner.ldr";
+const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
+
+async function milsModule(editor: IEditor, file: string): Promise<string> {
+  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+}
+
+function startMilsEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+}
+
 const FILLED_TABLE = [-640, 0, 640].flatMap((x) => [-640, 0, 640].map((z) => [x, z] as const));
 
 it.each([
@@ -7319,12 +7320,7 @@ it.each([
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
-    hold: (editor: IEditor) =>
-      importUserFile(
-        editor,
-        MY_FIXED_TRACK_MODULE_FILE,
-        new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
-      ),
+    hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
@@ -7369,6 +7365,105 @@ it.each([
   },
   120_000,
 );
+
+it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
+  const { editor, backend, container, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const plate = await importUserFile(
+    editor,
+    "my-plate.ldr",
+    new TextEncoder().encode("1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat\n"),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(plate, 1280, 0);
+  await chosen(editor, BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hit = (await settledHover(editor, frame))?.placement?.hit;
+  const hint = toolHints(editor.snapshot()).detail;
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    hit: hit ? `${hit.part}: ${hit.partLabel} in ${hit.placed.label}` : null,
+    hint,
+    looseParts: shoppingLines(bom.shopping?.asParts)?.find(([section]) => section === "parts"),
+  }).toEqual({
+    hit: "ldraw:91405: Plate 16 x 16 with Underside Ribs in my-mils-straight.ldr",
+    hint: "Magnetic · 0° · 3811 Baseplate 32 x 32, Green overlaps Plate 16 x 16 with Underside Ribs in my-mils-straight.ldr",
+    looseParts: ["parts", [["91405 Plate 16 x 16 with Underside Ribs, Light Bluish Grey", 1, 1]]],
+  });
+}, 120_000);
+
+function cornerAcrossTheSeam(moves: string): string {
+  return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves}`;
+}
+
+it("offers no seam move that would pull a pinned model's pins out: my MILS corner across a seam gets its move alone, none while my own module is pinned to it, and the move again once that module is lifted", async () => {
+  const { editor, backend, container, frame } = await startMilsEditor();
+  const corner = await milsModule(editor, MY_MILS_CORNER);
+  const neighbours = [
+    await milsModule(editor, MY_MILS_STRAIGHT),
+    await milsModule(editor, MY_FIXED_TRACK_MODULE),
+  ];
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Room",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -3,
+    originChunkZ: -3,
+  });
+  for (const [name, x, width] of [
+    ["Table 1", 512, 768],
+    ["Table 2", 1280, 512],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 512, width, depth: 1024 }, heightMm: 750 });
+  }
+  const place = placer(editor, backend);
+  const seamMoves = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackSeam")
+      .map((issue) => issue.message);
+  };
+  await place(corner, 1600, 320);
+  const alone = await seamMoves();
+  const pinned = [];
+  for (const neighbour of neighbours) {
+    await chosen(editor, neighbour);
+    backend.aim(640, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const held = toolHints(editor.snapshot()).detail;
+    await place(neighbour, 640, 0);
+    pinned.push({ held, placed: posesOf(editor).length, moves: await seamMoves() });
+    editor.undo(0);
+    pinned.push({ lifted: posesOf(editor).length, moves: await seamMoves() });
+  }
+
+  const move = cornerAcrossTheSeam('Move 16 studs toward "Table 2".');
+  const none = cornerAcrossTheSeam("No move of the model alone keeps its connections.");
+  expect({ alone, pinned }).toEqual({
+    alone: [move],
+    pinned: [
+      {
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in",
+        placed: 2,
+        moves: [none],
+      },
+      { lifted: 1, moves: [move] },
+      {
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in",
+        placed: 2,
+        moves: [none],
+      },
+      { lifted: 1, moves: [move] },
+    ],
+  });
+}, 240_000);
 
 it("measures in studs and cm: a user's model reads its size held and selected, a drag lays a ruler, a click lays none, and Delete or Escape drops a ruler mid-drag before lifting a laid one", async () => {
   const { editor, backend, catalog } = await startEditor(
@@ -8029,11 +8124,7 @@ it("names the pillar that keeps a user's own track module at a table's outer edg
     side: "crew",
   });
   plans.updatePlan(planId, { maxReachMm: 750 });
-  const module = await importUserFile(
-    editor,
-    MY_FIXED_TRACK_MODULE_FILE,
-    new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
-  );
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
   await placer(editor, backend)(module, 2240, 1320);
   editor.chooseItem(null);
   const reach = async () => {

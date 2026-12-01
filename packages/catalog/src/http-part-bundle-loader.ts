@@ -729,7 +729,12 @@ function compiledPartAsset(
 ): { part: PartAsset; credits: ReadonlyArray<BundleCredit> } {
   const bytes = glb.slice().buffer;
   const { extras } = parseGlb(bytes, id).document;
-  const part = { id, title: id, role: COMPILED_PART_ROLE, bounds: extras.bounds } as const;
+  const part = {
+    id,
+    title: extras.ldraw.title,
+    role: COMPILED_PART_ROLE,
+    bounds: extras.bounds,
+  } as const;
   return {
     part: toPartAsset(part, bytes, studPrimitiveNames),
     credits: extras.sources.map((source) => ({
