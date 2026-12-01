@@ -13528,7 +13528,7 @@ it("prints the event's title and dates under a plan sheet's name once they're se
       "Plan 1",
       event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
-      "10 checks not made yet",
+      `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
