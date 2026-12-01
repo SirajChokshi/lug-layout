@@ -59,7 +59,7 @@ describe("the brick-layout module through its driver", () => {
     expect(await installer({ layout: { bytes }, compiler: null }).install()).toEqual({
       state: "loaded",
       protocol: LAYOUT_PROTOCOL,
-      plugins: [],
+      plugins: [{ id: "pins", format: 1 }],
     });
     expect(await installer().install()).toEqual({ state: "absent" });
   });

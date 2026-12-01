@@ -62,6 +62,7 @@ import {
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type LatticePose,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -7877,7 +7878,7 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
     pose,
     added: editor.snapshot().placements - before,
     pins,
-    loose: shoppingLines(bom.shopping?.asParts).find(([kind]) => kind === "parts"),
+    loose: shoppingLines(bom.shopping?.asParts)?.find(([kind]) => kind === "parts"),
   }).toEqual({
     hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds ${top.holes} × ${top.pin.title} to join ${MY_MILS_STRAIGHT}`,
     loose: ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 6, 1]]],
