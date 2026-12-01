@@ -1,7 +1,7 @@
 use brick_math::affine::Vec3;
 use brick_math::identify::sixteenths;
 
-use super::{
+use crate::model::{
     column, direction_code, Bounding, Connector, Gender, GenericMatch, SectionShape, Shape, Source,
     Status,
 };

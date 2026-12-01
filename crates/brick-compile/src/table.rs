@@ -353,11 +353,12 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+
     use crate::flatten::Flattener;
     use crate::lattice::AxisPose;
     use crate::library::Library;
     use crate::Lod;
+    use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
 
     struct Files(HashMap<String, String>);
 

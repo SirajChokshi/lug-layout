@@ -1,0 +1,11 @@
+[package]
+name = "brick-connect"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+brick-math.workspace = true
+
+[lints]
+workspace = true

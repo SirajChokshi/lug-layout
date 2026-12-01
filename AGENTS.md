@@ -34,6 +34,7 @@ packages/
   compile-wasm          generated from crates/brick-compile-wasm. Never hand-edit.
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig
+                        brick-connect (lib): the connector model (LDCad SNAP shapes, faces) and its one exact mating rule
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.
 tools/rust-comment-check  no-comments check for Rust sources

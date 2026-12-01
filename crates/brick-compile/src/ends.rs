@@ -1,5 +1,5 @@
-use crate::connect::{column, Connector, Shape};
 use crate::flatten::Triangle;
+use brick_connect::{column, Connector, Shape};
 use brick_math::affine::Vec3;
 use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;

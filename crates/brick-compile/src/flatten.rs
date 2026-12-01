@@ -5,8 +5,9 @@ use std::rc::Rc;
 use crate::ldraw::{self, ExactNumbers, LdrawFile, Line, Winding};
 use crate::library::{resolve_reference, Library, Lod};
 use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::{PieceMap, NO_PIECE};
+use crate::pieces::PieceMap;
 use crate::round::{unit_round, UnitShape};
+use brick_connect::NO_PIECE;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
 

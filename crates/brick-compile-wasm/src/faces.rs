@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::connect::{FaceSection, Gender, SnapShape};
 use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
 
 use crate::frame::Request;
+use brick_connect::{FaceSection, Gender, SnapShape};
 
 const INSTANCE_PARTS: &str = "faceParts";
 const PART_STARTS: &str = "faceStarts";

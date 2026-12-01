@@ -2,10 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use super::{
-    joined_pieces, mating_faces, Extraction, Gender, MatingFace, Source, Status, Unreadable,
-    WithheldFace,
-};
+use super::{Extraction, WithheldFace};
+use brick_connect::{joined_pieces, mating_faces, Gender, MatingFace, Source, Status, Unreadable};
 
 const FREE_AXIS: i64 = -1;
 

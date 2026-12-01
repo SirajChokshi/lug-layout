@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
+brick-connect.workspace = true
 brick-compile.workspace = true
 brick-math.workspace = true
 serde.workspace = true

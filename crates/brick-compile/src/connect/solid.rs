@@ -1136,7 +1136,7 @@ impl Solid {
         surfaces: Vec<RoundSurface>,
         size: f64,
     ) -> Self {
-        let pieces = vec![crate::pieces::NO_PIECE; triangles.len()];
+        let pieces = vec![brick_connect::NO_PIECE; triangles.len()];
         Self::indexed(triangles, &pieces, &[], surfaces, CellSize(size))
     }
 
@@ -3107,7 +3107,7 @@ mod tests {
             full: true,
             arcs: None,
             facing: Some(1.0),
-            piece: crate::pieces::NO_PIECE,
+            piece: brick_connect::NO_PIECE,
         }
     }
 
