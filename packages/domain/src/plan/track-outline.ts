@@ -471,6 +471,28 @@ export class TrackOutline {
     return false;
   }
 
+  endFacingOff(edges: Float64Array, edge: number): Sign {
+    const alongX = edges[edge + EDGE_AXIS] === ALONG_X;
+    const line = edges[edge + EDGE_LINE] ?? Number.NaN;
+    const across = alongX ? AT_Z : AT_X;
+    const along = alongX ? AT_X : AT_Z;
+    const ends = this.placedEnds();
+    for (let e = 0; e < ends.heading.length; e++) {
+      const heading = ends.heading[e] ?? -1;
+      if (!seamNormal(heading, alongX)) continue;
+      const at = 2 * e;
+      if (ends.exact[at + across] !== 1 || ends.coordinates[at + across] !== line) continue;
+      if (!this.endWithin(ends, e, along, edges, edge)) continue;
+      const facing: Sign = heading === (alongX ? QUARTER_TURN_16 : 0) ? 1 : -1;
+      let behind = true;
+      for (let k = 0; k < ends.heading.length && behind; k++) {
+        behind = k === e || endSign(ends, k, across, line) === -facing;
+      }
+      if (behind) return facing;
+    }
+    return 0;
+  }
+
   squareEnds(seamAxis: number): SquareEnds {
     const alongX = seamAxis === ALONG_X;
     const across = alongX ? AT_Z : AT_X;
