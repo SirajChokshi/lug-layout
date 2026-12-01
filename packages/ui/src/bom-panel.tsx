@@ -265,6 +265,23 @@ export function BomPanel({
               </ul>
             </details>
           )}
+          {bom.lsynth.length > 0 && (
+            <details data-kind="lsynth" open>
+              <summary>Hoses and strings ({integer.format(bom.lsynth.length)})</summary>
+              <ul>
+                {bom.lsynth.map((line) => (
+                  <li
+                    key={`${line.source} ${line.label} ${line.ldrawColor}`}
+                    data-lsynth={line.label}
+                  >
+                    {line.quantity}× {line.label} colour {line.ldrawColor} in {line.source}: no real
+                    part to buy, so its {integer.format(line.segmentsNotCounted)} LSynth segments
+                    aren't counted
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {bom.rebrickable.thirdParty.length > 0 && (
             <details data-kind="thirdPartyParts" open>
               <summary>

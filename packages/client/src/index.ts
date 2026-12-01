@@ -500,6 +500,8 @@ export type {
   BomScope,
   IBomService,
   IBomSource,
+  LsynthInput,
+  LsynthLine,
   OwnVsBuyReport,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";

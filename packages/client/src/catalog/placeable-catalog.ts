@@ -18,6 +18,7 @@ import type {
   ImportReport,
   ImportResult,
   LayoutPart,
+  LsynthElementLine,
   ModelBake,
   PlacedImport,
   PlacementListener,
@@ -177,6 +178,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   playModel(placeable: Placeable): PlayModel | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
+  lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
   customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
@@ -390,6 +392,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
+  private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
@@ -834,6 +837,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(file, model, result, label);
     this.importedTracks.set(added.placeable, result.track);
     this.customPartsById.set(added.placeable.id, customPartCredits(result.report));
+    this.lsynthById.set(added.placeable.id, result.lsynth);
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
   }
 
@@ -906,6 +910,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): CheckedStuds {
     const reports = { report: result.report, studio: result.studio ?? null };
     this.customPartsById.set(pending.id, customPartCredits(result.report));
+    this.lsynthById.set(pending.id, result.lsynth);
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
@@ -983,6 +988,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection> {
     return this.notDrawnSections.get(placeable) ?? [];
+  }
+
+  lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
+    return this.lsynthById.get(placeable.id) ?? [];
   }
 
   customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null {

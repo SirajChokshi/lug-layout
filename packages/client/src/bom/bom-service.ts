@@ -1,5 +1,5 @@
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
-import type { BundleLod, NotDrawnSection } from "@brr/schema/bundle";
+import { isCustomPartId, type BundleLod, type NotDrawnSection } from "@brr/schema/bundle";
 import {
   brickLinkWantedListXml,
   catalogOf,
@@ -18,6 +18,7 @@ import {
   type UncountedItem,
   type UnknownOwnedPart,
 } from "@brr/domain";
+import type { LsynthElementLine } from "@brr/import";
 import { inject, injectable } from "inversify";
 import type { ShoppingList } from "./shopping-list.ts";
 
@@ -44,12 +45,50 @@ export function sceneRegion(scope: BomScope): PlacementRegion | null {
   }
 }
 
+export interface LsynthInput {
+  readonly sourceId: string;
+  readonly source: string;
+  readonly label: string;
+  readonly ldrawColor: number;
+  readonly quantity: number;
+  readonly segments: ReadonlyArray<BomLine>;
+}
+
+export interface LsynthLine {
+  readonly sourceId: string;
+  readonly source: string;
+  readonly label: string;
+  readonly ldrawColor: number;
+  readonly quantity: number;
+  readonly segmentsNotCounted: number;
+}
+
+export function lsynthInputs(
+  model: { readonly id: string; readonly label: string },
+  lines: ReadonlyArray<LsynthElementLine>,
+  placements: number,
+): ReadonlyArray<LsynthInput> {
+  return lines.map((line) => ({
+    sourceId: model.id,
+    source: model.label,
+    label: line.label,
+    ldrawColor: line.ldrawColor,
+    quantity: line.count * placements,
+    segments: line.segments.map((segment) => ({
+      part: segment.partId,
+      ldrawColor: segment.ldrawColor,
+      quantity: segment.instances * placements,
+    })),
+  }));
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
   readonly placements: number;
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly lsynth: ReadonlyArray<LsynthInput>;
   readonly shopping: ShoppingList | null;
 }
 
@@ -111,6 +150,7 @@ export interface BillOfMaterials {
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
+  readonly lsynth: ReadonlyArray<LsynthLine>;
   readonly shopping: ShoppingList | null;
 }
 
@@ -130,6 +170,74 @@ export interface IBomService {
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
+
+function lineKey(part: string, ldrawColor: number): string {
+  return `${part}\u0000${ldrawColor}`;
+}
+
+function buyable(part: string, crosswalk: Crosswalk): boolean {
+  if (isCustomPartId(part)) return false;
+  const entry = crosswalk.parts.get(part);
+  return (
+    entry !== undefined &&
+    (entry.rebrickable !== null || entry.bricklink !== null || (entry.components?.length ?? 0) > 0)
+  );
+}
+
+function withoutLsynthSegments(
+  lines: ReadonlyArray<BomLine>,
+  lsynth: ReadonlyArray<LsynthInput>,
+  crosswalk: Crosswalk,
+): { readonly lines: ReadonlyArray<BomLine>; readonly lsynth: ReadonlyArray<LsynthLine> } {
+  const removed = new Map<string, number>();
+  const listed = lsynth.flatMap(({ segments, ...element }): LsynthLine[] => {
+    let segmentsNotCounted = 0;
+    for (const segment of segments) {
+      if (buyable(segment.part, crosswalk)) continue;
+      const key = lineKey(segment.part, segment.ldrawColor);
+      removed.set(key, (removed.get(key) ?? 0) + segment.quantity);
+      segmentsNotCounted += segment.quantity;
+    }
+    return segmentsNotCounted === 0 ? [] : [{ ...element, segmentsNotCounted }];
+  });
+  const kept = lines.flatMap((line) => {
+    const quantity = line.quantity - (removed.get(lineKey(line.part, line.ldrawColor)) ?? 0);
+    return quantity > 0 ? [{ ...line, quantity }] : [];
+  });
+  return { lines: kept, lsynth: listed };
+}
+
+function shoppingWithoutSegments(
+  shopping: ShoppingList | null,
+  lsynth: ReadonlyArray<LsynthLine>,
+): ShoppingList | null {
+  if (shopping === null || lsynth.length === 0) return shopping;
+  const segments = new Map<string, number>();
+  for (const line of lsynth) {
+    segments.set(line.sourceId, (segments.get(line.sourceId) ?? 0) + line.segmentsNotCounted);
+  }
+  const counted = (groups: ShoppingList["asSets"]): ShoppingList["asSets"] =>
+    groups.map((group) => ({
+      ...group,
+      lines: group.lines.map((line) => {
+        const notCounted = segments.get(line.id);
+        return notCounted === undefined || line.quantity === 0
+          ? line
+          : { ...line, partsEach: line.partsEach - notCounted / line.quantity };
+      }),
+    }));
+  return { asSets: counted(shopping.asSets), asParts: counted(shopping.asParts) };
+}
+
+function lsynthUncounted(line: LsynthLine): UncountedItem {
+  return {
+    source: line.source,
+    item: line.label,
+    ldrawColor: line.ldrawColor,
+    quantity: line.quantity,
+    reason: `LSynth hose or string, no real part to buy: its ${line.segmentsNotCounted} segments aren't counted`,
+  };
+}
 
 function catalogViews(
   resolved: ReadonlyArray<ResolvedLine>,
@@ -167,17 +275,23 @@ export class BomService implements IBomService {
   async billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials> {
     const input = source.bomInput(scope);
     const { crosswalk, disclaimer } = await this.crosswalkOf(input.lod);
-    const ldraw = input.counter.lines();
+    const { lines: ldraw, lsynth } = withoutLsynthSegments(
+      input.counter.lines(),
+      input.lsynth,
+      crosswalk,
+    );
+    const listed = [...input.uncounted, ...lsynth.map(lsynthUncounted)];
     return {
       name: input.name,
       scope,
       lod: input.lod,
       placements: input.placements,
-      parts: input.counter.total(),
+      parts: ldraw.reduce((total, line) => total + line.quantity, 0),
       ldraw,
       uncounted: input.uncounted,
-      shopping: input.shopping,
-      ...catalogViews(resolveLines(ldraw, crosswalk), input.uncounted, crosswalk, disclaimer),
+      lsynth,
+      shopping: shoppingWithoutSegments(input.shopping, lsynth),
+      ...catalogViews(resolveLines(ldraw, crosswalk), listed, crosswalk, disclaimer),
     };
   }
 

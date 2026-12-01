@@ -122,6 +122,7 @@ import {
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import {
+  lsynthInputs,
   notDrawnItems,
   type BomInput,
   type BomScope,
@@ -5295,6 +5296,10 @@ export class Editor implements IEditor, IEditedWorld {
         const placeable = placeables[refId];
         if (!placeable) return [];
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
+      }),
+      lsynth: [...placedCounts].flatMap(([refId, count]) => {
+        const placeable = placeables[refId];
+        return placeable ? lsynthInputs(placeable, this.catalog.lsynth(placeable), count) : [];
       }),
       shopping: this.shoppingList(colors, placedCounts, pieceCounts),
     };

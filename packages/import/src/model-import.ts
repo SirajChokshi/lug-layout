@@ -56,6 +56,7 @@ import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirr
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
+import { lsynthElementLines, lsynthInstances, type LsynthElementLine } from "./lsynth.ts";
 import { TimeSpent } from "./time-spent.ts";
 import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import {
@@ -264,6 +265,7 @@ export interface ImportResult {
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
   readonly track: ImportedTrack;
+  readonly lsynth: ReadonlyArray<LsynthElementLine>;
   readonly studio?: StudioReport;
 }
 
@@ -388,7 +390,7 @@ interface ImportLibrary extends LibraryFiles {
 }
 
 interface Assembled {
-  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track"> & {
+  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track" | "lsynth"> & {
     readonly report: Omit<
       ImportReport,
       | "bakeRounds"
@@ -614,6 +616,11 @@ export class ModelImportEngine {
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
+    const lsynth = lsynthElementLines(
+      lsynthInstances(job.text, read),
+      (instance) => drawnPartId(read, custom.parts, assembled.drawn, instance),
+      read.instanceColor,
+    );
     const loading = Promise.all(
       assembled.result.partIds.map(
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
@@ -632,6 +639,7 @@ export class ModelImportEngine {
       const { report, ...shape } = assembled.result;
       onPlaced({
         ...shape,
+        lsynth,
         sections: report.sections,
         connectors: loadedConnectors(loads),
         refusedConnectorRecords: refusedRecords(shape.partIds, loads),
@@ -657,6 +665,7 @@ export class ModelImportEngine {
       connectors,
       bake: baked.bake,
       track,
+      lsynth,
       report: {
         ...assembled.result.report,
         withoutConnectorRecords: assembled.result.partIds.filter(
@@ -1400,6 +1409,18 @@ function isDrawable(
   part: PartResolution,
 ): part is Extract<PartResolution, { kind: "bundle" | "compiled" | "custom" }> {
   return part.kind === "bundle" || part.kind === "compiled" || part.kind === "custom";
+}
+
+function drawnPartId(
+  read: Pick<ModelRead, "instancePart">,
+  parts: ReadonlyArray<PartResolution>,
+  drawn: Uint8Array,
+  instance: number,
+): string | null {
+  const resolved = parts[read.instancePart[instance] ?? -1];
+  return drawn[instance] === 1 && resolved !== undefined && isDrawable(resolved)
+    ? resolved.partId
+    : null;
 }
 
 function assemble(

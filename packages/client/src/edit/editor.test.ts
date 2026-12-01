@@ -55,6 +55,7 @@ import {
   type TrackEndMarker,
 } from "@brr/render";
 import {
+  BomCounter,
   CandidatePoses,
   MateReport,
   modelEnd,
@@ -163,7 +164,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
-import type { BomScope } from "../bom/bom-service.ts";
+import type { BomScope, IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -2694,6 +2695,127 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
 
+const OFFICIAL_SET_WITH_LSYNTH_STRING = new URL(
+  "../../../import/test-data/4557-1.mpd",
+  import.meta.url,
+);
+const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
+  "../../../import/test-data/my-fuel-pump.ldr",
+  import.meta.url,
+);
+const LSYNTH_SEGMENT_PARTS = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?$/u;
+
+it("lists an official set's LSynth string and a user's own LSynth hose once each as having no real part to buy, rather than counting their segments as parts", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const station = await importUserFile(
+    editor,
+    "4557-1.mpd",
+    new Uint8Array(await readFile(OFFICIAL_SET_WITH_LSYNTH_STRING)),
+  );
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const place = placer(editor, backend);
+  await place(station, 0, 0);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  const segmentsCounted = bom.ldraw
+    .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+    .map((line) => `${line.quantity}× ${line.part}`);
+  const plainCsvRows = bom.files.plainCsv.split("\r\n").filter((row) => row.includes("LSynth"));
+
+  expect(editor.snapshot().placements).toBe(3);
+  expect({
+    hosesAndStrings: bom.lsynth.map(({ label, ldrawColor, quantity, segmentsNotCounted }) => ({
+      label,
+      ldrawColor,
+      quantity,
+      segmentsNotCounted,
+    })),
+    segmentsCounted,
+    customParts: bom.rebrickable.custom.map((line) => line.part),
+    plainCsvRows: plainCsvRows.length,
+    myModels: (bom.shopping?.asSets ?? [])
+      .flatMap((group) => group.lines)
+      .map((line) => [line.label, line.partsEach, line.quantity]),
+  }).toEqual({
+    hosesAndStrings: [
+      {
+        label: "Short Straight String Segment",
+        ldrawColor: 0,
+        quantity: 1,
+        segmentsNotCounted: 89,
+      },
+      { label: "HOSE_FLEXIBLE_8.5L", ldrawColor: 0, quantity: 2, segmentsNotCounted: 100 },
+    ],
+    segmentsCounted: [],
+    customParts: [],
+    plainCsvRows: 2,
+    myModels: [
+      ["4557-1 Freight Loading Station (1999)", 233, 1],
+      ["my-fuel-pump.ldr", 5, 2],
+    ],
+  });
+}, 240_000);
+
+it("keeps the real parts an LSynth band is built from in the parts list, such as Technic chain links, and leaves out only segments no catalog sells", async () => {
+  const { container } = await startEditor([]);
+  const chainLink = "ldraw:3711";
+  const hoseSegment = "custom:0123456789ab/my-hoses - ls51.dat";
+  const counter = new BomCounter([chainLink, hoseSegment], [0]);
+  counter.add(0, 0, 40);
+  counter.add(1, 0, 30);
+  const source: IBomSource = {
+    bomInput: () => ({
+      name: "my-chain-and-hose",
+      lod: "standard",
+      placements: 1,
+      counter,
+      uncounted: [],
+      lsynth: [
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          label: "TECHNIC_CHAIN",
+          ldrawColor: 0,
+          quantity: 1,
+          segments: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+        },
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          label: "Hose middle piece",
+          ldrawColor: 0,
+          quantity: 1,
+          segments: [{ part: hoseSegment, ldrawColor: 0, quantity: 30 }],
+        },
+      ],
+      shopping: null,
+    }),
+  };
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
+
+  expect({ parts: bom.parts, ldraw: bom.ldraw, lsynth: bom.lsynth }).toEqual({
+    parts: 40,
+    ldraw: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+    lsynth: [
+      {
+        sourceId: "import:my-chain-and-hose",
+        source: "my-chain-and-hose.ldr",
+        label: "Hose middle piece",
+        ldrawColor: 0,
+        quantity: 1,
+        segmentsNotCounted: 30,
+      },
+    ],
+  });
+}, 120_000);
+
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
   const saving = await startImportingEditor();
   const savingPlans = saving.container.get(PLAN_SERVICE);
@@ -5115,6 +5237,7 @@ function refusedBake(fileName: string): ImportResult {
     connectors: [],
     bake: null,
     track: { parts: [], pieces: [], placed: [] },
+    lsynth: [],
   };
 }
 
@@ -6068,6 +6191,7 @@ class BakedRecordImporter implements IModelImporter {
       compiled: [],
       connectors: [],
       track: { parts: [], pieces: [], placed: [] },
+      lsynth: [],
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
