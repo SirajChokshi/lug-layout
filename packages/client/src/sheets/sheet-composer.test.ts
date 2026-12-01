@@ -105,6 +105,7 @@ function square(x: number, z: number, side: number): SheetPlacement["rings"] {
 function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
   return {
     name: REGION.name,
+    event: null,
     originX: 0,
     originZ: 0,
     room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
@@ -115,7 +116,13 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     ramps: [],
     placements,
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
-    verdict: { buildable: true, issues: 0, unmeasured: 0, notChecked: [], unchecked: null },
+    verdict: {
+      buildable: true,
+      issues: { errors: 0, warnings: 0 },
+      unmeasured: 0,
+      notChecked: [],
+      unchecked: null,
+    },
     disclaimer: "Not affiliated with any brick maker.",
   };
 }
