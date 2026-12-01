@@ -1,6 +1,8 @@
 import {
+  CHUNK_LDU,
   EDITOR,
   EDITOR_CAMERA,
+  lduFromMm,
   mainThreadModules,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
@@ -146,6 +148,45 @@ function fillTables() {
   return { disabled: button.disabled, tooltip: button.title };
 }
 
+function centredWithin(minLdu: number, lengthMm: number, targetLdu: number): boolean {
+  return Math.abs(targetLdu - minLdu - (minLdu + lduFromMm(lengthMm) - targetLdu)) <= CHUNK_LDU;
+}
+
+it("New plan here puts the middle of the view at the middle of its room, to the nearest chunk", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const rooms = [
+    { x: 5000, z: -3000, width: "4000", depth: "3000" },
+    { x: -12345, z: 777, width: "1800", depth: "6000" },
+  ].map(({ x, z, width, depth }) => {
+    container.get(EDITOR_CAMERA).lookAt(x, z, false);
+    renderPanel(container);
+    for (const [name, value] of [
+      ["room-width", width],
+      ["room-depth", depth],
+    ] as const) {
+      fireEvent.change(namedField(name), { target: { value } });
+      fireEvent.blur(namedField(name));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+    cleanup();
+    const plan = plans.plans().at(-1);
+    if (!plan) throw new Error("no plan was made");
+    plans.removePlan(plan.id);
+    return [
+      centredWithin(plan.originChunkX * CHUNK_LDU, plan.footprint.roomWidthMm, x),
+      centredWithin(plan.originChunkZ * CHUNK_LDU, plan.footprint.roomDepthMm, z),
+      plan.footprint.roomWidthMm,
+      plan.footprint.roomDepthMm,
+    ];
+  });
+
+  expect(rooms).toEqual([
+    [true, true, 4000, 3000],
+    [true, true, 1800, 6000],
+  ]);
+});
+
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -158,4 +199,40 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
     empty: { disabled: true, tooltip: "Hold a baseplate" },
     holding: { disabled: false, tooltip: "" },
   });
+});
+
+it("renames the plan in place on Enter or blur, and keeps its name on Escape or a blank", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  const named = () => ({
+    plan: plans.plans()[0]?.name,
+    field: field("Plan name").value,
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[0],
+  });
+  const steps = [named()];
+
+  fireEvent.change(field("Plan name"), { target: { value: "Winter show" } });
+  fireEvent.keyDown(field("Plan name"), { key: "Escape" });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: "   " } });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: "Winter show" } });
+  fireEvent.keyDown(field("Plan name"), { key: "Enter" });
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: " Winter show hall " } });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+
+  const kept = { plan: "Plan 1", field: "Plan 1", glance: "Plan 1" };
+  expect(steps).toEqual([
+    kept,
+    kept,
+    kept,
+    { plan: "Winter show", field: "Winter show", glance: "Winter show" },
+    { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
+  ]);
 });

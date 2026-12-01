@@ -1,14 +1,27 @@
 import type { BundleModelEntry } from "@brr/schema/bundle";
 
+const SET_MODEL_NAME = /^(?<number>\d+-\d+)(?!\d)(?<variant>.*)$/u;
+const VARIANT_SEPARATORS = /[\s_.-]+/gu;
+
 export function modelLabel(
   entry: Pick<BundleModelEntry, "name" | "origin" | "set" | "sections">,
 ): string {
   if (entry.origin === "generated") return entry.sections[0]?.title ?? entry.name;
-  return entry.set ? `${entry.name} ${entry.set.name} (${entry.set.year})` : entry.name;
+  if (!entry.set) return entry.name;
+  const named = SET_MODEL_NAME.exec(entry.name)?.groups;
+  const variant = (named?.["variant"] ?? "").replace(VARIANT_SEPARATORS, " ").trim();
+  const title = `${named?.["number"] ?? entry.name} ${entry.set.name}`;
+  return `${variant === "" ? title : `${title}, ${variant}`} (${entry.set.year})`;
 }
 
 const YEAR_SUFFIX = / \(\d{4}\)$/u;
 
 export function withoutYear(label: string): string {
   return label.replace(YEAR_SUFFIX, "");
+}
+
+export function consistLabel(vehicleLabels: ReadonlyArray<string>): string {
+  const [lead, ...behind] = vehicleLabels;
+  const name = withoutYear(lead ?? "");
+  return behind.length === 0 ? name : `${name} + ${behind.length}`;
 }

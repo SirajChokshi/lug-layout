@@ -1,37 +1,59 @@
 {
   "format": "brr.shard",
   "placements": [
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -960, "yPlates": 0, "z": -640 },
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -320, "yPlates": 0, "z": -640 }
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -1920, "yPlates": 0, "z": -640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -1280, "yPlates": 0, "z": -640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -640, "yPlates": 0, "z": -640 }
   ],
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "superChunk": [-1, -1],
   "track": [
     {
       "heading": 0,
       "index": 0,
+      "position": ["-64", "0", "0", "0", "-40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 1,
+      "position": ["-48", "0", "0", "0", "-40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 2,
+      "position": ["-32", "0", "0", "0", "-40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 3,
       "position": ["-16", "0", "0", "0", "-40", "0", "0", "0"],
       "ref": "ldraw:74746",
       "yPlates": 0
     },
     {
       "heading": 13,
-      "index": 17,
-      "position": ["-16", "-40", "0", "0", "0", "0", "0", "0"],
+      "index": 29,
+      "position": ["-64", "-40", "0", "0", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 14,
-      "index": 18,
-      "position": ["-16", "0", "-40", "0", "0", "0", "0", "0"],
+      "index": 30,
+      "position": ["-64", "0", "-40", "0", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 15,
-      "index": 19,
-      "position": ["-16", "0", "0", "-40", "0", "0", "0", "0"],
+      "index": 31,
+      "position": ["-64", "0", "0", "-40", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     }

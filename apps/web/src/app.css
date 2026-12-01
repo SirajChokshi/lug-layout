@@ -198,6 +198,27 @@ footer {
   anchor-scope: --tool-button;
 }
 
+.skip-links a {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--layer-overlay);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--text-on-accent);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.skip-links a:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .tool-tip {
   display: none;
   position: fixed;
@@ -689,6 +710,14 @@ footer {
   flex: 1;
   min-width: 0;
   font: inherit;
+}
+
+.plan-name {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--space-2);
+  font: inherit;
+  font-weight: 600;
 }
 
 .table-type-new {
@@ -2010,11 +2039,19 @@ footer a {
   color: var(--text-primary);
 }
 
+.print-sheets .plan-grid {
+  grid-template-columns: repeat(2, minmax(max-content, 1fr));
+}
+
 .print-sheets select {
   font: inherit;
   font-size: var(--text-small);
   width: 100%;
-  min-width: 0;
+}
+
+.print-sheets .mm-field input {
+  width: 0;
+  min-width: 100%;
 }
 
 .sheet-layers {
