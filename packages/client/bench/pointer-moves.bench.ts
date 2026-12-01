@@ -56,6 +56,7 @@ const TABLE_END_X = 6400;
 const OFF_PLAN_Z = -9600;
 const NEAR_ENDS_Z = 12800;
 const BETWEEN_Z = 19200;
+const ON_LINE_Z = 22400;
 const LINES_APART_LDU = 640;
 const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
@@ -512,6 +513,24 @@ async function moves(): Promise<(i: number) => void> {
       editor.chooseItem(CROSSOVER);
       return (i) => {
         aimAt(-3200 + (i % 37) * 53.1, BETWEEN_Z + ((i % 7) - 3) * 23.7);
+        editor.pointerMove(0, 0);
+      };
+    }
+    case "crossover-on-line": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, ON_LINE_Z],
+        [-1920, ON_LINE_Z],
+        [0, ON_LINE_Z],
+      ]);
+      stroke([
+        [-3840, ON_LINE_Z + LINES_APART_LDU],
+        [-3200, ON_LINE_Z + LINES_APART_LDU],
+      ]);
+      editor.dropTrackEnd();
+      editor.chooseItem(CROSSOVER);
+      return (i) => {
+        aimAt(-3680 + (i % 61) * 59.3, ON_LINE_Z + ((i % 5) - 2) * 13.7);
         editor.pointerMove(0, 0);
       };
     }

@@ -139,6 +139,19 @@ function gestureView(drag: GestureView): HintView {
         detail: drag.refusal,
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
+    case "train": {
+      const drops = drag.onRails && drag.refusal === null;
+      return {
+        tone: drag.refusal === null ? "select" : "warn",
+        title: `Moving ${tallyText(drag)}`,
+        detail: drag.refusal ?? (drag.onRails ? railDetail(null) : null),
+        hints: [
+          gesture("Release", drops ? "drop" : "leave it"),
+          key("rotate", "turn round"),
+          key("cancel", "cancel"),
+        ],
+      };
+    }
     default: {
       const unhandled: never = drag;
       throw new Error(`unhandled gesture ${String(unhandled)}`);
@@ -156,6 +169,11 @@ const SEARCH_TIMED_OUT = "search timed out";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
+}
+
+function replacedText(replaces: number, newOpenEnds: number): string {
+  const replaced = `replaces ${pieces(replaces)}`;
+  return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
 }
 
 function blockedJoinText(block: TrackBlockView | null): string {
@@ -378,7 +396,7 @@ function heldPieceView(track: TrackView): HintView | null {
   const fit = blocked
     ? `would ${trackBlockText(blocked)}`
     : held.replaces > 0
-      ? `replaces ${pieces(held.replaces)}`
+      ? replacedText(held.replaces, held.newOpenEnds)
       : held.snapped
         ? "attaches exactly"
         : null;
@@ -764,9 +782,10 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail: snapshot.selectionRefusal ?? snapshot.selectionNote ?? "on the rails",
           hints: [
+            gesture("Drag", "move"),
             key("delete", "delete"),
             key("duplicate", "place more"),
             key("focus", "frame"),
@@ -795,7 +814,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??

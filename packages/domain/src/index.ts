@@ -226,6 +226,7 @@ export {
   regionAroundEach,
   regionOriginX,
   regionOriginZ,
+  roomOriginCentredOn,
   roomRect,
   studsInside,
   type LduRect,
