@@ -51,6 +51,8 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
+    brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_count_held_poses: take("brr_layout_count_held_poses"),
   };
   return exports;
 }

@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 3;
+export const LAYOUT_PROTOCOL = 4;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -14,6 +14,7 @@ const BAD_POSE = -12;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
+const POSE_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
@@ -37,6 +38,8 @@ export interface LayoutExports {
   readonly brr_layout_unplace: Call;
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
+  readonly brr_layout_count_held: Call;
+  readonly brr_layout_count_held_poses: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -58,6 +61,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_unplace",
   "brr_layout_propose",
   "brr_layout_propose_held",
+  "brr_layout_count_held",
+  "brr_layout_count_held_poses",
 ];
 
 export interface LayoutPluginInfo {
@@ -87,9 +92,12 @@ export interface KernelPose {
   readonly rot: number;
 }
 
-export interface KernelHeld {
+export interface KernelHeldPart {
   readonly placement: number;
   readonly part: number;
+}
+
+export interface KernelHeld extends KernelHeldPart {
   readonly pose: KernelPose;
 }
 
@@ -226,6 +234,44 @@ export class LayoutKernel {
     if (completions === UNKNOWN_PART) return "unknown-part";
     if (completions < 0) throw this.failure(completions);
     return this.proposals(completions);
+  }
+
+  countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {
+    const { pose } = held;
+    const count = this.exports.brr_layout_count_held(
+      held.placement,
+      ...partHalves(held.part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      ...near.min,
+      ...near.max,
+    );
+    if (count === UNKNOWN_PART) return "unknown-part";
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  countHeldPoses(
+    held: KernelHeldPart,
+    poses: Int32Array,
+    near: KernelRegion,
+  ): Uint32Array | "unknown-part" {
+    if (poses.length % POSE_WORDS !== 0) {
+      throw new RangeError(`${poses.length} words are not whole poses of ${POSE_WORDS} words`);
+    }
+    this.stageWords(new Uint32Array(poses.buffer, poses.byteOffset, poses.length));
+    const count = this.exports.brr_layout_count_held_poses(
+      held.placement,
+      ...partHalves(held.part),
+      poses.length / POSE_WORDS,
+      ...near.min,
+      ...near.max,
+    );
+    if (count === UNKNOWN_PART) return "unknown-part";
+    if (count < 0) throw this.failure(count);
+    return new Uint32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, count);
   }
 
   private proposals(completions: number): KernelProposals {

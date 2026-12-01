@@ -26,6 +26,22 @@ pub struct Held {
     pub pose: LatticePose,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldPart {
+    pub placement: PlacementId,
+    pub part: PartKey,
+}
+
+impl HeldPart {
+    pub fn at(self, pose: LatticePose) -> Held {
+        Held {
+            placement: self.placement,
+            part: self.part,
+            pose,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct World {
     parts: FxHashMap<PartKey, Box<[Face]>>,
@@ -115,10 +131,7 @@ impl World {
         out: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
-        let faces = self
-            .parts
-            .get(&held.part)
-            .ok_or(WorldError::UnknownPart(held.part))?;
+        let faces = self.held_faces(held.part)?;
         let view = HeldView {
             placement: held.placement,
             part: held.part,
@@ -127,6 +140,70 @@ impl World {
         };
         self.run_bridges(plugins, Some(view), near, out, probes);
         Ok(())
+    }
+
+    pub fn count_held(
+        &self,
+        plugins: &LayoutPlugins,
+        held: Held,
+        near: Region,
+        probes: &mut Probes,
+    ) -> Result<u32, WorldError> {
+        let faces = self.held_faces(held.part)?;
+        Ok(self.count_bridges(plugins, held, faces, near, probes))
+    }
+
+    pub fn count_held_poses(
+        &self,
+        plugins: &LayoutPlugins,
+        held: HeldPart,
+        poses: &[LatticePose],
+        near: Region,
+        counts: &mut Vec<u32>,
+        probes: &mut Probes,
+    ) -> Result<(), WorldError> {
+        let faces = self.held_faces(held.part)?;
+        counts.clear();
+        counts.extend(
+            poses
+                .iter()
+                .map(|&pose| self.count_bridges(plugins, held.at(pose), faces, near, probes)),
+        );
+        Ok(())
+    }
+
+    fn held_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
+        self.parts
+            .get(&part)
+            .map(AsRef::as_ref)
+            .ok_or(WorldError::UnknownPart(part))
+    }
+
+    fn count_bridges(
+        &self,
+        plugins: &LayoutPlugins,
+        held: Held,
+        faces: &[Face],
+        near: Region,
+        probes: &mut Probes,
+    ) -> u32 {
+        let view = WorldView {
+            connectors: &self.placed,
+            shapes: &self.shapes,
+            held: Some(HeldView {
+                placement: held.placement,
+                part: held.part,
+                faces,
+                pose: held.pose,
+            }),
+            collide: &Unchecked,
+            support: &Unchecked,
+        };
+        plugins
+            .iter()
+            .filter_map(|plugin| plugin.bridge())
+            .map(|bridge| bridge.count(&view, near, probes))
+            .fold(0, u32::saturating_add)
     }
 
     fn run_bridges(
@@ -419,6 +496,137 @@ mod tests {
                 },
                 near,
                 &mut proposals,
+                &mut probes
+            ),
+            Err(WorldError::UnknownPart(PartKey(3)))
+        );
+    }
+
+    struct CountsSeven;
+
+    impl Described for CountsSeven {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("counts-seven"), 1)
+        }
+    }
+
+    impl LayoutPlugin for CountsSeven {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for CountsSeven {
+        fn propose(
+            &self,
+            _world: &WorldView<'_>,
+            _near: Region,
+            _out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+        }
+
+        fn count(&self, _world: &WorldView<'_>, _near: Region, _probes: &mut Probes) -> u32 {
+            7
+        }
+    }
+
+    #[test]
+    fn counts_what_proposing_the_held_part_would_join_at_each_pose_one_at_a_time_or_batched() {
+        let mut world = World::default();
+        let block = encode(&[
+            hole(0, Axis::PosX, [320, 160, 0]),
+            hole(1, Axis::NegZ, [0, 160, -320]),
+        ]);
+        let peg = encode(&[
+            pin(4, Axis::NegX, [0, 160, 0]),
+            pin(5, Axis::PosZ, [0, 160, -320]),
+        ]);
+        world.load_part(PartKey(1), &block).unwrap();
+        world.load_part(PartKey(2), &peg).unwrap();
+        for (k, x) in [0, 20, 120].into_iter().enumerate() {
+            world
+                .place(
+                    PlacementId(10 + k as u32),
+                    PartKey(1),
+                    LatticePose::new(x, 0, 0, QuarterTurn::R0),
+                )
+                .unwrap();
+        }
+        let near = Region {
+            min: [-4000, -4000, -4000],
+            max: [4000, 4000, 4000],
+        };
+        let held = HeldPart {
+            placement: PlacementId(99),
+            part: PartKey(2),
+        };
+        let poses: Vec<LatticePose> = (-2..9)
+            .flat_map(|x| {
+                (-3..2).flat_map(move |z| {
+                    QuarterTurn::ALL
+                        .into_iter()
+                        .map(move |turn| LatticePose::new(x * 20, z * 20, 0, turn))
+                })
+            })
+            .collect();
+        let plugins = held_pins();
+        let mut probes = Probes::default();
+        let mut proposals = Proposals::default();
+        let proposed: Vec<u32> = poses
+            .iter()
+            .map(|&pose| {
+                world
+                    .propose_held(&plugins, held.at(pose), near, &mut proposals, &mut probes)
+                    .unwrap();
+                proposals.completions.len() as u32
+            })
+            .collect();
+        let counted: Vec<u32> = poses
+            .iter()
+            .map(|&pose| {
+                world
+                    .count_held(&plugins, held.at(pose), near, &mut probes)
+                    .unwrap()
+            })
+            .collect();
+        let mut batched = Vec::new();
+        world
+            .count_held_poses(&plugins, held, &poses, near, &mut batched, &mut probes)
+            .unwrap();
+        assert_eq!(counted, proposed);
+        assert_eq!(batched, proposed);
+        assert!(proposed.iter().filter(|&&count| count > 0).count() >= 4);
+        assert!(proposed.contains(&2));
+        assert_eq!(world.connectors().len(), 6);
+
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(HeldPins)).unwrap();
+        registry.add(Box::new(CountsSeven)).unwrap();
+        let both = LayoutPlugins::new(registry.seal().unwrap());
+        world
+            .count_held_poses(&both, held, &poses, near, &mut batched, &mut probes)
+            .unwrap();
+        assert_eq!(
+            batched,
+            proposed.iter().map(|count| count + 7).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            world.count_held_poses(
+                &both,
+                HeldPart {
+                    part: PartKey(3),
+                    ..held
+                },
+                &poses,
+                near,
+                &mut batched,
                 &mut probes
             ),
             Err(WorldError::UnknownPart(PartKey(3)))

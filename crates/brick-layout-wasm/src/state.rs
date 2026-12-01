@@ -1,9 +1,9 @@
 use brick_layout::{
-    Held, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes, Proposals,
-    QuarterTurn, Region, World, WorldError,
+    Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes,
+    Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -20,6 +20,7 @@ pub const BAD_POSE: i32 = -12;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
+const POSE_WORDS: usize = 4;
 
 pub struct State {
     plugins: Option<LayoutPlugins>,
@@ -30,6 +31,8 @@ pub struct State {
     world: World,
     proposals: Proposals,
     probes: Probes,
+    poses: Vec<LatticePose>,
+    counts: Vec<u32>,
 }
 
 pub fn part_key(low: u32, high: u32) -> PartKey {
@@ -52,6 +55,8 @@ impl State {
             world: World::default(),
             proposals: Proposals::default(),
             probes: Probes::default(),
+            poses: Vec::new(),
+            counts: Vec::new(),
         }
     }
 
@@ -143,6 +148,74 @@ impl State {
             .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
         {
             Ok(()) => self.write_proposals(),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self.world.count_held(plugins, held, near, &mut self.probes) {
+            Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held_poses(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        poses: usize,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(staged) = poses
+            .checked_mul(POSE_WORDS)
+            .and_then(|end| self.words.get(..end))
+        else {
+            return BAD_POSE;
+        };
+        self.poses.clear();
+        for &[x, z, y_plates, turn] in staged.as_chunks::<POSE_WORDS>().0 {
+            let Some(pose) = lattice_pose(x as i32, z as i32, y_plates as i32, turn) else {
+                return BAD_POSE;
+            };
+            self.poses.push(pose);
+        }
+        let held = HeldPart {
+            placement: PlacementId(placement),
+            part,
+        };
+        match self.world.count_held_poses(
+            plugins,
+            held,
+            &self.poses,
+            near,
+            &mut self.counts,
+            &mut self.probes,
+        ) {
+            Ok(()) => {
+                self.out.clear();
+                self.out.extend_from_slice(&self.counts);
+                i32::try_from(self.counts.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => self.world_refusal(error),
         }
     }
@@ -428,6 +501,18 @@ mod tests {
             ),
             REGISTRY_BROKEN
         );
+        assert_eq!(
+            state.count_held_poses(
+                1,
+                part_key(5, 0),
+                0,
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
     }
 
     struct EchoesHeld;
@@ -531,6 +616,36 @@ mod tests {
         );
         assert_eq!(
             state.propose_held(9, part_key(part.0, part.1), lattice_pose(0, 0, 0, 4), near),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.count_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        let poses = [0, 0, 0, 0, 20, 0, 1, 2, 40, (-20i32) as u32, 3, 3];
+        state.words(poses.len());
+        state.words[..poses.len()].copy_from_slice(&poses);
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
+            3
+        );
+        assert_eq!(&state.out[..3], &[1, 1, 1]);
+        assert_eq!(
+            state.count_held_poses(9, part_key(7, 0), 3, near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), usize::MAX, near),
+            BAD_POSE
+        );
+        state.words[7] = 4;
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
             BAD_POSE
         );
     }

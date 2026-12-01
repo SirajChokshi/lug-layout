@@ -12,10 +12,10 @@ import {
 import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
-const builtModule = new URL("../../../layout-wasm/dist/brick-layout.wasm", import.meta.url);
 const bundle = new URL("../../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const TECHNIC_BRICK = "ldraw:3701";
 const TECHNIC_BRICK_SHORT = "ldraw:3700";
@@ -46,7 +46,7 @@ function withOrigin(faces: FaceColumns): number {
 }
 
 async function kernel() {
-  return layoutKernelOf(new WebAssembly.Module(await readFile(builtModule)));
+  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
 
 describe("connector words through the brick-layout module's world", () => {
@@ -80,7 +80,7 @@ describe("connector words through the brick-layout module's world", () => {
     expect(withOrigin(pair)).toBe(2 * withOrigin(brick));
   });
 
-  it("places and unplaces loaded parts, refuses what the world can't hold, and proposes nothing with no bridge, for the world or a held part", async () => {
+  it("places and unplaces loaded parts, refuses what the world can't hold, and proposes and counts nothing with no bridge, for the world or a held part at one pose or many", async () => {
     const layout = await kernel();
     const shapes = new SnapShapes();
     const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
@@ -98,6 +98,12 @@ describe("connector words through the brick-layout module's world", () => {
     expect(layout.propose(near)).toEqual(nothing);
     expect(layout.proposeHeld(held, near)).toEqual(nothing);
     expect(layout.proposeHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
+    expect(layout.countHeld(held, near)).toBe(0);
+    expect(layout.countHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
+    const poses = Int32Array.of(0, 0, 0, 0, 20, -40, 3, 1, -60, 20, -2, 3);
+    expect(layout.countHeldPoses(held, poses, near)).toEqual(new Uint32Array(3));
+    expect(layout.countHeldPoses({ ...held, part: 2 }, poses, near)).toBe("unknown-part");
+    expect(() => layout.countHeldPoses(held, poses.subarray(1), near)).toThrow(RangeError);
     expect(layout.unplace(10)).toBe(true);
     expect(layout.unplace(10)).toBe(false);
     expect(layout.unplace(11)).toBe(true);
