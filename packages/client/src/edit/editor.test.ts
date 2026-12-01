@@ -9010,8 +9010,22 @@ async function turnsToSettleWithoutFrames(editor: IEditor, turns: number): Promi
   return turn;
 }
 
-async function hoverAfterFramesApart(frameGapMs: number, turns: number) {
+type SetScene = Awaited<ReturnType<typeof setTwoStudsIntoSet>>;
+type SetAim = (scene: SetScene) => number;
+
+const SET_PLACED_X = 320;
+const SIX_STUDS_INTO_THE_SET_LDU = 6 * STUD_LDU;
+const twoStudsIntoTheSet: SetAim = (scene) => scene.twoStudsIn;
+const sixStudsIntoTheSet: SetAim = () => SET_PLACED_X + SIX_STUDS_INTO_THE_SET_LDU;
+
+async function aimedSetScene(aim: SetAim): Promise<SetScene> {
   const scene = await setTwoStudsIntoSet();
+  scene.backend.aim(aim(scene), 320);
+  return scene;
+}
+
+async function hoverAfterFramesApart(aim: SetAim, frameGapMs: number, turns: number) {
+  const scene = await aimedSetScene(aim);
   let now = performance.now();
   const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
   try {
@@ -9028,43 +9042,57 @@ async function hoverAfterFramesApart(frameGapMs: number, turns: number) {
       turnsTaken,
       settledWithoutFrames,
       framesAfter,
-      hover: scene.editor.snapshot().hover?.placement,
+      hover: scene.editor.snapshot().hover,
     };
   } finally {
     clock.mockRestore();
   }
 }
 
-it("keeps an unsettled assist search going between frames while frames run long, leaves it to the frames while they come on time, and settles on the hover a whole search gives either way", async () => {
-  const whole = await setTwoStudsIntoSet();
-  whole.editor.pointerMove(0, 0);
-  const wholeHover = (await settledHover(whole.editor, whole.frame))?.placement;
-  const late = await hoverAfterFramesApart(LONG_FRAME_GAP_MS, TURNS_WITHOUT_FRAMES);
-  const onTime = await hoverAfterFramesApart(ON_TIME_FRAME_GAP_MS, late.turnsTaken);
+it.each([
+  ["two studs into the placed set, where it settles accepted", twoStudsIntoTheSet, false],
+  ["six studs into the placed set, where it settles refused", sixStudsIntoTheSet, true],
+])(
+  "keeps an unsettled assist search going between frames while frames run long, leaves it to the frames while they come on time, and settles on the hover a whole search gives either way: a set held %s",
+  async (_label, aim, refused) => {
+    const whole = await aimedSetScene(aim);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const late = await hoverAfterFramesApart(aim, LONG_FRAME_GAP_MS, TURNS_WITHOUT_FRAMES);
+    const onTime = await hoverAfterFramesApart(aim, ON_TIME_FRAME_GAP_MS, late.turnsTaken);
 
-  expect({
-    late: {
-      startedUnsettled: late.startedUnsettled,
-      settledWithoutFrames: late.settledWithoutFrames,
-      framesAfter: late.framesAfter,
-      hover: late.hover,
-    },
-    onTime: {
-      startedUnsettled: onTime.startedUnsettled,
-      settledWithoutFrames: onTime.settledWithoutFrames,
-      settledByFrames: onTime.framesAfter > 0,
-      hover: onTime.hover,
-    },
-  }).toEqual({
-    late: { startedUnsettled: true, settledWithoutFrames: true, framesAfter: 0, hover: wholeHover },
-    onTime: {
-      startedUnsettled: true,
-      settledWithoutFrames: false,
-      settledByFrames: true,
-      hover: wholeHover,
-    },
-  });
-}, 240_000);
+    expect({
+      refused: wholeHover?.refusal != null && wholeHover.placement?.accepted === false,
+      late: {
+        startedUnsettled: late.startedUnsettled,
+        settledWithoutFrames: late.settledWithoutFrames,
+        framesAfter: late.framesAfter,
+        hover: late.hover,
+      },
+      onTime: {
+        startedUnsettled: onTime.startedUnsettled,
+        settledWithoutFrames: onTime.settledWithoutFrames,
+        settledByFrames: onTime.framesAfter > 0,
+        hover: onTime.hover,
+      },
+    }).toEqual({
+      refused,
+      late: {
+        startedUnsettled: true,
+        settledWithoutFrames: true,
+        framesAfter: 0,
+        hover: wholeHover,
+      },
+      onTime: {
+        startedUnsettled: true,
+        settledWithoutFrames: false,
+        settledByFrames: true,
+        hover: wholeHover,
+      },
+    });
+  },
+  240_000,
+);
 
 it("commits the settled assist pose for a click made before the search settles, made at once or queued while the held set's tables load", async () => {
   const setPoses = (editor: IEditor) => posesOf(editor).filter((pose) => pose.startsWith(SET));
