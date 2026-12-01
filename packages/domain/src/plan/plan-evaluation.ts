@@ -39,6 +39,7 @@ import {
   NO_ROW,
   PlanRows,
   RowList,
+  SUPPORT_UNMEASURED,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
@@ -54,6 +55,12 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
+function unmeasuredRow(rows: PlanRows, row: number): number {
+  const flagged = ((rows.facts[row * FACT_STRIDE + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0;
+  return flagged || rows.unsupported[row] === SUPPORT_UNMEASURED ? 1 : 0;
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -123,11 +130,12 @@ class RegionState {
     this.customParts = 0;
   }
 
-  addSums(facts: Int32Array, row: number, sign: number): void {
+  addSums(rows: PlanRows, row: number, sign: number): void {
+    const { facts } = rows;
     const at = row * FACT_STRIDE;
     this.roadJoined += sign * (facts[at + FACT_ROAD_JOINED] ?? 0);
     this.roadMismatched += sign * (facts[at + FACT_ROAD_MISMATCHED] ?? 0);
-    this.unmeasured += sign * ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED);
+    this.unmeasured += sign * unmeasuredRow(rows, row);
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
@@ -159,7 +167,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
   const segment = facts[at + FACT_OVERLAP_SEGMENT] ?? -1;
   const partner = segment < 0 ? NO_ROW : rows.find(segment, facts[at + FACT_OVERLAP_SOURCE] ?? -1);
   return {
-    unmeasured: ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0,
+    unmeasured: unmeasuredRow(rows, row) === 1,
     overlapWith:
       segment < 0 ? null : partner === NO_ROW ? "another placement" : rows.labelOf(partner),
     roadJoinedCells: facts[at + FACT_ROAD_JOINED] ?? 0,
@@ -454,20 +462,27 @@ export class PlanEvaluation {
     segment: number,
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
+    unmeasured: ReadonlySet<number>,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
-      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack)
+      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
+      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured)
     ) {
       return false;
     }
     this.unsupportedSources.set(segment, {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
+      unmeasured: new Set(unmeasured),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
+    for (const source of unmeasured) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, SUPPORT_UNMEASURED);
+    }
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
@@ -536,7 +551,8 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
-    return sources.carriedTrack.has(source) ? CARRIED_TRACK_NOT_HELD : HELD;
+    if (sources.carriedTrack.has(source)) return CARRIED_TRACK_NOT_HELD;
+    return sources.unmeasured.has(source) ? SUPPORT_UNMEASURED : HELD;
   }
 
   private reflag(row: number, unsupported: number): void {
@@ -837,7 +853,7 @@ export class PlanEvaluation {
       if (!placementInside(state.ctx, box, at)) continue;
       state.inside[row] = 1;
       state.insideCount++;
-      state.addSums(this.rows.facts, row, 1);
+      state.addSums(this.rows, row, 1);
       regionsIn++;
       const count = this.issueCountOf(state, row);
       if (count === 0) continue;
@@ -861,7 +877,7 @@ export class PlanEvaluation {
       if (state.inside[row] === 1) {
         state.inside[row] = 0;
         state.insideCount--;
-        state.addSums(this.rows.facts, row, -1);
+        state.addSums(this.rows, row, -1);
       }
       const count = state.issues[row] ?? 0;
       if (count > 0) {
@@ -884,7 +900,7 @@ export class PlanEvaluation {
       if (!placementInside(state.ctx, box, at)) continue;
       state.inside[row] = 1;
       state.insideCount++;
-      state.addSums(rows.facts, row, 1);
+      state.addSums(rows, row, 1);
       const regionsIn = this.regionsIn[row] ?? 0;
       if (regionsIn === 0) this.sandboxCount--;
       this.regionsIn[row] = regionsIn + 1;
