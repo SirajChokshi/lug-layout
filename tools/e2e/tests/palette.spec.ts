@@ -4,6 +4,8 @@ import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const TAN_BASEPLATE = "ldraw:3811@19";
 const CROSSROADS = "ldraw:44343p03@72";
+const PALETTE_SET = "omr:7936-1";
+const PALETTE_SET_NUMBER = "7936";
 const RELOAD_TIMEOUT_MS = 150_000;
 
 test("a swatch dragged out of palette search lands where it is dropped, and the tool picked before comes back", async ({
@@ -93,6 +95,65 @@ test("mirroring a held switch shows only the mirrored switch as picked", async (
   await expect(pressed).toHaveCount(1);
   await expect(pressed).toContainText("Switch");
   await expect(pressed).not.toHaveAttribute("data-item", chosen ?? "");
+});
+
+test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, and offers none when each tab keeps its own search", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const search = palette.locator(".palette-search");
+  const tab = (filter: string): Locator => palette.locator(`[role="tab"][data-filter="${filter}"]`);
+  const nothing = palette.locator("[data-nothing-on-tab]");
+  const offered = nothing.locator("[data-show-tab]");
+  const results = palette.locator(".palette-results [data-group]");
+  const offersAndChips = async () => {
+    const buttons = await palette.evaluate((root) =>
+      [...root.querySelectorAll('[role="tab"], [data-show-tab]')].map((button) => ({
+        offer: button.getAttribute("data-show-tab"),
+        chip: button.getAttribute("data-filter"),
+        open: button.getAttribute("aria-selected") === "true",
+        count: button.querySelector(".palette-tab-count")?.textContent ?? "",
+      })),
+    );
+    return {
+      offers: buttons
+        .filter((button) => button.offer !== null)
+        .map((button) => [button.offer, button.count])
+        .toSorted(),
+      chips: buttons
+        .filter((button) => button.chip !== null && !button.open && button.count !== "0")
+        .map((button) => [button.chip, button.count])
+        .toSorted(),
+    };
+  };
+
+  await tab("sets").click();
+  await search.fill("road");
+  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "sets");
+  await expect(nothing).toBeInViewport();
+  await expect(nothing.locator('[data-show-tab="road"]')).toBeVisible();
+  const { offers, chips } = await offersAndChips();
+  expect(offers).toEqual(chips);
+  const roadMatches = await tab("road").locator(".palette-tab-count").textContent();
+  await nothing.locator('[data-show-tab="road"]').click();
+  await expect(tab("road")).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveValue("road");
+  await expect(nothing).toHaveCount(0);
+  await expect(results).toHaveCount(Number(roadMatches));
+
+  await search.fill(PALETTE_SET_NUMBER);
+  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "road");
+  await nothing.locator('[data-show-tab="sets"]').click();
+  await expect(tab("sets")).toHaveAttribute("aria-selected", "true");
+  await expect(palette.locator(`.palette-results [data-group="${PALETTE_SET}"]`)).toHaveCount(1);
+
+  await palette.locator('[data-action="search-per-tab"]').click();
+  await tab("road").click();
+  await search.fill(PALETTE_SET_NUMBER);
+  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "road");
+  await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
+  await expect(offered).toHaveCount(0);
 });
 
 test("searching per tab, each library tab keeps its own search, and the searches come back after a reload", async ({
