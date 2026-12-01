@@ -40,6 +40,7 @@ export interface AssistTarget {
 export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly withheld: string | null;
 }
 
 export interface AssistHost {
@@ -404,7 +405,9 @@ export class AssistSession {
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
     };
-    this.shownRefusal = lifting ? null : this.refusalOf(placeable, blocked, hit);
+    this.shownRefusal = lifting
+      ? null
+      : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
@@ -413,7 +416,8 @@ export class AssistSession {
     placeable: Placeable,
     blocked: string | null,
     hit: HoverRefusalHit | null,
+    liftWithheld: string | null,
   ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit);
+    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
   }
 }

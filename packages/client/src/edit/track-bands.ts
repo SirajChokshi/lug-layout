@@ -59,6 +59,7 @@ interface LayingSlots {
 }
 
 const NO_BAND: SupportBand = { obstacles: NO_TRACK_OBSTACLES, pending: false };
+const NO_SHARED_OUTLINES: SharingOutlines = [];
 const UNSUPPORTED: SupportedPiece = () => false;
 
 function bandKey(lowPlates: number, highPlates: number): string {
@@ -175,6 +176,10 @@ export class TrackBands {
     );
     this.reachedBands.set(key, { reach, band });
     return band;
+  }
+
+  detached(support: SupportBand): LayingBand {
+    return this.bandOf(support, NO_SHARED_OUTLINES);
   }
 
   private bandOf({ obstacles, pending }: SupportBand, outlines: SharingOutlines): LayingBand {

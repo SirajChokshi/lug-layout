@@ -5,6 +5,7 @@ import {
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
+  type HeldItemView,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
@@ -45,13 +46,13 @@ function addTableType(values: Readonly<Record<string, string>>): void {
   fireEvent.submit(screen.getByRole("form", { name: "New table type" }));
 }
 
-function renderPanel(container: Container): void {
+function renderPanel(container: Container, held: HeldItemView | null = null): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
       editor: container.get(EDITOR),
       drawing: false,
-      held: null,
+      held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
       sheets: container.get(PLAN_SHEET_SERVICE),
@@ -125,4 +126,24 @@ it("names the field a new table type is refused for, and keeps a library table's
       (label) => field(label).closest("fieldset[disabled]") !== null,
     ),
   ).toEqual([true, true, true, false]);
+});
+
+function fillTables() {
+  const button = screen.getByRole("button", { name: /^Fill tables/u });
+  if (!(button instanceof HTMLButtonElement)) throw new Error("Fill tables is not a button");
+  return { disabled: button.disabled, tooltip: button.title };
+}
+
+it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  const empty = fillTables();
+  cleanup();
+  renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
+
+  expect({ empty, holding: fillTables() }).toEqual({
+    empty: { disabled: true, tooltip: "Hold a baseplate" },
+    holding: { disabled: false, tooltip: "" },
+  });
 });

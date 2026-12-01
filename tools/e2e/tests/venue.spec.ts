@@ -160,7 +160,7 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
   expect({ beforeVenue, publicFront, tablePlan, crewBothSides }).toEqual({
     beforeVenue: [],
     tablePlan: {
-      file: "Plan-1.table-plan-fit-a3.svg",
+      file: "World-1.plan-1.table-plan-fit-a3.svg",
       areas: ["aisle crew", "aisle public", "obstacle pillar", "obstacle door", "obstacle power"],
       hatches: 2,
       aisleLabels: ["Aisle 1 · crew", "Aisle 2 · public"],

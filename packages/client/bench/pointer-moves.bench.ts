@@ -55,6 +55,9 @@ const TABLE_SEAM_X = 3200;
 const TABLE_END_X = 6400;
 const OFF_PLAN_Z = -9600;
 const NEAR_ENDS_Z = 12800;
+const BETWEEN_Z = 19200;
+const LINES_APART_LDU = 640;
+const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
 const DOUBLE_OVAL = "track-blueprint:double-oval:ldraw:74746";
 const BASEPLATE = "ldraw:3811@2";
@@ -493,6 +496,22 @@ async function moves(): Promise<(i: number) => void> {
       editor.chooseItem(switchItem());
       return (i) => {
         aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
+        editor.pointerMove(0, 0);
+      };
+    }
+    case "crossover-between": {
+      editor.chooseItem(TRACK_ITEM);
+      for (const z of [BETWEEN_Z - LINES_APART_LDU / 2, BETWEEN_Z + LINES_APART_LDU / 2]) {
+        stroke([
+          [-3840, z],
+          [-1920, z],
+          [0, z],
+        ]);
+      }
+      editor.dropTrackEnd();
+      editor.chooseItem(CROSSOVER);
+      return (i) => {
+        aimAt(-3200 + (i % 37) * 53.1, BETWEEN_Z + ((i % 7) - 3) * 23.7);
         editor.pointerMove(0, 0);
       };
     }
