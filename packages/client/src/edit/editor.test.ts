@@ -16077,3 +16077,59 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const OVAL_SEAM_LDU = 96 * STUD;
+const BEFORE_OVAL_SEAM: LduRect = {
+  minX: -140 * STUD,
+  minZ: -96 * STUD,
+  maxX: OVAL_SEAM_LDU,
+  maxZ: 96 * STUD,
+};
+const AFTER_OVAL_SEAM: LduRect = {
+  minX: OVAL_SEAM_LDU,
+  minZ: -96 * STUD,
+  maxX: 200 * STUD,
+  maxZ: 96 * STUD,
+};
+const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
+
+it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(BEFORE_OVAL_SEAM);
+  plans.drawTable(AFTER_OVAL_SEAM);
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const [inner, outer] = straightSides(editor)
+    .filter(([z]) => z < 0)
+    .toReversed();
+  if (!inner || !outer) throw new Error("the double oval has no two straight sides");
+  const seamMove = () => {
+    const rows = plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
+    const move = SEAM_MOVE.exec(rows[0]?.message ?? "");
+    return { rows: rows.length, studs: Number(move?.[1] ?? 0), toward: move?.[2] ?? null };
+  };
+  backend.aim(...outer[1]);
+  editor.selectTrackPath(0, 0, "run");
+  const outerAlone = seamMove();
+  backend.aim(...inner[1]);
+  editor.selectTrackPath(0, 0, "network");
+  const bothLoops = seamMove();
+  editor.moveSelectionBy(bothLoops.studs * STUD, 0, 0);
+  const acrossAfterFollowing = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "trackSeam")
+    .map((issue) => issue.message.split(" stands")[0]);
+
+  expect(outerAlone).toEqual({ rows: 4, studs: 16, toward: "Table 2" });
+  expect({ bothLoops, acrossAfterFollowing }).toEqual({
+    bothLoops: { rows: 4, studs: 48, toward: "Table 2" },
+    acrossAfterFollowing: [],
+  });
+}, 120_000);
