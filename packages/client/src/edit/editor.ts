@@ -4497,7 +4497,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.pinsStarted = true;
     this.holePins.start().then(
       (ready) => {
-        if (ready) this.rehover();
+        if (!ready) return;
+        this.search.bridgesChanged();
+        this.rehover();
       },
       (error: unknown) => {
         this.pinsStarted = false;
@@ -4555,11 +4557,11 @@ export class Editor implements IEditor, IEditedWorld {
         }
         if (waiting) continue;
         if (chosen) seated.push(chosen.seat);
-        const counted = byPin.get(chosen?.title ?? null) ?? { holes: 0, partners: new Map() };
-        counted.holes++;
+        const tally = byPin.get(chosen?.title ?? null) ?? { holes: 0, partners: new Map() };
+        tally.holes++;
         const partner = this.placedViewOf(pair.partner);
-        if (partner) counted.partners.set(pair.partner, partner);
-        byPin.set(chosen?.title ?? null, counted);
+        if (partner) tally.partners.set(pair.partner, partner);
+        byPin.set(chosen?.title ?? null, tally);
       }
     } finally {
       this.search.remove(held);

@@ -154,6 +154,7 @@ export interface IPlacementSearch {
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
+  bridgesChanged(): void;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   check(
@@ -733,7 +734,7 @@ export class PlacementSearch implements IPlacementSearch {
     pose.z = window.z;
     pose.yPlates = window.yPlates;
     pose.rot = window.rot;
-    this.chooseAt(out, pose, this.solver.votes(model, pose));
+    this.chooseAt(out, pose, this.solver.votes(model, pose) + this.bridged(model, pose));
     out.walked++;
     out.accepted = false;
     if (pose.yPlates < tableYPlates) return;
@@ -917,7 +918,9 @@ export class PlacementSearch implements IPlacementSearch {
         counted.x = window.x + dx;
         counted.z = window.z + dz;
         const slot = memo.slot(counted.x, counted.z, yPlates, rot);
-        if (memo.dense[slot] === UNKNOWN) memo.dense[slot] = this.solver.denseVotes(model, counted);
+        if (memo.dense[slot] === UNKNOWN) {
+          memo.dense[slot] = this.solver.denseVotes(model, counted) + this.bridged(model, counted);
+        }
       }
     }
   }
@@ -968,6 +971,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       if (axis !== undefined && bearsAcrossItsAxis(axis)) carried = true;
     }
+    if (!carried && this.bridged(model, pose) > 0) carried = true;
     if (!carried) return HANGS;
     return pressesUp ? RESTS_PRESSING_UP : RESTS;
   }
@@ -1120,6 +1124,14 @@ export class PlacementSearch implements IPlacementSearch {
 
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.solver.evaluate(model, pose, out);
+  }
+
+  bridgesChanged(): void {
+    this.edits++;
+  }
+
+  private bridged(model: ModelConnectors, pose: LatticePose): number {
+    return this.holes.count(model, pose, this.moving === NO_PLACEMENT ? null : this.moving);
   }
 
   revision(): number {

@@ -141,6 +141,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   HOTBAR,
+  LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   NOTICES,
   PLACEABLE_CATALOG,
@@ -160,6 +161,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
   InThreadModelImporter,
@@ -7715,6 +7717,16 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
+function startPinEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+  });
+}
+
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
 const PIN_HOLE_MODULE_TEXT = [
   "0 Module with empty Technic holes at two edges",
@@ -7743,7 +7755,7 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
 const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
-  const { editor, backend, frame, container } = await startMilsEditor();
+  const { editor, backend, frame, container } = await startPinEditor();
   const module = await importUserFile(
     editor,
     PIN_HOLE_MODULE,
@@ -7792,7 +7804,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
     allDeleted: groupedPoses(editor),
   }).toEqual({
     offTheHoles: "Precise · 0°",
-    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × Technic Pin with Friction and Slots to join ${PIN_HOLE_MODULE}`,
+    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × Technic Axle 2 Notched to join ${PIN_HOLE_MODULE}`,
     pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
     placed: [
       `${module} 0,0 in none`,
@@ -7802,7 +7814,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
     undoDepth: 2,
     parts: [
       ["models", [[PIN_HOLE_MODULE, 2, 5]]],
-      ["parts", [["2780 Technic Pin with Friction and Slots, Black", 6, 1]]],
+      ["parts", [["32062 Technic Axle 2 Notched, Red", 6, 1]]],
     ],
     undone: [`${module} 0,0 in none`],
     firstDeleted: {
@@ -7814,7 +7826,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
 }, 120_000);
 
 it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
+  const { editor, backend, frame } = await startPinEditor();
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const place = placer(editor, backend);
   await place(module, 0, 0);
@@ -7833,7 +7845,7 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
     .map((line) => line.split(" ").slice(1).join(" "));
 
   expect({ hint, pose, added: editor.snapshot().placements - before, pins }).toEqual({
-    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds 6 × Technic Pin with Friction and Slots to join ${MY_MILS_STRAIGHT}`,
+    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds 6 × Technic Axle 2 Notched to join ${MY_MILS_STRAIGHT}`,
     pose: { x: -640, z: 0, yPlates: 0, rot: 2 },
     added: 7,
     pins: PIN_COLUMNS.map((z) => `-320,${z} in 0`).toSorted(),
