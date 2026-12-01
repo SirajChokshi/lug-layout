@@ -7785,6 +7785,38 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
+it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const planId = plans.createPlan({
+    name: "Four tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 256].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  await place(straight, 320, 320);
+  await place(straight, 960, 320);
+  await place(straight, 320, 960);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({ poses: posesOf(editor), seams: plans.seamTally(planId) }).toEqual({
+    poses: [`${straight} 320,320 y0`, `${straight} 320,960 y0`, `${straight} 960,320 y0`],
+    seams: { joined: 1, butted: 1 },
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);

@@ -19,6 +19,13 @@ import {
   MEETING_TO,
   MODEL_SEGMENT,
   NO_MEETINGS,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   NO_OVERLAP_PARTNER,
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
@@ -32,6 +39,7 @@ import {
   type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
@@ -96,7 +104,8 @@ export class PlanFacts {
   private readonly bridges: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
-  private readonly partnerSets = new Map<number, Set<number>>();
+  private readonly region = new Float64Array(REGION_FLOATS);
+  private readonly partners = new Set<number>();
   private readonly met: number[] = [];
   private readonly stretches: number[] = [];
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
@@ -190,7 +199,6 @@ export class PlanFacts {
   flush(out: PlacedModel[]): number {
     out.length = 0;
     this.standing.clear();
-    this.partnerSets.clear();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -288,31 +296,31 @@ export class PlanFacts {
   }
 
   private joined(model: PlacedModel, id: number, other: PlacedModel, otherId: number): boolean {
-    if (this.mated(id, otherId)) return true;
+    if (this.mated(model, id, other, otherId)) return true;
     this.placed.touching(model.box, this.bridges);
     for (const bridge of this.bridges) {
       if (bridge === model || bridge === other || !boxesTouch(bridge.box, other.box)) continue;
       const bridgeId = this.placedIdOf(bridge);
       if (bridgeId === NOT_PLACED) continue;
-      if (this.mated(bridgeId, id) && this.mated(bridgeId, otherId)) return true;
+      if (this.mated(bridge, bridgeId, model, id) && this.mated(bridge, bridgeId, other, otherId)) {
+        return true;
+      }
     }
     return false;
   }
 
-  private mated(a: number, b: number): boolean {
-    const search = this.search;
-    return search.connectorCount(a) <= search.connectorCount(b)
-      ? this.partnersOf(a).has(b)
-      : this.partnersOf(b).has(a);
-  }
-
-  private partnersOf(id: number): ReadonlySet<number> {
-    const known = this.partnerSets.get(id);
-    if (known) return known;
-    const partners = new Set<number>();
-    this.search.partners(id, partners);
-    this.partnerSets.set(id, partners);
-    return partners;
+  private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const region = this.region;
+    const pad = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
+    region[REGION_MIN_X] = (Math.max(a.box.minX, b.box.minX) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Y] = (Math.max(a.box.minY, b.box.minY) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Z] = (Math.max(a.box.minZ, b.box.minZ) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_X] = (Math.min(a.box.maxX, b.box.maxX) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Y] = (Math.min(a.box.maxY, b.box.maxY) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Z] = (Math.min(a.box.maxZ, b.box.maxZ) + pad) * SIXTEENTHS_PER_LDU;
+    const fromA = this.search.connectorCount(aId) <= this.search.connectorCount(bId);
+    this.search.partnersReaching(fromA ? aId : bId, region, this.partners);
+    return this.partners.has(fromA ? bId : aId);
   }
 
   private stands(id: number): boolean {
