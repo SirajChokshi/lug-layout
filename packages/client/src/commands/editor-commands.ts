@@ -572,7 +572,6 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
 
 const PAN_STEP_PX = 120;
 const ORBIT_STEP_PX = 52;
-const QUARTER_TURNS = 4;
 
 const SPECS = new Map(COMMANDS.map((spec) => [spec.id, spec]));
 
@@ -795,7 +794,7 @@ export function commandEnabled(
       }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
     case "duplicate":
-      return snapshot.selection?.members.length === 1 && !snapshot.readOnly;
+      return snapshot.selection !== null && !snapshot.readOnly;
     case "pick-slot":
       return !snapshot.readOnly;
     case "copy":
@@ -876,18 +875,6 @@ export function commandEnabled(
   }
 }
 
-function placeMoreLikeSelection(editor: IEditor, eventTimeMs: number): void {
-  const selected = editor.snapshot().selection?.primary;
-  if (!selected) return;
-  editor.chooseItem(selected.item);
-  if (selected.kind === "track") return;
-  const rot = selected.kind === "model" ? selected.rot : 0;
-  const turns = (rot - editor.snapshot().ghostRot + QUARTER_TURNS) % QUARTER_TURNS;
-  const direction = turns > QUARTER_TURNS / 2 ? -1 : 1;
-  const presses = direction === 1 ? turns : QUARTER_TURNS - turns;
-  for (let press = 0; press < presses; press++) editor.rotate(eventTimeMs, direction);
-}
-
 function studStep({ x, z }: GroundDirection): { readonly dx: number; readonly dz: number } {
   return Math.abs(x) >= Math.abs(z)
     ? { dx: Math.sign(x) * STUD_LDU + 0, dz: 0 }
@@ -906,6 +893,7 @@ export function runEditorAction(
   id: EditorActionId,
   eventTimeMs: number,
 ): void {
+  editor.dismissSelectionNotes();
   switch (id) {
     case "cancel":
       editor.cancelGesture();
@@ -974,7 +962,7 @@ export function runEditorAction(
       editor.deleteSelection(eventTimeMs);
       return;
     case "duplicate":
-      placeMoreLikeSelection(editor, eventTimeMs);
+      editor.placeMoreLikeSelection(eventTimeMs);
       return;
     case "copy":
       editor.copySelection();
