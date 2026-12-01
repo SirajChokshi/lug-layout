@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use crate::exact::{Exact, ExactRational};
 use crate::exact_tree::{
     apply, compose, exact_identity, flat_polygons_of, plan_point, rational_to_f64, ExactMatrix,
     ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
@@ -11,7 +10,8 @@ use crate::rail_scan::{
     crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, top_rail_pair, Interval,
     ScanLine,
 };
-use crate::trig::atan2;
+use brick_math::exact::{Exact, ExactRational};
+use brick_math::trig::atan2;
 
 const STUD_LDU: i64 = 20;
 const PAIR_HEADS: usize = 2;

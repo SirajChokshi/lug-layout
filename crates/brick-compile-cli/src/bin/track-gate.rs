@@ -5,11 +5,11 @@ use std::process::ExitCode;
 use std::thread;
 
 use brick_compile::compile::{required_stud_roundness, stud_primitives_from_table, RollingMode};
-use brick_compile::exact::ExactRational;
 use brick_compile::track_gate::{outward_heads, railway_rides, EndRefusal, HeadBand};
 use brick_compile::wheelset::wheelsets;
 use brick_compile::{compile_part, CompileOptions, Lod, TechnicPrimitives};
 use brick_compile_cli::LazyLibrary;
+use brick_math::exact::ExactRational;
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";

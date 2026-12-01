@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::ray::{sub, Bounds, Ray, RayTriangle};
-use crate::affine::Vec3;
+use brick_math::affine::Vec3;
 
 const LEAF_TRIANGLES: usize = 4;
 const STACK_DEPTH: usize = 64;

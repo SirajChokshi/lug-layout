@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::affine::{Affine, Vec3};
 use crate::flatten::{resolve_reference, Library, Lod};
 use crate::lattice::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::ldraw::{self, Line};
 use crate::pieces::{PieceMap, PieceNumbering};
+use brick_math::affine::{Affine, Vec3};
 
 use super::meta::{parse_metas, Meta};
 use super::{

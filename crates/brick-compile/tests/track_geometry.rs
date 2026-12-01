@@ -7,7 +7,6 @@ use brick_compile::end_faces::end_faces_of;
 use brick_compile::end_rails::{
     identify_end_rail, measured_rails, midpoint_of, rational_from_f64, EndFaceLine, RailReason,
 };
-use brick_compile::exact::ExactRational;
 use brick_compile::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
 use brick_compile::flatten::Library;
 use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
@@ -18,6 +17,7 @@ use brick_compile::track_ends::{relative_to_entry, EndPose};
 use brick_compile::track_geometry::track_geometry;
 use brick_compile::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use brick_compile::track_piece::{no_path_message, scan_line_for};
+use brick_math::exact::ExactRational;
 use serde_json::{json, Value};
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
 

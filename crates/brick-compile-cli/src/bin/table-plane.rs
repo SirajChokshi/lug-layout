@@ -8,7 +8,6 @@ use brick_compile::connect::{
     lattice_receptors, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
-use brick_compile::exact::Exact;
 use brick_compile::flatten::{resolve_reference, Flattener};
 use brick_compile::model::{bake_model_with, BakeOptions};
 use brick_compile::table::{table_depth, table_footing, TableFooting};
@@ -20,6 +19,7 @@ use brick_compile_cli::shipped::{
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
+use brick_math::exact::Exact;
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";

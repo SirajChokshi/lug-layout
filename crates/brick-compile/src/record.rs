@@ -1,10 +1,10 @@
-use crate::affine::{Affine, Vec3};
 use crate::compile::CompiledPart;
 use crate::cover::tree_order;
 use crate::flatten::StudReference;
 use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
 use crate::round::{PlacedRound, RoundShape};
+use brick_math::affine::{Affine, Vec3};
 
 pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE3";
 const NARROW_LIMIT: usize = 1 << 16;

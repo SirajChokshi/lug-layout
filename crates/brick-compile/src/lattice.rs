@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use crate::affine::{Affine, Vec3};
 use crate::connect::SnapShape;
-pub use crate::identify::IDENTIFY_LDU;
-use crate::identify::{sixteenths, SIXTEENTHS_PER_LDU};
+use brick_math::affine::{Affine, Vec3};
+pub use brick_math::identify::IDENTIFY_LDU;
+use brick_math::identify::{sixteenths, SIXTEENTHS_PER_LDU};
 
 pub const STUD_LDU: f64 = 20.0;
 const ORIGIN_ON_CELL_CORNER: [u32; 2] = [STUD_LDU as u32 / 2; 2];

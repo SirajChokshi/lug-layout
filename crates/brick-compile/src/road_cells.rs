@@ -1,10 +1,10 @@
 use crate::compile::CompiledPart;
 use crate::flatten::StudReference;
-use crate::identify::{
-    identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU, SIXTEENTHS_PER_LDU,
-};
 use crate::lattice::STUD_LDU;
 use crate::top_surface::{TopCell, TopSurface};
+use brick_math::identify::{
+    identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU, SIXTEENTHS_PER_LDU,
+};
 
 const CELL: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const HALF_CELL: i64 = CELL / 2;

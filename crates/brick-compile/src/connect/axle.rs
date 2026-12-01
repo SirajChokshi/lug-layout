@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2};
 
-use crate::affine::Vec3;
-use crate::identify::identifies;
-use crate::trig::{atan2, planar_length};
+use brick_math::affine::Vec3;
+use brick_math::identify::identifies;
+use brick_math::trig::{atan2, planar_length};
 
 use super::inferred::by_key;
 use super::profile::{collides, Placed, Point, Profile};

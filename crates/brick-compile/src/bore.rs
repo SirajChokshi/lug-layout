@@ -1,11 +1,11 @@
 use std::f64::consts::PI;
 
-use crate::affine::Vec3;
 use crate::bands::coaxial_radius;
 use crate::flatten::{ReferenceSpan, Triangle};
-use crate::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use crate::technic::is_circular_primitive;
-use crate::trig::{cos, sin};
+use brick_math::affine::Vec3;
+use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
+use brick_math::trig::{cos, sin};
 
 const DIRECTIONS: usize = 64;
 const ARMS: usize = 4;

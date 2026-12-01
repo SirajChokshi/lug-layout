@@ -6,6 +6,7 @@ members = [
   "crates/brick-compile-wasm",
   "crates/brick-layout",
   "crates/brick-layout-wasm",
+  "crates/brick-math",
   "crates/brick-plugin",
   "crates/brick-track",
   "crates/lug-engine",
@@ -23,6 +24,7 @@ brick-plugin = { path = "crates/brick-plugin" }
 brick-layout = { path = "crates/brick-layout" }
 brick-track = { path = "crates/brick-track" }
 lug-engine = { path = "crates/lug-engine" }
+brick-math = { path = "crates/brick-math" }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }
