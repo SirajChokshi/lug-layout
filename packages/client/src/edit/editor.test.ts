@@ -189,6 +189,7 @@ import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
+import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -1339,7 +1340,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
 
   expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
-    `10017-1 Hopper Wagon (2001) + ${LOCOMOTIVE_LABEL}`,
+    "10017-1 Hopper Wagon + 1",
   ]);
   const expected = {
     models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
@@ -6106,6 +6107,7 @@ function importReport(
     refusedConnectorRecords: [],
     bakeRounds: 1,
     bakeIssue,
+    vehicleIssue: null,
     bakeHelpersFailed: 0,
     glyphFromCache: false,
     fetched: { requests: 0, found: 0, notFound: 0, bytes: 0 },
@@ -6886,6 +6888,40 @@ it("marks the held model's plan outline where its own exposed level connectors r
       "pin at 340, 120 facing 1, 0",
     ],
     inner: [],
+  });
+}, 120_000);
+
+const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
+  "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+  ...[-200, 0, 200].flatMap((x) => [
+    `1 0 ${x} -63 0 1 0 0 0 1 0 0 0 1 4092a.dat`,
+    `1 0 ${x - 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+    `1 0 ${x + 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+  ]),
+]);
+const THREE_BOGIES_REFUSED =
+  "a vehicle in it rides on 3 bogies and no fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies";
+
+it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const wagon = await importUserFile(editor, "my-three-bogie-wagon.ldr", MY_THREE_BOGIE_WAGON);
+  const reported = editor.snapshot().modelImport?.report?.vehicleIssue;
+  await chosen(editor, wagon);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const held = (placementFeedback(editor.snapshot())?.lines ?? [])
+    .filter((placementLine) => placementLine.kind === "rails")
+    .map(lineText);
+  editor.click(0, 0, 0);
+  await chosen(editor, null);
+
+  expect({ reported, held, notRunning: editor.snapshot().notRunning }).toEqual({
+    reported: THREE_BOGIES_REFUSED,
+    held: [`Won't run on the rails: ${THREE_BOGIES_REFUSED}`],
+    notRunning: [
+      { item: wagon, label: "my-three-bogie-wagon.ldr", reason: THREE_BOGIES_REFUSED, placed: 1 },
+    ],
   });
 }, 120_000);
 

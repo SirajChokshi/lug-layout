@@ -40,7 +40,8 @@ export type PlacementLineKind =
   | "mates"
   | "lift"
   | "lifts"
-  | "turn";
+  | "turn"
+  | "rails";
 
 export interface PlacementLine {
   readonly kind: PlacementLineKind;
@@ -82,6 +83,7 @@ export interface LabelledItem {
 export interface PlacementView extends PlacementModeView {
   readonly mode: string;
   readonly hover: PlacementHoverInput | null;
+  readonly heldVehicleIssue?: string | null;
   readonly ghostSettled: boolean;
   readonly gesture: PlacementGestureView | null;
   readonly fillDraft: FillView | null;
@@ -455,6 +457,8 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   if (!hover) return null;
   const tone = placementTone(hover);
   const lines = heldLines(hover, tone);
+  const vehicleIssue = view.heldVehicleIssue ?? null;
+  if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));

@@ -200,6 +200,7 @@ export interface ImportReport {
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bakeRounds: number;
   readonly bakeIssue: string | null;
+  readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
   readonly glyphFromCache: boolean;
   readonly fetched: MirrorStats;
@@ -395,6 +396,7 @@ interface Assembled {
       ImportReport,
       | "bakeRounds"
       | "bakeIssue"
+      | "vehicleIssue"
       | "bakeHelpersFailed"
       | "glyphFromCache"
       | "fetched"
@@ -674,6 +676,7 @@ export class ModelImportEngine {
         refusedConnectorRecords: refusedRecords(assembled.result.partIds, loads),
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
+        vehicleIssue: baked.bake?.vehicleIssue ?? null,
         bakeHelpersFailed: baked.helpersFailed,
         glyphFromCache: baked.glyphFromCache,
         fetched: this.mirror.stats(),
