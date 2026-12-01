@@ -14,6 +14,7 @@ use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
     FaceRefusal, FaceTriangle, InterlockClasses, PublishedEnd,
 };
+use crate::ldraw::title_of;
 use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
@@ -241,16 +242,6 @@ fn strings(request: &Value, key: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn title_of(source: &str) -> String {
-    let first = source.split('\n').next().unwrap_or("");
-    let tokens: Vec<&str> = first.split_whitespace().collect();
-    if tokens.first() == Some(&"0") {
-        tokens[1..].join(" ")
-    } else {
-        String::new()
-    }
 }
 
 fn part_source<'a, L: Library>(library: &'a L, part: &str) -> Option<&'a str> {
