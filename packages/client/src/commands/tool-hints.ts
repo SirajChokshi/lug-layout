@@ -107,8 +107,10 @@ export function tallyText(tally: SelectionTally): string {
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
 }
 
-function opensText(joins: number): string {
-  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+function withOpens(detail: string | null, joins: number): string | null {
+  if (joins === 0) return detail;
+  const opens = `opens ${counted(joins, "join", "joins")}`;
+  return detail === null ? opens : `${detail} · ${opens}`;
 }
 
 function gestureView(drag: GestureView): HintView {
@@ -126,7 +128,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
+          withOpens(`by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs`, drag.opensJoins),
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -798,7 +800,7 @@ function view(snapshot: EditorSnapshot): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
-          detail: snapshot.selectionRefusal,
+          detail: snapshot.selectionRefusal ?? withOpens(null, snapshot.selectionOpensJoins),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -817,9 +819,12 @@ function view(snapshot: EditorSnapshot): HintView {
           title: primary.label,
           detail:
             snapshot.selectionRefusal ??
-            (primary.kind === "track"
-              ? "laid track"
-              : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
+            withOpens(
+              primary.kind === "track"
+                ? "laid track"
+                : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`,
+              snapshot.selectionOpensJoins,
+            ),
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),

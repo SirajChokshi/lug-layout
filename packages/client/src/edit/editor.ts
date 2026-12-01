@@ -589,6 +589,7 @@ export interface EditorSnapshot
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
+  readonly selectionOpensJoins: number;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -1644,6 +1645,7 @@ export class Editor implements IEditor, IEditedWorld {
     hover: null,
     selection: null,
     selectionRefusal: null,
+    selectionOpensJoins: 0,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -4933,6 +4935,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.update({
       selectionRefusal: null,
+      selectionOpensJoins: 0,
       placements: this.world.size,
       hover: this.hoverView(),
       studs: this.placed.studTotals(),
@@ -5845,7 +5848,7 @@ export class Editor implements IEditor, IEditedWorld {
   private showSelection(): void {
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
-    this.update({ selection, selectionRefusal: null });
+    this.update({ selection, selectionRefusal: null, selectionOpensJoins: 0 });
   }
 
   private pieceView(placement: number): TrackSelectionView {
@@ -5942,7 +5945,9 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     const refused = this.turnRefused(edit, turns);
+    const opens = this.opensJoins(edit, placement);
     this.commitGroup("rotate", edit, placement, eventTimeMs, refused, pivot);
+    if (opens > 0) this.update({ selectionOpensJoins: opens });
   }
 
   private turnRefused(edit: GroupEdit, turns: number): string {
@@ -6023,7 +6028,9 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     const moved = { x: pivot.x + dx, z: pivot.z + dz };
+    const opens = this.opensJoins(edit, placement);
     this.commitGroup("move", edit, placement, eventTimeMs, moveRefused(edit), moved);
+    if (opens > 0) this.update({ selectionOpensJoins: opens });
   }
 
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void {
@@ -6393,7 +6400,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
+  private opensJoins(held: GroupEdit, placement: GroupPlacement): number {
     const track = this.trackWorld.drawing();
     if (!track || placement.refusal !== null) return 0;
     const moved = this.movedEnds;
