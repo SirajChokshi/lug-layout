@@ -420,6 +420,11 @@ export type GestureView =
       readonly dx: number;
       readonly dz: number;
       readonly refusal: string | null;
+    } & SelectionTally)
+  | ({
+      readonly kind: "train";
+      readonly onRails: boolean;
+      readonly refusal: string | null;
     } & SelectionTally);
 
 export interface RailTrainView {
@@ -1098,6 +1103,15 @@ interface HeldGroup extends GroupEdit {
   readonly kitName: string | null;
 }
 
+interface HeldTrain {
+  readonly kind: "train";
+  readonly train: ConsistHandle;
+  readonly reversed: boolean;
+  readonly ndcX: number;
+  readonly ndcY: number;
+  readonly aim: RailAim;
+}
+
 interface Copied {
   readonly models: ReadonlyArray<ModelMember>;
   readonly pieces: ReadonlyArray<PieceMember>;
@@ -1372,10 +1386,18 @@ function byIndex(a: TrackPieceAt, b: TrackPieceAt): number {
   return a.index - b.index;
 }
 
+function moveRefusedText(members: number): string {
+  return members === 1 ? "Can't move it there." : "Can't move them there.";
+}
+
 function moveRefused(edit: GroupEdit): string {
-  return edit.models.length + edit.pieces.length === 1
-    ? "Can't move it there."
-    : "Can't move them there.";
+  return moveRefusedText(edit.models.length + edit.pieces.length);
+}
+
+const OFF_THE_RAILS: RailAim = { kind: "off" };
+
+function railSeatOf(aim: RailAim): RailSeat | null {
+  return aim.kind === "off" ? null : aim.seat;
 }
 
 function restoredMembers(
@@ -1674,7 +1696,7 @@ export class Editor implements IEditor, IEditedWorld {
     train: (train) => this.trainView(train),
     grouping: (members) => this.grouping.summary(members),
   };
-  private gesture: BoxDrag | HeldGroup | null = null;
+  private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
@@ -2272,8 +2294,7 @@ export class Editor implements IEditor, IEditedWorld {
     const view = this.placed.replacePlaceable(pending, checked);
     const gesture = this.gesture;
     if (
-      gesture &&
-      gesture.kind !== "box" &&
+      (gesture?.kind === "move" || gesture?.kind === "paste") &&
       (gesture.pieces.length > 0 || view.removed.some((model) => gesture.exempt.has(model)))
     ) {
       this.cancelGesture();
@@ -3645,19 +3666,22 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
-    const aim = this.railYard.aim(train, ray, reversed);
+    return this.clearedRailAim(this.railYard.aim(train, ray, reversed), train.label);
+  }
+
+  private clearedRailAim(aim: RailAim, label: string): RailAim {
     if (aim.kind !== "seat" && aim.kind !== "couple") return aim;
     const track = this.trackWorld.drawing();
     const meetsTrack =
       track !== null &&
       track.raisedCount() > 0 &&
       this.railYard
-        .seatFootprints(aim.seat, train.label)
+        .seatFootprints(aim.seat, label)
         .some(({ outline, railTopLdu, topLdu }) =>
           track.raisedTrackOverlaps(outline, railTopLdu, topLdu, aim.seat.pieces),
         );
     if (meetsTrack) {
-      const reason = `${train.label} would run into raised track there. Put it where it fits under every bridge.`;
+      const reason = `${label} would run into raised track there. Put it where it fits under every bridge.`;
       return { kind: "refused", reason, seat: aim.seat };
     }
     const model = this.modelMeetingSeat(aim.seat);
@@ -3669,14 +3693,14 @@ export class Editor implements IEditor, IEditedWorld {
       case "clear":
         return aim;
       case "clash": {
-        const reason = `${train.label} would run into ${modelLabel}`;
+        const reason = `${label} would run into ${modelLabel}`;
         return { kind: "refused", reason, seat };
       }
       case "waiting":
         this.solidsAwaited = true;
-        return { kind: "waiting", reason: shapesWaitText(train.label, modelLabel), seat };
+        return { kind: "waiting", reason: shapesWaitText(label, modelLabel), seat };
       case "missing": {
-        const reason = `${train.label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`;
+        const reason = `${label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`;
         return { kind: "refused", reason, seat };
       }
       default: {
@@ -5777,6 +5801,10 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const gesture = this.gesture;
+    if (gesture?.kind === "train") {
+      this.aimHeldTrain({ ...gesture, reversed: !gesture.reversed });
+      return;
+    }
     if (gesture && gesture.kind !== "box") {
       this.turnHeld(gesture, direction);
       return;
@@ -5992,9 +6020,75 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return "move";
     }
+    if (grabbed?.kind === "train" && this.selection.has(grabbed) && !this.state.readOnly) {
+      this.holdTrain(grabbed.train, ndcX, ndcY);
+      return "move";
+    }
     this.gesture = { kind: "box", startNdcX: ndcX, startNdcY: ndcY, additive };
     this.update({ gesture: { kind: "box", ...tallyOf([]) }, selectionRefusal: null });
     return "box";
+  }
+
+  private holdTrain(train: ConsistHandle, ndcX: number, ndcY: number): void {
+    this.backend.rayThrough(ndcX, ndcY, this.ray);
+    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
+    const standing = this.railYard.seatOf(train);
+    const turned =
+      grabbed !== null &&
+      standing !== null &&
+      this.railYard.runsSameWay(grabbed, standing) === false;
+    this.update({ selectionRefusal: null });
+    this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
+  }
+
+  private aimHeldTrain(held: HeldTrain): RailAim {
+    this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
+    const label = this.trainLabelOf(held.train.pose);
+    const aim = this.clearedRailAim(
+      this.railYard.aimStanding(held.train, this.ray, held.reversed),
+      label,
+    );
+    this.gesture = { ...held, aim };
+    const seat = railSeatOf(aim);
+    if (seat) {
+      const ghost = this.railYard.ghost(seat);
+      this.backend.setGhost(ghost.instances);
+      this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
+    } else {
+      this.backend.setGhost(null);
+    }
+    this.update({
+      gesture: {
+        kind: "train",
+        onRails: seat !== null,
+        refusal: aim.kind === "refused" || aim.kind === "waiting" ? aim.reason : null,
+        ...tallyOf([{ kind: "train", train: held.train }]),
+      },
+    });
+    return aim;
+  }
+
+  private dropTrain(held: HeldTrain, eventTimeMs: number): void {
+    const aim = this.aimHeldTrain(held);
+    this.endGesture();
+    if (this.state.readOnly || aim.kind === "off") return;
+    if (aim.kind === "refused" || aim.kind === "waiting") {
+      this.update({ selectionRefusal: `${moveRefusedText(1)} ${aim.reason}` });
+      return;
+    }
+    const standing = this.railYard.seatOf(held.train);
+    const { head } = aim.seat;
+    if (standing?.head.edge === head.edge && standing.head.offsetLdu === head.offsetLdu) return;
+    const ref = this.consistRefs.get(held.train);
+    if (!ref) throw new Error("the train being moved is not in the edit history");
+    const edit = this.history.replaceConsist(
+      ref,
+      { ...held.train.pose, anchor: aim.seat.anchor },
+      "move",
+    );
+    this.show(edit, eventTimeMs);
+    const moved = edit.consists.at(-1)?.added;
+    if (moved) this.select([{ kind: "train", train: moved }]);
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {
@@ -6007,6 +6101,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ gesture: { kind: "box", ...tallyOf(inside) } });
       return;
     }
+    if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
     if (gesture.kind === "move" && this.groundHit(ndcX, ndcY)) this.aimHeld(gesture);
   }
 
@@ -6018,6 +6113,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.endGesture();
       this.select(this.boxSelection(gesture, inside));
       this.reportLeftOut(this.lockedInBox, inside);
+      return;
+    }
+    if (gesture.kind === "train") {
+      this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
       return;
     }
     const placement = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;

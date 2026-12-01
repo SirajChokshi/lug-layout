@@ -363,6 +363,17 @@ export interface CoverageContext {
   readonly reachLdu: number;
 }
 
+interface StandingObstacle {
+  readonly name: string;
+  readonly rect: LduRect;
+}
+
+interface ReachStanding {
+  readonly standing: ReadonlyArray<LduRect>;
+  readonly obstacles: ReadonlyArray<StandingObstacle>;
+  readonly limitLdu: number;
+}
+
 export interface PlanRegionContext {
   readonly region: PlanRegion;
   readonly room: LduRect;
@@ -373,6 +384,7 @@ export interface PlanRegionContext {
   readonly coverage: CoverageContext;
   readonly seams: TableSeams;
   readonly reach: ReachContext | null;
+  readonly reachStanding: ReachStanding | null;
 }
 
 export class CoverageScratch {
@@ -401,17 +413,38 @@ export function coverageContext(
 }
 
 const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
+const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
+
+function sameEdges(a: Float64Array, b: Float64Array): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+function obstaclesCuttingStanding(
+  standing: ReadonlyArray<LduRect>,
+  obstacles: ReadonlyArray<StandingObstacle>,
+): ReadonlyArray<StandingObstacle> {
+  const open = freeTableEdges(standing, []);
+  return obstacles.filter(
+    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect]), open),
+  );
+}
 
 export function regionContext(region: PlanRegion): PlanRegionContext {
   const room = roomRect(region);
   const tables = tableTops(region);
   const obstacles = region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect));
-  const blocking = blockingObstacles(region).map((o) => mmRectInWorld(region, o.rect));
+  const blockers = blockingObstacles(region).map((o) => ({
+    name: o.name,
+    rect: mmRectInWorld(region, o.rect),
+  }));
+  const blocking = blockers.map((blocker) => blocker.rect);
   const crewAisles = crewAisleRects(region);
   const surfaces = tables.map((table) => table.surface);
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
+  const limitLdu = lduFromMm(region.maxReachMm);
+  const reachable = measurable && reachLimitValid(region);
   return {
     region,
     room,
@@ -421,10 +454,10 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
-    reach:
-      measurable && reachLimitValid(region)
-        ? reachContext(freeTableEdges(standing, blocking), lduFromMm(region.maxReachMm))
-        : null,
+    reach: reachable ? reachContext(freeTableEdges(standing, blocking), limitLdu) : null,
+    reachStanding: reachable
+      ? { standing, obstacles: obstaclesCuttingStanding(standing, blockers), limitLdu }
+      : null,
   };
 }
 
@@ -777,6 +810,49 @@ function rowReachFails(
 ): boolean {
   const { coverage } = ctx;
   return reachFails(reach, coverage.surfaceEdges, coverage.surfaces, rects, count, scratch.reach);
+}
+
+function obstaclesInTheWay(
+  ctx: PlanRegionContext,
+  rects: Float64Array,
+  count: number,
+  scratch: CoverageScratch,
+): ReadonlyArray<StandingObstacle> {
+  const standing = ctx.reachStanding;
+  if (standing === null || standing.obstacles.length === 0) return NO_STANDING_OBSTACLES;
+  const failsAmong = (present: ReadonlyArray<StandingObstacle>) =>
+    rowReachFails(
+      ctx,
+      reachContext(
+        freeTableEdges(
+          standing.standing,
+          present.map((obstacle) => obstacle.rect),
+        ),
+        standing.limitLdu,
+      ),
+      rects,
+      count,
+      scratch,
+    );
+  if (failsAmong(NO_STANDING_OBSTACLES)) return NO_STANDING_OBSTACLES;
+  let present: ReadonlyArray<StandingObstacle> = NO_STANDING_OBSTACLES;
+  const inTheWay: StandingObstacle[] = [];
+  for (const obstacle of standing.obstacles) {
+    const restored = [...present, obstacle];
+    if (failsAmong(restored)) inTheWay.push(obstacle);
+    else present = restored;
+  }
+  return inTheWay;
+}
+
+function outOfReachText(region: PlanRegion, inTheWay: ReadonlyArray<StandingObstacle>): string {
+  const [only] = inTheWay;
+  if (only === undefined) {
+    return `part of it is more than ${region.maxReachMm} mm from ${reachSource(region)}`;
+  }
+  return inTheWay.length === 1
+    ? `${only.name} is in the way`
+    : `${inTheWay.length} obstacles are in the way`;
 }
 
 export function placementIssueCount(
@@ -1336,12 +1412,9 @@ export function placementIssues(
         : placedShapeRects(shape.occupancy, anchor, scratch.occupancy);
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
     if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) {
+      const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects, scratch);
       out.push(
-        issue(
-          "reach",
-          [key],
-          `${label} is out of reach: part of it is more than ${region.maxReachMm} mm from ${reachSource(region)}.`,
-        ),
+        issue("reach", [key], `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`),
       );
     }
   }

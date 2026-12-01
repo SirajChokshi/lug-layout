@@ -62,9 +62,12 @@ export interface PlacementHoverInput {
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | { readonly kind: "move" | "paste"; readonly refusal: string | null };
+  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
 
-type HeldGroupGesture = Extract<PlacementGestureView, { readonly kind: "move" | "paste" }>;
+type HeldGroupGesture = Extract<
+  PlacementGestureView,
+  { readonly kind: "move" | "paste" | "train" }
+>;
 
 export interface QueuedPlacementView {
   readonly x: number;
