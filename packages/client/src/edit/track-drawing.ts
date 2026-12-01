@@ -159,7 +159,13 @@ import {
 import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
 import type { TrackSupport } from "./track-support.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
-import { TrackBands, type BandPieces, type LayingBand, type SupportBandAt } from "./track-bands.ts";
+import {
+  TrackBands,
+  type BandPieces,
+  type LayingBand,
+  type SupportBand,
+  type SupportBandAt,
+} from "./track-bands.ts";
 import { TrackPlacements, contentOf, type TrackPlacement } from "./track-placements.ts";
 import { PlacementEnds } from "./placement-ends.ts";
 import { PlacementBands, type PlacementBand } from "./placement-bands.ts";
@@ -220,6 +226,14 @@ const RAMP_CONNECTORS = 2;
 const INT16_MAX = 2 ** 15 - 1;
 const DEFAULT_RAMP_PLATES = 1;
 const NO_PIECE = -1;
+const SUPPORT_KEPT: SupportAfter = { kind: "kept" };
+const SUPPORT_PENDING: SupportAfter = { kind: "pending" };
+
+function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): LayingBand {
+  const band = bands.get(yPlates);
+  if (!band) throw new Error(`no support band was built for ${yPlates} plates up`);
+  return band;
+}
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
@@ -379,6 +393,13 @@ export interface UnsupportedPiece {
   readonly block: TrackBlockView | null;
   readonly tilted: boolean;
 }
+
+export type SupportBandFor = (range: readonly [number, number], reach: Float64Array) => SupportBand;
+
+export type SupportAfter =
+  | { readonly kind: "kept" }
+  | { readonly kind: "lost"; readonly piece: number }
+  | { readonly kind: "pending" };
 
 export interface DragOutcome {
   readonly change: TrackChange;
@@ -1485,8 +1506,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let p = 0; p < count; p++) {
       const entry = this.placements.at(p);
       if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
-      const band = bands.get(entry.yPlates);
-      if (!band) throw new Error(`no support band was built for ${entry.yPlates} plates up`);
+      const band = builtBand(bands, entry.yPlates);
       if (band.pending) return null;
       if (entry.rise !== 0) {
         ramps.push(p);
@@ -1497,11 +1517,70 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       else found.push({ piece: p, block: verdict.block, tilted: false });
     }
     for (const p of ramps) {
-      const rests = this.rampRests(p, support, bands, levelHeld);
+      const rests = this.rampRests(
+        p,
+        support,
+        (yPlates) => builtBand(bands, yPlates),
+        (neighbour) => levelHeld[neighbour] === 1,
+      );
       if (rests === null) return null;
       if (!rests) found.push({ piece: p, block: null, tilted: true });
     }
     return found;
+  }
+
+  supportAfter(pieces: ReadonlyArray<number>, bandFor: SupportBandFor): SupportAfter {
+    const support = this.support;
+    if (!support) return SUPPORT_PENDING;
+    const reachAt = new Map<number, number[]>();
+    const judged: number[] = [];
+    for (const p of pieces) {
+      const entry = this.placements.at(p);
+      if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
+      const boxes = this.supportReach.of(entry, support);
+      if (!boxes) continue;
+      judged.push(p);
+      const heights = entry.rise === 0 ? [entry.yPlates] : this.endHeightsOf(p);
+      for (const yPlates of heights) {
+        const reach = reachAt.get(yPlates) ?? [];
+        reachAt.set(yPlates, reach);
+        reach.push(...boxes);
+      }
+    }
+    const bands = new Map<number, LayingBand>();
+    for (const [yPlates, reach] of reachAt) {
+      const { bottomLdu, topLdu } = this.bands.span(yPlates, yPlates);
+      bands.set(
+        yPlates,
+        this.bands.detached(bandFor([bottomLdu, topLdu], Float64Array.from(reach))),
+      );
+    }
+    const held = new Set<number>();
+    const ramps: number[] = [];
+    for (const p of judged) {
+      const entry = this.placements.at(p);
+      const band = builtBand(bands, entry.yPlates);
+      if (band.pending) return SUPPORT_PENDING;
+      if (entry.rise !== 0) {
+        ramps.push(p);
+        continue;
+      }
+      if (!this.judgeLevel(entry, support, band).held) return { kind: "lost", piece: p };
+      held.add(p);
+    }
+    const levelHeldAt = (neighbour: number): boolean => {
+      if (held.has(neighbour)) return true;
+      if (judged.includes(neighbour)) return false;
+      const entry = this.placements.at(neighbour);
+      const band = this.bands.laying(entry.yPlates, entry.yPlates);
+      return !band.pending && this.levelVerdicts.of(entry, support, band).held;
+    };
+    for (const p of ramps) {
+      const rests = this.rampRests(p, support, (yPlates) => builtBand(bands, yPlates), levelHeldAt);
+      if (rests === null) return SUPPORT_PENDING;
+      if (!rests) return { kind: "lost", piece: p };
+    }
+    return SUPPORT_KEPT;
   }
 
   private judgeLevel(entry: TrackPlacement, support: TrackSupport, band: LayingBand): LevelVerdict {
@@ -1542,8 +1621,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private rampRests(
     p: number,
     support: TrackSupport,
-    bands: ReadonlyMap<number, LayingBand>,
-    levelHeld: Uint8Array,
+    bandAt: (yPlates: number) => LayingBand,
+    levelHeldAt: (neighbour: number) => boolean,
   ): boolean | null {
     const graph = this.graph;
     const layout = this.combined;
@@ -1554,10 +1633,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let end = graph.endStart[p] ?? 0; end < last; end++) {
       const partner = graph.endPartner[end] ?? -1;
       const neighbour = partner < 0 ? -1 : (graph.endPlacement[partner] ?? -1);
-      if (neighbour >= 0 && layout.rise(neighbour) === 0 && levelHeld[neighbour] === 1) continue;
+      if (neighbour >= 0 && layout.rise(neighbour) === 0 && levelHeldAt(neighbour)) continue;
       const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
-      const band = bands.get(yPlates);
-      if (!band) throw new Error(`no support band was built for ${yPlates} plates up`);
+      const band = bandAt(yPlates);
       if (band.pending) return null;
       const at = {
         xLdu: graph.endXLdu[end] ?? 0,

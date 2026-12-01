@@ -6770,17 +6770,19 @@ it.each([
       await place(BASEPLATE, 960, 320);
       await place(HELD_BRICK, 640, 320);
     },
+    refusedFor: "",
   },
   {
-    what: "a 9V straight",
+    what: "a 9V straight the module wouldn't seat once the plate is lifted",
     stand: async ({ editor, backend }: ModuleTable) => {
       editor.chooseItem(TRACK_ITEM_ID);
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
+    refusedFor: ", Green · lift strands Train Track 9V Straight #1",
   },
 ])(
   "my own module isn't offered the plates under it while $what stands on one of them, and is refused naming the plate it hits",
-  async ({ stand }) => {
+  async ({ stand, refusedFor }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
     const { editor, module, place, hintAtCentre } = table;
@@ -6794,7 +6796,7 @@ it.each([
       after: { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth },
     }).toEqual({
       hint: expect.stringContaining(PLATE_HIT),
-      refusal: expect.stringContaining(PLATE_HIT),
+      refusal: expect.stringContaining(`${PLATE_HIT}${refusedFor}`),
       after: before,
     });
   },
