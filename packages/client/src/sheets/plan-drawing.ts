@@ -333,6 +333,36 @@ function numbered(
     });
 }
 
+const MARKER_SIDES: ReadonlyArray<Point> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, -1],
+  [-1, -1],
+  [1, 1],
+  [-1, 1],
+];
+const MARKER_RINGS = 6;
+
+function boxHolds(outer: Box, inner: Box): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  );
+}
+
+function edgeAlong(start: number, size: number, direction: number): number {
+  if (direction === 0) return start + size / 2;
+  return direction > 0 ? start + size : start;
+}
+
+function sideAnchor(box: Box, [dx, dy]: Point): Point {
+  return [edgeAlong(box.x, box.width, dx), edgeAlong(box.y, box.height, dy)];
+}
+
 function placementRole(placement: SheetPlacement): string {
   return placement.flagged ? `${placement.segment} flagged` : placement.segment;
 }
@@ -624,7 +654,23 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
   ): DrawItem[] {
-    return numbered(sheet, frame, layers).flatMap(({ placement, centre }): DrawItem[] => [
+    const markers = numbered(sheet, frame, layers).map((entry) => ({
+      ...entry,
+      fits: this.markerFits(entry),
+    }));
+    const placer = new LabelPlacer(
+      this.bounds,
+      frame.extent,
+      markers.filter((marker) => !marker.fits).map((marker) => marker.box),
+    );
+    return [
+      ...markers.filter((marker) => marker.fits),
+      ...markers.filter((marker) => !marker.fits),
+    ].flatMap((marker) => placer.placeOrForce(this.markerSpots(marker, marker.fits)));
+  }
+
+  private markerAt(placement: SheetPlacement, centre: Point): DrawItem[] {
+    return [
       {
         kind: "circle",
         role: placement.flagged ? "number flagged" : "number",
@@ -640,6 +686,43 @@ export class PlanDrawing implements IPlanDrawing {
         text: String(placement.number),
         turn: "none",
       },
-    ]);
+    ];
+  }
+
+  private markerFits({ placement, box, centre }: NumberedPlacement): boolean {
+    const [circle] = this.markerAt(placement, centre);
+    const marker = circle === undefined ? null : this.bounds.boxOf(circle);
+    return marker !== null && boxHolds(box, marker);
+  }
+
+  private markerSpots({ placement, box, centre }: NumberedPlacement, fits: boolean): LabelSpot[] {
+    const centred = this.markerAt(placement, centre);
+    const [circle] = centred;
+    const marker = circle === undefined ? null : this.bounds.boxOf(circle);
+    const radius = marker === null ? NUMBER_RADIUS_MM : marker.width / 2;
+    const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
+    const beside = Array.from({ length: MARKER_RINGS }, (_, ring) => ring + 1).flatMap((ring) =>
+      MARKER_SIDES.map((side): LabelSpot => {
+        const length = Math.hypot(side[0], side[1]);
+        const [ux, uy] = [side[0] / length, side[1] / length];
+        const [ax, ay] = sideAnchor(box, side);
+        const reach = (ring + 1) * radius;
+        const at: Point = [ax + ux * reach, ay + uy * reach];
+        return {
+          inside: null,
+          items: [
+            {
+              kind: "line",
+              role: "leader",
+              paint,
+              from: [ax + ux * paint.strokeMm, ay + uy * paint.strokeMm],
+              to: [at[0] - ux * radius, at[1] - uy * radius],
+            },
+            ...this.markerAt(placement, at),
+          ],
+        };
+      }),
+    );
+    return fits ? [{ inside: null, items: centred }, ...beside] : beside;
   }
 }

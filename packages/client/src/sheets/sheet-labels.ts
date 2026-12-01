@@ -26,26 +26,79 @@ function contains(outer: Box, inner: Box): boolean {
 
 interface Claim {
   readonly box: Box;
-  readonly text: boolean;
+  readonly solid: boolean;
+}
+
+function isSolid(item: DrawItem): boolean {
+  return item.kind === "text" || item.kind === "circle";
+}
+
+const INDEX_CELL_MM = 10;
+
+class BoxIndex<T extends { readonly box: Box }> {
+  private readonly cells = new Map<string, T[]>();
+
+  constructor(entries: ReadonlyArray<T> = []) {
+    for (const entry of entries) this.add(entry);
+  }
+
+  add(entry: T): void {
+    for (const key of this.keys(entry.box)) {
+      const cell = this.cells.get(key);
+      if (cell) cell.push(entry);
+      else this.cells.set(key, [entry]);
+    }
+  }
+
+  some(box: Box, test: (entry: T) => boolean): boolean {
+    for (const key of this.keys(box)) {
+      if (this.cells.get(key)?.some(test)) return true;
+    }
+    return false;
+  }
+
+  private *keys(box: Box): Generator<string> {
+    const fromX = Math.floor(box.x / INDEX_CELL_MM);
+    const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
+    const fromY = Math.floor(box.y / INDEX_CELL_MM);
+    const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
+    for (let x = fromX; x <= toX; x++) {
+      for (let y = fromY; y <= toY; y++) yield `${x},${y}`;
+    }
+  }
 }
 
 export class LabelPlacer {
-  private readonly taken: Claim[] = [];
+  private readonly taken = new BoxIndex<Claim>();
+  private readonly keepClear: BoxIndex<{ readonly box: Box }>;
 
   constructor(
     private readonly bounds: DrawBounds,
     private readonly area: Box,
-    private readonly keepClear: ReadonlyArray<Box>,
-  ) {}
+    keepClear: ReadonlyArray<Box>,
+  ) {
+    this.keepClear = new BoxIndex(keepClear.map((box) => ({ box })));
+  }
 
   place(spots: ReadonlyArray<LabelSpot>): ReadonlyArray<DrawItem> {
     for (const spot of spots) {
       const claims = this.claims(spot);
       if (claims === null) continue;
-      this.taken.push(...claims);
+      for (const claim of claims) this.taken.add(claim);
       return spot.items;
     }
     return [];
+  }
+
+  placeOrForce(spots: ReadonlyArray<LabelSpot>): ReadonlyArray<DrawItem> {
+    const placed = this.place(spots);
+    const [first] = spots;
+    if (placed.length > 0 || first === undefined) return placed;
+    for (const item of first.items) {
+      const box = this.bounds.boxOf(item);
+      if (box !== null) this.taken.add({ box, solid: isSolid(item) });
+    }
+    return first.items;
   }
 
   private claims({ items, inside }: LabelSpot): Claim[] | null {
@@ -53,14 +106,14 @@ export class LabelPlacer {
     for (const item of items) {
       const box = this.bounds.boxOf(item);
       if (box === null) continue;
-      const text = item.kind === "text";
+      const solid = isSolid(item);
       if (!contains(this.area, box)) return null;
-      if (inside !== null && text && !contains(inside, box)) return null;
-      if (this.keepClear.some((clear) => boxesOverlap(box, clear))) return null;
-      if (this.taken.some((taken) => (text || taken.text) && boxesOverlap(box, taken.box))) {
+      if (inside !== null && item.kind === "text" && !contains(inside, box)) return null;
+      if (this.keepClear.some(box, (clear) => boxesOverlap(box, clear.box))) return null;
+      if (this.taken.some(box, (taken) => (solid || taken.solid) && boxesOverlap(box, taken.box))) {
         return null;
       }
-      claims.push({ box, text });
+      claims.push({ box, solid });
     }
     return claims;
   }
