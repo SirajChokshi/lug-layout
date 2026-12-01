@@ -290,6 +290,7 @@ export {
   type PlanPlacement,
   type CarriedTrack,
   type ConnectionCheck,
+  type RunFrameTrack,
   type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,

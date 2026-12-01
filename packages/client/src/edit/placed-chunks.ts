@@ -11,6 +11,7 @@ import {
   type PlacementHandle,
   type PlacementRef,
   type PlanShape,
+  type RunFrameTrack,
   type TrackOutline,
 } from "@brr/domain";
 import {
@@ -77,6 +78,7 @@ export interface PlacedModel {
 export interface CarriedTrackParts {
   readonly instances: ReadonlySet<number>;
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs: ReadonlyArray<RunFrameTrack>;
 }
 
 export type CarriedTrackSource = (
@@ -505,7 +507,11 @@ class PlacedEntry implements PlacedModel {
     this.carried =
       carried === null
         ? null
-        : { outlines: carried.outlines, bodyBox: this.bodyBox(carried.instances) };
+        : {
+            outlines: carried.outlines,
+            runs: carried.runs,
+            bodyBox: this.bodyBox(carried.instances),
+          };
     clearFacts(this.facts, 0);
   }
 

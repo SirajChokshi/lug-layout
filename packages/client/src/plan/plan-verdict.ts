@@ -11,11 +11,6 @@ export const NOT_YET_ASSIGNED = "not yet assigned";
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
-    id: "runFrameTrack",
-    text: "A model's own track off the track lattice (in a run frame) counts as ordinary parts: its footing cells and box can report it across a seam or off the table where its exact outline wouldn't",
-    owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
-  },
-  {
     id: "seamJoins",
     text: "Whether placements meeting at a seam join or leave a gap: stud mates name no partner, so a join through a bridging part can't be told from a gap yet",
     owner: NOT_YET_ASSIGNED,

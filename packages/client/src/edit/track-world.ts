@@ -8,7 +8,7 @@ import {
   type RoadPlacement,
   type TrackChange,
 } from "@brr/domain";
-import { PLATE_LDU } from "@brr/math";
+import { PLATE_LDU, composePose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
@@ -25,6 +25,7 @@ import {
   heldPieces,
   heldRuns,
   latticeFrame,
+  runTranslationLdu,
   modelTrackEnds,
   placedCatalogSubParts,
   withPlacedTrackParts,
@@ -404,15 +405,28 @@ export class TrackWorld implements ITrackWorld {
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
-    if (outlined.length === 0) return null;
+    const runs = carried.runs.flatMap((run) => {
+      const pieces = run.pieces.filter((piece) => piece.catalogIndex < catalogSize);
+      return pieces.length > 0 ? [{ run, pieces }] : [];
+    });
+    if (outlined.length === 0 && runs.length === 0) return null;
     let instances = this.exactTrackParts.get(placeable.id);
     if (!instances) {
-      instances = new Set(outlined.map((piece) => piece.instance));
+      instances = new Set([
+        ...outlined.map((piece) => piece.instance),
+        ...runs.flatMap(({ pieces }) => pieces.map((piece) => piece.instance)),
+      ]);
       this.exactTrackParts.set(placeable.id, instances);
     }
     return {
       instances,
       outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
+      runs: runs.map(({ run, pieces }) => ({
+        outlines: pieces.map((piece) =>
+          drawing.outlineAt(piece.catalogIndex, composePose16(frame, piece.placement)),
+        ),
+        shift: runTranslationLdu(run, frame),
+      })),
     };
   }
 

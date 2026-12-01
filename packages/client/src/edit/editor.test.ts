@@ -13524,7 +13524,7 @@ it("prints the event's title and dates under a plan sheet's name once they're se
       "Plan 1",
       event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
-      "10 checks not made yet",
+      `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
@@ -16708,3 +16708,63 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const MY_TURNED_R40_RUN = new URL(
+  "../../../import/test-data/my-turned-r40-run.ldr",
+  import.meta.url,
+);
+
+it("judges a user's curved run turned 22.5°, held only in a run frame, by its exact outline over its identified translations: across the seam it says no move can be offered, and near the back edge its outline stays on the table though the box of its parts would not", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.updatePlan(planId, { maxReachMm: 4000 });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 1500 }, heightMm: 750 });
+  }
+  const run = await importUserFile(
+    editor,
+    "my-turned-r40-run.ldr",
+    await readFile(MY_TURNED_R40_RUN),
+  );
+  await placer(editor, backend)(run, 2500, 2920);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    runFramePieces: editor.snapshot().track?.runFramePieces,
+    rows: plans
+      .issues(planId)
+      .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
+      .map((issue) => [issue.rule, issue.message]),
+  }).toEqual({
+    runFramePieces: 8,
+    rows: [
+      [
+        "trackSeam",
+        'Track carried by my-turned-r40-run.ldr at stud 125, 146 stands across the seam between tables "A" and "B"; a seam must fall between placements. No move · run frame has no exact position.',
+      ],
+    ],
+  });
+}, 240_000);
