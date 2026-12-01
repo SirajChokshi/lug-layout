@@ -288,6 +288,14 @@ export const LibraryEndFaces = v.strictObject({
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
+
 export const ModelSection = v.object({
   name: v.string(),
   title: v.string(),
