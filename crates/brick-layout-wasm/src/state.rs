@@ -1,9 +1,9 @@
 use brick_layout::{
-    LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes, Proposals,
+    Held, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes, Proposals,
     QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -117,6 +117,37 @@ impl State {
         };
         self.world
             .propose(plugins, near, &mut self.proposals, &mut self.probes);
+        self.write_proposals()
+    }
+
+    pub fn propose_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self
+            .world
+            .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
+            Ok(()) => self.write_proposals(),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    fn write_proposals(&mut self) -> i32 {
         let Proposals { completions, unmet } = &self.proposals;
         self.out.clear();
         self.out.reserve(
@@ -281,7 +312,10 @@ mod tests {
     use super::*;
     use brick_layout::connector_words::encode;
     use brick_layout::face::RecordFace;
-    use brick_layout::{Axis, ConnectorId, Gender, LayoutPlugin, PluginRefusal, Section, Shape};
+    use brick_layout::{
+        Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
+        Section, Shape, WorldView,
+    };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
@@ -381,6 +415,123 @@ mod tests {
                 max: [0; 3]
             }),
             REGISTRY_BROKEN
+        );
+        assert_eq!(
+            state.propose_held(
+                1,
+                part_key(5, 0),
+                lattice_pose(0, 0, 0, 0),
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
+    }
+
+    struct EchoesHeld;
+
+    impl Described for EchoesHeld {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("echoes-held"), 1)
+        }
+    }
+
+    impl LayoutPlugin for EchoesHeld {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for EchoesHeld {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            let (x, y, z) = held.pose.origin_sixteenths();
+            let last = held.faces.len() as u32 - 1;
+            out.completions.push(Completion::at(
+                held.part,
+                [x, y, z],
+                Orientation::from(held.pose.turn),
+                [
+                    (held.placement, held.faces[0].connector),
+                    (held.placement, ConnectorId(last)),
+                ],
+                [held.faces.len() as i32, 0, 0, 0],
+            ));
+        }
+    }
+
+    #[test]
+    fn hands_bridges_the_held_part_and_pose_and_writes_what_they_propose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(EchoesHeld)).unwrap();
+        let mut state = State::new(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        state.words(three.len());
+        state.words[..three.len()].copy_from_slice(&three);
+        let part = (6, 1);
+        assert_eq!(state.part_load(part.0, part.1, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        assert_eq!(
+            state.propose_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        assert_eq!(
+            &state.out[..PROPOSAL_HEADER_WORDS + COMPLETION_WORDS],
+            &[
+                1,
+                0,
+                part.0,
+                part.1,
+                40,
+                (-20i32) as u32,
+                3,
+                0,
+                u32::from(Orientation::from(QuarterTurn::R90).index()),
+                0,
+                0,
+                0,
+                9,
+                0,
+                9,
+                2,
+                3,
+                0,
+                0,
+                0
+            ]
+        );
+        assert_eq!(state.propose(near), 0);
+        assert_eq!(
+            state.propose_held(9, part_key(7, 0), lattice_pose(0, 0, 0, 0), near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.propose_held(9, part_key(part.0, part.1), lattice_pose(0, 0, 0, 4), near),
+            BAD_POSE
         );
     }
 

@@ -47,6 +47,7 @@ export async function layoutKernelOf(module: WebAssembly.Module): Promise<Layout
     brr_layout_place: take("brr_layout_place"),
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_propose: take("brr_layout_propose"),
+    brr_layout_propose_held: take("brr_layout_propose_held"),
   };
   return new LayoutKernel(exports);
 }

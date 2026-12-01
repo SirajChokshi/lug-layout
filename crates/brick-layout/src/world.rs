@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use crate::bridge::{Proposals, Unchecked, WorldView};
+use crate::bridge::{HeldView, Proposals, Unchecked, WorldView};
 use crate::connector_words::{decode, WordsError};
 use crate::face::Face;
 use crate::ids::{PartKey, PlacementId};
@@ -17,6 +17,13 @@ pub enum WorldError {
     UnknownPart(PartKey),
     PlacedTwice(PlacementId),
     UnknownPlacement(PlacementId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub placement: PlacementId,
+    pub part: PartKey,
+    pub pose: LatticePose,
 }
 
 #[derive(Default)]
@@ -97,10 +104,44 @@ impl World {
         out: &mut Proposals,
         probes: &mut Probes,
     ) {
+        self.run_bridges(plugins, None, near, out, probes);
+    }
+
+    pub fn propose_held(
+        &self,
+        plugins: &LayoutPlugins,
+        held: Held,
+        near: Region,
+        out: &mut Proposals,
+        probes: &mut Probes,
+    ) -> Result<(), WorldError> {
+        let faces = self
+            .parts
+            .get(&held.part)
+            .ok_or(WorldError::UnknownPart(held.part))?;
+        let view = HeldView {
+            placement: held.placement,
+            part: held.part,
+            faces,
+            pose: held.pose,
+        };
+        self.run_bridges(plugins, Some(view), near, out, probes);
+        Ok(())
+    }
+
+    fn run_bridges(
+        &self,
+        plugins: &LayoutPlugins,
+        held: Option<HeldView<'_>>,
+        near: Region,
+        out: &mut Proposals,
+        probes: &mut Probes,
+    ) {
         out.clear();
         let view = WorldView {
             connectors: &self.placed,
             shapes: &self.shapes,
+            held,
             collide: &Unchecked,
             support: &Unchecked,
         };
@@ -121,11 +162,12 @@ impl World {
 mod tests {
     use super::*;
     use crate::axis::Axis;
-    use crate::bridge::{Bridge, Completion, UnmetJoin};
+    use crate::bridge::{Bridge, Completion, HeldView, UnmetJoin};
     use crate::connector_words::encode;
     use crate::face::{Gender, RecordFace};
     use crate::ids::ConnectorId;
     use crate::orientation::Orientation;
+    use crate::placed::PlacedFace;
     use crate::plugin::{LayoutPlugin, PluginRefusal};
     use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
@@ -216,6 +258,201 @@ mod tests {
             registry.add(Box::new(bridge)).unwrap();
         }
         LayoutPlugins::new(registry.seal().unwrap())
+    }
+
+    fn pin_shape() -> Shape {
+        Shape {
+            caps: 1,
+            slide: false,
+            group: None,
+            sections: Box::new([Section {
+                code: 0,
+                size: 6.0,
+                length: 8.0,
+            }]),
+        }
+    }
+
+    struct HeldPins;
+
+    impl Described for HeldPins {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("held-pins"), 1)
+        }
+    }
+
+    impl LayoutPlugin for HeldPins {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for HeldPins {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            near: Region,
+            out: &mut Proposals,
+            probes: &mut Probes,
+        ) {
+            let (Some(held), Some(pin)) = (world.held, world.shapes.find(&pin_shape())) else {
+                return;
+            };
+            let mut placed = Vec::new();
+            world.connectors.in_region(&near, &mut placed);
+            for own in held.posed().filter(|face| face.shape == pin) {
+                for other in &placed {
+                    probes.pairs_tested += 1;
+                    if other.gender != Gender::Female
+                        || other.axis != own.axis.opposite()
+                        || other.origin != own.origin
+                    {
+                        continue;
+                    }
+                    let (x, y, z) = held.pose.origin_sixteenths();
+                    out.completions.push(Completion::at(
+                        held.part,
+                        [x, y, z],
+                        Orientation::from(held.pose.turn),
+                        [
+                            (own.placement, own.connector),
+                            (other.placement, other.connector),
+                        ],
+                        [0; 4],
+                    ));
+                }
+            }
+        }
+    }
+
+    fn pin(connector: u32, axis: Axis, origin: [i32; 3]) -> RecordFace {
+        RecordFace {
+            connector: ConnectorId(connector),
+            gender: Gender::Male,
+            axis,
+            origin,
+            shape: pin_shape(),
+        }
+    }
+
+    fn held_pins() -> LayoutPlugins {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(HeldPins)).unwrap();
+        LayoutPlugins::new(registry.seal().unwrap())
+    }
+
+    #[test]
+    fn shows_bridges_the_held_part_at_its_pose_without_placing_it() {
+        let mut world = World::default();
+        let block = encode(&[hole(0, Axis::PosX, [320, 160, 0])]);
+        let peg = encode(&[pin(4, Axis::NegX, [0, 160, 0])]);
+        world.load_part(PartKey(1), &block).unwrap();
+        world.load_part(PartKey(2), &peg).unwrap();
+        world
+            .place(
+                PlacementId(10),
+                PartKey(1),
+                LatticePose::new(0, 0, 0, QuarterTurn::R0),
+            )
+            .unwrap();
+        let plugins = held_pins();
+        let near = Region {
+            min: [-2000, -2000, -2000],
+            max: [2000, 2000, 2000],
+        };
+        let held = |turn| Held {
+            placement: PlacementId(99),
+            part: PartKey(2),
+            pose: LatticePose::new(20, 0, 0, turn),
+        };
+        let mut proposals = Proposals::default();
+        let mut probes = Probes::default();
+        world
+            .propose_held(
+                &plugins,
+                held(QuarterTurn::R0),
+                near,
+                &mut proposals,
+                &mut probes,
+            )
+            .unwrap();
+        assert_eq!(proposals.completions.len(), 1);
+        let completion = proposals.completions[0];
+        assert_eq!(completion.part, PartKey(2));
+        assert_eq!(completion.pose, LatticePose::new(20, 0, 0, QuarterTurn::R0));
+        assert_eq!(
+            completion.joins,
+            [
+                (PlacementId(99), ConnectorId(4)),
+                (PlacementId(10), ConnectorId(0))
+            ]
+        );
+        assert_eq!(world.connectors().len(), 1);
+        assert_eq!(
+            world.unplace(PlacementId(99)),
+            Err(WorldError::UnknownPlacement(PlacementId(99)))
+        );
+        world
+            .propose_held(
+                &plugins,
+                held(QuarterTurn::R180),
+                near,
+                &mut proposals,
+                &mut probes,
+            )
+            .unwrap();
+        assert!(proposals.completions.is_empty());
+        world.propose(&plugins, near, &mut proposals, &mut probes);
+        assert!(proposals.completions.is_empty());
+        assert_eq!(
+            world.propose_held(
+                &plugins,
+                Held {
+                    part: PartKey(3),
+                    ..held(QuarterTurn::R0)
+                },
+                near,
+                &mut proposals,
+                &mut probes
+            ),
+            Err(WorldError::UnknownPart(PartKey(3)))
+        );
+    }
+
+    #[test]
+    fn poses_held_faces_exactly_as_placing_them_would() {
+        let mut world = World::default();
+        let faces: Vec<RecordFace> = Axis::ALL
+            .iter()
+            .enumerate()
+            .map(|(k, &axis)| {
+                let k = k as i32;
+                pin(k as u32, axis, [k * 37 - 90, k * 11 - 40, 160 - k * 53])
+            })
+            .collect();
+        world.load_part(PartKey(5), &encode(&faces)).unwrap();
+        let mut placed = Vec::new();
+        for (k, turn) in QuarterTurn::ALL.into_iter().enumerate() {
+            let k = k as i32;
+            let pose = LatticePose::new(k * 30 - 50, 70 - k * 20, k - 2, turn);
+            let held = HeldView {
+                placement: PlacementId(7),
+                part: PartKey(5),
+                faces: world.faces(PartKey(5)).unwrap(),
+                pose,
+            };
+            let shown: Vec<PlacedFace> = held.posed().collect();
+            world.place(PlacementId(7), PartKey(5), pose).unwrap();
+            world.connectors().of(PlacementId(7), &mut placed);
+            assert_eq!(shown, placed);
+            world.unplace(PlacementId(7)).unwrap();
+        }
     }
 
     #[test]

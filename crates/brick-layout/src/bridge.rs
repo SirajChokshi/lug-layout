@@ -1,6 +1,7 @@
+use crate::face::Face;
 use crate::ids::{ConnectorId, PartKey, PlacementId};
 use crate::orientation::Orientation;
-use crate::placed::{PlacedConnectors, Region};
+use crate::placed::{PlacedConnectors, PlacedFace, Region};
 use crate::plugin::LayoutPlugin;
 use crate::pose::LatticePose;
 use crate::probes::Probes;
@@ -124,9 +125,26 @@ impl Support for Unchecked {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct HeldView<'a> {
+    pub placement: PlacementId,
+    pub part: PartKey,
+    pub faces: &'a [Face],
+    pub pose: LatticePose,
+}
+
+impl HeldView<'_> {
+    pub fn posed(&self) -> impl Iterator<Item = PlacedFace> + '_ {
+        self.faces
+            .iter()
+            .map(|face| PlacedFace::posed(self.placement, self.pose, face))
+    }
+}
+
 pub struct WorldView<'a> {
     pub connectors: &'a PlacedConnectors,
     pub shapes: &'a ShapeSet,
+    pub held: Option<HeldView<'a>>,
     pub collide: &'a dyn Collide,
     pub support: &'a dyn Support,
 }

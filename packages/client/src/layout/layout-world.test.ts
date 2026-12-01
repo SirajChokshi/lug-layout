@@ -80,7 +80,7 @@ describe("connector words through the brick-layout module's world", () => {
     expect(withOrigin(pair)).toBe(2 * withOrigin(brick));
   });
 
-  it("places and unplaces loaded parts, refuses what the world can't hold, and proposes nothing with no bridge", async () => {
+  it("places and unplaces loaded parts, refuses what the world can't hold, and proposes nothing with no bridge, for the world or a held part", async () => {
     const layout = await kernel();
     const shapes = new SnapShapes();
     const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
@@ -92,10 +92,12 @@ describe("connector words through the brick-layout module's world", () => {
     expect(layout.place(12, 2, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("unknown-part");
     expect(layout.partLoad(1, short)).toEqual({ kind: "placed" });
     expect(layout.partUnload(1)).toBe("placed");
-    expect(layout.propose({ min: [-4000, -4000, -4000], max: [4000, 4000, 4000] })).toEqual({
-      completions: [],
-      unmet: [],
-    });
+    const near = { min: [-4000, -4000, -4000], max: [4000, 4000, 4000] } as const;
+    const nothing = { completions: [], unmet: [] };
+    const held = { placement: 20, part: 1, pose: { x: 20, z: 0, yPlates: 3, rot: 2 } };
+    expect(layout.propose(near)).toEqual(nothing);
+    expect(layout.proposeHeld(held, near)).toEqual(nothing);
+    expect(layout.proposeHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
     expect(layout.unplace(10)).toBe(true);
     expect(layout.unplace(10)).toBe(false);
     expect(layout.unplace(11)).toBe(true);

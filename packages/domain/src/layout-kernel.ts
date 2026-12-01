@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 2;
+export const LAYOUT_PROTOCOL = 3;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -36,6 +36,7 @@ export interface LayoutExports {
   readonly brr_layout_place: Call;
   readonly brr_layout_unplace: Call;
   readonly brr_layout_propose: Call;
+  readonly brr_layout_propose_held: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -56,6 +57,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_place",
   "brr_layout_unplace",
   "brr_layout_propose",
+  "brr_layout_propose_held",
 ];
 
 export interface LayoutPluginInfo {
@@ -83,6 +85,12 @@ export interface KernelPose {
   readonly z: number;
   readonly yPlates: number;
   readonly rot: number;
+}
+
+export interface KernelHeld {
+  readonly placement: number;
+  readonly part: number;
+  readonly pose: KernelPose;
 }
 
 export interface KernelRegion {
@@ -200,6 +208,27 @@ export class LayoutKernel {
   propose(near: KernelRegion): KernelProposals {
     const completions = this.exports.brr_layout_propose(...near.min, ...near.max);
     if (completions < 0) throw this.failure(completions);
+    return this.proposals(completions);
+  }
+
+  proposeHeld(held: KernelHeld, near: KernelRegion): KernelProposals | "unknown-part" {
+    const { pose } = held;
+    const completions = this.exports.brr_layout_propose_held(
+      held.placement,
+      ...partHalves(held.part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      ...near.min,
+      ...near.max,
+    );
+    if (completions === UNKNOWN_PART) return "unknown-part";
+    if (completions < 0) throw this.failure(completions);
+    return this.proposals(completions);
+  }
+
+  private proposals(completions: number): KernelProposals {
     const at = this.exports.brr_layout_out() >>> 0;
     const head = new Uint32Array(this.exports.memory.buffer, at, PROPOSAL_HEADER_WORDS);
     const unmetCount = head[1] ?? 0;

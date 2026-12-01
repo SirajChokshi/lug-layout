@@ -546,6 +546,7 @@ export {
   type KernelCompletion,
   type KernelJoin,
   type KernelPose,
+  type KernelHeld,
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,
