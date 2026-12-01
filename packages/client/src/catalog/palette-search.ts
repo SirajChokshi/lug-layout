@@ -93,6 +93,10 @@ function tabsMatching(
   return NARROWEST_TAB_FIRST.filter((option) => option !== open && (counts.get(option) ?? 0) > 0);
 }
 
+function listsOnDemandSets(tab: PaletteTab): boolean {
+  return tab === "all" || tab === "sets";
+}
+
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
   return tab === "favorites" ? [] : [tab];
@@ -264,15 +268,22 @@ export class PaletteSearch implements IPaletteSearch {
     const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
       skipped.filter((model) => model.item.id === entry.key),
     );
+    const onDemandSets = this.omrSets.view();
     const shownCounts = new Map<PaletteTab, number>([
-      ...results.counts,
+      ...[...results.counts].map(
+        ([option, count]) =>
+          [option, listsOnDemandSets(option) ? count + onDemandSets.total : count] as const,
+      ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
     const countsForThisQuery = scope === "shared";
     const counts = countsForThisQuery
       ? shownCounts
       : this.perTabCounts(index, shownCounts, isFavorite);
-    const listsNothing = hits.length === 0 && unplaceableHere.length === 0;
+    const listsNothing =
+      hits.length === 0 &&
+      unplaceableHere.length === 0 &&
+      !(listsOnDemandSets(tab) && onDemandSets.total > 0);
     return {
       query,
       searching,
@@ -292,7 +303,7 @@ export class PaletteSearch implements IPaletteSearch {
       elsewhere: searching && countsForThisQuery && listsNothing ? tabsMatching(counts, tab) : [],
       status: results.status,
       library: tab === "all" ? this.library.view() : null,
-      omrSets: tab === "all" || tab === "sets" ? this.omrSets.view() : null,
+      omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
     };
   }
 

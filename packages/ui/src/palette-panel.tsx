@@ -785,7 +785,8 @@ export const PalettePanel = memo(function PalettePanel({
     omrSets,
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
-  const nothingOnTab = searching && nothingListed && tab !== "all";
+  const nothingOnTab =
+    searching && nothingListed && (omrSets?.hits.length ?? 0) === 0 && tab !== "all";
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);

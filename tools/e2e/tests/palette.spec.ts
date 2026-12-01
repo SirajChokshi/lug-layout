@@ -97,7 +97,7 @@ test("mirroring a held switch shows only the mirrored switch as picked", async (
   await expect(pressed).not.toHaveAttribute("data-item", chosen ?? "");
 });
 
-test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, and offers none when each tab keeps its own search", async ({
+test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own, and no tab is offered when each tab keeps its own search", async ({
   page,
 }) => {
   await EditorPage.open(page);
@@ -130,8 +130,19 @@ test("a search the open tab lists nothing for says so at the top of the list and
 
   await tab("sets").click();
   await search.fill("road");
-  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "sets");
+  const moreSets = palette.locator(".palette-more-sets");
+  await expect(moreSets).toHaveAttribute("data-omr-status", "ready");
+  await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
+  await expect(results).toHaveCount(0);
+  const moreSetsMatched = (await moreSets.getAttribute("data-omr-total")) ?? "";
+  expect(Number(moreSetsMatched)).toBeGreaterThan(0);
+  await expect(tab("sets").locator(".palette-tab-count")).toHaveText(moreSetsMatched);
+  await expect(nothing).toHaveCount(0);
+
+  await tab("track").click();
+  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "track");
   await expect(nothing).toBeInViewport();
+  await expect(nothing.locator('[data-show-tab="sets"]')).toBeVisible();
   await expect(nothing.locator('[data-show-tab="road"]')).toBeVisible();
   const { offers, chips } = await offersAndChips();
   expect(offers).toEqual(chips);
