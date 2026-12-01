@@ -3567,6 +3567,35 @@ it.each([
   120_000,
 );
 
+const MY_FLOWER_BED = [
+  "0 My flower bed",
+  "0 Name: my-flower-bed.ldr",
+  "0 Author: lug-layout test",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 4 -30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "1 4 -10 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "1 14 30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "",
+].join("\n");
+
+it("lists each part and colour an assembly splits into once in the plain CSV, with its quantities summed, for a user's own flower bed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-flower-bed.ldr",
+    bytes: new TextEncoder().encode(MY_FLOWER_BED),
+  });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:3020,2,1,3020,2,3020,6,,",
+    "ldraw:3741a,2,3,3741,2,3741,6,ldraw:3741ac01,",
+    "ldraw:3742,4,6,3742,4,3742,5,ldraw:3741ac01,",
+    "ldraw:3742,14,3,3742,14,3742,3,ldraw:3741ac01,",
+  ]);
+}, 120_000);
+
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
   return groups?.map(({ section, lines }) => [
     section,
