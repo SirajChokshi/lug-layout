@@ -1977,6 +1977,9 @@ export class Editor implements IEditor, IEditedWorld {
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
     );
+    plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
+      this.facts.keepsConnections(key, dxLdu, dzLdu),
+    );
     this.state = { ...this.state, ...session.view(), ...frames.view(), ...ground.view() };
     this.reportedPlans = {
       regions: plans.plans(),
