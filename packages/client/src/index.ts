@@ -507,6 +507,7 @@ export type {
   BomFiles,
   BomInput,
   BomScope,
+  BomTotals,
   IBomService,
   IBomSource,
   LsynthInput,

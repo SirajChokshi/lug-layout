@@ -154,6 +154,11 @@ export interface BomFiles {
   readonly plainCsv: string;
 }
 
+export interface BomTotals {
+  readonly parts: number;
+  readonly lines: number;
+}
+
 export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
@@ -161,6 +166,7 @@ export interface BillOfMaterials {
   readonly placements: number;
   readonly parts: number;
   readonly ldraw: ReadonlyArray<BomLine>;
+  readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
@@ -245,6 +251,12 @@ function shoppingWithoutSegments(
   return { ...shopping, asSets: counted(shopping.asSets), asParts: counted(shopping.asParts) };
 }
 
+function totalsOf(lines: ReadonlyArray<BomLine>): BomTotals {
+  let parts = 0;
+  for (const line of lines) parts += line.quantity;
+  return { parts, lines: lines.length };
+}
+
 function lsynthUncounted(line: LsynthLine): UncountedItem {
   return {
     source: line.source,
@@ -296,19 +308,21 @@ export class BomService implements IBomService {
       input.lsynth,
       crosswalk,
     );
-    const listed = [...input.uncounted, ...lsynth.map(lsynthUncounted)];
+    const notCounted = [...input.uncounted, ...lsynth.map(lsynthUncounted)];
+    const listed = totalsOf(ldraw);
     return {
       name: input.name,
       scope,
       lod: input.lod,
       placements: input.placements,
-      parts: ldraw.reduce((total, line) => total + line.quantity, 0),
+      parts: listed.parts,
       ldraw,
+      listed,
       uncounted: input.uncounted,
       lsynth,
       shopping: shoppingWithoutSegments(input.shopping, lsynth),
       tables: input.tables,
-      ...catalogViews(resolveLines(ldraw, crosswalk), listed, crosswalk, disclaimer),
+      ...catalogViews(resolveLines(ldraw, crosswalk), notCounted, crosswalk, disclaimer),
     };
   }
 

@@ -220,7 +220,7 @@ export function BomPanel({
             <div>
               <dt>Parts (lines)</dt>
               <dd>
-                {integer.format(bom.parts)} ({integer.format(bom.ldraw.length)})
+                {integer.format(bom.listed.parts)} ({integer.format(bom.listed.lines)})
               </dd>
             </div>
             <div>

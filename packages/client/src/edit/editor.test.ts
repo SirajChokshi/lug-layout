@@ -108,6 +108,7 @@ import {
   type WorldChange,
 } from "@brr/storage";
 import { readZip } from "@brr/storage/zip";
+import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2721,10 +2722,12 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
   const archive = await saving.container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes);
-  const printable = saving.container.get(PLAN_SHEET_SERVICE).printable(saving.editor, planId);
   const partsList = await saving.container
     .get(BOM_SERVICE)
     .billOfMaterials(saving.editor, { kind: "plan", planId });
+  const printable = saving.container
+    .get(PLAN_SHEET_SERVICE)
+    .printable(saving.editor, planId, partsList);
   const reopenedOnItself = await saving.editor.openPlan(saved.bytes);
 
   const fresh = await startImportingEditor();
@@ -2846,6 +2849,47 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
       ["4557-1 Freight Loading Station (1999)", 233, 1],
       ["my-fuel-pump.ldr", 5, 2],
     ],
+  });
+}, 240_000);
+
+function partsLine(svg: string): string | undefined {
+  return sheetTexts(svg).find((text) => text.startsWith("Parts list:"));
+}
+
+it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, for a plan holding a user's own LSynth hose", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const place = placer(editor, backend);
+  await place(pump, 0, 0);
+  await place(pump, 0, 320);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const downloaded = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+    selection: WHOLE_PLAN_SELECTION,
+    layout: { kind: "whole" },
+    format: "svg",
+  });
+  const saved = await editor.exportPlan(planId);
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 2 placements`;
+
+  expect({
+    listed: bom.listed,
+    downloaded: partsLine(new TextDecoder().decode(downloaded.bytes)),
+    planFile: archive?.ok ? partsLine(archive.value.outputs["plan.svg"]) : archive,
+  }).toEqual({
+    listed: { parts: 10, lines: bom.ldraw.length },
+    downloaded: listed,
+    planFile: listed,
   });
 }, 240_000);
 
@@ -12562,8 +12606,8 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
   const rows = Array.from({ length: 5 }, (_, i) => key.slice(i * 3, i * 3 + 3));
