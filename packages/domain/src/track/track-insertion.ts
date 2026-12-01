@@ -26,6 +26,7 @@ export interface TrackInsertion {
   readonly replaces: ReadonlySet<number>;
   readonly joins: number;
   readonly ends: InsertionEnds;
+  readonly otherRuns: number;
   readonly offJointStuds: number | null;
 }
 
@@ -90,6 +91,7 @@ export function trackInsertions(
             replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
             joins: joined(graph, entry) + joined(graph, exit) + others.joins,
             ends: [held, other],
+            otherRuns: others.runs,
             offJointStuds:
               others.replaces.size > 0
                 ? null
@@ -108,9 +110,10 @@ export function trackInsertions(
 interface OtherRuns {
   readonly replaces: ReadonlySet<number>;
   readonly joins: number;
+  readonly runs: number;
 }
 
-const NO_OTHER_RUNS: OtherRuns = { replaces: new Set(), joins: 0 };
+const NO_OTHER_RUNS: OtherRuns = { replaces: new Set(), joins: 0, runs: 0 };
 
 function otherRunsReplaced(
   graph: TrackGraph,
@@ -131,6 +134,7 @@ function otherRunsReplaced(
   if (unmatched.length === 0) return NO_OTHER_RUNS;
   const replaces = new Set<number>();
   let joins = 0;
+  let runs = 0;
   while (unmatched.length > 0) {
     const start = unmatched.shift() ?? NO_END;
     const stretch = stretchFrom(graph, layout, liftable, start, unmatched);
@@ -138,8 +142,9 @@ function otherRunsReplaced(
     unmatched.splice(unmatched.indexOf(stretch.end), 1);
     for (const piece of stretch.pieces) replaces.add(piece);
     joins += joined(graph, start) + joined(graph, stretch.end);
+    runs++;
   }
-  return { replaces, joins };
+  return { replaces, joins, runs };
 }
 
 function offJointStuds(

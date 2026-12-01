@@ -11407,6 +11407,57 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
 }, 120_000);
 
+const LINES_APART_LDU = 640;
+const STAGGER_LDU = ONE_STRAIGHT_LDU / 2;
+
+async function runsOffDoubleTrack(farAlongLdu: number) {
+  const { editor, backend } = await startImportingEditor();
+  const near = -LINES_APART_LDU / 2;
+  const far = LINES_APART_LDU / 2;
+  const file = await importUserFile(
+    editor,
+    "my-double-track.ldr",
+    userRoadFile("my-double-track.ldr", [
+      ...twoStraightsAt(near),
+      ...twoStraightsAt(far, farAlongLdu),
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runLdu = BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  const westEnd = (z: number) =>
+    Math.min(...editor.dump().trackEnds.flatMap((end) => (end.zLdu === z ? [end.xLdu] : [])));
+  const nearStart = westEnd(near);
+  const farStart = westEnd(far);
+  trackDrawer(editor, backend)([nearStart, near], [nearStart - runLdu, near]);
+  trackDrawer(editor, backend)([farStart, far], [farStart - runLdu, far]);
+  const between: PlanPoint = [nearStart - runLdu + 2 * ONE_STRAIGHT_LDU, (near + far) / 2];
+  return { editor, backend, between, stagger: Math.abs(farStart - nearStart) / STUD_LDU };
+}
+
+it("drops a crossover held between the two in-step runs laid off a user's own double-track file into both, says how far out of step the other run is when held between out-of-step runs, and leaves a switch held between the runs out of them", async () => {
+  const inStep = await runsOffDoubleTrack(0);
+  inStep.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(inStep.editor, inStep.backend, inStep.between);
+  inStep.editor.click(0, 0, 0);
+  const { undo } = laidState(inStep.editor);
+  inStep.editor.undo(0);
+  inStep.editor.dropTrackEnd();
+  inStep.editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  const switchBetween = heldDetail(inStep.editor, inStep.backend, inStep.between);
+  const outOfStep = await runsOffDoubleTrack(STAGGER_LDU);
+  outOfStep.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const outOfStepCrossover = heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.between);
+
+  expect({ crossover, undo }).toEqual({
+    crossover: "replaces 4 pieces",
+    undo: "lay 4 pieces in place of 4",
+  });
+  expect(outOfStepCrossover).toMatch(
+    new RegExp(`the other track is ${outOfStep.stagger} studs out of step`, "u"),
+  );
+  expect(switchBetween ?? "").not.toMatch(/replaces/u);
+}, 120_000);
+
 const STROKE_STRAIGHTS = 8;
 const TABLE_BACK_LDU = -1280;
 const DEEP_TABLE: LduRect = { minX: -640, minZ: TABLE_BACK_LDU, maxX: 1280, maxZ: 120 };
