@@ -93,7 +93,11 @@ function snappedStart(
   onGrid: number,
 ): number {
   const starts = edges.flatMap((edge) => [edge, edge - length]);
-  return nearestEdge(at, starts) ?? onGrid;
+  return nearestEdge(at, starts) ?? nearestEdge(onGrid, starts) ?? onGrid;
+}
+
+function shifted(rect: LduRect, dx: number, dz: number): LduRect {
+  return { minX: rect.minX + dx, maxX: rect.maxX + dx, minZ: rect.minZ + dz, maxZ: rect.maxZ + dz };
 }
 
 function snappedRect(
@@ -104,16 +108,14 @@ function snappedRect(
 ): LduRect {
   const width = rect.maxX - rect.minX;
   const depth = rect.maxZ - rect.minZ;
-  const raw = {
-    minX: rect.minX + dx,
-    maxX: rect.maxX + dx,
-    minZ: rect.minZ + dz,
-    maxZ: rect.maxZ + dz,
-  };
-  const onGridX = rect.minX + snapToGuideGrid(dx);
-  const onGridZ = rect.minZ + snapToGuideGrid(dz);
-  const minX = snappedStart(raw.minX, width, neighbourEdges(raw, "x", others), onGridX);
-  const minZ = snappedStart(raw.minZ, depth, neighbourEdges(raw, "z", others), onGridZ);
+  const raw = shifted(rect, dx, dz);
+  const onGrid = shifted(rect, snapToGuideGrid(dx), snapToGuideGrid(dz));
+  const edges = (axis: Axis): number[] => [
+    ...neighbourEdges(raw, axis, others),
+    ...neighbourEdges(onGrid, axis, others),
+  ];
+  const minX = snappedStart(raw.minX, width, edges("x"), onGrid.minX);
+  const minZ = snappedStart(raw.minZ, depth, edges("z"), onGrid.minZ);
   return { minX, minZ, maxX: minX + width, maxZ: minZ + depth };
 }
 

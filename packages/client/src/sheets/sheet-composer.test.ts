@@ -24,6 +24,8 @@ import {
 } from "./draw-list.ts";
 import {
   IMAGE_PIXELS_PER_MM,
+  MAX_IMAGE_PX,
+  type PixelsPerStudChoice,
   type SheetLayout,
   type SheetPage,
   type SheetSelection,
@@ -103,6 +105,7 @@ function square(x: number, z: number, side: number): SheetPlacement["rings"] {
 function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
   return {
     name: REGION.name,
+    event: null,
     originX: 0,
     originZ: 0,
     room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
@@ -113,7 +116,13 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     ramps: [],
     placements,
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
-    verdict: { buildable: true, issues: 0, unmeasured: 0, notChecked: [], unchecked: null },
+    verdict: {
+      buildable: true,
+      issues: { errors: 0, warnings: 0 },
+      unmeasured: 0,
+      notChecked: [],
+      unchecked: null,
+    },
     disclaimer: "Not affiliated with any brick maker.",
   };
 }
@@ -602,6 +611,41 @@ describe("an image", () => {
         composer.compose(SHEET, { kind: "image", pixelsPerStud }, WHOLE_PLAN_SELECTION),
       ).toThrow(RangeError);
     }
+  });
+
+  it("draws a hall at the largest whole pixels per stud whose sheet is one image within the PNG's tile limit when no count is chosen, and keeps a chosen count even where its sheet needs tiles", () => {
+    const hall = { ...SHEET, room: at(0, 0, 9000, 7000) };
+    const imagePixels = (pixelsPerStud: PixelsPerStudChoice) => {
+      const [page] = composer.compose(
+        hall,
+        { kind: "image", pixelsPerStud },
+        WHOLE_PLAN_SELECTION,
+      ).pages;
+      if (!page) throw new Error("an image is one page");
+      return {
+        longest: Math.max(page.size.widthMm, page.size.heightMm) * IMAGE_PIXELS_PER_MM,
+        title: titleLines(page).join(" "),
+      };
+    };
+    const resolved = (pixelsPerStud: PixelsPerStudChoice) =>
+      composer.resolved(hall, { kind: "image", pixelsPerStud }, WHOLE_PLAN_SELECTION);
+    const largest = resolved("auto");
+    if (largest.kind !== "image") throw new Error("an image stays an image");
+    const { pixelsPerStud } = largest;
+
+    expect({
+      fits: imagePixels(pixelsPerStud).longest <= MAX_IMAGE_PX,
+      oneMoreFits: imagePixels(pixelsPerStud + 1).longest <= MAX_IMAGE_PX,
+      drawnAt: imagePixels("auto").title.includes(`drawn at ${pixelsPerStud} px per stud`),
+      chosen: resolved(8),
+      chosenFits: imagePixels(8).longest <= MAX_IMAGE_PX,
+    }).toEqual({
+      fits: true,
+      oneMoreFits: false,
+      drawnAt: true,
+      chosen: { kind: "image", pixelsPerStud: 8 },
+      chosenFits: false,
+    });
   });
 });
 

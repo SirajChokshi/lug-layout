@@ -7,9 +7,12 @@ import {
   UNSTATED_OBSTACLE_KIND,
   buildableAsPlanned,
   cmText,
+  issueTally,
+  issueTallyText,
   lduFromMm,
   lowestFreeTableNumber,
   placedTableCounts,
+  roomOriginCentredOn,
   studsText,
   tableName,
   type HeldItemView,
@@ -18,6 +21,7 @@ import {
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IssueTally,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
@@ -40,20 +44,26 @@ const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 
-function CommitInput({
+function CommitInput<T>({
   value,
   name,
+  type = "number",
   step,
+  maxLength,
+  className,
   ariaLabel,
   parse,
   onCommit,
 }: {
   readonly value: string;
   readonly name: string;
-  readonly step: string;
+  readonly type?: "number" | "text";
+  readonly step?: string;
+  readonly maxLength?: number;
+  readonly className?: string;
   readonly ariaLabel?: string;
-  readonly parse: (text: string) => number | null;
-  readonly onCommit: (parsed: number) => void;
+  readonly parse: (text: string) => T | null;
+  readonly onCommit: (parsed: T) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [shown, setShown] = useState(value);
@@ -74,8 +84,10 @@ function CommitInput({
   };
   return (
     <input
-      type="number"
+      type={type}
       step={step}
+      maxLength={maxLength}
+      className={className}
       name={name}
       aria-label={ariaLabel}
       value={draft}
@@ -90,6 +102,11 @@ function CommitInput({
       }}
     />
   );
+}
+
+function namedText(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : trimmed;
 }
 
 function wholeNumber(text: string): number | null {
@@ -309,25 +326,8 @@ function RectFields({
   );
 }
 
-interface IssueTally {
-  readonly errors: number;
-  readonly warnings: number;
-}
-
-function tallyOf(issues: ReadonlyArray<PlanIssue>): IssueTally {
-  let warnings = 0;
-  for (const issue of issues) if (issue.severity === "warning") warnings++;
-  return { errors: issues.length - warnings, warnings };
-}
-
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-function tallyText({ errors, warnings }: IssueTally): string {
-  if (warnings === 0) return errors === 0 ? "ok" : counted(errors, "error", "errors");
-  const warned = counted(warnings, "warning", "warnings");
-  return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
 function tallyClass({ errors, warnings }: IssueTally): string {
@@ -337,7 +337,7 @@ function tallyClass({ errors, warnings }: IssueTally): string {
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
-  return `${active.name} · ${verdictText(plans, active.id, tallyOf(plans.issues(active.id)))}`;
+  return `${active.name} · ${verdictText(plans, active.id, issueTally(plans.issues(active.id)))}`;
 }
 
 function NewPlanForm({
@@ -357,13 +357,12 @@ function NewPlanForm({
         type="button"
         data-action="new-plan"
         onClick={() => {
-          const origin = camera.targetChunk();
+          const target = camera.target();
           const id = plans.createPlan({
             name: `Plan ${plans.plans().length + 1}`,
             roomWidthMm: width,
             roomDepthMm: depth,
-            originChunkX: origin.chunkX,
-            originChunkZ: origin.chunkZ,
+            ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
         }}
@@ -845,7 +844,7 @@ type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
 
 function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
   const rank = (rule: CheckedRule): number => {
-    const { errors, warnings } = tallyOf(byRule.get(rule) ?? NO_ISSUES);
+    const { errors, warnings } = issueTally(byRule.get(rule) ?? NO_ISSUES);
     if (errors > 0) return 0;
     return warnings > 0 ? 1 : 2;
   };
@@ -855,7 +854,7 @@ function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
   if (buildableAsPlanned(plans, planId)) return "Buildable as planned";
   if (tally.errors + tally.warnings === 0) return "No errors yet";
-  return tallyText(tally);
+  return issueTallyText(tally);
 }
 
 function IssueRows({
@@ -900,7 +899,7 @@ function PlanChecks({
   readonly planId: string;
 }) {
   const issues = plans.issues(planId);
-  const tally = tallyOf(issues);
+  const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
@@ -925,7 +924,7 @@ function PlanChecks({
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
           const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
-          const counts = tallyOf(ruleIssues);
+          const counts = issueTally(ruleIssues);
           return (
             <li
               key={rule}
@@ -933,7 +932,8 @@ function PlanChecks({
               data-check-errors={counts.errors}
               data-check-warnings={counts.warnings}
             >
-              <span className={tallyClass(counts)}>{tallyText(counts)}</span> {PLAN_CHECKS[rule]}
+              <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+              {PLAN_CHECKS[rule]}
               <IssueRows issues={ruleIssues} onShow={show} />
             </li>
           );
@@ -995,6 +995,17 @@ function ActivePlan({
   return (
     <>
       <PlanEdits readOnly={readOnly}>
+        <CommitInput
+          key={plan.id}
+          type="text"
+          className="plan-name"
+          name="plan-name"
+          ariaLabel="Plan name"
+          value={plan.name}
+          maxLength={editor.worldNameMaxLength}
+          parse={namedText}
+          onCommit={(name) => plans.updatePlan(plan.id, { name })}
+        />
         <div className="plan-grid">
           <MmField
             name="room-width"
@@ -1144,7 +1155,7 @@ export function PlanPanel({
   const regions = plans.plans();
   const activePlanId = plans.activePlanId();
   const active = regions.find((p) => p.id === activePlanId) ?? null;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
   if (activeId !== openedFor) {
@@ -1198,7 +1209,7 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Check this layout
+              Table under layout
             </button>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
