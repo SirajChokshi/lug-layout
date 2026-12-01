@@ -10,7 +10,8 @@ import {
 } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
 import type { LdrawPartFacts } from "./crosswalk.ts";
-import { inventoryErrata, type InventoryErrataModel } from "./inventory-errata.ts";
+import { erratumOf, inventoryErrata, type InventoryErrataModel } from "./inventory-errata.ts";
+import type { NativePartUse } from "./native-omr-errata.ts";
 
 const WHITE = 15;
 const RED = 4;
@@ -19,9 +20,6 @@ const TRANS_MEDIUM_BLUE = 41;
 const TRANS_LIGHT_BLUE = 43;
 const REBRICKABLE_TRANS_MEDIUM_BLUE = 143;
 const REBRICKABLE_TRANS_LIGHT_BLUE = 41;
-const FRAME_PLACEMENT = "0 114 0 -1 0 0 0 -1 0 0 0 1";
-const MIRRORED_FRAME_PLACEMENT = "0 114 0 1 0 0 0 -1 0 0 0 -1";
-const GLASS_PLACEMENT = "0 0 0 1 0 0 0 1 0 0 0 1";
 
 function mapped(
   rebrickable: string | null,
@@ -68,28 +66,20 @@ const crosswalk: CrosswalkFile = {
   bricklinkColors: {},
 };
 
-function facts(title: string, components: LdrawPartFacts["components"] = []): LdrawPartFacts {
-  return { title, keywords: [], ldrawOrg: "Part", license: "", components };
-}
-
-function door(glass: number, frame: string): LdrawPartFacts["components"] {
-  return [
-    { id: "4343", color: 16, placement: frame },
-    { id: "4344", color: glass, placement: GLASS_PLACEMENT },
-  ];
+function facts(title: string): LdrawPartFacts {
+  return { title, keywords: [], ldrawOrg: "Part", license: "", components: [] };
 }
 
 const ldrawParts = new Map<string, LdrawPartFacts>([
   ["3852a", facts("Equipment Hairbrush Long Handle")],
   ["3852b", facts("Equipment Hairbrush Short Handle")],
-  ["73435", facts("~Door 1 x 4 x 5 Right with Smoke Glass (Obsolete)", door(39, FRAME_PLACEMENT))],
-  ["73194c01", facts("Door 1 x 4 x 5 Right with Trans Clear Glass", door(47, FRAME_PLACEMENT))],
-  ["4343c02", facts("~Moved to 73194c01", [{ id: "73194c01", color: 16 }])],
-  [
-    "47899c01",
-    facts("Door 1 x 4 x 5 Left with Trans Clear Glass", door(47, MIRRORED_FRAME_PLACEMENT)),
-  ],
+  ["73435", facts("~Door 1 x 4 x 5 Right with Smoke Glass (Obsolete)")],
+  ["73194c01", facts("Door 1 x 4 x 5 Right with Trans Clear Glass")],
+  ["4343c02", facts("~Moved to 73194c01")],
+  ["47899c01", facts("Door 1 x 4 x 5 Left with Trans Clear Glass")],
 ]);
+
+const RIGHT_DOORS_WITH_THE_SAME_FRAME_AND_GLASS_PLACEMENTS = ["ldraw:73194c01", "ldraw:73435"];
 
 const produced: ReadonlyArray<readonly [string, ReadonlyArray<number>]> = [
   ["3001", [RED]],
@@ -117,33 +107,39 @@ const existence = new ElementExistence({
   families: { colorCount: [], colors: [] },
 });
 
-const TRAIN = [
-  "0 FILE train.ldr",
-  "0 A user's train, as an OMR file",
-  "0 !LDRAW_ORG Model",
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 car.ldr",
-  "1 16 100 0 0 1 0 0 0 1 0 0 0 1 car.ldr",
-  "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  `1 ${TRANS_MEDIUM_BLUE} 0 -48 0 1 0 0 0 1 0 0 0 1 3003.dat`,
-  "1 15 0 -72 0 1 0 0 0 1 0 0 0 1 roof.ldr",
-  "1 15 0 -96 0 1 0 0 0 1 0 0 0 1 3897d01.dat",
-  "1 4 0 -120 0 1 0 0 0 1 0 0 0 1 3852a.dat",
-  "1 15 0 -144 0 1 0 0 0 1 0 0 0 1 73435.dat",
-  "0 FILE car.ldr",
-  "0 !LDRAW_ORG Model",
-  `1 ${TRANS_MEDIUM_BLUE} 0 -24 0 1 0 0 0 1 0 0 0 1 4862.dat`,
-  "0 FILE roof.ldr",
-  "0 !LDRAW_ORG Model",
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat",
-  "",
-].join("\n");
+function placed(
+  part: string,
+  ldrawColor: number,
+  quantity: number,
+  lines: ReadonlyArray<number>,
+  inherited = false,
+): NativePartUse {
+  return {
+    part: `ldraw:${part}`,
+    color: ldrawColor,
+    quantity,
+    inherited,
+    lines: lines.map((line) => ({
+      line,
+      text: `1 ${ldrawColor} 0 ${-24 * line} 0 1 0 0 0 1 0 0 0 1 ${part}.dat`,
+    })),
+  };
+}
 
 const model: InventoryErrataModel = {
   name: "9999-1",
   file: "9999-1.mpd",
   sha256: "0".repeat(64),
   set: "9999-1",
-  text: TRAIN,
+  uses: [
+    placed("4862", TRANS_MEDIUM_BLUE, 2, [14]),
+    placed("3001", WHITE, 1, [6]),
+    placed("3003", TRANS_MEDIUM_BLUE, 1, [7]),
+    placed("3004", WHITE, 1, [], true),
+    placed("3897d01", WHITE, 1, [9]),
+    placed("3852a", RED, 1, [10]),
+    placed("73435", WHITE, 1, [11]),
+  ],
 };
 
 type InventoryLine = readonly [part: string, color: number, quantity: number];
@@ -163,6 +159,7 @@ const SET: ReadonlyArray<InventoryLine> = [
 function errataFor(set: ReadonlyArray<InventoryLine> = SET) {
   return inventoryErrata({
     models: [model],
+    sameComponents: [RIGHT_DOORS_WITH_THE_SAME_FRAME_AND_GLASS_PLACEMENTS],
     crosswalk,
     ldrawParts,
     relationships: [],
@@ -184,31 +181,34 @@ const NOTHING_QUALIFIES =
 
 describe("inventory errata for OMR files", () => {
   it("recolours a never-produced pair the set lists in one other colour, and replaces a part the set lists as its revision or as the same shortcut with other glass, naming the inventory and its rows", () => {
-    const { errata } = errataFor();
-    expect(errata.map(({ line, to, evidence }) => [line, to, evidence.kind])).toEqual([
-      [14, `1 ${TRANS_LIGHT_BLUE} 0 -24 0 1 0 0 0 1 0 0 0 1 4862.dat`, "inventory-colour"],
-      [10, "1 4 0 -120 0 1 0 0 0 1 0 0 0 1 3852b.dat", "inventory-part"],
-      [11, "1 15 0 -144 0 1 0 0 0 1 0 0 0 1 73194c01.dat", "inventory-part"],
+    const { drafts } = errataFor();
+    expect(
+      drafts.map(({ line, from, edit, evidence }) => [line, from, edit, evidence.kind]),
+    ).toEqual([
+      [14, model.uses[0]?.lines[0]?.text, { color: TRANS_LIGHT_BLUE }, "inventory-colour"],
+      [10, model.uses[5]?.lines[0]?.text, { part: "ldraw:3852b" }, "inventory-part"],
+      [11, model.uses[6]?.lines[0]?.text, { part: "ldraw:73194c01" }, "inventory-part"],
     ]);
-    expect(errata.map(({ evidence }) => evidence.summary)).toEqual([
+    expect(drafts.map(({ evidence }) => evidence.summary)).toEqual([
       expect.stringContaining("inventory 7 (version 1) lists 4862 2 times in Trans Light Blue"),
       expect.stringContaining("ldraw:3852b is its letter revision in Rebrickable"),
       expect.stringContaining(
         "ldraw:73194c01 is its LDraw shortcut of the same component parts in other colours",
       ),
     ]);
-    expect(errata[0]?.evidence).toMatchObject({
+    expect(drafts[0]?.evidence).toMatchObject({
       inventory: { id: "7", version: 1 },
       rows: [`7,4862,${REBRICKABLE_TRANS_LIGHT_BLUE},2,False`],
     });
+    const errata = drafts.map((draft) => erratumOf(draft, draft.from));
     expect(decode(OmrErrata, { errata }).ok).toBe(true);
   });
 
   it("recolours a pair whose quantity differs from the set's when the set lists the part in exactly one other colour and the file has none in it", () => {
-    const { errata } = errataFor(
+    const { drafts } = errataFor(
       SET.map((line): InventoryLine => (line[0] === "4862" ? ["4862", line[1], 3] : line)),
     );
-    const [recolour] = errata.filter(({ evidence }) => evidence.kind === "inventory-colour");
+    const [recolour] = drafts.filter(({ evidence }) => evidence.kind === "inventory-colour");
     expect(recolour?.evidence.summary).toContain(
       "lists 4862 ×3 in Trans Light Blue, the one other colour it lists it in that the file has none in",
     );
