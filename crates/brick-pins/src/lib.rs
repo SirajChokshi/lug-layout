@@ -16,10 +16,10 @@ use brick_layout::{
 use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
 
-pub use holes::is_pin_hole;
-pub use seats::{centred_seat, seats, Centred, Seat};
-pub use shaft::{shaft, PinFace, Shaft, ShaftPair};
-pub use shapes::{Snap, Snaps};
+use holes::is_pin_hole;
+use seats::{centred_seat, seats, Centred, Seat};
+use shaft::{shaft, PinFace, Shaft, ShaftPair};
+use shapes::{Snap, Snaps};
 
 use shaft::{across, dimension, reach};
 
