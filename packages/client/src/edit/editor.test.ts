@@ -7243,26 +7243,34 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   });
 }, 120_000);
 
+const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}, Green`;
+
 it.each([
   {
-    what: "a brick bridging to a fifth plate, which would still hold it",
+    what: "a brick stands only on one of them, outside its own footprint",
     stand: async ({ place }: ModuleTable) => {
-      await place(BASEPLATE, 960, 320);
-      await place(HELD_BRICK, 640, 320);
+      await place(HELD_BRICK, 480, 320);
     },
-    refusedFor: "",
+    refusal: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
   },
   {
-    what: "a 9V straight the module wouldn't seat once the plate is lifted",
+    what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
     stand: async ({ editor, backend }: ModuleTable) => {
       editor.chooseItem(TRACK_ITEM_ID);
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
-    refusedFor: ", Green · lift strands Train Track 9V Straight #1",
+    refusal: `${PLATE_REFUSAL} · lift strands Train Track 9V Straight #1`,
+  },
+  {
+    what: "a brick stands on one of them where the module's own bricks would go",
+    stand: async ({ place }: ModuleTable) => {
+      await place(HELD_BRICK, 40, -60);
+    },
+    refusal: PLATE_REFUSAL,
   },
 ])(
-  "my own module isn't offered the plates under it while $what stands on one of them, and is refused naming the plate it hits",
-  async ({ stand, refusedFor }) => {
+  "my own module isn't offered the plates under it while $what, and is refused naming the plate it hits and any part a lift would strand",
+  async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
     const { editor, module, place, hintAtCentre } = table;
@@ -7274,14 +7282,127 @@ it.each([
       hint,
       refusal: refused.reason,
       after: { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth },
-    }).toEqual({
-      hint: expect.stringContaining(PLATE_HIT),
-      refusal: expect.stringContaining(`${PLATE_HIT}${refusedFor}`),
-      after: before,
+    }).toEqual({ hint: `Magnetic · 0° · ${refusal}`, refusal, after: before });
+  },
+  120_000,
+);
+
+it.each([
+  {
+    what: "a brick bridging to a fifth plate, still seated on that plate's studs",
+    stand: async ({ place }: ModuleTable) => {
+      await place(BASEPLATE, 960, 320);
+      await place(HELD_BRICK, 640, 320);
+    },
+    kept: [`${BASEPLATE} 960,320 y0`, `${HELD_BRICK} 640,320 y0`],
+  },
+  {
+    what: "a brick over its own bare baseplate, seated on the module's own studs once the plate is lifted",
+    stand: async ({ place }: ModuleTable) => {
+      await place(HELD_BRICK, 40, 60);
+    },
+    kept: [`${HELD_BRICK} 40,60 y0`],
+  },
+])(
+  "my own module lifts the 4 plates under it while $what stands on one of them, and the brick stays",
+  async ({ stand, kept }) => {
+    const table = await myModuleOverFourPlates();
+    await stand(table);
+    const { editor, module, place, hintAtCentre } = table;
+    const offered = await hintAtCentre();
+    const lifted = await place(module, 0, 0);
+
+    expect({ offered, lifted, placed: posesOf(editor) }).toEqual({
+      offered: "Magnetic · 0° · Click lifts 4 plates",
+      lifted: { placements: kept.length + 1, refusedClicks: 0, reason: null },
+      placed: [`${module} 0,0 y0`, ...kept].toSorted(),
     });
   },
   120_000,
 );
+
+const MY_FIXED_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
+const MY_FIXED_TRACK_MODULE = [
+  "0 My track module (fixed)",
+  `0 Name: ${MY_FIXED_TRACK_MODULE_FILE}`,
+  "0 Author: Siraj Chokshi",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "",
+].join("\n");
+const CHAIN_ROW_Z = 320;
+const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
+
+it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const module = await importUserFile(
+    editor,
+    MY_FIXED_TRACK_MODULE_FILE,
+    new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
+  );
+  const place = placer(editor, backend);
+  for (const x of CHAIN_PLATE_XS) await place(BASEPLATE, x, CHAIN_ROW_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  const offered = async (x: number) => {
+    await chosen(editor, module);
+    backend.aim(x, CHAIN_ROW_Z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+
+  const first = await offered(1600);
+  const firstPlaced = await place(module, 1600, CHAIN_ROW_Z);
+  const second = await offered(2240);
+  const secondPlaced = await place(module, 2240, CHAIN_ROW_Z);
+
+  expect({
+    first,
+    firstPlaced,
+    second,
+    secondPlaced,
+    ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
+    poses: posesOf(editor),
+  }).toEqual({
+    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click lifts 1 plate" },
+    firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
+    second: {
+      at: [2240, CHAIN_ROW_Z],
+      hint: expect.stringMatching(/^Magnetic · 0° · Click lifts 1 plate · 2 pin holes /u),
+    },
+    secondPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
+    ends: [
+      [0, CHAIN_ROW_Z],
+      [2560, CHAIN_ROW_Z],
+    ],
+    poses: [
+      `${BASEPLATE} 320,${CHAIN_ROW_Z} y0`,
+      `${BASEPLATE} 960,${CHAIN_ROW_Z} y0`,
+      `${BASEPLATE} 2880,${CHAIN_ROW_Z} y0`,
+      `${module} 1600,${CHAIN_ROW_Z} y0`,
+      `${module} 2240,${CHAIN_ROW_Z} y0`,
+    ].toSorted(),
+  });
+}, 120_000);
 
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
@@ -7335,23 +7456,6 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
 }, 120_000);
 
 const GREEN_GROCER = "omr:10185-1";
-const MY_FIXED_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
-const MY_FIXED_TRACK_MODULE = [
-  "0 My track module (fixed)",
-  `0 Name: ${MY_FIXED_TRACK_MODULE_FILE}`,
-  "0 Author: Siraj Chokshi",
-  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  "1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
-  "1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
-  "",
-].join("\n");
 const FILLED_TABLE = [-640, 0, 640].flatMap((x) => [-640, 0, 640].map((z) => [x, z] as const));
 
 it.each([
