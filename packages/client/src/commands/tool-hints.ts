@@ -153,6 +153,11 @@ function pieces(count: number): string {
   return counted(count, "piece", "pieces");
 }
 
+function replacedText(replaces: number, newOpenEnds: number): string {
+  const replaced = `replaces ${pieces(replaces)}`;
+  return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
+}
+
 function blockedJoinText(block: TrackBlockView | null): string {
   return block === null ? "join blocked" : `join would ${trackBlockText(block)}`;
 }
@@ -373,7 +378,7 @@ function heldPieceView(track: TrackView): HintView | null {
   const fit = blocked
     ? `would ${trackBlockText(blocked)}`
     : held.replaces > 0
-      ? `replaces ${pieces(held.replaces)}`
+      ? replacedText(held.replaces, held.newOpenEnds)
       : held.snapped
         ? "attaches exactly"
         : null;

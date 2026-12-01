@@ -79,6 +79,7 @@ export interface TrackPieceView {
   readonly resizable: boolean;
   readonly snapped: boolean;
   readonly replaces: number;
+  readonly newOpenEnds: number;
   readonly joins: number;
   readonly misses: number;
   readonly connector: number;
@@ -1489,6 +1490,7 @@ export class TrackEditSession implements ITrackEditSession {
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,
+      newOpenEnds: held.snap?.newOpenEnds ?? 0,
       joins: held.snap?.joins ?? 0,
       misses: held.snap?.misses.length ?? 0,
       connector: ((held.connector % count) + count) % count,

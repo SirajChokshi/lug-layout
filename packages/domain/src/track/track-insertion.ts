@@ -1,18 +1,18 @@
 import {
   HALF_TURN_16,
-  STUD_LDU,
   attachPose16,
   composePose16,
+  conjugateZeta16,
   normalizeHeading16,
-  planeHypot,
   pose16,
-  pose16Equals,
   rotateZeta16,
   subtractZeta16,
+  zeta16Equals,
   zeta16ImaginarySign,
   zeta16RealSign,
   zeta16ToStuds,
   type Pose16,
+  type Zeta16,
 } from "@brr/math";
 import type { TrackArrangement } from "./track-arrangement.ts";
 import { NO_END, type TrackGraph } from "./track-graph.ts";
@@ -38,7 +38,61 @@ interface RunLink {
 
 const RUN_REACH = 16;
 const RUN_PIECE_ENDS = 2;
-const SPAN_CHECK_LDU = 1;
+const NOTHING: ReadonlyArray<number> = [];
+
+interface ExactIndex {
+  readonly poses: ReadonlyArray<Pose16>;
+  readonly endsAt: ReadonlyMap<string, ReadonlyArray<number>>;
+  readonly piecesAlong: ReadonlyMap<string, ReadonlyArray<number>>;
+}
+
+const exactIndexes = new WeakMap<TrackGraph, ExactIndex>();
+
+function poseKey({ position, heading }: Pose16): string {
+  return `${normalizeHeading16(heading)}:${position.join(",")}`;
+}
+
+function lineKey(heading: number, position: Zeta16): string {
+  const along = normalizeHeading16(heading) % HALF_TURN_16;
+  const turned = rotateZeta16(position, -along);
+  return `${along}:${subtractZeta16(turned, conjugateZeta16(turned)).join(",")}`;
+}
+
+function listed(lists: Map<string, number[]>, key: string, value: number): void {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
+
+function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
+  const known = exactIndexes.get(graph);
+  if (known) return known;
+  const poses: Pose16[] = [];
+  const endsAt = new Map<string, number[]>();
+  for (let end = 0; end < graph.endPlacement.length; end++) {
+    const pose = layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
+    poses.push(pose);
+    listed(endsAt, poseKey(pose), end);
+  }
+  const piecesAlong = new Map<string, number[]>();
+  for (let placement = 0; placement < graph.placementCount; placement++) {
+    const start = graph.endStart[placement] ?? 0;
+    const near = poses[start];
+    const far = poses[start + 1];
+    if ((graph.endStart[placement + 1] ?? 0) - start !== RUN_PIECE_ENDS || !near || !far) continue;
+    listed(piecesAlong, lineKey(far.heading, near.position), placement);
+  }
+  const index = { poses, endsAt, piecesAlong };
+  exactIndexes.set(graph, index);
+  return index;
+}
+
+function samePose(a: Pose16, b: Pose16): boolean {
+  return (
+    normalizeHeading16(a.heading) === normalizeHeading16(b.heading) &&
+    zeta16Equals(a.position, b.position)
+  );
+}
 
 export function trackInsertions(
   graph: TrackGraph,
@@ -51,32 +105,27 @@ export function trackInsertions(
   const at = links.findIndex((link) => link.placement === through);
   if (at < 0) return [];
   const connectors = arrangement.ends;
-  const spans = endSpans(connectors);
+  const index = exactIndex(graph, layout);
   const [only, second] = arrangement.pieces;
   const yPlates = layout.yPlates(through);
   const found: TrackInsertion[] = [];
   for (let first = 0; first <= at; first++) {
     const entry = links[first]?.entry ?? NO_END;
-    const outward = endPose(graph, layout, entry);
+    const outward = index.poses[entry];
+    if (!outward) continue;
     const mate = pose16(outward.position, outward.heading + HALF_TURN_16);
     for (let held = 0; held < connectors.length; held++) {
       const local = connectors[held];
       if (!local) continue;
       const placement = attachPose16(local, mate);
+      const placedEnds = connectors.map((far) => composePose16(placement, far));
       for (let last = at; last < links.length; last++) {
         const exit = links[last]?.exit ?? NO_END;
-        const span = planeHypot(
-          (graph.endXLdu[exit] ?? 0) - (graph.endXLdu[entry] ?? 0),
-          (graph.endZLdu[exit] ?? 0) - (graph.endZLdu[entry] ?? 0),
-        );
-        const target = endPose(graph, layout, exit);
+        const target = index.poses[exit];
+        if (!target) continue;
         for (let other = 0; other < connectors.length; other++) {
-          const far = connectors[other];
-          if (other === held || !far) continue;
-          if (Math.abs((spans[held * connectors.length + other] ?? 0) - span) > SPAN_CHECK_LDU) {
-            continue;
-          }
-          if (!pose16Equals(composePose16(placement, far), target)) continue;
+          const placedFar = placedEnds[other];
+          if (other === held || !placedFar || !samePose(placedFar, target)) continue;
           const along = replacedBy(links, first, last);
           if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
           const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
@@ -173,14 +222,13 @@ function offJointOf(
   yPlates: number,
   pose: Pose16,
 ): number | null {
-  for (let placement = 0; placement < liftable; placement++) {
+  const { poses, piecesAlong } = exactIndex(graph, layout);
+  for (const placement of piecesAlong.get(lineKey(pose.heading, pose.position)) ?? NOTHING) {
     if (!inRun(graph, layout, liftable, placement, yPlates)) continue;
     const start = graph.endStart[placement] ?? 0;
-    const off = studsFromNearerEnd(
-      endPose(graph, layout, start),
-      endPose(graph, layout, start + 1),
-      pose,
-    );
+    const near = poses[start];
+    const far = poses[start + 1];
+    const off = near && far ? studsFromNearerEnd(near, far, pose) : null;
     if (off !== null) return off;
   }
   return null;
@@ -198,10 +246,8 @@ function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | n
 }
 
 function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
-  for (let end = 0; end < graph.endPlacement.length; end++) {
-    const placement = graph.endPlacement[end] ?? 0;
-    if (placement >= liftable) continue;
-    if (pose16Equals(endPose(graph, layout, end), pose)) return end;
+  for (const end of exactIndex(graph, layout).endsAt.get(poseKey(pose)) ?? NOTHING) {
+    if ((graph.endPlacement[end] ?? 0) < liftable) return end;
   }
   return NO_END;
 }
@@ -285,21 +331,6 @@ function inRun(
     layout.rise(placement) === 0 &&
     layout.yPlates(placement) === yPlates
   );
-}
-
-function endSpans(ends: ReadonlyArray<Pose16>): Float64Array {
-  const studs = ends.map((end) => zeta16ToStuds(end.position));
-  const spans = new Float64Array(ends.length * ends.length);
-  studs.forEach((a, i) =>
-    studs.forEach((b, j) => {
-      spans[i * ends.length + j] = planeHypot(b.x - a.x, b.z - a.z) * STUD_LDU;
-    }),
-  );
-  return spans;
-}
-
-function endPose(graph: TrackGraph, layout: TrackLayout, end: number): Pose16 {
-  return layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
 }
 
 function joined(graph: TrackGraph, end: number): number {

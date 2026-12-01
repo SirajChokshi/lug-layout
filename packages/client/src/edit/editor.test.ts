@@ -11472,7 +11472,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   await placer(editor, backend)(LOCOMOTIVE, 0, at.apart[1]);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
-  expect(hud.detail).toBe("replaces 2 pieces");
+  expect(hud.detail).toBe("replaces 2 pieces · 1 end open");
   expect(dropped).toEqual({
     pieces: laid.length - 1,
     ends: ends.length + 1,
@@ -11880,7 +11880,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
 const LINES_APART_LDU = 640;
 const STAGGER_LDU = ONE_STRAIGHT_LDU / 2;
 
-async function runsOffDoubleTrack(farAlongLdu: number) {
+async function runsOffDoubleTrack(farAlongLdu: number, farStraights = BLUEPRINT_RUN_STRAIGHTS) {
   const { editor, backend } = await startImportingEditor();
   const near = -LINES_APART_LDU / 2;
   const far = LINES_APART_LDU / 2;
@@ -11899,9 +11899,24 @@ async function runsOffDoubleTrack(farAlongLdu: number) {
   const nearStart = westEnd(near);
   const farStart = westEnd(far);
   trackDrawer(editor, backend)([nearStart, near], [nearStart - runLdu, near]);
-  trackDrawer(editor, backend)([farStart, far], [farStart - runLdu, far]);
+  if (farStraights > 0) {
+    trackDrawer(editor, backend)(
+      [farStart, far],
+      [farStart - farStraights * ONE_STRAIGHT_LDU, far],
+    );
+  }
   const between: PlanPoint = [nearStart - runLdu + 2 * ONE_STRAIGHT_LDU, (near + far) / 2];
-  return { editor, backend, between, stagger: Math.abs(farStart - nearStart) / STUD_LDU };
+  const onNearRun = (straight: number): PlanPoint => [
+    nearStart - (straight + 1 / 2) * ONE_STRAIGHT_LDU,
+    near,
+  ];
+  return {
+    editor,
+    backend,
+    between,
+    onNearRun,
+    stagger: Math.abs(farStart - nearStart) / STUD_LDU,
+  };
 }
 
 it("drops a crossover held between the two in-step runs laid off a user's own double-track file into both, says how far out of step the other run is when held between out-of-step runs, and leaves a switch held between the runs out of them", async () => {
@@ -11926,6 +11941,32 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
     new RegExp(`the other track is ${outOfStep.stagger} studs out of step`, "u"),
   );
   expect(switchBetween ?? "").not.toMatch(/replaces/u);
+}, 120_000);
+
+const SHORT_RUN_STRAIGHTS = 2;
+
+it("says how many ends a crossover held on a run drawn off a user's own double-track file would leave open where no pose reaches the other run, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
+  const lone = await runsOffDoubleTrack(0, 0);
+  lone.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const alone = heldDetail(lone.editor, lone.backend, lone.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
+  const endsBefore = laidState(lone.editor).ends;
+  lone.editor.click(0, 0, 0);
+  const aloneLaid = laidState(lone.editor);
+  const short = await runsOffDoubleTrack(0, SHORT_RUN_STRAIGHTS);
+  short.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const shortBefore = laidState(short.editor);
+  const offset = heldDetail(short.editor, short.backend, short.onNearRun(0));
+  short.editor.click(0, 0, 0);
+
+  expect({ alone, opened: aloneLaid.ends - endsBefore, undo: aloneLaid.undo }).toEqual({
+    alone: "replaces 2 pieces · 2 ends open",
+    opened: 2,
+    undo: "lay 4 pieces in place of 2",
+  });
+  expect({ offset, laid: laidState(short.editor) }).toEqual({
+    offset: "replaces 4 pieces",
+    laid: { laid: shortBefore.laid, ends: shortBefore.ends, undo: "lay 4 pieces in place of 4" },
+  });
 }, 120_000);
 
 const STROKE_STRAIGHTS = 8;
