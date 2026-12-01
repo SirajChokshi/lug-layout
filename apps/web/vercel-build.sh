@@ -20,5 +20,5 @@ if ! command -v rustup >/dev/null 2>&1; then
   export PATH
 fi
 rustup install
-pnpm --filter @brr/compile-wasm build
+pnpm --filter "@brr/web^..." --if-present run build
 exec pnpm run build

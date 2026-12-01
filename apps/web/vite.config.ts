@@ -13,6 +13,7 @@ const LIBRARY_BAKE_PATH = /^\/library-bake\/(?<file>(?:[\w.-]+\/)?[\w.-]+)$/u;
 const HTTP_NOT_FOUND = 404;
 const BUNDLE_PATH = /^\/bundle\/[^/]+\/(?<file>.+)$/u;
 const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png)$/u;
+const WASM_MODULE = /\.wasm$/u;
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
 const MANIFEST_FILE = "manifest.json";
@@ -108,7 +109,8 @@ export default defineConfig(({ mode }) => {
     publicDir: remote ? false : assetBundleRoot,
     build: {
       target: "es2022",
-      assetsInlineLimit: (file: string) => (file.startsWith(startersRoot) ? false : undefined),
+      assetsInlineLimit: (file: string) =>
+        file.startsWith(startersRoot) || WASM_MODULE.test(file) ? false : undefined,
     },
   };
 });
