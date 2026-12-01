@@ -113,6 +113,26 @@ fn one_compile_pass_asks_for_every_missing_file_in_the_closure_and_reports_the_f
 }
 
 #[test]
+fn a_part_the_library_lacks_is_named_alone_and_a_missing_sub_file_with_the_file_that_needs_it() {
+    let part = format!("0 Part\n{CA}\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\gone.dat\n");
+    let library = memory(&[("parts/part.dat", &part)]);
+    let message = |reference: &str| {
+        compile_part(&library, reference, &CompileOptions::default())
+            .err()
+            .map(|error| error.to_string())
+    };
+
+    assert_eq!(
+        message("3005.dat").as_deref(),
+        Some("unresolved reference 3005.dat")
+    );
+    assert_eq!(
+        message("part.dat").as_deref(),
+        Some("unresolved reference s/gone.dat in parts/part.dat")
+    );
+}
+
+#[test]
 fn bfc_keeps_the_front_face_under_mirroring_and_flips_it_on_invertnext() {
     let header = format!("0 Part\n{CA}\n0 BFC CERTIFY CCW\n");
     let plain = format!("{header}1 16 0 0 0 1 0 0 0 1 0 0 0 1 face.dat\n");

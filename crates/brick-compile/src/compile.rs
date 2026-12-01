@@ -85,7 +85,11 @@ impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CompileError::Flatten(FlattenError::Unresolved { reference, from }) => {
-                write!(f, "unresolved reference {reference} in {from}")
+                if from.is_empty() {
+                    write!(f, "unresolved reference {reference}")
+                } else {
+                    write!(f, "unresolved reference {reference} in {from}")
+                }
             }
             CompileError::Flatten(FlattenError::TooDeep { path }) => {
                 write!(f, "sub-file nesting too deep at {path}")
