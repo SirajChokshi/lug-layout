@@ -1,4 +1,4 @@
-import { LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
+import { CompilerColors, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,7 +6,6 @@ import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
-import { ldconfigColors } from "../catalog/inputs.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import {
   extractLibrary,
@@ -37,6 +36,7 @@ const binary = join(repoRoot, "target", "release", "library-bake");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const LDCONFIG = "LDConfig.ldr";
+const COLORS_FILE = "colors.json";
 
 interface PaletteOptions {
   readonly unofficialAllowlist: ReadonlyArray<string>;
@@ -79,9 +79,6 @@ async function libraryLdconfig(archivePath: string, lock: InputLock): Promise<st
 async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
   const ldconfig = await libraryLdconfig(await restoreLibrary(lock), lock);
-  const colors = ldconfigColors(ldconfig)
-    .map(({ code, rgb, alpha }) => ({ code, rgb, alpha }))
-    .toSorted((a, b) => a.code - b.code);
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
   await rm(buildRoot, { recursive: true, force: true });
   await mkdir(buildRoot, { recursive: true });
@@ -109,6 +106,11 @@ async function precompute(check: boolean): Promise<void> {
   );
   const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
   const primitives = await readPrimitiveTable(primitivesPath);
+  const colorsPath = join(buildRoot, COLORS_FILE);
+  const colors = decodedOrThrow(
+    decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
+    colorsPath,
+  );
   const pin = await assembleLibraryBake({
     build: buildRoot,
     out: outRoot,

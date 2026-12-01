@@ -144,7 +144,7 @@ async function ldrawPartFacts(
 
 export function ldconfigColors(
   source: string,
-): Array<{ code: number; name: string; rgb: string; alpha: number }> {
+): Array<{ code: number; name: string; alpha: number }> {
   return source.split(/\r?\n/u).flatMap((line) => {
     const tokens = line.trim().split(/\s+/u);
     if (tokens[0] !== "0" || tokens[1] !== "!COLOUR") return [];
@@ -152,8 +152,7 @@ export function ldconfigColors(
     const code = Number(tokens[tokens.indexOf("CODE") + 1]);
     const alphaAt = tokens.indexOf("ALPHA");
     const alpha = alphaAt < 0 ? ALPHA_OPAQUE : Number(tokens[alphaAt + 1]);
-    const rgb = tokens[tokens.indexOf("VALUE") + 1] ?? "";
-    return name !== undefined && Number.isInteger(code) ? [{ code, name, rgb, alpha }] : [];
+    return name !== undefined && Number.isInteger(code) ? [{ code, name, alpha }] : [];
   });
 }
 

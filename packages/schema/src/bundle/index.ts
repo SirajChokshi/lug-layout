@@ -2166,7 +2166,7 @@ export const LibraryBakeOptions = v.strictObject({
   studPrimitives: StringList,
   unofficialAllowlist: StringList,
   primitives: PrimitiveConnectorTable,
-  colors: v.optional(v.array(CompilerColor)),
+  colors: v.optional(CompilerColors),
 });
 export type LibraryBakeOptions = v.InferOutput<typeof LibraryBakeOptions>;
 

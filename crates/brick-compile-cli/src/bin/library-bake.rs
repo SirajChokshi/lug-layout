@@ -17,6 +17,7 @@ const PART_ID_PREFIX: &str = "ldraw:";
 const RECORD_FOLDER: &str = "records";
 const GLB_FOLDER: &str = "standard";
 const GLYPH_FOLDER: &str = "glyphs";
+const COLOURS_FILE: &str = "colors.json";
 
 struct Args {
     ldraw: PathBuf,
@@ -151,6 +152,9 @@ fn run(args: &Args) -> Result<usize, String> {
     for folder in [RECORD_FOLDER, GLB_FOLDER, GLYPH_FOLDER] {
         fs::create_dir_all(args.out.join(folder)).map_err(|e| format!("{folder}: {e}"))?;
     }
+    if args.shard == 0 {
+        write_colours(&args.colours, &args.out)?;
+    }
     let mut listing = Vec::new();
     for (_, reference) in library_parts(&library)
         .iter()
@@ -169,6 +173,16 @@ fn run(args: &Args) -> Result<usize, String> {
     let text = serde_json::to_string(&listing).map_err(|e| e.to_string())?;
     fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(listing.len())
+}
+
+fn write_colours(colours: &ColourTable, out: &Path) -> Result<(), String> {
+    let entries: Vec<Value> = colours
+        .entries()
+        .map(|(code, value)| json!({ "code": code, "rgb": value.hex(), "alpha": value.alpha }))
+        .collect();
+    let file = out.join(COLOURS_FILE);
+    let text = serde_json::to_string(&entries).map_err(|e| e.to_string())?;
+    fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn main() -> ExitCode {
