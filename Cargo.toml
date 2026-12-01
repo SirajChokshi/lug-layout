@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/brick-compile", "crates/brick-compile-cli", "crates/brick-compile-wasm"]
+members = [
+  "crates/brick-compile",
+  "crates/brick-compile-cli",
+  "crates/brick-compile-wasm",
+  "crates/brick-layout",
+]
 
 [workspace.package]
 edition = "2021"

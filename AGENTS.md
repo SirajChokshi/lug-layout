@@ -33,6 +33,7 @@ packages/
   ui  workers/*         L5 (planned)
   compile-wasm          generated from crates/brick-compile-wasm. Never hand-edit.
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
+                        brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.
 tools/rust-comment-check  no-comments check for Rust sources
