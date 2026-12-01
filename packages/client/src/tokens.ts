@@ -1,6 +1,5 @@
 import type {
   ConnectionSolver,
-  HoleBridges,
   LatticeStudFinder,
   SnapMating,
   SnapShapes,
@@ -246,7 +245,6 @@ export const CONNECTION_SOLVER: ServiceIdentifier<ConnectionSolver> = Symbol.for
 export const STUD_CLEARANCE: ServiceIdentifier<IStudClearance> = Symbol.for(
   "brr.client.StudClearance",
 );
-export const HOLE_BRIDGES: ServiceIdentifier<HoleBridges> = Symbol.for("brr.client.HoleBridges");
 export const HOLE_PINS: ServiceIdentifier<IHolePins> = Symbol.for("brr.client.HolePins");
 export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
   "brr.client.PlacementSearch",

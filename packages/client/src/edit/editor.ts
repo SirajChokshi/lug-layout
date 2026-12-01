@@ -61,8 +61,6 @@ import {
   type RoadSurface,
   type TrackChange,
   MateReport,
-  HoleBridgeReport,
-  NO_SHAFT,
   type LatticePose,
   type OverlapHit,
   type SnapMating,
@@ -169,7 +167,7 @@ import {
   type TrackClickRefusal,
 } from "./track-edit-session.ts";
 import type { ITrackPiers, PierPiece } from "./track-piers.ts";
-import type { IHolePins, PinPlacement } from "./hole-pins.ts";
+import type { HolePair, IHolePins, PinPlacement } from "./hole-pins.ts";
 import type { ITallestTrain } from "../trains/tallest-train.ts";
 import type { TrackSupport } from "./track-support.ts";
 import type { FrameLoopView, FrameTimes, IEditorFrameLoop } from "./editor-frame-loop.ts";
@@ -1165,6 +1163,17 @@ type ModelStranding =
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
 const NO_BRIDGES: ReadonlyArray<HoverBridgeCount> = [];
+
+interface PinOffers {
+  readonly counts: ReadonlyArray<HoverBridgeCount>;
+  readonly seated: ReadonlyArray<PlacementPose>;
+  readonly pending: ReadonlyArray<PinPlacement>;
+}
+
+interface PinPartnerCount {
+  holes: number;
+  readonly partners: Map<number, PlacedModelView>;
+}
 const PART_TRANSLATION = [3, 7, 11] as const;
 const PIN_UNTURNED = 0;
 
@@ -1178,6 +1187,12 @@ function pinSeat(pin: Placeable, origin: ReadonlyArray<number>): LatticePose | n
   return isLatticePose(seat.x, seat.z, seat.yPlates) ? seat : null;
 }
 const NO_PIN_POSES: ReadonlyArray<PlacementPose> = [];
+const NO_PIN_PLACEMENTS: ReadonlyArray<PinPlacement> = [];
+const NO_PIN_OFFERS: PinOffers = {
+  counts: NO_BRIDGES,
+  seated: NO_PIN_POSES,
+  pending: NO_PIN_PLACEMENTS,
+};
 
 const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
   turn: "turning",
@@ -1967,8 +1982,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
-  private readonly bridgeReport = new HoleBridgeReport();
-  private pinShaftsRequested = false;
+  private pinsStarted = false;
+  private pinOffersMemo: { readonly key: string; readonly offers: PinOffers } | null = null;
   private readonly framePoses: PlacementHandle[] = [];
 
   constructor(
@@ -3342,7 +3357,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const startedMs = performance.now();
-    this.requestPinShafts();
+    this.startPins();
     if (this.placeOnRails(placeable)) {
       this.showFrameRefusal(null);
       return;
@@ -3456,7 +3471,7 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       mateCounts: (report) =>
         mateCounts(report, this.shapes, this.studShapes, (owner) => this.placedViewOf(owner)),
-      bridgeCounts: (connected, pose) => this.bridgeCounts(connected.model, pose),
+      bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
       refusalHit: (overlap) => this.refusalHit(overlap),
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
@@ -4464,115 +4479,129 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ hover: this.hoverView() });
       return;
     }
-    const pins = this.pinPlacementsAt(active, pose);
-    if (pins.some((pin) => this.holePins.ref(pin).kind === "pending")) {
+    const pins = this.pinOffers(active, this.connectedOf(active), pose);
+    if (pins.pending.length > 0) {
       this.queueClick(this.clickedPick(active.id, eventTimeMs));
-      this.awaitPins(pins);
       return;
     }
     this.dropping = true;
     try {
-      this.placeAt(active, pose, lifted, eventTimeMs, pins);
+      this.placeAt(active, pose, lifted, eventTimeMs, pins.seated);
     } finally {
       this.dropping = false;
     }
   }
 
-  private requestPinShafts(): void {
-    if (this.pinShaftsRequested) return;
-    this.pinShaftsRequested = true;
-    this.holePins.shafts().then(
-      (shafts) => {
-        this.search.useShafts(shafts);
-        this.rehover();
+  private startPins(): void {
+    if (this.pinsStarted) return;
+    this.pinsStarted = true;
+    this.holePins.start().then(
+      (ready) => {
+        if (ready) this.rehover();
       },
       (error: unknown) => {
-        this.pinShaftsRequested = false;
+        this.pinsStarted = false;
         this.update({ catalogError: errorText(error) });
       },
     );
   }
 
-  private bridgeCounts(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HoverBridgeCount> {
-    const report = this.bridgeReport;
-    this.search.bridges(model, pose, report);
-    if (report.count === 0) return NO_BRIDGES;
-    const groups = new Map<number, { holes: number; partners: Map<number, PlacedModelView> }>();
-    const pins: PinPlacement[] = [];
-    for (let b = 0; b < report.count; b++) {
-      const shaft = report.shaft[b] ?? NO_SHAFT;
-      const owner = report.owner[b] ?? 0;
-      const group = groups.get(shaft) ?? { holes: 0, partners: new Map() };
-      group.holes++;
-      const partner = this.placedViewOf(owner);
-      if (partner) group.partners.set(owner, partner);
-      groups.set(shaft, group);
-      const pin = this.holePins.placement(report, b);
-      if (pin) pins.push(pin);
-    }
-    if (pins.length > 0) this.awaitPins(pins);
-    return [...groups].map(([shaft, { holes, partners }]) => ({
-      pin: shaft === NO_SHAFT ? null : (this.holePins.shaft(shaft)?.title ?? null),
-      holes,
-      partners: [...partners.values()],
-    }));
+  private pinOffers(
+    placeable: Placeable | null,
+    connected: Connected,
+    pose: LatticePose,
+  ): PinOffers {
+    if (!placeable) return NO_PIN_OFFERS;
+    const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${this.search.revision()}`;
+    if (this.pinOffersMemo?.key === key) return this.pinOffersMemo.offers;
+    const pairs = this.holePins.pairs(connected.model, pose);
+    const offers =
+      pairs.length === 0 ? NO_PIN_OFFERS : this.gatedPins(placeable, connected, pose, pairs);
+    this.pinOffersMemo = { key, offers };
+    if (offers.pending.length > 0) this.awaitPins(offers.pending);
+    return offers;
   }
 
-  private pinPlacementsAt(placeable: Placeable, pose: LatticePose): ReadonlyArray<PinPlacement> {
-    const report = this.bridgeReport;
-    this.search.bridges(this.connectedOf(placeable).model, pose, report);
-    const pins: PinPlacement[] = [];
-    for (let b = 0; b < report.count; b++) {
-      const pin = this.holePins.placement(report, b);
-      if (pin) pins.push(pin);
+  private gatedPins(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    pairs: ReadonlyArray<HolePair>,
+  ): PinOffers {
+    const byPin = new Map<string | null, PinPartnerCount>();
+    const seated: PlacementPose[] = [];
+    const pending: PinPlacement[] = [];
+    const held = this.nextSearchId;
+    const { model, volumes, boxes, technic, studs } = connected;
+    this.search.add(held, model, volumes, boxes, technic, studs, pose, placeable.id);
+    try {
+      for (const pair of pairs) {
+        let chosen: { readonly title: string; readonly seat: PlacementPose } | null = null;
+        let waiting = false;
+        for (const choice of pair.choices) {
+          const placement = this.holePins.placement(choice);
+          const ref = this.holePins.ref(placement);
+          if (ref.kind === "pending") {
+            pending.push(placement);
+            waiting = true;
+            break;
+          }
+          if (ref.kind === "refused") continue;
+          const seat = this.checkedPin(ref.refId, placement);
+          if (seat !== null) {
+            chosen = { title: choice.pin.title, seat };
+            break;
+          }
+        }
+        if (waiting) continue;
+        if (chosen) seated.push(chosen.seat);
+        const counted = byPin.get(chosen?.title ?? null) ?? { holes: 0, partners: new Map() };
+        counted.holes++;
+        const partner = this.placedViewOf(pair.partner);
+        if (partner) counted.partners.set(pair.partner, partner);
+        byPin.set(chosen?.title ?? null, counted);
+      }
+    } finally {
+      this.search.remove(held);
     }
-    return pins;
+    return {
+      counts: [...byPin].map(([pin, { holes, partners }]) => ({
+        pin,
+        holes,
+        partners: [...partners.values()],
+      })),
+      seated,
+      pending,
+    };
+  }
+
+  private checkedPin(refId: number, placement: PinPlacement): PlacementPose | null {
+    const pinPlaceable = this.placeableAt(refId);
+    const seat = pinSeat(pinPlaceable, placement.origin);
+    if (seat === null) return null;
+    const placed = { refId, colorId: pinPlaceable.worldColor, ...seat };
+    const layered = this.asNewPlacement(placed);
+    const check: ModelCheck = {
+      models: [{ model: null, placeable: pinPlaceable, pose: layered, component: 0 }],
+      exempt: NO_MODELS,
+      placedRoads: this.placedRoads,
+      trackSkip: NO_TRACK_SKIP,
+    };
+    return this.modelRefusal(check, [layered]) === null ? placed : null;
   }
 
   private awaitPins(pins: ReadonlyArray<PinPlacement>): void {
-    if (pins.every((pin) => this.holePins.ref(pin).kind !== "pending")) return;
     this.holePins
       .prepare(pins, (item) => this.studsLanding.get(item) ?? Promise.resolve())
       .then(
         () => {
+          this.pinOffersMemo = null;
           const queued = this.queuedClick;
           if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
+          else this.rehover();
         },
         (error: unknown) => this.update({ catalogError: errorText(error) }),
       );
-  }
-
-  private seatedPins(
-    placeable: Placeable,
-    pose: LatticePose,
-    pins: ReadonlyArray<PinPlacement>,
-  ): ReadonlyArray<PlacementPose> {
-    const ready = pins.flatMap((pin) => {
-      const ref = this.holePins.ref(pin);
-      return ref.kind === "ready" ? [{ pin, refId: ref.refId }] : [];
-    });
-    if (ready.length === 0) return NO_PIN_POSES;
-    const held = this.nextSearchId;
-    const { model, volumes, boxes, technic, studs } = this.connectedOf(placeable);
-    this.search.add(held, model, volumes, boxes, technic, studs, pose, placeable.id);
-    try {
-      return ready.flatMap(({ pin, refId }) => {
-        const pinPlaceable = this.placeableAt(refId);
-        const seat = pinSeat(pinPlaceable, pin.origin);
-        if (seat === null) return [];
-        const placed = { refId, colorId: pinPlaceable.worldColor, ...seat };
-        const layered = this.asNewPlacement(placed);
-        const check: ModelCheck = {
-          models: [{ model: null, placeable: pinPlaceable, pose: layered, component: 0 }],
-          exempt: NO_MODELS,
-          placedRoads: this.placedRoads,
-          trackSkip: NO_TRACK_SKIP,
-        };
-        return this.modelRefusal(check, [layered]) === null ? [placed] : [];
-      });
-    } finally {
-      this.search.remove(held);
-    }
   }
 
   private pinGroup(label: string): GroupTableChange | null {
@@ -4854,9 +4883,8 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     lifted: ReadonlyArray<PlacedModel>,
     eventTimeMs: number,
-    pins: ReadonlyArray<PinPlacement>,
+    seated: ReadonlyArray<PlacementPose>,
   ): void {
-    const seated = this.seatedPins(placeable, pose, pins);
     const grouping = seated.length > 0 ? this.pinGroup(placeable.label) : null;
     const group = grouping?.groups[0] ?? null;
     const layer = this.layers.activeLayer();

@@ -15,8 +15,6 @@ import {
   FINGER_RADIUS_UNSTATED,
   SECTION_AXLE,
   SECTION_FEMALE_FINGER,
-  SECTION_FLARE_JOINS_NEXT,
-  SECTION_FLARE_JOINS_PREVIOUS,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
   SECTION_SQUARE,
@@ -53,10 +51,6 @@ function containment(
   return maleCode === SECTION_SQUARE
     ? inside(2 * maleSize * maleSize, femaleSize * femaleSize)
     : inside(maleSize, femaleSize);
-}
-
-function flared(code: number): boolean {
-  return code === SECTION_FLARE_JOINS_PREVIOUS || code === SECTION_FLARE_JOINS_NEXT;
 }
 
 function interleaves(maleCode: number, femaleCode: number): boolean {
@@ -201,42 +195,6 @@ export class SnapMating {
 
   widest(shape: number, gender: number): number {
     return gender === GENDER_MALE ? this.widestMale(shape) : this.widestFemale(shape);
-  }
-
-  grips(maleShape: number, femaleShape: number, offsetSixteenths: number): boolean {
-    const shapes = this.shapes;
-    const offset = offsetSixteenths / SIXTEENTHS_PER_LDU;
-    const femaleEnd = offset + shapes.length(femaleShape);
-    const first = shapes.firstSection(maleShape);
-    let maleFrom = 0;
-    for (let m = first; m < first + shapes.sectionCount(maleShape); m++) {
-      const maleTo = maleFrom + shapes.span(m);
-      const withinHole = maleTo > offset && maleFrom < femaleEnd;
-      if (
-        withinHole &&
-        flared(shapes.internedCode(m)) &&
-        this.squeezed(m, femaleShape, offset, maleTo)
-      ) {
-        return true;
-      }
-      maleFrom = maleTo;
-    }
-    return false;
-  }
-
-  private squeezed(m: number, female: number, offset: number, reach: number): boolean {
-    const shapes = this.shapes;
-    const code = shapes.maleCode(m);
-    const relaxed = shapes.maleRelaxedSize(m);
-    let femaleFrom = offset;
-    const first = shapes.firstSection(female);
-    for (let f = first; f < first + shapes.sectionCount(female) && femaleFrom < reach; f++) {
-      if (containment(code, relaxed, shapes.femaleCode(f), shapes.femaleSize(f)) === MISFIT) {
-        return true;
-      }
-      femaleFrom += shapes.span(f);
-    }
-    return false;
   }
 
   private widestMale(shape: number): number {

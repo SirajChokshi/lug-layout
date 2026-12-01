@@ -3,6 +3,7 @@ import { axisDimension } from "@brr/domain";
 import { describe, expect, it } from "vitest";
 import {
   exactLdu,
+  orientationOfIndex,
   partFrameLine,
   partFrameRotation,
   type PartFrame,
@@ -101,6 +102,18 @@ describe("the LDraw reference for a part in its frame", () => {
         expect(parsed(line)).toEqual({ color: 71, file: "3673.dat", frame });
       }
     }
+  });
+
+  it("reads each of the layout module's 24 orientation indices as a distinct rotation", () => {
+    const seen = new Set<string>();
+    for (let index = 0; index < 24; index++) {
+      const { xImage, yImage } = orientationOfIndex(index);
+      const remaining = AXES.filter((axis) => axisDimension(axis) !== axisDimension(xImage));
+      expect(xImage * 4 + remaining.indexOf(yImage)).toBe(index);
+      seen.add(`${xImage} ${yImage}`);
+    }
+    expect(seen.size).toBe(24);
+    expect(() => orientationOfIndex(24)).toThrow(RangeError);
   });
 
   it("writes the custom module's pin standing in a vertical hole exactly as the file has it", async () => {

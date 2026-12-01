@@ -5,6 +5,8 @@ const DIMENSIONS = 3;
 const LDRAW_FLIP = [1, -1, -1] as const;
 const DECIMALS_PER_SIXTEENTH = 625;
 const FRACTION_DIGITS = 4;
+const AXIS_CODES = [0, 1, 2, 3, 4, 5];
+const IMAGES_PER_X = 4;
 
 export interface PartFrame {
   readonly xImage: number;
@@ -26,6 +28,21 @@ function cross(a: Vector, b: Vector): Vector {
 
 function flip(d: number): number {
   return LDRAW_FLIP[d] ?? 1;
+}
+
+export interface Orientation {
+  readonly xImage: number;
+  readonly yImage: number;
+}
+
+export function orientationOfIndex(index: number): Orientation {
+  const xImage = Math.floor(index / IMAGES_PER_X);
+  const across = AXIS_CODES.filter((code) => axisDimension(code) !== axisDimension(xImage));
+  const yImage = across[index % IMAGES_PER_X];
+  if (xImage >= AXIS_CODES.length || yImage === undefined) {
+    throw new RangeError(`${index} is not one of the 24 orientation indices`);
+  }
+  return { xImage, yImage };
 }
 
 export function partFrameRotation(frame: PartFrame): ReadonlyArray<number> {

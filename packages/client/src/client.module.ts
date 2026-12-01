@@ -13,7 +13,6 @@ import {
 } from "@brr/catalog";
 import {
   ConnectionSolver,
-  HoleBridges,
   LatticeStudFinder,
   SnapMating,
   SnapShapes,
@@ -100,7 +99,6 @@ import {
   COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
-  HOLE_BRIDGES,
   HOLE_PINS,
   LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
@@ -260,9 +258,6 @@ const clientModule = new ContainerModule(({ bind }) => {
           ),
         ),
     )
-    .inSingletonScope();
-  bind(HOLE_BRIDGES)
-    .toDynamicValue((context) => new HoleBridges(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(STUD_CLEARANCE).to(StudClearance).inSingletonScope();
   bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();
