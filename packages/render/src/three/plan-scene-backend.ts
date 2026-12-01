@@ -45,6 +45,7 @@ import {
   COLOR_CHANNELS,
   MARKER_COLORS,
   type EdgeMarker,
+  type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
@@ -308,6 +309,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly heldOutlines: Array<Float32Array | undefined> = [];
   private readonly held = new HeldGlyph();
   private heldSprite: number | null = null;
+  private heldSides: GhostSideMarks | null = null;
   private heldStale = false;
 
   constructor(private readonly source: PlanSceneSource) {
@@ -319,10 +321,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.root.add(this.held.group);
   }
 
-  hold(sprite: number | null): void {
+  hold(sprite: number | null, sides: GhostSideMarks | null = null): void {
     this.held.unpose();
-    if (sprite === this.heldSprite) return;
+    if (sprite === this.heldSprite && sides === this.heldSides) return;
     this.heldSprite = sprite;
+    this.heldSides = sides;
     this.heldStale = true;
     this.held.clear();
     this.source.changed();
@@ -476,7 +479,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     if (slot === undefined) return;
     this.heldStale = false;
     const page = slot ? (this.atlas.pages[slot.page] ?? null) : null;
-    this.held.show(slot, page, this.heldOutlines[sprite] ?? new Float32Array(0));
+    this.held.show(slot, page, this.heldOutlines[sprite] ?? new Float32Array(0), this.heldSides);
   }
 
   private packSprites(): void {

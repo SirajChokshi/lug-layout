@@ -139,6 +139,18 @@ export interface EdgeMarker {
 
 export type GhostTone = "fits" | "mates" | "refused";
 
+export const SIDE_MARK_PIN = 0;
+export const SIDE_MARK_HOLE = 1;
+
+export interface GhostSideMarks {
+  readonly count: number;
+  readonly x: Float64Array;
+  readonly z: Float64Array;
+  readonly outwardX: Int8Array;
+  readonly outwardZ: Int8Array;
+  readonly kind: Uint8Array;
+}
+
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
@@ -236,7 +248,11 @@ export interface ISceneBackend {
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
-  setGhost(model: ChunkInstances | null, planSprite?: number | null): void;
+  setGhost(
+    model: ChunkInstances | null,
+    planSprite?: number | null,
+    sides?: GhostSideMarks | null,
+  ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;

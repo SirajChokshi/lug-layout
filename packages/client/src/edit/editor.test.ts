@@ -36,11 +36,13 @@ import {
   CAMERA_FOV_DEGREES,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
+  SIDE_MARK_PIN,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
   type ChunkTier,
   type FarModelPlacement,
+  type GhostSideMarks,
   type GhostVerdict,
   type ISceneBackend,
   type LookSettings,
@@ -440,12 +442,18 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   ghostInstances = 0;
   ghostPlanSprite: number | null = null;
+  ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
-  setGhost(model: ChunkInstances | null, planSprite?: number | null): void {
+  setGhost(
+    model: ChunkInstances | null,
+    planSprite?: number | null,
+    sides?: GhostSideMarks | null,
+  ): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostPlanSprite = planSprite ?? null;
+    this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
     this.ghost = null;
   }
@@ -3556,8 +3564,8 @@ it("never road-snaps a dragged road plate into a user's brick standing at the fl
   expect(placedXs(editor)).toEqual([320, 500, 680]);
 }, 120_000);
 
-function startConnectingEditor() {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+function startConnectingEditor(models: ReadonlyArray<string> = []) {
+  return startEditor(models, new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
@@ -5687,6 +5695,65 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   }).toEqual({
     whileChecking: { held: item, sprite: null },
     landed: { held: item, drawn: true },
+  });
+}, 120_000);
+
+function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [`0 ${name}`, `0 Name: ${name}`, "0 Author: lug-layout tests", ...lines, ""].join("\n"),
+  );
+}
+
+const MY_PINNED_MODULE = moduleFile("my-pinned-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 320 -14 -120 1 0 0 0 1 0 0 0 1 2780.dat",
+  "1 0 320 -14 120 1 0 0 0 1 0 0 0 1 2780.dat",
+  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const MY_INNER_BRICK_MODULE = moduleFile("my-inner-brick-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+
+function heldSideMarks(backend: HeadlessBackend): ReadonlyArray<string> {
+  const sides = backend.ghostSides;
+  if (!sides) return [];
+  return Array.from({ length: sides.count }, (_, k) => {
+    const kind = sides.kind[k] === SIDE_MARK_PIN ? "pin" : "hole";
+    return `${kind} at ${sides.x[k]}, ${sides.z[k]} facing ${sides.outwardX[k]}, ${sides.outwardZ[k]}`;
+  }).toSorted();
+}
+
+it("marks the held model's plan outline where its own exposed level connectors reach the outside, pins apart from holes: Green Grocer's Technic walls, a user's pinned module's, and nothing for a user's module whose Technic brick stands inside its outline", async () => {
+  const { editor, backend } = await startConnectingEditor(["10185-1"]);
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  const inner = await importUserFile(editor, "my-inner-brick-module.ldr", MY_INNER_BRICK_MODULE);
+  const held = async (item: string): Promise<ReadonlyArray<string>> => {
+    await chosen(editor, item);
+    return heldSideMarks(backend);
+  };
+
+  expect({
+    grocer: await held("omr:10185-1"),
+    pinned: await held(pinned),
+    inner: await held(inner),
+  }).toEqual({
+    grocer: [
+      "hole at -120, 320 facing 0, 1",
+      "hole at 120, 320 facing 0, 1",
+      "pin at -120, -340 facing 0, -1",
+      "pin at 120, -340 facing 0, -1",
+    ],
+    pinned: [
+      "hole at -320, -120 facing -1, 0",
+      "hole at -320, 120 facing -1, 0",
+      "pin at 340, -120 facing 1, 0",
+      "pin at 340, 120 facing 1, 0",
+    ],
+    inner: [],
   });
 }, 120_000);
 

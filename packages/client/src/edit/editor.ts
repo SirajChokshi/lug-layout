@@ -178,6 +178,7 @@ import {
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
+import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -1763,6 +1764,7 @@ export class Editor implements IEditor, IEditedWorld {
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
+  private readonly heldSides: HeldSides;
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
     built: (variant, held) => {
@@ -1804,6 +1806,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(SNAP_MATING) mating: SnapMating,
   ) {
     this.frameSnap = new FrameSnap(mating);
+    this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
       this.trackWorld.carriedTrackAt(placeable, handle),
@@ -3535,6 +3538,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setGhost(
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
+      this.connectorTables.loaded(placeable)
+        ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
+        : null,
     );
   }
 
