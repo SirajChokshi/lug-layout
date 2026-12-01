@@ -992,11 +992,45 @@ export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 export const StudioRead = v.variant("status", [StudioArchive, StudioRejection]);
 export type StudioRead = v.InferOutput<typeof StudioRead>;
 
+const ColorChannel = v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE));
+const ColorFraction = v.pipe(Finite, v.minValue(0), v.maxValue(1));
+const GrainSize = v.pipe(Finite, v.minValue(0));
+
+export const ColorFinish = v.picklist([
+  "chrome",
+  "pearlescent",
+  "rubber",
+  "matteMetallic",
+  "metal",
+]);
+export type ColorFinish = v.InferOutput<typeof ColorFinish>;
+
+const ColorGrains = {
+  rgb: v.string(),
+  alpha: v.optional(ColorChannel),
+  luminance: v.optional(ColorChannel),
+  fraction: ColorFraction,
+  size: v.optional(GrainSize),
+  minSize: v.optional(GrainSize),
+  maxSize: v.optional(GrainSize),
+};
+
+export const ColorMaterial = v.variant("kind", [
+  v.object({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.object({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.object({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+
 export const BundleColor = v.object({
   code: Integer,
   name: v.string(),
   rgb: v.string(),
-  alpha: v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE)),
+  alpha: ColorChannel,
+  edge: v.optional(v.string()),
+  finish: v.optional(ColorFinish),
+  luminance: v.optional(ColorChannel),
+  material: v.optional(ColorMaterial),
 });
 export type BundleColor = v.InferOutput<typeof BundleColor>;
 
