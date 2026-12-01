@@ -1,8 +1,9 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use brick_compile::colors::{parse_ldconfig, ColourTable};
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::cover::PartSolid;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
@@ -21,20 +22,15 @@ struct Args {
     ldraw: PathBuf,
     palette: PathBuf,
     primitives: PathBuf,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     out: PathBuf,
     shard: usize,
     shards: usize,
 }
 
-fn colour_codes(list: &str) -> Result<HashSet<u32>, String> {
-    list.split(',')
-        .filter(|code| !code.is_empty())
-        .map(|code| {
-            code.parse()
-                .map_err(|e| format!("--translucent-colors {code}: {e}"))
-        })
-        .collect()
+fn ldconfig_colours(path: &str) -> Result<ColourTable, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("--ldconfig {path}: {e}"))?;
+    Ok(ColourTable::from_ldconfig(&parse_ldconfig(&text)))
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -64,7 +60,7 @@ fn parse_args() -> Result<Args, String> {
         ldraw: take("--ldraw")?.into(),
         palette: take("--palette")?.into(),
         primitives: take("--primitives")?.into(),
-        translucent: colour_codes(&take("--translucent-colors")?)?,
+        colours: ldconfig_colours(&take("--ldconfig")?)?,
         out: take("--out")?.into(),
         shard,
         shards,
@@ -151,7 +147,7 @@ fn run(args: &Args) -> Result<usize, String> {
         &options.unofficial_allowlist,
     )
     .map_err(|e| format!("stud primitives: {e}"))?;
-    let glyphs = GlyphBaker::new(&studs, &args.translucent);
+    let glyphs = GlyphBaker::new(&studs, &args.colours);
     for folder in [RECORD_FOLDER, GLB_FOLDER, GLYPH_FOLDER] {
         fs::create_dir_all(args.out.join(folder)).map_err(|e| format!("{folder}: {e}"))?;
     }

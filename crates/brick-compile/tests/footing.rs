@@ -1,10 +1,11 @@
 mod common;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
+use brick_compile::colors::ColourTable;
 use brick_compile::cover::{CoverShard, ModelCells, EMPTY_COLUMN};
 use brick_compile::model::bake_model;
 use common::fixture_library;
@@ -67,7 +68,7 @@ fn baked_cells(source: &str) -> ModelCells {
         &library,
         vec!["stud.dat".to_string(), "stud2.dat".to_string()],
         Vec::new(),
-        HashSet::new(),
+        ColourTable::default(),
         table_depth(),
     )
     .expect("the baker measures the stud");

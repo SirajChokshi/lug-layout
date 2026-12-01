@@ -2,9 +2,10 @@ mod format;
 mod outline;
 mod raster;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::affine::Affine;
+use crate::colors::ColourTable;
 use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
 use crate::flatten::{Library, Lod, StudReference, INHERIT_COLOR};
 use crate::mesh::Mesh;
@@ -117,7 +118,7 @@ pub struct GlyphInstance<'a> {
 
 pub struct GlyphBaker<'a> {
     studs: &'a StudMeshes,
-    translucent: &'a HashSet<u32>,
+    colours: &'a ColourTable,
 }
 
 fn resolve_color(color: u32, inherited: u32) -> u32 {
@@ -129,8 +130,8 @@ fn resolve_color(color: u32, inherited: u32) -> u32 {
 }
 
 impl<'a> GlyphBaker<'a> {
-    pub fn new(studs: &'a StudMeshes, translucent: &'a HashSet<u32>) -> Self {
-        GlyphBaker { studs, translucent }
+    pub fn new(studs: &'a StudMeshes, colours: &'a ColourTable) -> Self {
+        GlyphBaker { studs, colours }
     }
 
     pub fn part(&self, mesh: &Mesh, studs: &[StudReference]) -> Result<Glyph, GlyphError> {
@@ -143,7 +144,7 @@ impl<'a> GlyphBaker<'a> {
     }
 
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
-        let mut triangles = PlanTriangles::new(self.translucent);
+        let mut triangles = PlanTriangles::new(self.colours);
         for instance in instances {
             triangles.add(instance.mesh, instance.matrix, instance.color)?;
             for stud in instance.studs {

@@ -6,6 +6,7 @@ import {
   libraryBakeBucket,
   SectionVocabularyFile,
   type CompilerConnectorInputs,
+  type CompilerColor,
   type LibraryBakeOptions,
   type LibraryBakePart,
 } from "@brr/schema/bundle";
@@ -37,7 +38,7 @@ interface ShardJob {
   readonly wasm: string;
   readonly ldraw: string;
   readonly options: LibraryBakeOptions;
-  readonly translucentColors: ReadonlyArray<number>;
+  readonly colors: ReadonlyArray<CompilerColor>;
   readonly inference: InferenceInputs;
   readonly expected: ReadonlyArray<Expected>;
 }
@@ -93,7 +94,7 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
       model: "",
       inlineChecks: [],
       records: true,
-      glyphs: { translucentColors: job.translucentColors },
+      glyphs: { colors: job.colors },
     };
     let output = compiler.compile(request, library);
     for (;;) {
@@ -235,8 +236,8 @@ async function main(): Promise<void> {
   const workers = Number(values.workers);
   const started = performance.now();
   const { options, expected } = await expectedParts(values.records);
-  const { translucentColors } = options;
-  if (translucentColors === undefined) throw new Error(`${INDEX_FILE} records no clear colours`);
+  const { colors } = options;
+  if (colors === undefined) throw new Error(`${INDEX_FILE} records no colours`);
   const inference = await inferenceInputs(values.vocabulary, values.inferred);
   const shards = Array.from({ length: workers }, (): Expected[] => []);
   for (const [i, part] of expected.entries()) shards[i % workers]?.push(part);
@@ -247,7 +248,7 @@ async function main(): Promise<void> {
         wasm: values.wasm,
         ldraw: values.ldraw,
         options,
-        translucentColors,
+        colors,
         inference,
         expected: shard,
       }),

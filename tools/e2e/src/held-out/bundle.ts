@@ -25,7 +25,6 @@ import { join } from "node:path";
 import type * as v from "valibot";
 
 const LOD = "standard";
-const OPAQUE_ALPHA = 255;
 const RECORDS_URL = "file:///library-bake/";
 const LIBRARY_CONNECTORS_URL = "file:///library-connectors/";
 const HTTP_NOT_FOUND = 404;
@@ -148,9 +147,7 @@ export async function openBundle(
       cavityProbe: index.compiler.cavityProbe,
       bundlePartIds: table.parts.map((part) => part.id),
       ldconfigCodes: index.colors.map((color) => color.code),
-      translucentColors: index.colors
-        .filter((color) => color.alpha < OPAQUE_ALPHA)
-        .map((color) => color.code),
+      colors: index.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: index.tablePlane.depthBelowTopLdu,
       vehicles: index.compiler.vehicles ?? null,
       track: importTrackContext(index),
