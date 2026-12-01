@@ -27,4 +27,4 @@ pub use pose::LatticePose;
 pub use probes::Probes;
 pub use shapes::{Section, Shape, ShapeId, ShapeSet};
 pub use turn::QuarterTurn;
-pub use world::{Held, World, WorldError};
+pub use world::{Held, HeldPart, World, WorldError};

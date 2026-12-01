@@ -150,6 +150,63 @@ pub extern "C" fn brr_layout_propose_held(
     })
 }
 
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_count_held(
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    max_x: i32,
+    max_y: i32,
+    max_z: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.count_held(
+            placement,
+            part_key(part_low, part_high),
+            lattice_pose(x, z, y_plates, turn),
+            Region {
+                min: [min_x, min_y, min_z],
+                max: [max_x, max_y, max_z],
+            },
+        )
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_count_held_poses(
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    poses: usize,
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    max_x: i32,
+    max_y: i32,
+    max_z: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.count_held_poses(
+            placement,
+            part_key(part_low, part_high),
+            poses,
+            Region {
+                min: [min_x, min_y, min_z],
+                max: [max_x, max_y, max_z],
+            },
+        )
+    })
+}
+
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn brr_layout_propose(
