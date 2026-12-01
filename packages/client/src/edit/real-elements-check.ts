@@ -22,14 +22,21 @@ interface CheckTables {
 export const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
 
 export class RealElementsCheck {
+  private readonly loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">;
+  private readonly catalog: Pick<IPlaceableCatalog, "parts" | "colors">;
+  private readonly lod: BundleLod;
   private tables: Promise<CheckTables | null> | null = null;
   private readonly results = new WeakMap<Placeable, RealElements>();
 
   constructor(
-    private readonly loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">,
-    private readonly catalog: Pick<IPlaceableCatalog, "parts" | "colors">,
-    private readonly lod: BundleLod,
-  ) {}
+    loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">,
+    catalog: Pick<IPlaceableCatalog, "parts" | "colors">,
+    lod: BundleLod,
+  ) {
+    this.loader = loader;
+    this.catalog = catalog;
+    this.lod = lod;
+  }
 
   async view(placeable: Placeable): Promise<RealElementsView> {
     let tables: CheckTables | null;
@@ -55,7 +62,11 @@ export class RealElementsCheck {
   private colorNamesOf(result: RealElements): Readonly<Record<number, string>> {
     const colors = this.catalog.colors();
     const names: Record<number, string> = {};
-    for (const { ldrawColor } of [...result.neverProduced, ...result.unverifiable]) {
+    for (const { ldrawColor } of [
+      ...result.relative,
+      ...result.neverProduced,
+      ...result.unverifiable,
+    ]) {
       const name = colors.nameOfCode(ldrawColor);
       if (name !== null) names[ldrawColor] = name;
     }
