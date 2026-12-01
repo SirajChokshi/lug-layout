@@ -384,7 +384,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     lines.push(line("refusal", hover.refusal ?? UNPLACEABLE));
   } else {
     if (placement.lifts.length > 0) {
-      lines.push(line("lifts", `Click lifts ${plates(placement.lifts.length)}`));
+      lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}`));
     }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
