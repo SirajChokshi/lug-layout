@@ -1,0 +1,317 @@
+mod support;
+
+use std::collections::BTreeSet;
+
+use brick_compile::connect::MatingFace;
+use brick_layout::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
+use brick_layout::{LatticePose, PartKey, QuarterTurn};
+use brick_pins::adapter::{Collide, Completion, PartFrame};
+use support::{fixture, library_faces, model_faces, model_parts, part_faces, Held, Scene};
+
+const CUSTOM: &str = "packages/import/test-data/technic-bricks-and-loose-pins.ldr";
+const OFFICIAL: &str = "packages/test-fixtures/mils/my-mils-straight.ldr";
+const SIDEWAYS_LOWER: &str = "0 Lower\n1 4 0 -10 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
+const SIDEWAYS_UPPER: &str = "0 Upper\n1 4 0 -14 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
+const CUSTOM_DEPTH_LDU: i32 = 80;
+const OFFICIAL_SIDE_LDU: i32 = 640;
+const PIN_LENGTH_SIXTEENTHS: i32 = 640;
+
+fn upright(x: i32, z: i32, y_plates: i32) -> LatticePose {
+    LatticePose::new(x, z, y_plates, QuarterTurn::R0)
+}
+
+fn module_scene(source: &str, skip: &[&str]) -> (Scene, PartKey) {
+    let parts = part_faces(model_parts(source).iter().map(String::as_str));
+    let mut scene = Scene::new();
+    let module = scene.load("module", &model_faces(source, &parts));
+    for (name, faces) in &parts {
+        if !skip.contains(&name.as_str()) {
+            scene.load(name, faces);
+        }
+    }
+    (scene, module)
+}
+
+fn behind(module: PartKey, depth: i32) -> Held {
+    Held {
+        placement: 2,
+        part: module,
+        pose: upright(0, depth, 0),
+    }
+}
+
+fn names(scene: &Scene, found: &[Completion]) -> Vec<String> {
+    found
+        .iter()
+        .map(|c| scene.name(c.part).to_string())
+        .collect()
+}
+
+fn joins(found: &[Completion]) -> BTreeSet<[(u32, u32); 2]> {
+    found
+        .iter()
+        .map(|c| {
+            c.joins
+                .map(|(placement, connector)| (placement.0, connector.0))
+        })
+        .collect()
+}
+
+fn assert_upright_and_seated(scene: &Scene, found: &[Completion], held: Held) {
+    for completion in found {
+        assert_eq!(completion.pose.turn, QuarterTurn::R0);
+        assert_eq!(completion.pose.x % STUD_LDU, 0);
+        assert_eq!(completion.pose.z % STUD_LDU, 0);
+        let [x, y, z] = completion.frame.offset;
+        assert!((0..STUD_SIXTEENTHS).contains(&x) && (0..STUD_SIXTEENTHS).contains(&z));
+        assert!((0..PLATE_SIXTEENTHS).contains(&y));
+        assert!(
+            scene.engages_both_holes(completion, held),
+            "{completion:?} engages both holes"
+        );
+    }
+}
+
+#[test]
+fn a_custom_module_beside_its_copy_gets_every_pin_from_its_own_file_at_each_lined_up_hole() {
+    let source = fixture(CUSTOM);
+    let (mut scene, module) = module_scene(&source, &[]);
+    scene.place(1, module, upright(0, 0, 0));
+    let held = behind(module, CUSTOM_DEPTH_LDU);
+    let (out, probes) = scene.propose(held);
+    assert!(out.unmet.is_empty());
+    assert_eq!(probes.slots_gathered, 3);
+    assert_eq!(joins(&out.found).len(), 3);
+    let offered: BTreeSet<String> = names(&scene, &out.found).into_iter().collect();
+    assert_eq!(
+        offered,
+        BTreeSet::from(["2780.dat".to_string(), "3673.dat".to_string()])
+    );
+    assert_eq!(out.found.len(), 6);
+    assert_upright_and_seated(&scene, &out.found, held);
+    let ranks: BTreeSet<[i32; 4]> = out.found.iter().map(|c| c.rank).collect();
+    assert_eq!(ranks, BTreeSet::from([[PIN_LENGTH_SIXTEENTHS, 0, 0, 0]]));
+}
+
+#[test]
+fn a_frictionless_pin_is_still_offered_when_it_is_the_only_one_loaded() {
+    let source = fixture(CUSTOM);
+    let (mut scene, module) = module_scene(&source, &["2780.dat"]);
+    scene.place(1, module, upright(0, 0, 0));
+    let held = behind(module, CUSTOM_DEPTH_LDU);
+    let (out, _) = scene.propose(held);
+    assert_eq!(names(&scene, &out.found), vec!["3673.dat"; 3]);
+    assert_upright_and_seated(&scene, &out.found, held);
+}
+
+#[test]
+fn lined_up_empty_holes_with_no_pin_loaded_are_reported_unmet() {
+    let source = fixture(CUSTOM);
+    let (mut scene, module) = module_scene(&source, &["2780.dat", "3673.dat"]);
+    scene.place(1, module, upright(0, 0, 0));
+    let (out, _) = scene.propose(behind(module, CUSTOM_DEPTH_LDU));
+    assert!(out.found.is_empty());
+    assert_eq!(out.unmet.len(), 3);
+}
+
+struct Everything;
+
+impl Collide for Everything {
+    fn collides(&self, _part: PartKey, _pose: &LatticePose, _frame: &PartFrame) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_pin_the_world_s_solids_refuse_is_not_offered_and_its_holes_are_reported_unmet() {
+    let source = fixture(CUSTOM);
+    let (mut scene, module) = module_scene(&source, &[]);
+    scene.place(1, module, upright(0, 0, 0));
+    let (out, _) = scene.propose_among(behind(module, CUSTOM_DEPTH_LDU), &Everything);
+    assert!(out.found.is_empty());
+    assert_eq!(out.unmet.len(), 3);
+}
+
+#[test]
+fn modules_that_do_not_abut_get_no_pins() {
+    let source = fixture(CUSTOM);
+    let (mut scene, module) = module_scene(&source, &[]);
+    scene.place(1, module, upright(0, 0, 0));
+    for depth in [CUSTOM_DEPTH_LDU + STUD_LDU, CUSTOM_DEPTH_LDU - STUD_LDU] {
+        let (out, _) = scene.propose(behind(module, depth));
+        assert!(
+            out.found.is_empty() && out.unmet.is_empty(),
+            "at depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn the_official_mils_module_pins_its_empty_edge_holes_and_never_a_hole_its_own_pins_fill() {
+    let source = fixture(OFFICIAL);
+    let (mut scene, module) = module_scene(&source, &[]);
+    scene.place(1, module, upright(0, 0, 0));
+    let held = behind(module, OFFICIAL_SIDE_LDU);
+    let (out, _) = scene.propose(held);
+    assert_eq!(names(&scene, &out.found), vec!["2780.dat"; 6]);
+    assert!(out.unmet.is_empty());
+    assert_upright_and_seated(&scene, &out.found, held);
+
+    let beside = Held {
+        placement: 2,
+        part: module,
+        pose: upright(OFFICIAL_SIDE_LDU, 0, 0),
+    };
+    let (out, _) = scene.propose(beside);
+    assert_upright_and_seated(&scene, &out.found, beside);
+    let rows: BTreeSet<i32> = out.found.iter().map(|c| c.pose.z).collect();
+    assert_eq!(rows, BTreeSet::from([-260, -220, 220, 260]));
+    assert!(out.unmet.is_empty());
+}
+
+#[test]
+fn a_pin_across_vertical_holes_is_tilted_in_its_frame_while_its_pose_stays_upright() {
+    let parts = part_faces(["3701.dat", "2780.dat"]);
+    let mut scene = Scene::new();
+    let lower = scene.load("lower", &model_faces(SIDEWAYS_LOWER, &parts));
+    let upper = scene.load("upper", &model_faces(SIDEWAYS_UPPER, &parts));
+    for (name, faces) in &parts {
+        scene.load(name, faces);
+    }
+    scene.place(1, lower, upright(0, 0, 0));
+    let held = Held {
+        placement: 2,
+        part: upper,
+        pose: upright(0, 0, 2),
+    };
+    let (out, _) = scene.propose(held);
+    assert_eq!(names(&scene, &out.found), vec!["2780.dat"; 3]);
+    assert_upright_and_seated(&scene, &out.found, held);
+    assert!(out
+        .found
+        .iter()
+        .all(|c| c.frame.orientation.quarter_turn().is_none()));
+}
+
+type Turned = BTreeSet<(String, [(u32, u32); 2], (i32, i32, i32))>;
+
+type Seen = Vec<(String, LatticePose, PartFrame, [(u32, u32); 2], [i32; 4])>;
+
+fn seen(scene: &mut Scene, module: PartKey) -> Seen {
+    scene.place(1, module, upright(0, 0, 0));
+    let (out, _) = scene.propose(behind(module, CUSTOM_DEPTH_LDU));
+    let mut seen: Seen = out
+        .found
+        .iter()
+        .map(|c| {
+            (
+                scene.name(c.part).to_string(),
+                c.pose,
+                c.frame,
+                c.joins
+                    .map(|(placement, connector)| (placement.0, connector.0)),
+                c.rank,
+            )
+        })
+        .collect();
+    seen.sort_by(|a, b| (&a.0, a.3).cmp(&(&b.0, b.3)));
+    seen
+}
+
+#[test]
+fn loading_a_part_again_or_in_another_order_changes_no_completion() {
+    let source = fixture(CUSTOM);
+    let parts = part_faces(model_parts(&source).iter().map(String::as_str));
+    let names: Vec<&String> = parts.keys().collect();
+    let scene_loading = |order: &[&String], twice: bool| {
+        let mut scene = Scene::new();
+        let module = scene.load("module", &model_faces(&source, &parts));
+        for name in order {
+            scene.load(name, &parts[*name]);
+            if twice {
+                scene.reload(name, &parts[*name]);
+                scene.reload("module", &model_faces(&source, &parts));
+            }
+        }
+        (scene, module)
+    };
+    let (mut once, module) = scene_loading(&names, false);
+    let expected = seen(&mut once, module);
+    assert_eq!(expected.len(), 6);
+    let (mut again, module) = scene_loading(&names, true);
+    assert_eq!(seen(&mut again, module), expected);
+    let backward: Vec<&String> = names.iter().rev().copied().collect();
+    let (mut reversed, module) = scene_loading(&backward, false);
+    assert_eq!(seen(&mut reversed, module), expected);
+}
+
+fn turned(turn: QuarterTurn, x: i32, z: i32) -> LatticePose {
+    let (tx, tz) = turn.rotate(x, z);
+    LatticePose::new(tx, tz, 0, turn)
+}
+
+#[test]
+fn turning_both_modules_together_turns_every_pin_with_them_and_keeps_its_holes() {
+    let source = fixture(CUSTOM);
+    let mut per_turn: Vec<Turned> = Vec::new();
+    for turn in QuarterTurn::ALL {
+        let (mut scene, module) = module_scene(&source, &[]);
+        scene.place(1, module, turned(turn, 0, 0));
+        let held = Held {
+            placement: 2,
+            part: module,
+            pose: turned(turn, 0, CUSTOM_DEPTH_LDU),
+        };
+        let (out, _) = scene.propose(held);
+        assert_upright_and_seated(&scene, &out.found, held);
+        let back = turn.inverse();
+        per_turn.push(
+            out.found
+                .iter()
+                .map(|c| {
+                    let (x, y, z) = c.place((0, 0, 0));
+                    let (bx, bz) = back.rotate(x, z);
+                    (
+                        scene.name(c.part).to_string(),
+                        c.joins
+                            .map(|(placement, connector)| (placement.0, connector.0)),
+                        (bx, y, bz),
+                    )
+                })
+                .collect(),
+        );
+    }
+    assert_eq!(per_turn[0].len(), 6);
+    assert!(per_turn.iter().all(|found| *found == per_turn[0]));
+}
+
+fn snap_faces(faces: &[MatingFace]) -> Vec<String> {
+    let mut read: Vec<String> = faces
+        .iter()
+        .map(|face| {
+            format!(
+                "{:?} {:?} {:?} caps {} slide {} group {:?} {:?}",
+                face.gender,
+                face.sixteenths,
+                face.direction,
+                face.caps,
+                face.slide,
+                face.group,
+                face.sections
+                    .iter()
+                    .map(|section| (section.code, section.size, section.length))
+                    .collect::<Vec<_>>()
+            )
+        })
+        .collect();
+    read.sort();
+    read
+}
+
+#[test]
+fn the_friction_and_frictionless_pin_halves_read_as_the_same_faces() {
+    let halves = library_faces(["p/confric5.dat", "p/connect.dat"].map(String::from));
+    let friction = snap_faces(&halves["p/confric5.dat"]);
+    assert!(!friction.is_empty());
+    assert_eq!(friction, snap_faces(&halves["p/connect.dat"]));
+}

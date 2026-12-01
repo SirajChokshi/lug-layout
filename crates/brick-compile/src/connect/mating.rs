@@ -23,7 +23,6 @@ struct Reading {
 struct SnapSection {
     span: f64,
     size: f64,
-    flare: bool,
     male: Reading,
     female: Reading,
 }
@@ -112,7 +111,6 @@ impl SnapShape {
             SnapSection {
                 span: section.length,
                 size: section.size,
-                flare,
                 male,
                 female,
             }
@@ -250,25 +248,16 @@ pub struct PosedFace<'s> {
     pub shape: &'s SnapShape,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Engagement {
-    pub offset_sixteenths: i64,
-    pub squeezed: bool,
-}
-
-pub fn engagement(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<Engagement> {
+pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
     let (male, female) = match (a.gender, b.gender) {
         (Gender::Male, Gender::Female) => (a, b),
         (Gender::Female, Gender::Male) => (b, a),
         _ => return None,
     };
     let offset = axial_offset(male.pose, female.pose)?;
-    let mate = Mate::new(male.shape, female.shape);
-    let engaged = i32::try_from(offset).is_ok_and(|at| mate.offsets().contains(at));
-    engaged.then(|| Engagement {
-        offset_sixteenths: offset,
-        squeezed: mate.squeezes_at(offset),
-    })
+    let engaged = i32::try_from(offset)
+        .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
+    engaged.then_some(offset)
 }
 
 pub struct Mate<'s> {
@@ -312,39 +301,6 @@ impl<'s> Mate<'s> {
             }
         }
         engaged
-    }
-
-    pub fn squeezes_at(&self, offset_sixteenths: i64) -> bool {
-        let offset = offset_sixteenths as f64 / f64::from(SIXTEENTHS_PER_LDU);
-        let female_end = offset + self.female.length;
-        let mut male_from = 0.0;
-        for male in &self.male.sections {
-            let male_to = male_from + male.span;
-            let within = male_to > offset && male_from < female_end;
-            if within && male.flare && self.squeezed(male, offset, male_to) {
-                return true;
-            }
-            male_from = male_to;
-        }
-        false
-    }
-
-    fn squeezed(&self, male: &SnapSection, offset: f64, reach: f64) -> bool {
-        let relaxed = Reading {
-            code: male.male.code,
-            size: male.size,
-        };
-        let mut female_from = offset;
-        for female in &self.female.sections {
-            if female_from >= reach {
-                break;
-            }
-            if containment(relaxed, female.female) == Fit::Misfit {
-                return true;
-            }
-            female_from += female.span;
-        }
-        false
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {

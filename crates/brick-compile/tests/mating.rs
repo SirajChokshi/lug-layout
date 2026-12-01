@@ -2,8 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::connect::{
-    engagement, Engagement, FacePose, FaceSection, Gender, Mate, PosedFace, SnapShape, AXLE,
-    CAP_ROOT, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+    engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, SnapShape, ROUND,
 };
 use serde_json::Value;
 
@@ -74,58 +73,6 @@ fn sectioned(caps: u8, slide: bool, sections: &[(u8, f64, f64)]) -> SnapShape {
     SnapShape::new(caps, slide, None, &sections).expect("the shape reads")
 }
 
-const PER_LDU: i64 = 16;
-
-#[test]
-fn a_flare_squeezes_only_once_it_has_passed_a_section_too_narrow_for_it_relaxed() {
-    let bore = sectioned(
-        0,
-        true,
-        &[(ROUND, 8.0, 2.0), (ROUND, 6.0, 16.0), (ROUND, 8.0, 2.0)],
-    );
-    let friction = sectioned(
-        0,
-        true,
-        &[
-            (FLARE_JOINS_NEXT, 6.25, 2.0),
-            (ROUND, 6.0, 16.0),
-            (ROUND, 8.0, 4.0),
-            (ROUND, 6.0, 16.0),
-            (FLARE_JOINS_PREVIOUS, 6.25, 2.0),
-        ],
-    );
-    let frictionless = sectioned(
-        CAP_ROOT,
-        false,
-        &[(ROUND, 8.0, 2.0), (ROUND, 6.0, 16.0), (FLARE_JOINS_PREVIOUS, 6.0, 2.0)],
-    );
-    let axle = sectioned(0, true, &[(AXLE, 6.0, 40.0)]);
-    let axle_hole = sectioned(0, true, &[(AXLE, 6.0, 20.0)]);
-    let pin = Mate::new(&friction, &bore);
-    assert!(!pin.squeezes_at(0));
-    assert!(!pin.squeezes_at(18 * PER_LDU));
-    assert!(pin.squeezes_at(18 * PER_LDU + 1));
-    assert!(pin.squeezes_at(20 * PER_LDU));
-    assert!(!Mate::new(&frictionless, &bore).squeezes_at(0));
-    assert!(!Mate::new(&axle, &axle_hole).squeezes_at(10 * PER_LDU));
-}
-
-#[test]
-fn a_clip_squeezes_a_flare_it_closes_over_but_never_a_plain_bar() {
-    let clip = sectioned(0, false, &[(ROUND, 6.0, 2.0)]);
-    let bar = sectioned(0, true, &[(ROUND, 4.0, 16.0)]);
-    let bar_clip = sectioned(0, false, &[(ROUND, 4.0, 8.0)]);
-    let flared = sectioned(
-        CAP_ROOT,
-        false,
-        &[(ROUND, 6.0, 4.0), (FLARE_JOINS_PREVIOUS, 6.25, 2.0)],
-    );
-    let held = Mate::new(&flared, &clip);
-    assert!(!held.squeezes_at(0));
-    assert!(held.squeezes_at(4 * PER_LDU));
-    assert!((0..=8 * PER_LDU).all(|offset| !Mate::new(&bar, &bar_clip).squeezes_at(offset)));
-}
-
 type Vector = [i32; 3];
 type Rotation = [[i32; 3]; 3];
 
@@ -151,7 +98,14 @@ fn determinant(m: &Rotation) -> i32 {
 }
 
 fn proper_rotations() -> Vec<Rotation> {
-    let permutations = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let permutations = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
     let mut rotations = Vec::new();
     for permutation in permutations {
         for signs in 0..8 {
@@ -215,11 +169,8 @@ fn posed_engagement_is_the_shapes_own_engagement_at_the_offset_along_the_shared_
         let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
         let mate = Mate::new(&male, &female);
         for (male_pose, female_pose, offset) in posed_pairs(pair) {
-            let expected = mate.offsets().contains(offset).then(|| Engagement {
-                offset_sixteenths: i64::from(offset),
-                squeezed: mate.squeezes_at(i64::from(offset)),
-            });
-            let found = engagement(
+            let expected = mate.offsets().contains(offset).then_some(i64::from(offset));
+            let found = engaged_offset(
                 PosedFace {
                     gender: Gender::Male,
                     pose: male_pose,
@@ -237,7 +188,7 @@ fn posed_engagement_is_the_shapes_own_engagement_at_the_offset_along_the_shared_
 }
 
 #[test]
-fn posed_engagement_and_its_squeeze_do_not_depend_on_which_face_is_asked_first() {
+fn posed_engagement_does_not_depend_on_which_face_is_asked_first() {
     for pair in vectors()["pairs"].as_array().expect("pairs") {
         let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
         for (male_pose, female_pose, _) in posed_pairs(pair) {
@@ -251,20 +202,25 @@ fn posed_engagement_and_its_squeeze_do_not_depend_on_which_face_is_asked_first()
                 pose: female_pose,
                 shape: &female,
             };
-            assert_eq!(engagement(a, b), engagement(b, a), "{}", pair["name"]);
+            assert_eq!(
+                engaged_offset(a, b),
+                engaged_offset(b, a),
+                "{}",
+                pair["name"]
+            );
         }
     }
 }
 
 #[test]
-fn posed_engagement_and_its_squeeze_survive_every_lattice_rotation_and_any_shared_move() {
+fn posed_engagement_survives_every_lattice_rotation_and_any_shared_move() {
     let rotations = proper_rotations();
     assert_eq!(rotations.len(), 24);
     for pair in vectors()["pairs"].as_array().expect("pairs") {
         let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
         for (male_pose, female_pose, _) in posed_pairs(pair) {
             let posed = |male_pose, female_pose| {
-                engagement(
+                engaged_offset(
                     PosedFace {
                         gender: Gender::Male,
                         pose: male_pose,
@@ -315,9 +271,9 @@ fn faces_off_the_shared_axis_or_not_facing_each_other_never_engage() {
         },
         shape: &hole,
     };
-    assert!(engagement(male([0, 0, 0], 0), female([0, 0, 0], 1)).is_some());
-    assert!(engagement(male([0, 0, 0], 0), female([0, 1, 0], 1)).is_none());
-    assert!(engagement(male([0, 0, 0], 0), female([0, 0, 0], 0)).is_none());
-    assert!(engagement(male([0, 0, 0], 0), female([0, 0, 0], 3)).is_none());
-    assert!(engagement(male([0, 0, 0], 0), male([0, 0, 0], 1)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 1)).is_some());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 1, 0], 1)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 0)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 3)).is_none());
+    assert!(engaged_offset(male([0, 0, 0], 0), male([0, 0, 0], 1)).is_none());
 }

@@ -1,14 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use brick_compile::connect::{FacePose, Gender, ShapeId, ShapeSet};
-
-use crate::axis::Axis;
-use crate::ids::{PartKey, PlacementId};
-use crate::orientation::Orientation;
-use crate::pose::LatticePose;
-use crate::turn::QuarterTurn;
-use crate::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
+use brick_compile::connect::{FacePose, Gender, MatingFace, ShapeError, ShapeId, ShapeSet};
+use brick_layout::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
+use brick_layout::{Axis, LatticePose, Orientation, PartKey, PlacementId, QuarterTurn};
 
 pub type Point = (i32, i32, i32);
 
@@ -23,12 +18,6 @@ pub struct PartFace {
     pub origin: Point,
     pub axis: Axis,
     pub shape: ShapeId,
-}
-
-impl PartFace {
-    pub fn pose(&self) -> FacePose {
-        face_pose(self.axis, self.origin)
-    }
 }
 
 pub fn face_pose(axis: Axis, at: Point) -> FacePose {
@@ -60,10 +49,6 @@ pub struct PlacedConnector {
 }
 
 impl PlacedConnector {
-    pub fn along(&self) -> i32 {
-        along(self.axis, self.at)
-    }
-
     pub fn pose(&self) -> FacePose {
         face_pose(self.axis, self.at)
     }
@@ -75,12 +60,8 @@ impl PlacedConnector {
 
 type LineKey = (u8, i32, i32);
 
-fn dimension(axis: Axis) -> u8 {
-    axis.code() >> 1
-}
-
 pub fn along(axis: Axis, at: Point) -> i32 {
-    match dimension(axis) {
+    match axis.code() >> 1 {
         0 => at.0,
         1 => at.1,
         _ => at.2,
@@ -88,7 +69,7 @@ pub fn along(axis: Axis, at: Point) -> i32 {
 }
 
 fn line_key(axis: Axis, at: Point) -> LineKey {
-    match dimension(axis) {
+    match axis.code() >> 1 {
         0 => (0, at.1, at.2),
         1 => (1, at.2, at.0),
         _ => (2, at.0, at.1),
@@ -118,7 +99,10 @@ impl PlacedConnectors {
             });
             touched.push(key);
         }
-        self.placements.entry(placement).or_default().extend(touched);
+        self.placements
+            .entry(placement)
+            .or_default()
+            .extend(touched);
     }
 
     pub fn remove(&mut self, placement: PlacementId) {
@@ -130,11 +114,6 @@ impl PlacedConnectors {
                 }
             }
         }
-    }
-
-    pub fn clear(&mut self) {
-        self.lines.clear();
-        self.placements.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -156,52 +135,71 @@ pub struct HeldAt<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PartPose {
+pub struct PartFrame {
     pub orientation: Orientation,
-    pub origin: Point,
+    pub offset: [i32; 3],
 }
 
-impl PartPose {
+impl PartFrame {
     pub fn place(self, local: Point) -> Point {
         let (x, y, z) = self.orientation.apply(local);
-        (x + self.origin.0, y + self.origin.1, z + self.origin.2)
+        (x + self.offset[0], y + self.offset[1], z + self.offset[2])
     }
+}
 
-    pub fn lattice_frame(self) -> (LatticePose, PartPose) {
-        let (x, y, z) = self.origin;
-        let frame = LatticePose::new(
-            x.div_euclid(STUD_SIXTEENTHS) * STUD_LDU,
-            z.div_euclid(STUD_SIXTEENTHS) * STUD_LDU,
-            y.div_euclid(PLATE_SIXTEENTHS),
-            QuarterTurn::R0,
-        );
-        let (fx, fy, fz) = frame.origin_sixteenths();
-        (
-            frame,
-            PartPose {
-                orientation: self.orientation,
-                origin: (x - fx, y - fy, z - fz),
-            },
-        )
-    }
+pub fn upright_pose_and_frame(orientation: Orientation, origin: Point) -> (LatticePose, PartFrame) {
+    let (x, y, z) = origin;
+    let pose = LatticePose::new(
+        x.div_euclid(STUD_SIXTEENTHS) * STUD_LDU,
+        z.div_euclid(STUD_SIXTEENTHS) * STUD_LDU,
+        y.div_euclid(PLATE_SIXTEENTHS),
+        QuarterTurn::R0,
+    );
+    let (px, py, pz) = pose.origin_sixteenths();
+    (
+        pose,
+        PartFrame {
+            orientation,
+            offset: [x - px, y - py, z - pz],
+        },
+    )
+}
+
+fn pose_order(pose: LatticePose) -> (i32, i32, i32, u8) {
+    (pose.x, pose.y_plates, pose.z, pose.turn.index())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Completion {
     pub part: PartKey,
-    pub pose: PartPose,
+    pub pose: LatticePose,
+    pub frame: PartFrame,
     pub joins: [Join; 2],
     pub rank: [i32; 4],
 }
 
+impl Completion {
+    pub fn place(&self, local: Point) -> Point {
+        self.pose.place(self.frame.place(local))
+    }
+}
+
 impl Ord for Completion {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.rank, self.part, self.pose, self.joins).cmp(&(
-            other.rank,
-            other.part,
-            other.pose,
-            other.joins,
-        ))
+        (
+            self.rank,
+            self.part,
+            pose_order(self.pose),
+            self.frame,
+            self.joins,
+        )
+            .cmp(&(
+                other.rank,
+                other.part,
+                pose_order(other.pose),
+                other.frame,
+                other.joins,
+            ))
     }
 }
 
@@ -251,11 +249,25 @@ pub struct Probes {
 }
 
 pub trait Collide {
-    fn collides(&self, part: PartKey, pose: &PartPose) -> bool;
+    fn collides(&self, part: PartKey, pose: &LatticePose, frame: &PartFrame) -> bool;
 }
 
 pub trait Support {
-    fn supported(&self, part: PartKey, pose: &PartPose) -> bool;
+    fn supported(&self, part: PartKey, pose: &LatticePose, frame: &PartFrame) -> bool;
+}
+
+pub struct NoSolids;
+
+impl Collide for NoSolids {
+    fn collides(&self, _part: PartKey, _pose: &LatticePose, _frame: &PartFrame) -> bool {
+        false
+    }
+}
+
+impl Support for NoSolids {
+    fn supported(&self, _part: PartKey, _pose: &LatticePose, _frame: &PartFrame) -> bool {
+        true
+    }
 }
 
 pub struct WorldView<'a> {
@@ -265,12 +277,14 @@ pub struct WorldView<'a> {
     pub support: &'a dyn Support,
 }
 
-pub trait Bridge: Send {
+pub trait Bridge {
     fn id(&self) -> &'static str;
 
     fn format(&self) -> u32;
 
     fn load(&mut self, part: PartKey, facts: &PartFacts<'_>) -> Result<(), LoadRefusal>;
+
+    fn unload(&mut self, part: PartKey);
 
     fn propose(
         &self,
@@ -279,6 +293,68 @@ pub trait Bridge: Send {
         out: &mut Completions,
         probes: &mut Probes,
     );
+}
+
+#[derive(Debug, Default)]
+pub struct World {
+    pub shapes: ShapeSet,
+    pub connectors: PlacedConnectors,
+    parts: HashMap<PartKey, Vec<PartFace>>,
+}
+
+impl World {
+    pub fn add_part(&mut self, part: PartKey, faces: &[MatingFace]) -> Result<(), ShapeError> {
+        let mut exact = Vec::with_capacity(faces.len());
+        for face in faces {
+            let (Some([x, y, z]), Some(axis)) =
+                (face.sixteenths, face.direction.and_then(Axis::from_code))
+            else {
+                continue;
+            };
+            exact.push(PartFace {
+                gender: face.gender,
+                origin: (x, y, z),
+                axis,
+                shape: self.shapes.of_face(face)?,
+            });
+        }
+        self.parts.insert(part, exact);
+        Ok(())
+    }
+
+    pub fn faces(&self, part: PartKey) -> &[PartFace] {
+        self.parts.get(&part).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn facts(&self, part: PartKey) -> PartFacts<'_> {
+        PartFacts {
+            faces: self.faces(part),
+            shapes: &self.shapes,
+        }
+    }
+
+    pub fn place(&mut self, placement: PlacementId, part: PartKey, pose: LatticePose) {
+        let faces = self.parts.get(&part).map_or(&[][..], Vec::as_slice);
+        self.connectors.insert(placement, faces, pose);
+    }
+
+    pub fn unplace(&mut self, placement: PlacementId) {
+        self.connectors.remove(placement);
+    }
+
+    pub fn view<'a>(
+        &'a self,
+        held: Option<HeldAt<'a>>,
+        collide: &'a dyn Collide,
+        support: &'a dyn Support,
+    ) -> WorldView<'a> {
+        WorldView {
+            connectors: &self.connectors,
+            held,
+            collide,
+            support,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -309,7 +385,6 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].axis, Axis::NegZ);
         assert_eq!(found[0].at, world);
-        assert_eq!(found[0].along(), world.2);
         assert_eq!(found[0].join(), (PlacementId(7), ConnectorId(0)));
         assert!(placed.on_line(Axis::PosX, world).is_empty());
         placed.remove(PlacementId(7));
@@ -317,50 +392,59 @@ mod tests {
     }
 
     #[test]
-    fn a_part_pose_splits_into_a_lattice_frame_and_a_residual_inside_one_stud_and_one_plate() {
+    fn a_part_lands_upright_on_the_stud_point_and_plate_at_or_below_it_with_the_rest_in_its_frame()
+    {
+        let tilted = Orientation::from_axes(Axis::PosY, Axis::NegX).expect("a rotation");
         for origin in [(0, 0, 0), (-1, -1, -1), (777, 130, -321), (-320, -128, 320)] {
-            let pose = PartPose {
-                orientation: Orientation::from_axes(Axis::PosY, Axis::NegX).expect("a rotation"),
-                origin,
-            };
-            let (frame, residual) = pose.lattice_frame();
-            assert_eq!(frame.turn, QuarterTurn::R0);
-            assert_eq!(frame.x % STUD_LDU, 0);
-            assert_eq!(frame.z % STUD_LDU, 0);
-            assert_eq!(residual.orientation, pose.orientation);
-            let (rx, ry, rz) = residual.origin;
-            assert!((0..STUD_SIXTEENTHS).contains(&rx));
-            assert!((0..PLATE_SIXTEENTHS).contains(&ry));
-            assert!((0..STUD_SIXTEENTHS).contains(&rz));
+            let (pose, frame) = upright_pose_and_frame(tilted, origin);
+            assert_eq!(pose.turn, QuarterTurn::R0);
+            assert_eq!(pose.x % STUD_LDU, 0);
+            assert_eq!(pose.z % STUD_LDU, 0);
+            assert_eq!(frame.orientation, tilted);
+            let [x, y, z] = frame.offset;
+            assert!((0..STUD_SIXTEENTHS).contains(&x));
+            assert!((0..PLATE_SIXTEENTHS).contains(&y));
+            assert!((0..STUD_SIXTEENTHS).contains(&z));
             let local = (5, -9, 40);
-            assert_eq!(frame.place(residual.place(local)), pose.place(local));
+            let (rx, ry, rz) = tilted.apply(local);
+            assert_eq!(
+                pose.place(frame.place(local)),
+                (rx + origin.0, ry + origin.1, rz + origin.2)
+            );
         }
     }
 
     #[test]
-    fn completions_order_by_rank_then_part_then_pose_then_joins() {
+    fn completions_order_by_rank_then_part_then_pose_then_frame() {
         let joins = [
             (PlacementId(1), ConnectorId(0)),
             (PlacementId(2), ConnectorId(0)),
         ];
-        let pose = PartPose {
-            orientation: Orientation::IDENTITY,
-            origin: (0, 0, 0),
+        let completion = |rank: [i32; 4], key: u64, origin: Point| {
+            let (pose, frame) = upright_pose_and_frame(Orientation::IDENTITY, origin);
+            Completion {
+                part: PartKey(key),
+                pose,
+                frame,
+                joins,
+                rank,
+            }
         };
-        let completion = |rank: [i32; 4], key: u8, origin: Point| Completion {
-            part: PartKey(u64::from(key)),
-            pose: PartPose { origin, ..pose },
-            joins,
-            rank,
-        };
-        let mut found = vec![
+        let mut found = [
             completion([1, 0, 0, 0], 0, (0, 0, 0)),
             completion([0, 5, 0, 0], 9, (0, 0, 0)),
+            completion([0, 5, 0, 0], 3, (STUD_SIXTEENTHS, 0, 0)),
             completion([0, 5, 0, 0], 3, (1, 0, 0)),
             completion([0, 5, 0, 0], 3, (0, 0, 0)),
         ];
         found.sort();
-        let order: Vec<(u64, i32)> = found.iter().map(|c| (c.part.0, c.pose.origin.0)).collect();
-        assert_eq!(order, vec![(3, 0), (3, 1), (9, 0), (0, 0)]);
+        let order: Vec<(u64, i32, i32)> = found
+            .iter()
+            .map(|c| (c.part.0, c.pose.x, c.frame.offset[0]))
+            .collect();
+        assert_eq!(
+            order,
+            vec![(3, 0, 0), (3, 0, 1), (3, STUD_LDU, 0), (9, 0, 0), (0, 0, 0)]
+        );
     }
 }

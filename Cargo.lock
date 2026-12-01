@@ -47,9 +47,6 @@ dependencies = [
 [[package]]
 name = "brick-layout"
 version = "0.1.0"
-dependencies = [
- "brick-compile",
-]
 
 [[package]]
 name = "brick-layout-wasm"
@@ -63,7 +60,9 @@ name = "brick-pins"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-compile-cli",
  "brick-layout",
+ "serde_json",
 ]
 
 [[package]]

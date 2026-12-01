@@ -1,3 +1,4 @@
+pub mod adapter;
 mod holes;
 mod seats;
 mod shaft;
@@ -5,10 +6,11 @@ mod shaft;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use brick_compile::connect::{axial_offset, EngagedOffsets, FacePose, Gender, ShapeId, ShapeSet};
-use brick_layout::{
-    face_pose, Axis, Bridge, Completion, Completions, ConnectorId, HeldAt, Join, LoadRefusal,
-    Orientation, PartFace, PartFacts, PartKey, PartPose, PlacedConnector, Point, Probes, Region,
-    WorldView,
+use brick_layout::{Axis, Orientation, PartKey};
+
+use adapter::{
+    face_pose, upright_pose_and_frame, Bridge, Completion, Completions, ConnectorId, HeldAt, Join,
+    LoadRefusal, PartFace, PartFacts, PlacedConnector, Point, Probes, Region, WorldView,
 };
 
 pub use holes::is_pin_hole;
@@ -67,8 +69,7 @@ impl Pins {
                 .insert((male, hole), shapes.mate(male, hole).offsets());
         }
         for &male in &self.shaft_males {
-            self.seats
-                .insert((male, hole), seats(shapes, male, hole));
+            self.seats.insert((male, hole), seats(shapes, male, hole));
         }
     }
 
@@ -87,12 +88,17 @@ impl Pins {
             return;
         }
         for &hole in &self.holes {
-            self.seats
-                .insert((male, hole), seats(shapes, male, hole));
+            self.seats.insert((male, hole), seats(shapes, male, hole));
         }
     }
 
-    fn engages(&self, male: ShapeId, hole: ShapeId, male_pose: FacePose, hole_pose: FacePose) -> bool {
+    fn engages(
+        &self,
+        male: ShapeId,
+        hole: ShapeId,
+        male_pose: FacePose,
+        hole_pose: FacePose,
+    ) -> bool {
         axial_offset(male_pose, hole_pose).is_some_and(|offset| {
             i32::try_from(offset).is_ok_and(|offset| {
                 self.engaged
@@ -110,7 +116,8 @@ impl Pins {
         held: &HeldAt<'_>,
     ) -> bool {
         let by_placed = line.iter().any(|placed| {
-            placed.gender == Gender::Male && self.engages(placed.shape, hole, placed.pose(), hole_pose)
+            placed.gender == Gender::Male
+                && self.engages(placed.shape, hole, placed.pose(), hole_pose)
         });
         by_placed
             || held.faces.iter().any(|face| {
@@ -118,7 +125,10 @@ impl Pins {
                     && self.engages(
                         face.shape,
                         hole,
-                        face_pose(face.axis.turned(held.pose.turn), held.pose.place(face.origin)),
+                        face_pose(
+                            face.axis.turned(held.pose.turn),
+                            held.pose.place(face.origin),
+                        ),
                         hole_pose,
                     )
             })
@@ -127,46 +137,47 @@ impl Pins {
     fn fit(&self, candidate: &Candidate, held_hole: ShapeId, placed_hole: ShapeId) -> Option<Fit> {
         let mut best: Option<Fit> = None;
         for &pair in &candidate.shaft.pairs {
-            let near = self.seats.get(&(candidate.faces[pair.into].shape, held_hole));
-            let far = self.seats.get(&(candidate.faces[pair.across].shape, placed_hole));
+            let near = self
+                .seats
+                .get(&(candidate.faces[pair.into].shape, held_hole));
+            let far = self
+                .seats
+                .get(&(candidate.faces[pair.across].shape, placed_hole));
             let (Some(near), Some(far)) = (near, far) else {
                 continue;
             };
             let Some(centred) = centred_seat(near, far, pair.lambda) else {
                 continue;
             };
-            let better = best.is_none_or(|held| {
-                (!centred.grips, centred.off_centre) < (!held.centred.grips, held.centred.off_centre)
-            });
-            if better {
+            if best.is_none_or(|held| centred.off_centre < held.centred.off_centre) {
                 best = Some(Fit { pair, centred });
             }
         }
         best
     }
 
-    fn pose(candidate: &Candidate, fit: Fit, hole_axis: Axis, entrance: Point) -> PartPose {
+    fn seated_at(
+        candidate: &Candidate,
+        fit: Fit,
+        hole_axis: Axis,
+        entrance: Point,
+    ) -> (Orientation, Point) {
         let into = candidate.faces[fit.pair.into];
         let orientation = turned_to(into.axis, hole_axis.opposite());
         let (dx, dy, dz) = scaled(hole_axis, fit.centred.offset);
         let (lx, ly, lz) = orientation.apply(into.origin);
-        PartPose {
+        (
             orientation,
-            origin: (
+            (
                 entrance.0 + dx - lx,
                 entrance.1 + dy - ly,
                 entrance.2 + dz - lz,
             ),
-        }
+        )
     }
 
     fn rank(candidate: &Candidate, fit: Fit) -> [i32; 4] {
-        [
-            i32::from(!fit.centred.grips),
-            candidate.shaft.extent,
-            candidate.shaft.faces,
-            fit.centred.off_centre,
-        ]
+        [candidate.shaft.extent, fit.centred.off_centre, 0, 0]
     }
 }
 
@@ -213,6 +224,11 @@ impl Bridge for Pins {
             );
         }
         Ok(())
+    }
+
+    fn unload(&mut self, part: PartKey) {
+        self.loaded.remove(&part);
+        self.candidates.remove(&part);
     }
 
     fn propose(
@@ -266,13 +282,15 @@ impl Bridge for Pins {
                 let Some(fit) = self.fit(candidate, face.shape, facing.shape) else {
                     continue;
                 };
-                let pose = Self::pose(candidate, fit, axis, entrance);
-                if world.collide.collides(part, &pose) {
+                let (orientation, origin) = Self::seated_at(candidate, fit, axis, entrance);
+                let (pose, frame) = upright_pose_and_frame(orientation, origin);
+                if world.collide.collides(part, &pose, &frame) {
                     continue;
                 }
                 out.found.push(Completion {
                     part,
                     pose,
+                    frame,
                     joins,
                     rank: Self::rank(candidate, fit),
                 });

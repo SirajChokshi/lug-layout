@@ -8,5 +8,9 @@ publish.workspace = true
 brick-compile.workspace = true
 brick-layout.workspace = true
 
+[dev-dependencies]
+brick-compile-cli = { path = "../brick-compile-cli" }
+serde_json.workspace = true
+
 [lints]
 workspace = true

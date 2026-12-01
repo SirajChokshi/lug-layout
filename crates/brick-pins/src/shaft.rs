@@ -1,6 +1,8 @@
 use brick_compile::connect::{Gender, ShapeSet};
 use brick_compile::identify::SIXTEENTHS_PER_LDU;
-use brick_layout::{along, Axis, PartFace};
+use brick_layout::Axis;
+
+use crate::adapter::{along, PartFace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShaftPair {
@@ -13,7 +15,6 @@ pub struct ShaftPair {
 pub struct Shaft {
     pub pairs: Vec<ShaftPair>,
     pub extent: i32,
-    pub faces: i32,
 }
 
 fn sign(axis: Axis) -> i32 {
@@ -66,6 +67,5 @@ pub fn shaft(faces: &[PartFace], shapes: &ShapeSet) -> Option<Shaft> {
     (!pairs.is_empty()).then_some(Shaft {
         pairs,
         extent: high - low,
-        faces: i32::try_from(faces.len()).unwrap_or(i32::MAX),
     })
 }

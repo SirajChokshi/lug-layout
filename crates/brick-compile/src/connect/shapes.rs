@@ -36,7 +36,13 @@ impl ShapeSet {
             group: group.to_string(),
             sections: sections
                 .iter()
-                .map(|section| (section.code, section.size.to_bits(), section.length.to_bits()))
+                .map(|section| {
+                    (
+                        section.code,
+                        section.size.to_bits(),
+                        section.length.to_bits(),
+                    )
+                })
                 .collect(),
         };
         if let Some(&id) = self.ids.get(&key) {

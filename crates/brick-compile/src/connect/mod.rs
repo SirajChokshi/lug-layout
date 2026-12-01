@@ -29,8 +29,7 @@ pub use inferred::{
     EntranceClosure, Inference, InferredFeatures, Openness, SectionVocabulary, Uninferred,
 };
 pub use mating::{
-    axial_offset, engagement, EngagedOffsets, Engagement, FacePose, Mate, PosedFace, ShapeError,
-    SnapShape,
+    axial_offset, engaged_offset, EngagedOffsets, FacePose, Mate, PosedFace, ShapeError, SnapShape,
 };
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
