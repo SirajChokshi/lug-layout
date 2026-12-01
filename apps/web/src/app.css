@@ -594,17 +594,17 @@ footer {
 }
 
 .table-fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: max-content 1fr 1fr;
+  gap: var(--space-2) var(--space-3);
   margin: var(--space-3) 0;
 }
 
 .stud-cm {
   display: grid;
-  grid-template-columns: 96px 1fr 1fr;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-3);
 }
 
 .stud-cm-label {
@@ -618,9 +618,18 @@ footer {
 }
 
 .scaled-field input {
-  width: 100%;
-  min-width: 0;
+  flex: 1 1 0;
+  box-sizing: content-box;
+  width: 0;
+  min-width: 3ch;
+  padding-inline: var(--space-2);
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.scaled-field input::-webkit-inner-spin-button,
+.scaled-field input::-webkit-outer-spin-button {
+  appearance: none;
 }
 
 .scaled-unit {

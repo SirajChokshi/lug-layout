@@ -1144,7 +1144,7 @@ export function PlanPanel({
   const regions = plans.plans();
   const activePlanId = plans.activePlanId();
   const active = regions.find((p) => p.id === activePlanId) ?? null;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
   if (activeId !== openedFor) {

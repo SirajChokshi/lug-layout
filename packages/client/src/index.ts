@@ -199,7 +199,6 @@ export type {
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
-  DEFAULT_PIXELS_PER_STUD,
   MAX_OVERLAP_MM,
   MAX_PIXELS_PER_STUD,
   MIN_OVERLAP_MM,
@@ -208,12 +207,19 @@ export {
   type SheetContent,
   type SheetFile,
   type SheetFormat,
+  type PixelsPerStudChoice,
   type SheetLayout,
   type SheetRequest,
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
-export type { ISheetSets, SheetSet, SheetSetPatch } from "./sheets/sheet-sets.ts";
+export {
+  layoutIn,
+  type ISheetSets,
+  type SheetLayoutChoices,
+  type SheetSet,
+  type SheetSetPatch,
+} from "./sheets/sheet-sets.ts";
 export { TILED_SCALE_DENOMINATORS, scaleText } from "./sheets/drawing-scale.ts";
 export {
   PAPER_SIZES,

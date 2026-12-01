@@ -139,13 +139,9 @@ export class PlanSheetService implements IPlanSheetService {
     request: SheetRequest,
   ): Promise<SheetFile> {
     const sheet = await this.builtSheet(source, planId);
-    const document = this.composer.compose(sheet, request.layout, request.selection);
-    const base = sheetFileBase(
-      source.worldName(),
-      sheet.name,
-      request.selection.name,
-      request.layout,
-    );
+    const layout = this.composer.resolved(sheet, request.layout, request.selection);
+    const document = this.composer.compose(sheet, layout, request.selection);
+    const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
     return this.writer(request.format).write(document, base);
   }
 

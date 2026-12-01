@@ -17,7 +17,7 @@ import {
   type SheetFile,
   type SheetPage,
 } from "./sheet-document.ts";
-import { PAPER } from "./sheet-paints.ts";
+import { HALO_MM, PAPER } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
 export interface ISvgSheetWriter extends ISheetWriter {
@@ -26,7 +26,6 @@ export interface ISvgSheetWriter extends ISheetWriter {
 
 const DECIMALS = 1000;
 const SCALE_DIGITS = 12;
-const HALO_MM = 0.8;
 const FIRST_PRINTABLE = 0x20;
 const XML_WHITESPACE = new Set([0x09, 0x0a, 0x0d]);
 
