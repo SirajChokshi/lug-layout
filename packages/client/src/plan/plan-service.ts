@@ -25,6 +25,7 @@ import {
   uncheckedPlan,
   withTypeKept,
   WRITE_UPDATE,
+  type ConnectionCheck,
   type LduRect,
   type PlacementKey,
   type PlanChange,
@@ -148,6 +149,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  checkConnectionsWith(connections: ConnectionCheck | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
   removePlan(planId: string): void;
@@ -567,6 +569,12 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setLowClearance(TRACK_SEGMENT, track, train);
     const modelsChanged = evaluation.setLowClearance(MODEL_SEGMENT, models, train);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  checkConnectionsWith(connections: ConnectionCheck | null): void {
+    this.evaluation.resetChanges();
+    this.evaluation.checkConnectionsWith(connections);
+    this.afterChange(false);
   }
 
   private newId(prefix: string): string {
