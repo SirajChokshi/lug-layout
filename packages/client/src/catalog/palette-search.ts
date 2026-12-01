@@ -280,10 +280,7 @@ export class PaletteSearch implements IPaletteSearch {
     const counts = countsForThisQuery
       ? shownCounts
       : this.perTabCounts(index, shownCounts, isFavorite);
-    const listsNothing =
-      hits.length === 0 &&
-      unplaceableHere.length === 0 &&
-      !(listsOnDemandSets(tab) && onDemandSets.total > 0);
+    const listsNoItems = hits.length === 0 && unplaceableHere.length === 0;
     return {
       query,
       searching,
@@ -300,7 +297,7 @@ export class PaletteSearch implements IPaletteSearch {
       }),
       unplaceable: unplaceableHere,
       counts,
-      elsewhere: searching && countsForThisQuery && listsNothing ? tabsMatching(counts, tab) : [],
+      elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
       status: results.status,
       library: tab === "all" ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
