@@ -29,6 +29,7 @@ import {
   shardName,
   worldManifest,
   worldShards,
+  type ConsistRecordV1,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -224,12 +225,16 @@ class BaseplateWorld implements IEditedWorld {
 
   selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [], imported: [] } };
+    return { ok: true, value: { placements, track: [], placed: [], imported: [], trainsLeft: [] } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async trainLabels(consists: ReadonlyArray<ConsistRecordV1>): Promise<ReadonlyArray<string>> {
+    return consists.map((consist) => consist.ref);
   }
 
   bomInput(): BomInput {

@@ -330,6 +330,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       </div>
       {modelImport && <ModelImportStatus view={modelImport} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {snapshot.fileNote !== null && <p className="world-note">{snapshot.fileNote}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );
