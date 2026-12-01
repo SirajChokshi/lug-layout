@@ -16,8 +16,17 @@ import type {
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
-import { COMPILER_MODULE, IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
-import type { ICompilerModule } from "./compiler-module.ts";
+import type {
+  EngineModuleSource,
+  EngineModuleSources,
+  IEngineModules,
+} from "../engine/engine-modules.ts";
+import {
+  ENGINE_MODULE_SOURCES,
+  ENGINE_MODULES,
+  IMPORT_BAKE_HELPERS,
+  IMPORT_WORKER_FACTORY,
+} from "../tokens.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -59,6 +68,14 @@ interface Listening {
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
+const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
+
+async function compilerKey(source: EngineModuleSource): Promise<string | null> {
+  if (source === null) return null;
+  if ("url" in source) return source.url;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", source.bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 @injectable()
 export class ImportWorkerPool implements IImportWorkerPool {
@@ -69,11 +86,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private idleRelease: ReturnType<typeof setTimeout> | null = null;
   private nextTicket = 1;
   private listening: Listening | null = null;
+  private compiler: Promise<PostedCompiler> | null = null;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
     @inject(IMPORT_BAKE_HELPERS) private readonly helperCount: number,
-    @inject(COMPILER_MODULE) private readonly compilerModule: ICompilerModule,
+    @inject(ENGINE_MODULES) private readonly engineModules: IEngineModules,
+    @inject(ENGINE_MODULE_SOURCES) private readonly engineSources: EngineModuleSources,
   ) {}
 
   run(
@@ -204,13 +223,33 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
-    const compiler = await this.compilerModule.load();
+    const compiler = await this.postedCompiler();
     const primary = this.primary ?? this.startPrimary();
     if (primary.compilerKey !== compiler.key) {
       primary.endpoint.post({ kind: "useCompiler", ...compiler }, []);
       primary.compilerKey = compiler.key;
     }
     return { primary, compiler };
+  }
+
+  private postedCompiler(): Promise<PostedCompiler> {
+    if (this.compiler === null) {
+      const loading = this.loadCompiler();
+      this.compiler = loading;
+      loading.catch(() => {
+        if (this.compiler === loading) this.compiler = null;
+      });
+    }
+    return this.compiler;
+  }
+
+  private async loadCompiler(): Promise<PostedCompiler> {
+    const [module, key] = await Promise.all([
+      this.engineModules.module("compiler"),
+      compilerKey(this.engineSources.compiler),
+    ]);
+    if (module === null || key === null) throw new Error(NO_COMPILER);
+    return { module, key };
   }
 
   private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {

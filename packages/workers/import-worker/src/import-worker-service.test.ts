@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -45,7 +46,6 @@ import { SharedProgress } from "./shared-progress.test-support.ts";
 import { COMPILER_LOADER, IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const appCompiler = new URL("../../../compile-wasm/dist/brick-compile.wasm", import.meta.url);
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
 const pipelineRoot = new URL("../../../../tools/asset-pipeline/", import.meta.url);
 const shadowLibraryRoot = new URL("../../../../.cache/ldcad-shadow-library/", import.meta.url);
@@ -191,7 +191,7 @@ function served(path: string): URL {
 const tampered = new Map<string, unknown>();
 
 beforeAll(async () => {
-  compilerModule = await WebAssembly.compile(await readFile(appCompiler));
+  compilerModule = await WebAssembly.compile(await engineModuleBytes("compiler"));
   server = createServer((request, response) => {
     const path = decodeURIComponent(request.url ?? "/");
     const replaced = tampered.get(path);

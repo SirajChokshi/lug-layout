@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
@@ -18,7 +19,6 @@ import type { BundleLod } from "@brr/schema/bundle";
 import { readFile } from "node:fs/promises";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
-const appCompiler = new URL("../../../compile-wasm/dist/brick-compile.wasm", import.meta.url);
 const pinnedLibraries = [
   new URL("../../../../.cache/ldraw/", import.meta.url),
   new URL("../../../../.cache/ldraw-audit/", import.meta.url),
@@ -145,6 +145,6 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   private async compiler(): Promise<BrickCompiler> {
-    return new BrickCompiler(await WebAssembly.compile(await readFile(appCompiler)));
+    return new BrickCompiler(await WebAssembly.compile(await engineModuleBytes("compiler")));
   }
 }

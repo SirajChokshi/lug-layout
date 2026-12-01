@@ -57,12 +57,17 @@ import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { LayoutSizeMeter } from "./event/layout-size.ts";
 import { TableGround } from "./ground/table-ground.ts";
-import { CompilerModule, type CompilerModuleSource } from "./import/compiler-module.ts";
 import { ImportWorkerPool, type ImportWorkerFactory } from "./import/import-worker-pool.ts";
 import { WorkerModelImporter } from "./import/worker-model-importer.ts";
 import { LocalStoragePanelLayoutStore, PanelLayoutService } from "./panels/panel-layout.ts";
 import { AnnotationService } from "./notes/annotation-service.ts";
 import { LayerService } from "./layers/layer-service.ts";
+import {
+  EngineModules,
+  NO_ENGINE_MODULES,
+  type EngineModuleSources,
+} from "./engine/engine-modules.ts";
+import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
@@ -115,8 +120,10 @@ import {
   IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
+  ENGINE_MODULE_SOURCES,
+  ENGINE_MODULES,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
-  LAYOUT_MODULE_URL,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -126,8 +133,6 @@ import {
   OMR_SET_PLACER,
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
-  COMPILER_MODULE,
-  COMPILER_MODULE_SOURCE,
   MODEL_IMPORTER,
   MODEL_SCENE,
   PALETTE,
@@ -202,7 +207,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
-  bind(COMPILER_MODULE).to(CompilerModule).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
   bind(IMPORT_SCENE).to(ImportScene).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
@@ -231,7 +235,9 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
+  bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -299,8 +305,7 @@ export interface MainThreadConfig {
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
-  readonly layoutModuleUrl?: string;
-  readonly compilerModule?: CompilerModuleSource;
+  readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
 }
 
@@ -321,8 +326,7 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     bind(LIBRARY_BAKE_BASE_URL).toConstantValue(config.libraryBakeBaseUrl ?? null);
     bind(LIBRARY_CONNECTORS_BASE_URL).toConstantValue(config.libraryConnectorsBaseUrl ?? null);
     bind(SHADOW_LIBRARY_BASE_URL).toConstantValue(config.shadowLibraryBaseUrl ?? null);
-    bind(LAYOUT_MODULE_URL).toConstantValue(config.layoutModuleUrl ?? null);
-    bind(COMPILER_MODULE_SOURCE).toConstantValue(config.compilerModule ?? null);
+    bind(ENGINE_MODULE_SOURCES).toConstantValue(config.engine ?? NO_ENGINE_MODULES);
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }

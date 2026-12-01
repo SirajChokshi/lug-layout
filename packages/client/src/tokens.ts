@@ -40,12 +40,13 @@ import type { IWorldSession } from "./edit/world-session.ts";
 import type { IEventDetails } from "./event/event-details.ts";
 import type { ILayoutSize } from "./event/layout-size.ts";
 import type { ITableGround } from "./ground/table-ground.ts";
-import type { CompilerModuleSource, ICompilerModule } from "./import/compiler-module.ts";
 import type { IImportWorkerPool, ImportWorkerFactory } from "./import/import-worker-pool.ts";
 import type { IModelImporter } from "./import/worker-model-importer.ts";
 import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
 import type { IAnnotationService } from "./notes/annotation-service.ts";
 import type { ILayerService } from "./layers/layer-service.ts";
+import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
+import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
@@ -137,23 +138,23 @@ export const LIBRARY_CONNECTORS_BASE_URL: ServiceIdentifier<string | null> = Sym
 export const SHADOW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.ShadowLibraryBaseUrl",
 );
-export const LAYOUT_MODULE_URL: ServiceIdentifier<string | null> = Symbol.for(
-  "brr.client.LayoutModuleUrl",
+export const ENGINE_MODULE_SOURCES: ServiceIdentifier<EngineModuleSources> = Symbol.for(
+  "brr.client.EngineModuleSources",
+);
+export const ENGINE_MODULES: ServiceIdentifier<IEngineModules> = Symbol.for(
+  "brr.client.EngineModules",
 );
 export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symbol.for(
   "brr.client.LayoutKernelLoader",
+);
+export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
+  "brr.client.LayoutKernelInstaller",
 );
 export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.LdrawLibraryBaseUrl",
 );
 export const IMPORT_BAKE_HELPERS: ServiceIdentifier<number> = Symbol.for(
   "brr.client.ImportBakeHelpers",
-);
-export const COMPILER_MODULE_SOURCE: ServiceIdentifier<CompilerModuleSource | null> = Symbol.for(
-  "brr.client.CompilerModuleSource",
-);
-export const COMPILER_MODULE: ServiceIdentifier<ICompilerModule> = Symbol.for(
-  "brr.client.CompilerModule",
 );
 export const IMPORT_WORKER_POOL: ServiceIdentifier<IImportWorkerPool> = Symbol.for(
   "brr.client.ImportWorkerPool",

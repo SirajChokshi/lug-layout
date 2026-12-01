@@ -68,12 +68,7 @@
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/client#test": {
-      "dependsOn": [
-        "^build",
-        "@brr/asset-pipeline#build",
-        "@brr/compile-wasm#build",
-        "@brr/layout-wasm#build"
-      ]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],

@@ -146,7 +146,7 @@ The bucket keeps only the bundles a site can need: the current one, the previous
 `apps/web/vercel.json` applies when the project's Root Directory is `apps/web`. `main` deploys to Production, and other branches get previews.
 - **Install:** only `@brr/web` and what it depends on.
 - **Base URL:** `vercel-build.sh` takes the bucket's public URL from `public_base_url` in `infra/cloudflare/part-bundles.json` and exports it as `VITE_BUNDLE_BASE_URL`, so the Vercel project needs no environment variable. An explicit `VITE_BUNDLE_BASE_URL` in Vercel still wins.
-- **Build:** `vercel-build.sh` exports the base URLs, installs Rust with rustup when the machine has none and the toolchain `rust-toolchain.toml` pins, runs `build` in every package the app depends on (today only the wasm module packages have one; *Wasm modules ship with the app* below), then runs `vite build` with `publicDir` off. It never contacts the bucket, never waits and knows nothing about the bundle. A Vercel build without `VITE_BUNDLE_BASE_URL` refuses to run.
+- **Build:** `vercel-build.sh` exports the base URLs, installs Rust with rustup when the machine has none and the toolchain `rust-toolchain.toml` pins, runs `build` in every package the app depends on (today only `@brr/engine-wasm` has one; *Wasm modules ship with the app* below), then runs `vite build` with `publicDir` off. It never contacts the bucket, never waits and knows nothing about the bundle. A Vercel build without `VITE_BUNDLE_BASE_URL` refuses to run.
 - **Wasm modules:** the compiler, and every later Rust module the browser runs, are content-hashed assets of the app build (*Wasm modules ship with the app* below). `vercel.json` serves `/assets/*` as immutable, as R2 served the compiler.
 - **Runtime:** the app reads `current/latest.json` once per page load and loads whatever manifest it names, whatever version that is. If the pointer is missing or unreadable, it tries once more, then loads its fallback manifest, `VITE_BUNDLE_MANIFEST_FILE`. If that fails too, the editor shows "The part bundle is unreachable: …" with the file that failed.
 - **Fallback:** `vercel-build.sh` sets `VITE_BUNDLE_MANIFEST_FILE` from `manifest_file` in `infra/cloudflare/bundle-fallback.json`, a manifest that is published on R2, and `vite.config.ts` refuses a Vercel build without one, so a deployed build never asks for `manifest.json`. Pruning keeps every file of the bundle it names, in all three LODs, and refuses to delete anything while those manifests are missing or fail verification, so the committed name stays valid. Moving it to the current or previous bundle shrinks the bucket by one bundle (*Pruning old bundles*). Builds without it, such as local dev, fall back to `manifest.json`, which is what local dev serves. Because of the fallback, a deploy works before the `pointer` job has ever run, with no seeding and no approval.
@@ -157,29 +157,25 @@ The bucket keeps only the bundles a site can need: the current one, the previous
 
 ## Wasm modules ship with the app
 
-Every Rust module the browser runs deploys with the app, never with the part bundle, so each TypeScript driver and the module it drives always come from one commit (decided Dec 1, pending owner review).
+Every Rust module the browser runs deploys with the app, never with the part bundle, so each TypeScript driver and the module it drives always come from one commit. This is §11 of the Rust engine architecture (owner approved, Dec 1).
 
-| Module | Crate and target | Package and file | Loaded by | URL token |
-|---|---|---|---|---|
-| Compiler | `brick-compile-wasm`, `wasm32-wasip1` | `@brr/compile-wasm`, `brick-compile.wasm` | the import worker and its bake helpers, at the first import | `COMPILER_URL` in the import worker |
-| Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `@brr/layout-wasm`, `brick-layout.wasm` | the main thread, through `LayoutKernelLoader` (slices A1 to A6), then the layout worker (B1) | `LAYOUT_MODULE_URL` in the main thread, from `mainThreadModules({ layoutModuleUrl })` |
+| Module | Crate and target | File in `@brr/engine-wasm` | Runs in |
+|---|---|---|---|
+| Compiler | `brick-compile-wasm`, `wasm32-wasip1` until it moves to `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import |
+| Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `brick-layout.wasm` | the main thread, loaded at editor start (later the layout worker) |
 
-- **One package per module.** `packages/<name>-wasm` holds only a `package.json` and a `turbo.json`. Its `build` compiles the crate for its target and copies the `cdylib` into the package's git-ignored `dist/`, and `exports` names that one file. Its `turbo.json` keys the build on `crates/**`, `Cargo.*` and `rust-toolchain.toml`. With one package per module, the layer table says exactly which packages, and so which threads, may load which module.
-- **Targets.** `rust-toolchain.toml` lists every wasm target, and `vercel-build.sh`'s `rustup install` installs them all. The CI jobs that build the app (`verify`, `e2e`, `library-bake`) also name them in their toolchain step.
-- **Named once, by the thread that loads it.** The thread's composition root names the module with `new URL("@brr/<name>-wasm/<file>", import.meta.url)` and binds that URL to a token in its own container, and the module's driver reads the token. Vite emits the file as a content-hashed asset (`assets/<stem>-<hash>.wasm`) beside the chunk that names it, and `vite.config.ts` never inlines a `.wasm`, so even a small module stays its own cached file. `vite.config.ts` also fails the build, and `vite dev`'s transform, when a named module isn't built, instead of Vite's default of warning and leaving the URL unresolved. In `vite dev` the URL is the package's file path, not content-addressed, so a plan glyph cached before a compiler change can come back there; production URLs carry the content hash. No main-thread request carries a module URL, and nothing in the app reads one from a bundle manifest: `ImportContext` has no compiler path.
-- **Built before the app.** `@brr/web#build` reaches every module package through `^build`, because the packages that load a module depend on it. `vercel-build.sh` runs `pnpm --filter "@brr/web^..." --if-present run build`. A test that loads a module outside its thread names the module's build in `turbo.json` (`@brr/client#test` for the client's in-thread importer).
+- **One package owns both.** `packages/engine-wasm` holds only a `package.json`, whose `exports` name each file, and a package-level `turbo.json` keyed on `crates/**`, `Cargo.*` and `rust-toolchain.toml`. Its `build` compiles both crates and copies them into a git-ignored `dist/`. Only `apps/web`, `tools/e2e` and `@brr/test-fixtures` may import it (dependency-cruiser's `engine-wasm-only-from-roots-and-fixtures`).
+- **Only composition roots name modules.** `apps/web/src/main.tsx` names each with `new URL("@brr/engine-wasm/<file>", import.meta.url)` and passes `mainThreadModules({ engine: { layout: { url }, compiler: { url } } })`. `tools/e2e`'s Node root passes `{ bytes }` from `engineModuleBytes`. Worker entries name none.
+- **The client compiles each module once and posts it.** `IEngineModules` turns each source into a `WebAssembly.Module` once per page.
+  - `ImportWorkerPool` posts the compiler (`useCompiler`, with the module and a key) to the primary import worker before the first request that compiles, and to each bake helper before it serves bakes.
+  - The key is the source's URL, which Vite content-hashes, or the SHA-256 of its bytes. The worker's plan-glyph cache keys on it.
+  - A `null` compiler source refuses imports with "Can't import models: this build of the app has no model compiler."
+  - Nothing in the app reads a compiler from a bundle manifest: `ImportContext` has no compiler path, and worker requests carry no compiler URL.
+- **Vite.** Each file is emitted as a content-hashed asset (`assets/<stem>-<hash>.wasm`). `vite.config.ts` never inlines a `.wasm`, so even a small module stays its own cached file. It also fails the build, and `vite dev`'s transform, when a named module isn't built, instead of Vite's default of warning and leaving the URL unresolved. In `vite dev` a module's URL is its file path, not content-addressed, so a plan glyph cached before a compiler change can come back there.
+- **Built before the app.** `@brr/web#build` reaches `@brr/engine-wasm` through `^build`. `vercel-build.sh` installs Rust when the machine has none, runs `rustup install` for the toolchain and targets in `rust-toolchain.toml`, then `pnpm --filter "@brr/web^..." --if-present run build`. Packages whose tests load a module list `@brr/engine-wasm` and `@brr/test-fixtures` in their `devDependencies` and read it with `engineModuleBytes`.
 - **Checked.** `tools/e2e/tests/model-import.spec.ts` imports a custom file while the served manifest names a compiler that doesn't exist, and fails if the app fetches any `.wasm` that isn't one of its own assets. Each module exports its own protocol number, which its driver checks before use, so a stale `dist/` in local dev fails clearly rather than being driven wrongly.
-- **What the bundle still holds.** Each bundle keeps a copy of the compiler, named by `compiler.file`, for apps deployed before this change; no current app reads it, and it can go once none is live. No other module is ever put in the bundle.
+- **What the bundle still holds.** Each bundle keeps a copy of the compiler, named by `compiler.file`, for apps deployed before this change. No current app reads it, and it can go once none is live. No other module is ever put in the bundle.
 - **Compiler and records from different commits.** While the pointer catches up after a merge, the app's compiler can be offered library bake records from the previous commit. A record in a format the compiler doesn't read (its magic differs) is set aside and its part compiled from LDraw, as when no record is offered. A malformed record in the compiler's own format still fails the call.
-
-Adding a module:
-1. The crate, built as a `cdylib`, and its target in `rust-toolchain.toml`.
-2. `packages/<name>-wasm/package.json` and `turbo.json`, copied from `@brr/compile-wasm` with the crate, target and file changed.
-3. A dependency on the package from each package whose thread loads the module, with that edge in `.cursor/rules/package-boundaries.mdc` and `.dependency-cruiser.json`.
-4. In each such thread's composition root, the `new URL(...)` and a token for the driver.
-5. Nothing in the part bundle or its manifest.
-
-A module the main thread loads is named by `apps/web/src/main.tsx`, its composition root, and passed into `mainThreadModules`: the layer table lets `apps/web` name wasm module packages by URL only, as it names worker entries (decided Dec 1, pending owner review).
 
 ## Browser cache
 
@@ -193,10 +189,10 @@ The app keeps what it reads from the bucket through `ASSET_FETCHER`, and the lib
 
 ## Stalled reads
 
-The import worker's reads stall the same way the bundle fetcher's requests do. Its `IMPORT_FETCH` reads through catalog's `watchedFetch`, inside the retry of *Throttled reads*. `watchedFetch` fails a read with `AssetStalledError` (`GET <url> sent nothing for 55 s`) once the read has waited 55 s and none of the app's bundle requests or import-worker reads, in any of its tabs on this origin that speak `brr.linkProgress` v1, has received anything for 55 s. That covers LDraw library files, the shadow library, bake and connector records, the compiler and the bundle's connector files. Both fetchers watch their reads through catalog's `silenceBounded` and one limit, `LINK_SILENCE_LIMIT_MS`. The worker reads each response whole while it's watched, then hands its consumer the collected body.
+The import worker's reads stall the same way the bundle fetcher's requests do. Its `IMPORT_FETCH` reads through catalog's `watchedFetch`, inside the retry of *Throttled reads*. `watchedFetch` fails a read with `AssetStalledError` (`GET <url> sent nothing for 55 s`) once the read has waited 55 s and none of the app's bundle requests or import-worker reads, in any of its tabs on this origin that speak `brr.linkProgress` v1, has received anything for 55 s. That covers LDraw library files, the shadow library, bake and connector records and the bundle's connector files. The compiler isn't among them: the main thread's `IEngineModules` fetches it once per page, with a plain `fetch`, and posts it to the worker. Both fetchers watch their reads through catalog's `silenceBounded` and one limit, `LINK_SILENCE_LIMIT_MS`. The worker reads each response whole while it's watched, then hands its consumer the collected body.
 
 A stalled read isn't tried again; it goes wherever a failed read of that file already goes:
-- **The import fails** on a library file, a shadow library file, the compiler or the bundle's connector files: `model import failed: GET … sent nothing for 55 s`.
+- **The import fails** on a library file, a shadow library file or the bundle's connector files: `model import failed: GET … sent nothing for 55 s`.
 - **The part's connectors are refused** on a library connector record, and the import report says why.
 - **The part is compiled instead** on a bake record, as if it had none.
 

@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   BrickCompiler,
   LdrawMirror,
@@ -137,9 +138,7 @@ async function bundleInputs() {
   const manifest = JSON.parse(
     await readFile(new URL("manifest.json", bundleRoot), "utf8"),
   ) as Manifest;
-  const module = new WebAssembly.Module(
-    await readFile(new URL(manifest.compiler.file, bundleRoot)),
-  );
+  const module = new WebAssembly.Module(await engineModuleBytes("compiler"));
   return { manifest, module, importText: await importer(manifest, module) };
 }
 

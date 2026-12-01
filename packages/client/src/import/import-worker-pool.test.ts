@@ -4,14 +4,13 @@ import type {
   ImportWorkerRequest,
   ImportWorkerResponse,
   PlacedImport,
-  PostedCompiler,
   UseCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { COMPILER_MODULE, IMPORT_WORKER_POOL } from "../tokens.ts";
+import { ENGINE_MODULES, IMPORT_WORKER_POOL } from "../tokens.ts";
 import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
@@ -67,18 +66,15 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes() {
+function poolOfFakes(withCompiler = true) {
   const started: FakeWorker[] = [];
-  const compiler: PostedCompiler = {
-    module: new WebAssembly.Module(EMPTY_MODULE),
-    key: "the app's compiler",
-  };
   const container = new Container();
   container.load(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
+      ...(withCompiler ? { engine: { layout: null, compiler: { bytes: EMPTY_MODULE } } } : {}),
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -86,9 +82,6 @@ function poolOfFakes() {
       },
     }),
   );
-  container.rebind(COMPILER_MODULE).toConstantValue({
-    load: async () => compiler,
-  });
   const live = () => started.filter((worker) => !worker.terminated);
   const primary = () => {
     const [found] = live().filter((worker) => !worker.serves());
@@ -101,7 +94,7 @@ function poolOfFakes() {
     started,
     primary,
     serving,
-    compiler,
+    compiledCompiler: () => container.get(ENGINE_MODULES).module("compiler"),
   };
 }
 
@@ -137,7 +130,7 @@ it("runs one import at a time and replaces bake helpers only between imports, af
 
   const first = pool.run(run, []);
   const second = pool.run(run, []);
-  await settled();
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
   const firstHelpers = serving();
   expect(firstHelpers).toHaveLength(HELPERS);
   expect(primary().imports()).toHaveLength(1);
@@ -169,7 +162,7 @@ it("rejects the import in flight when the primary crashes, and runs the next one
 
   const crashedImport = pool.run(run, []);
   const nextImport = pool.run(run, []);
-  await settled();
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
   const crashedPool = started.slice();
   crashedPool[0]?.crash("the import worker ran out of memory");
 
@@ -212,17 +205,17 @@ it("hands each import only the placement its own worker request announced, befor
   ]);
 });
 
-function compilerBeforeWork(worker: FakeWorker, compiler: PostedCompiler): boolean {
+function compilerBeforeWork(worker: FakeWorker, compiler: WebAssembly.Module): boolean {
   const kinds = worker.received.map(({ body }) => body.kind);
   const first = kinds.findIndex((kind) => kind === "import" || kind === "serveBakes");
   const posted = worker.received.findIndex(
-    ({ body }) => body.kind === "useCompiler" && body.module === compiler.module,
+    ({ body }) => body.kind === "useCompiler" && body.module === compiler,
   );
   return posted !== -1 && posted < first;
 }
 
 it("hands the primary and every bake helper the same compiled compiler before their first import or bake, and the primary only once across imports and replaced helpers", async () => {
-  const { pool, started, primary, compiler } = poolOfFakes();
+  const { pool, started, primary, compiledCompiler } = poolOfFakes();
 
   const first = pool.run(run, []);
   await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
@@ -233,7 +226,18 @@ it("hands the primary and every bake helper the same compiled compiler before th
   primary().answer(primary().imports()[1] as Sent, imported(0));
   await second;
 
+  const compiler = await compiledCompiler();
+  if (compiler === null) throw new Error("the app was composed with a compiler");
   expect(started).toHaveLength(1 + 2 * HELPERS);
   expect(started.every((worker) => compilerBeforeWork(worker, compiler))).toBe(true);
   expect(primary().received.filter(({ body }) => body.kind === "useCompiler")).toHaveLength(1);
+});
+
+it("refuses an import, with a message a builder can read, when the app was composed without a compiler, and starts no worker", async () => {
+  const { pool, started } = poolOfFakes(false);
+
+  await expect(pool.run(run, [])).rejects.toThrow(
+    "Can't import models: this build of the app has no model compiler.",
+  );
+  expect(started).toEqual([]);
 });

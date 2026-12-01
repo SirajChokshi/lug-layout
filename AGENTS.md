@@ -31,8 +31,8 @@ packages/
   sim import            L3 (planned)
   client                L4: OOP services (Inversify), no React
   ui  workers/*         L5 (planned)
-  compile-wasm          builds crates/brick-compile-wasm into dist/brick-compile.wasm (git-ignored), shipped with the app
-  layout-wasm           builds crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app
+  engine-wasm           the one package of shipped Rust modules, no TypeScript: builds crates/brick-compile-wasm into dist/brick-compile.wasm and crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app. Only apps/web, tools/e2e and test-fixtures import it
+  test-fixtures         test data, and engineModuleBytes() for tests and Node roots that load an engine module
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
