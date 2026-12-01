@@ -3003,7 +3003,12 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
     myModels: (bom.shopping?.asSets ?? [])
       .flatMap((group) => group.lines)
       .map((line) => [line.label, line.partsEach, line.quantity]),
+    segmentsAsParts: (bom.shopping?.asParts ?? [])
+      .flatMap((group) => group.lines)
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.id.replace(/@\d+$/u, "")))
+      .map((line) => `${line.quantity}× ${line.id}`),
   }).toEqual({
+    segmentsAsParts: [],
     hosesAndStrings: [
       [1, "Short Straight String Segment", "Black", "4557-1", 89],
       [2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100],

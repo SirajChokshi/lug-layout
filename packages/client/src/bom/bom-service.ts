@@ -21,7 +21,8 @@ import {
 } from "@brr/domain";
 import type { LsynthElementLine } from "@brr/import";
 import { inject, injectable } from "inversify";
-import type { ShoppingList } from "./shopping-list.ts";
+import { partItemId } from "../edit/placeable.ts";
+import type { ShoppingGroup, ShoppingList } from "./shopping-list.ts";
 
 export type BomScope =
   | { readonly kind: "world" }
@@ -206,32 +207,69 @@ function buyable(part: string, crosswalk: Crosswalk): boolean {
   );
 }
 
+interface RemovedSegment {
+  readonly sourceId: string;
+  readonly part: string;
+  readonly ldrawColor: number;
+  readonly quantity: number;
+}
+
+interface WithoutSegments {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly lsynth: ReadonlyArray<LsynthLine>;
+  readonly removed: ReadonlyArray<RemovedSegment>;
+}
+
 function withoutLsynthSegments(
   lines: ReadonlyArray<BomLine>,
   lsynth: ReadonlyArray<LsynthInput>,
   crosswalk: Crosswalk,
-): { readonly lines: ReadonlyArray<BomLine>; readonly lsynth: ReadonlyArray<LsynthLine> } {
-  const removed = new Map<string, number>();
+): WithoutSegments {
+  const removedByLine = new Map<string, number>();
+  const removed: RemovedSegment[] = [];
   const listed = lsynth.flatMap(({ segments, ...element }): LsynthLine[] => {
     let segmentsNotCounted = 0;
     for (const segment of segments) {
       if (buyable(segment.part, crosswalk)) continue;
       const key = lineKey(segment.part, segment.ldrawColor);
-      removed.set(key, (removed.get(key) ?? 0) + segment.quantity);
+      removedByLine.set(key, (removedByLine.get(key) ?? 0) + segment.quantity);
+      removed.push({ sourceId: element.sourceId, ...segment });
       segmentsNotCounted += segment.quantity;
     }
     return segmentsNotCounted === 0 ? [] : [{ ...element, segmentsNotCounted }];
   });
   const kept = lines.flatMap((line) => {
-    const quantity = line.quantity - (removed.get(lineKey(line.part, line.ldrawColor)) ?? 0);
+    const quantity = line.quantity - (removedByLine.get(lineKey(line.part, line.ldrawColor)) ?? 0);
     return quantity > 0 ? [{ ...line, quantity }] : [];
   });
-  return { lines: kept, lsynth: listed };
+  return { lines: kept, lsynth: listed, removed };
+}
+
+function withoutExpandedSegments(
+  groups: ReadonlyArray<ShoppingGroup>,
+  removed: ReadonlyArray<RemovedSegment>,
+): ReadonlyArray<ShoppingGroup> {
+  const modelLines = new Set(groups.flatMap((group) => group.lines.map((line) => line.id)));
+  const expanded = new Map<string, number>();
+  for (const segment of removed) {
+    if (modelLines.has(segment.sourceId)) continue;
+    const id = partItemId(segment.part, segment.ldrawColor);
+    expanded.set(id, (expanded.get(id) ?? 0) + segment.quantity);
+  }
+  if (expanded.size === 0) return groups;
+  return groups.flatMap((group) => {
+    const lines = group.lines.flatMap((line) => {
+      const quantity = line.quantity - (expanded.get(line.id) ?? 0);
+      return quantity > 0 ? [{ ...line, quantity }] : [];
+    });
+    return lines.length > 0 ? [{ ...group, lines }] : [];
+  });
 }
 
 function shoppingWithoutSegments(
   shopping: ShoppingList | null,
   lsynth: ReadonlyArray<LsynthLine>,
+  removed: ReadonlyArray<RemovedSegment>,
 ): ShoppingList | null {
   if (shopping === null || lsynth.length === 0) return shopping;
   const segments = new Map<string, number>();
@@ -248,7 +286,11 @@ function shoppingWithoutSegments(
           : { ...line, partsEach: line.partsEach - notCounted / line.quantity };
       }),
     }));
-  return { ...shopping, asSets: counted(shopping.asSets), asParts: counted(shopping.asParts) };
+  return {
+    ...shopping,
+    asSets: counted(shopping.asSets),
+    asParts: withoutExpandedSegments(counted(shopping.asParts), removed),
+  };
 }
 
 function totalsOf(lines: ReadonlyArray<BomLine>): BomTotals {
@@ -303,11 +345,11 @@ export class BomService implements IBomService {
   async billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials> {
     const input = source.bomInput(scope);
     const { crosswalk, disclaimer } = await this.crosswalkOf(input.lod);
-    const { lines: ldraw, lsynth } = withoutLsynthSegments(
-      input.counter.lines(),
-      input.lsynth,
-      crosswalk,
-    );
+    const {
+      lines: ldraw,
+      lsynth,
+      removed,
+    } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
     const notCounted = [...input.uncounted, ...lsynth.map(lsynthUncounted)];
     const listed = totalsOf(ldraw);
     return {
@@ -320,7 +362,7 @@ export class BomService implements IBomService {
       listed,
       uncounted: input.uncounted,
       lsynth,
-      shopping: shoppingWithoutSegments(input.shopping, lsynth),
+      shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
       tables: input.tables,
       ...catalogViews(resolveLines(ldraw, crosswalk), notCounted, crosswalk, disclaimer),
     };
