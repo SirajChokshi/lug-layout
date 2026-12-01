@@ -1994,11 +1994,19 @@ footer a {
   color: var(--text-primary);
 }
 
+.print-sheets .plan-grid {
+  grid-template-columns: repeat(2, minmax(max-content, 1fr));
+}
+
 .print-sheets select {
   font: inherit;
   font-size: var(--text-small);
   width: 100%;
-  min-width: 0;
+}
+
+.print-sheets .mm-field input {
+  width: 0;
+  min-width: 100%;
 }
 
 .sheet-layers {
