@@ -24,6 +24,7 @@ import {
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
+import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
 
 const NOT_PLACED = -1;
@@ -294,19 +295,6 @@ export class PlanFacts {
   }
 
   private linesOf(placeable: Placeable): BomLine[] {
-    const assets = this.catalog.parts();
-    const colors = this.catalog.colors();
-    const { parts } = placeable;
-    const lines = new Map<string, BomLine>();
-    for (let i = 0; i < parts.count; i++) {
-      const partIndex = parts.partIndex[i] ?? 0;
-      const part = assets[partIndex]?.id;
-      if (part === undefined)
-        throw new RangeError(`part index ${partIndex} is not in the part table`);
-      const ldrawColor = colors.codeAt(parts.colorIndex[i] ?? 0);
-      const key = `${part}\u0000${ldrawColor}`;
-      lines.set(key, { part, ldrawColor, quantity: (lines.get(key)?.quantity ?? 0) + 1 });
-    }
-    return [...lines.values()];
+    return placeableLines(placeable, this.catalog.parts(), this.catalog.colors());
   }
 }

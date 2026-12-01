@@ -441,6 +441,15 @@ export {
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
 export {
+  realElementsOf,
+  type CheckedElement,
+  type NeverProducedElement,
+  type RealElements,
+  type RealElementsLevel,
+  type UnverifiableElement,
+  type UnverifiableReason,
+} from "./bom/real-elements.ts";
+export {
   brickLinkWantedListXml,
   plainBomCsv,
   rebrickableCsv,

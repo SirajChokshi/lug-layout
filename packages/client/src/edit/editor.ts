@@ -258,6 +258,7 @@ import {
   RESTS_ON_TABLE_Y_PLATES,
 } from "./cursor-pick.ts";
 import { PlanFacts } from "./plan-facts.ts";
+import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -567,6 +568,7 @@ export interface ModelImportView {
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
   readonly numbered?: NumberedName;
+  readonly realElements?: RealElementsView;
 }
 
 export interface EditorSnapshot
@@ -1817,6 +1819,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studsLanding = new Map<string, Promise<void>>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
+  private readonly realElements: RealElementsCheck;
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
@@ -1950,6 +1953,7 @@ export class Editor implements IEditor, IEditedWorld {
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
     );
+    this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
     this.state = { ...this.state, ...session.view(), ...frames.view(), ...ground.view() };
     this.reportedPlans = {
       regions: plans.plans(),
@@ -2247,6 +2251,7 @@ export class Editor implements IEditor, IEditedWorld {
           outcome.credit,
           announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
         );
+        if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
       }
       case "checking": {
@@ -2260,6 +2265,7 @@ export class Editor implements IEditor, IEditedWorld {
             ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
             : null,
         );
+        if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
@@ -2272,6 +2278,18 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled import outcome ${String(unhandled)}`);
       }
     }
+  }
+
+  private async reportRealElements(placeable: Placeable): Promise<void> {
+    let realElements: RealElementsView;
+    try {
+      realElements = await this.realElements.view(placeable);
+    } catch (error) {
+      realElements = { kind: "unchecked", reason: errorText(error) };
+    }
+    const current = this.state.modelImport;
+    if (current === null || current.item !== placeable.id) return;
+    this.update({ modelImport: { ...current, realElements } });
   }
 
   private addImportedItem(

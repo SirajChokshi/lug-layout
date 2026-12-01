@@ -13,6 +13,7 @@ import {
   type CatalogPart,
   type BundleSource,
   type CompilerVehicles,
+  type ElementExistenceFile,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
   type LibraryPartsFile,
@@ -295,6 +296,7 @@ export interface IPartBundleLoader {
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null>;
 }
 
 export interface IAssetFetcher {
