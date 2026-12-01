@@ -23,6 +23,7 @@ import {
 } from "./plan-drawing.ts";
 import {
   CHECK_BAR_MM,
+  eventText,
   partsListText,
   placed,
   plural,
@@ -667,10 +668,12 @@ export class SheetComposer implements ISheetComposer {
     const roomText = finiteRect(room)
       ? `Room ${areaText(room.maxX - room.minX, room.maxZ - room.minZ)}`
       : "No room drawn";
+    const event = eventText(sheet);
     return {
       name: job.title,
       denominator,
       lines: [
+        ...(event === null ? [] : [{ text: event, bold: false }]),
         {
           text: `${roomText} · ${plural(sheet.tables.length, "table", "tables")} · ${scaleLine}${printNote ? `, ${PRINT_AT_100}` : ""}`,
           bold: false,
