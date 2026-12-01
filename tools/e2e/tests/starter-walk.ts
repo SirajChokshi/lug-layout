@@ -76,6 +76,36 @@ async function openedWorld(page: Page): Promise<StarterContents> {
   };
 }
 
+async function restingView(page: Page): Promise<string> {
+  let view = "";
+  await expect
+    .poll(
+      async () => {
+        const before = view;
+        view = await page.evaluate(
+          () =>
+            new Promise<string>((resolve) => {
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  resolve(document.getElementById("camera-state")?.textContent ?? ""),
+                ),
+              );
+            }),
+        );
+        return before !== "" && view === before;
+      },
+      { message: "the camera's view holds still across consecutive frames" },
+    )
+    .toBe(true);
+  return view;
+}
+
+async function framedAsFitAll(page: Page): Promise<boolean> {
+  const opened = await restingView(page);
+  await page.locator('[data-action="fit-all"]').click();
+  return (await restingView(page)) === opened;
+}
+
 async function runATrain(page: Page): Promise<PlayOffer> {
   const panel = page.locator("section.play-panel");
   const run = panel.locator('[data-action="play"]');
@@ -103,6 +133,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     .locator("[data-starter]")
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-starter")));
   const opened: StarterContents[] = [];
+  const framing: { readonly starter: string; readonly framedAsFitAll: boolean }[] = [];
   const play: PlayOffer[] = [];
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
@@ -116,6 +147,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     await expect(worldName).toHaveText(starter.name);
     await expect(welcome).toHaveCount(0);
     opened.push(await openedWorld(page));
+    framing.push({ starter: starter.id, framedAsFitAll: await framedAsFitAll(page) });
     await chooseShellMode(page, "play");
     play.push(await runATrain(page));
     await chooseShellMode(page, "build");
@@ -137,6 +169,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
       trainsOnRails,
     })),
   );
+  expect(framing).toEqual(shipped.map(({ id }) => ({ starter: id, framedAsFitAll: true })));
   expect(play.filter((offer) => !offer.ran && offer.reason === "")).toEqual([]);
   expect(play.some((offer) => offer.ran)).toBe(true);
   await expect(page.locator(".editor .error")).toHaveCount(0);

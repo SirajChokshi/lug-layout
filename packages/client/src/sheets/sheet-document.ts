@@ -65,15 +65,28 @@ export function packedSheetFile(
 export const IMAGE_PIXELS_PER_MM = 4;
 export const MIN_PIXELS_PER_STUD = 1;
 export const MAX_PIXELS_PER_STUD = MM_PER_STUD * IMAGE_PIXELS_PER_MM;
-export const DEFAULT_PIXELS_PER_STUD = 8;
+export const MAX_IMAGE_PX = 4096;
+
+export type PixelsPerStudChoice = number | "auto";
 
 export function imageDenominator(pixelsPerStud: number): number {
   return MAX_PIXELS_PER_STUD / pixelsPerStud;
 }
 
-export type SheetLayout =
+export function fitsOneImage(size: PageSize): boolean {
+  return (
+    Math.ceil(size.widthMm * IMAGE_PIXELS_PER_MM) <= MAX_IMAGE_PX &&
+    Math.ceil(size.heightMm * IMAGE_PIXELS_PER_MM) <= MAX_IMAGE_PX
+  );
+}
+
+interface ImageLayout<PixelsPerStud> {
+  readonly kind: "image";
+  readonly pixelsPerStud: PixelsPerStud;
+}
+
+type PaperLayout =
   | { readonly kind: "whole" }
-  | { readonly kind: "image"; readonly pixelsPerStud: number }
   | {
       readonly kind: "fit";
       readonly paper: PaperId;
@@ -87,6 +100,10 @@ export type SheetLayout =
       readonly overlapMm: number;
     };
 
+export type SheetLayout = PaperLayout | ImageLayout<PixelsPerStudChoice>;
+
+export type ResolvedSheetLayout = PaperLayout | ImageLayout<number>;
+
 export const MIN_OVERLAP_MM = 5;
 export const MAX_OVERLAP_MM = 30;
 export const DEFAULT_OVERLAP_MM = 10;
@@ -97,9 +114,10 @@ export function sheetLayoutProblems(layout: SheetLayout): ReadonlyArray<string> 
     case "fit":
       return [];
     case "image":
-      return Number.isInteger(layout.pixelsPerStud) &&
-        layout.pixelsPerStud >= MIN_PIXELS_PER_STUD &&
-        layout.pixelsPerStud <= MAX_PIXELS_PER_STUD
+      return layout.pixelsPerStud === "auto" ||
+        (Number.isInteger(layout.pixelsPerStud) &&
+          layout.pixelsPerStud >= MIN_PIXELS_PER_STUD &&
+          layout.pixelsPerStud <= MAX_PIXELS_PER_STUD)
         ? []
         : [
             `An image is ${MIN_PIXELS_PER_STUD} to ${MAX_PIXELS_PER_STUD} whole pixels per stud; at ${MAX_PIXELS_PER_STUD} it draws the plan at 1:1.`,
@@ -145,7 +163,7 @@ export interface SheetRequest {
   readonly format: SheetFormat;
 }
 
-function layoutWords(layout: SheetLayout): string {
+function layoutWords(layout: ResolvedSheetLayout): string {
   switch (layout.kind) {
     case "whole":
       return "";
@@ -166,7 +184,7 @@ export function sheetFileBase(
   worldName: string,
   planName: string,
   sheetName: string,
-  layout: SheetLayout,
+  layout: ResolvedSheetLayout,
 ): string {
   return exportFileStem(worldName, planName, `${sheetName}-${layoutWords(layout)}`);
 }

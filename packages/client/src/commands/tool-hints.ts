@@ -134,6 +134,19 @@ function gestureView(drag: GestureView): HintView {
         detail: drag.refusal,
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
+    case "train": {
+      const drops = drag.onRails && drag.refusal === null;
+      return {
+        tone: drag.refusal === null ? "select" : "warn",
+        title: `Moving ${tallyText(drag)}`,
+        detail: drag.refusal ?? (drag.onRails ? railDetail(null) : null),
+        hints: [
+          gesture("Release", drops ? "drop" : "leave it"),
+          key("rotate", "turn round"),
+          key("cancel", "cancel"),
+        ],
+      };
+    }
     default: {
       const unhandled: never = drag;
       throw new Error(`unhandled gesture ${String(unhandled)}`);
@@ -764,9 +777,10 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail: snapshot.selectionRefusal ?? "on the rails",
           hints: [
+            gesture("Drag", "move"),
             key("delete", "delete"),
             key("duplicate", "place more"),
             key("focus", "frame"),
@@ -794,7 +808,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail:
             snapshot.selectionRefusal ??
             (primary.kind === "track"

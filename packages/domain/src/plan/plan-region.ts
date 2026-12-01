@@ -106,6 +106,27 @@ export function roomRect(region: PlanRegion): LduRect {
   });
 }
 
+export interface RegionOrigin {
+  readonly originChunkX: number;
+  readonly originChunkZ: number;
+}
+
+export function roomOriginCentredOn(
+  x: number,
+  z: number,
+  roomWidthMm: number,
+  roomDepthMm: number,
+): RegionOrigin {
+  return {
+    originChunkX: nearestChunk(x - lduFromMm(roomWidthMm) / 2),
+    originChunkZ: nearestChunk(z - lduFromMm(roomDepthMm) / 2),
+  };
+}
+
+function nearestChunk(ldu: number): number {
+  return Math.floor(ldu / CHUNK_LDU + 1 / 2);
+}
+
 export function floorRects(region: PlanRegion): LduRect[] {
   const { rooms } = region.footprint;
   return rooms.length === 0
