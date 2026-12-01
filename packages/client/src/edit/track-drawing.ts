@@ -572,6 +572,7 @@ export interface LaidPieceView {
   readonly heading: number;
   readonly chunkKey: number;
   readonly box: WorldBox;
+  readonly lever: Lever | null;
 }
 
 const RAY_ORIGIN_X = 0;
@@ -3461,6 +3462,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       heading: placed.placement.heading,
       chunkKey: this.chunkOfPlaced(placed),
       box: partBox(placed),
+      lever: this.pieceSet.lever(this.layout.piece(placement)),
     };
   }
 

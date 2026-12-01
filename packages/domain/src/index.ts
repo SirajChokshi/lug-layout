@@ -294,6 +294,7 @@ export {
   type PlanIssue,
   type PlanPlacement,
   type CarriedTrack,
+  type ConnectionCheck,
   type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,
@@ -315,6 +316,7 @@ export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export {
+  FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

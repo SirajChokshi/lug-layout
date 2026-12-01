@@ -69,6 +69,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
+import { SIDE_PANEL_ID, SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -287,6 +288,7 @@ export function EditorApp({
       data-shell-mode={mode}
       data-latency-samples={snapshot.latencies.length}
     >
+      <SkipLinks libraryShown={mode !== "play"} />
       <EditorCanvas
         editor={editor}
         camera={camera}
@@ -297,12 +299,7 @@ export function EditorApp({
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        hotbarShown={mode !== "play"}
-      />
+      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -331,7 +328,7 @@ export function EditorApp({
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <PlanScaleBar scaleBar={scaleBar} />
-      <div className="side-panel">
+      <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
@@ -393,7 +390,7 @@ export function EditorApp({
             <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
           </ShellSection>
         )}
-      </div>
+      </aside>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
