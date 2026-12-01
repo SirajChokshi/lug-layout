@@ -123,7 +123,7 @@ test("each hotbar slot is named by the caption and key it shows", async ({ page 
     const caption = (await slot.locator(".hotbar-caption").innerText()).replace(/\s+/gu, " ");
     const key = (await slot.locator(".hotbar-key").innerText()).trim();
     await expect(slot).toHaveAccessibleName(
-      new RegExp(`^${escaped(caption)}.*, slot ${escaped(key)}$`, "u"),
+      new RegExp(`^${escaped(caption)}\\s+slot ${escaped(key)}$`, "u"),
     );
   }
 });

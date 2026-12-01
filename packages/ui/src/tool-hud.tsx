@@ -153,7 +153,7 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
       </span>
-      <span className="visually-hidden">, slot </span>
+      <span className="visually-hidden">slot</span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );
