@@ -2197,6 +2197,10 @@ const MY_STAMPED_PARTS = [
   "",
 ].join("\n");
 
+function customPartTitles(result: ImportResult): string[][] {
+  return drawnCustomParts(result).map((part) => [part.reference, part.header.title]);
+}
+
 it(
   "titles a custom part by its title line past a meta stamped on line 1, never by a meta or a comment, and by its file name when it has no title line: my own stamped parts and the LSynth string ls60 in the pinned 4557-1.mpd",
   async () => {
@@ -2206,10 +2210,10 @@ it(
       "4557-1.mpd",
       await readFile(freightLoadingStationFile, "utf8"),
     );
-    const titles = (result: ImportResult) =>
-      drawnCustomParts(result).map((part) => [part.reference, part.header.title]);
-
-    expect({ mine: titles(mine), freightLoadingStation: titles(freightLoadingStation) }).toEqual({
+    expect({
+      mine: customPartTitles(mine),
+      freightLoadingStation: customPartTitles(freightLoadingStation),
+    }).toEqual({
       mine: [
         ["my-ribbed-tile.dat", "Ribbed Tile 1 x 2 of my own"],
         ["my-untitled-plate.dat", "my-untitled-plate.dat"],
