@@ -241,8 +241,6 @@ export class VolumeIndex {
   ): boolean {
     const chunk = this.chunkAt(cellX, cellZ);
     if (!chunk) return false;
-    const bottomLdu = held.bottomLdu[heldCell] ?? 0;
-    const topLdu = held.topLdu[heldCell] ?? 0;
     const nodes = chunk.nodes;
     for (
       let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
@@ -251,27 +249,66 @@ export class VolumeIndex {
     ) {
       const row = nodes[n + ROW] ?? 0;
       if (this.owners[row] !== owner) continue;
-      const k = this.cellOf(row, cellX, cellZ);
-      if (k === NONE) continue;
-      const grid = this.grids[row];
-      if (!grid) continue;
-      const gridBottom = grid.bottomLdu[k] ?? 0;
-      const gridTop = grid.topLdu[k] ?? 0;
-      if (gridTop <= gridBottom) continue;
-      const y = this.yLdu[row] ?? 0;
-      if (Math.max(gridBottom + y, bottomLdu) >= Math.min(gridTop + y, topLdu)) continue;
-      const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
-      pairing.owner = owner;
-      pairing.cellX = cellX;
-      pairing.cellZ = cellZ;
-      pairing.excuse = excuse;
-      const found = firstPartOverlap(held, heldCell, grid, k, placedUp, out, pairing);
-      pairing.excuse = null;
-      if (!found) continue;
-      out.owner = owner;
-      return true;
+      if (this.rowOverlapsUnexcused(row, cellX, cellZ, held, heldCell, excuse, out)) return true;
     }
     return false;
+  }
+
+  firstUnexcusedOverlapExcept(
+    cellX: number,
+    cellZ: number,
+    held: CellVolumes,
+    heldCell: number,
+    ignore: OwnerFilter,
+    excuse: PairExcuse,
+    out: OverlapHit,
+  ): boolean {
+    const chunk = this.chunkAt(cellX, cellZ);
+    if (!chunk) return false;
+    const nodes = chunk.nodes;
+    for (
+      let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
+      n !== NONE;
+      n = nodes[n + NEXT] ?? NONE
+    ) {
+      const row = nodes[n + ROW] ?? 0;
+      if (ignore(this.owners[row] ?? 0, cellX, cellZ, heldCell)) continue;
+      if (this.rowOverlapsUnexcused(row, cellX, cellZ, held, heldCell, excuse, out)) return true;
+    }
+    return false;
+  }
+
+  private rowOverlapsUnexcused(
+    row: number,
+    cellX: number,
+    cellZ: number,
+    held: CellVolumes,
+    heldCell: number,
+    excuse: PairExcuse,
+    out: OverlapHit,
+  ): boolean {
+    const k = this.cellOf(row, cellX, cellZ);
+    if (k === NONE) return false;
+    const grid = this.grids[row];
+    if (!grid) return false;
+    const gridBottom = grid.bottomLdu[k] ?? 0;
+    const gridTop = grid.topLdu[k] ?? 0;
+    if (gridTop <= gridBottom) return false;
+    const y = this.yLdu[row] ?? 0;
+    const bottomLdu = held.bottomLdu[heldCell] ?? 0;
+    const topLdu = held.topLdu[heldCell] ?? 0;
+    if (Math.max(gridBottom + y, bottomLdu) >= Math.min(gridTop + y, topLdu)) return false;
+    const owner = this.owners[row] ?? 0;
+    const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
+    pairing.owner = owner;
+    pairing.cellX = cellX;
+    pairing.cellZ = cellZ;
+    pairing.excuse = excuse;
+    const found = firstPartOverlap(held, heldCell, grid, k, placedUp, out, pairing);
+    pairing.excuse = null;
+    if (!found) return false;
+    out.owner = owner;
+    return true;
   }
 
   firstContactBelow(
