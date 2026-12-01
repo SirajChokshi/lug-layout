@@ -94,6 +94,7 @@ export interface PlanPlacement {
   readonly box: LduRect;
   readonly unsupported?: boolean;
   readonly carriedTrackUnsupported?: boolean;
+  readonly heldByUnheld?: boolean;
   readonly lowClearance?: PlateClearance;
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
@@ -1311,6 +1312,10 @@ export function placementIssues(
         [key],
         `${label} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`,
       ),
+    );
+  } else if (placement.heldByUnheld) {
+    out.push(
+      issue("unsupported", [key], `${label} isn't held: what holds it doesn't reach the table.`),
     );
   } else if (placement.carriedTrackUnsupported) {
     out.push(

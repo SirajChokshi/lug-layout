@@ -15956,6 +15956,66 @@ function mySiding(secondAt: string) {
   );
 }
 
+const PIN_AT: Ground = [640, 320];
+const HANGING_AT: Ground = [660, 320];
+const PAIR_PLAN: LduRect = { minX: -640, minZ: -640, maxX: 2560, maxZ: 1920 };
+
+it("holds a user's Technic brick hanging on a user's pinned brick at a user's module's edge, and says the same pair, held only by each other's pin with nothing under them, isn't held because what holds them doesn't reach the table", async () => {
+  const unheld: Record<string, ReadonlyArray<string>> = {};
+  for (const onModule of [true, false]) {
+    const repository = new MemoryRepository();
+    const { editor, backend, catalog, container } = await startNamingEditor(repository);
+    await loadCatalogItem(catalog, PLAIN_MODULE);
+    const pinned = await importUserFile(
+      editor,
+      "my-pinned-brick.ldr",
+      userRoadFile("my-pinned-brick.ldr", PINNED_BRICK),
+    );
+    const hanging = await importUserFile(
+      editor,
+      "my-technic-brick.ldr",
+      userRoadFile("my-technic-brick.ldr", PLAIN_TECHNIC_BRICK),
+    );
+    const place = placer(editor, backend);
+    const built = await builtWorld(
+      editor,
+      repository,
+      "Pinned pair",
+      async () => {
+        if (onModule) await place(PLAIN_MODULE, 320, 320);
+        await place(pinned, 1600, 1200);
+        await place(hanging, 2000, 1200);
+      },
+      onModule ? 3 : 2,
+    );
+    const copy = await repository.copyWith(built, "Hanging pair", (placements) => {
+      const pin = placements.find((placement) => placement.ref === pinned);
+      const brick = placements.find((placement) => placement.ref === hanging);
+      if (!pin || !brick) return [];
+      return [
+        { ...pin, x: PIN_AT[0], z: PIN_AT[1], yPlates: MODULE_TOP_PLATES, rot: 0 },
+        { ...brick, x: HANGING_AT[0], z: HANGING_AT[1], yPlates: MODULE_TOP_PLATES, rot: 0 },
+      ];
+    });
+    await openedWorld(editor, copy);
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable(PAIR_PLAN);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    unheld[onModule ? "onModule" : "floating"] = plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  }
+
+  expect(unheld).toEqual({
+    onModule: [],
+    floating: [
+      "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+      "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+    ],
+  });
+}, 180_000);
+
 describe("track read from a part's own geometry at import", () => {
   it("reads a user's file placing the 74747c04 shortcut as the four 74747 its own file places, with exactly the ends, joins and poses of those four placed directly at its decimals: its second curve is printed 0.00056 LDU per coordinate off the first's exact exit, so past the lead-in straight and the first curve they join only in a run frame, and the last stays unanchored", async () => {
     const curves = await placementLines("74747c04");

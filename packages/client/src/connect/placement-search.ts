@@ -168,6 +168,7 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  holders(placement: number): ReadonlyArray<number>;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
 }
@@ -1241,6 +1242,42 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  holders(placement: number): ReadonlyArray<number> {
+    const { model, volumes, pose } = this.placedAt(placement);
+    const holders = new Set<number>();
+    const unnamed = this.holdingPartners(model, pose, holders);
+    if (unnamed === 0) return [...holders];
+    const below = this.restingOn(volumes, pose, placement).filter((owner) => !holders.has(owner));
+    if (below.length === 1) return [...holders, ...below];
+    let attributed = 0;
+    for (const owner of below) {
+      const left = this.withdrawn(new Set([owner]), () => this.holdingPartners(model, pose, null));
+      if (left === unnamed) continue;
+      holders.add(owner);
+      attributed += unnamed - left;
+    }
+    if (attributed < unnamed) holders.add(NO_PARTNER);
+    return [...holders];
+  }
+
+  private holdingPartners(
+    model: ModelConnectors,
+    pose: LatticePose,
+    named: Set<number> | null,
+  ): number {
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    let unnamed = 0;
+    for (let k = 0; k < report.count; k++) {
+      if (report.family[k] === TRACK_FAMILY) continue;
+      if (model.axis[report.connector[k] ?? 0] === AXIS_POS_Y) continue;
+      const partner = report.partner[k] ?? NO_PARTNER;
+      if (partner === NO_PARTNER) unnamed++;
+      else named?.add(partner);
+    }
+    return unnamed;
   }
 
   overlapOf(placement: number): number {

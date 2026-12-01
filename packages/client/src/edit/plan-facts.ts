@@ -12,6 +12,7 @@ import {
   FLAG_UNMEASURED,
   MODEL_SEGMENT,
   NO_OVERLAP_PARTNER,
+  NO_PARTNER,
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
@@ -27,6 +28,8 @@ import type { Placeable } from "./placeable.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
 
 const NOT_PLACED = -1;
+const UNKNOWN_HOLDER = -1;
+const NO_HOLDERS: ReadonlyArray<number> = [];
 
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
@@ -56,6 +59,11 @@ export class PlanFacts {
   private readonly fresh = new Set<PlacedModel>();
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
+  private readonly heldByUnheldIds = new Set<number>();
+  private readonly holdersOf = new Map<number, ReadonlyArray<number>>();
+  private readonly holdeesOf = new Map<number, Set<number>>();
+  private readonly grounded = new Set<number>();
+  private readonly holdsChanged = new Set<number>();
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
@@ -72,6 +80,10 @@ export class PlanFacts {
 
   get unsupported(): ReadonlySet<number> {
     return this.unsupportedIds;
+  }
+
+  get heldByUnheld(): ReadonlySet<number> {
+    return this.heldByUnheldIds;
   }
 
   mapWith(crosswalk: Crosswalk): void {
@@ -96,6 +108,11 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.unsupportedIds.clear();
+    this.heldByUnheldIds.clear();
+    this.holdersOf.clear();
+    this.holdeesOf.clear();
+    this.grounded.clear();
+    this.holdsChanged.clear();
     for (const model of models) {
       this.fresh.add(model);
       this.dirty.add(model);
@@ -105,7 +122,9 @@ export class PlanFacts {
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
       this.unsupportedIds.delete(model.id);
+      this.heldByUnheldIds.delete(model.id);
       this.walked.delete(model.id);
+      this.forgetHolds(model.id);
       this.removedIds.add(model.id);
       this.nearbyOf(model);
     }
@@ -149,6 +168,7 @@ export class PlanFacts {
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
     }
+    this.settleHolds();
     this.dirty.clear();
     this.nearby.clear();
     this.removedIds.clear();
@@ -207,8 +227,86 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    if (this.held(id)) this.unsupportedIds.delete(model.id);
-    else this.unsupportedIds.add(model.id);
+    const standing = this.search.standsOnTable(id, this.tableYPlates);
+    if (standing) this.grounded.add(model.id);
+    else this.grounded.delete(model.id);
+    this.setHolders(model.id, standing ? NO_HOLDERS : this.holderModels(id));
+  }
+
+  private holderModels(id: number): ReadonlyArray<number> {
+    return this.search
+      .holders(id)
+      .map((holder) =>
+        holder === NO_PARTNER
+          ? UNKNOWN_HOLDER
+          : (this.searched.modelAt(holder)?.id ?? UNKNOWN_HOLDER),
+      );
+  }
+
+  private setHolders(node: number, holders: ReadonlyArray<number>): void {
+    for (const holder of this.holdersOf.get(node) ?? NO_HOLDERS) {
+      this.holdeesOf.get(holder)?.delete(node);
+    }
+    if (holders.length === 0) this.holdersOf.delete(node);
+    else this.holdersOf.set(node, holders);
+    for (const holder of holders) {
+      if (holder === UNKNOWN_HOLDER) continue;
+      const holdees = this.holdeesOf.get(holder) ?? new Set<number>();
+      holdees.add(node);
+      this.holdeesOf.set(holder, holdees);
+    }
+    this.holdsChanged.add(node);
+  }
+
+  private forgetHolds(node: number): void {
+    this.setHolders(node, NO_HOLDERS);
+    this.grounded.delete(node);
+    for (const holdee of this.holdeesOf.get(node) ?? []) this.holdsChanged.add(holdee);
+    this.holdeesOf.delete(node);
+  }
+
+  private settleHolds(): void {
+    if (this.holdsChanged.size === 0) return;
+    const joined = new Set<number>();
+    const pending = [...this.holdsChanged];
+    this.holdsChanged.clear();
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (joined.has(node) || !this.walked.has(node)) continue;
+      joined.add(node);
+      for (const holder of this.holdersOf.get(node) ?? NO_HOLDERS) pending.push(holder);
+      for (const holdee of this.holdeesOf.get(node) ?? []) pending.push(holdee);
+    }
+    const held = new Set<number>();
+    for (const node of joined) {
+      if (this.grounded.has(node) || this.heldFromOutside(node)) {
+        held.add(node);
+        pending.push(node);
+      }
+    }
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      for (const holdee of this.holdeesOf.get(node) ?? []) {
+        if (!joined.has(holdee) || held.has(holdee)) continue;
+        held.add(holdee);
+        pending.push(holdee);
+      }
+    }
+    for (const node of joined) {
+      const unheld = !held.has(node);
+      const holders = this.holdersOf.has(node);
+      this.mark(this.unsupportedIds, node, unheld && !holders);
+      this.mark(this.heldByUnheldIds, node, unheld && holders);
+    }
+  }
+
+  private mark(ids: Set<number>, node: number, member: boolean): void {
+    if (member) ids.add(node);
+    else ids.delete(node);
+  }
+
+  private heldFromOutside(node: number): boolean {
+    return (this.holdersOf.get(node) ?? NO_HOLDERS).some(
+      (holder) => holder === UNKNOWN_HOLDER || !this.walked.has(holder),
+    );
   }
 
   private measure(model: PlacedModel): boolean {
@@ -228,6 +326,8 @@ export class PlanFacts {
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       this.unsupportedIds.delete(model.id);
+      this.heldByUnheldIds.delete(model.id);
+      this.forgetHolds(model.id);
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
@@ -244,10 +344,6 @@ export class PlanFacts {
     const partner = this.searched.modelAt(owner);
     if (!partner) throw new RangeError(`search owner ${owner} names no placed model`);
     return partner.id;
-  }
-
-  private held(id: number): boolean {
-    return this.search.standsOnTable(id, this.tableYPlates) || this.search.holdingMates(id) > 0;
   }
 
   private measurableIdOf(model: PlacedModel): number {

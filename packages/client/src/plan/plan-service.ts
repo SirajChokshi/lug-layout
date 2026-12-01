@@ -141,6 +141,7 @@ export interface IPlanService {
     track: ReadonlySet<number>,
     models: ReadonlySet<number>,
     carriers: ReadonlySet<number>,
+    heldByUnheld?: ReadonlySet<number>,
   ): void;
   setLowClearance(
     track: ReadonlyMap<number, PlateHeights>,
@@ -547,11 +548,12 @@ export class PlanService implements IPlanService {
     track: ReadonlySet<number>,
     models: ReadonlySet<number>,
     carriers: ReadonlySet<number>,
+    heldByUnheld: ReadonlySet<number> = NO_CARRIERS,
   ): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
     const trackChanged = evaluation.setUnsupported(TRACK_SEGMENT, track, NO_CARRIERS);
-    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers);
+    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers, heldByUnheld);
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 

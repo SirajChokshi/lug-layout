@@ -26,11 +26,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: NOT_YET_ASSIGNED,
   },
   {
-    id: "supportChains",
-    text: "Support through chains: models held only by each other's side connections, off the table, count as held",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "trackSupportLoading",
     text: "Laid track's support while its support parts or stud seats are still loading: counted as held until they load",
     owner: NOT_YET_ASSIGNED,

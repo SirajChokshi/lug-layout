@@ -35,6 +35,7 @@ import {
   BOX_PLAN_UNREADABLE,
   CARRIED_TRACK_NOT_HELD,
   HELD,
+  HELD_BY_UNHELD,
   NOT_HELD,
   NO_ROW,
   PlanRows,
@@ -54,6 +55,7 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+  readonly heldByUnheld: ReadonlySet<number>;
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -195,6 +197,7 @@ function placementOf(
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
     carriedTrackUnsupported: rows.unsupported[row] === CARRIED_TRACK_NOT_HELD,
+    heldByUnheld: rows.unsupported[row] === HELD_BY_UNHELD,
     ...lowClearanceOf(rows, row),
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
@@ -454,23 +457,30 @@ export class PlanEvaluation {
     segment: number,
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
+    heldByUnheld: ReadonlySet<number> = NO_SOURCES,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
-      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack)
+      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
+      sameMembers(known?.heldByUnheld ?? NO_SOURCES, heldByUnheld)
     ) {
       return false;
     }
     this.unsupportedSources.set(segment, {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
+      heldByUnheld: new Set(heldByUnheld),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
+    }
+    for (const source of heldByUnheld) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, HELD_BY_UNHELD);
     }
     for (const source of itself) {
       const row = rows.find(segment, source);
