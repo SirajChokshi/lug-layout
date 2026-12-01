@@ -97,7 +97,7 @@ test("mirroring a held switch shows only the mirrored switch as picked", async (
   await expect(pressed).not.toHaveAttribute("data-item", chosen ?? "");
 });
 
-test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own, and no tab is offered when each tab keeps its own search", async ({
+test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own and the other tabs are offered as Also on, and no tab is offered when each tab keeps its own search", async ({
   page,
 }) => {
   await EditorPage.open(page);
@@ -106,6 +106,7 @@ test("a search the open tab lists nothing for says so at the top of the list and
   const tab = (filter: string): Locator => palette.locator(`[role="tab"][data-filter="${filter}"]`);
   const nothing = palette.locator("[data-nothing-on-tab]");
   const offered = nothing.locator("[data-show-tab]");
+  const alsoOn = palette.locator("[data-also-on]");
   const results = palette.locator(".palette-results [data-group]");
   const offersAndChips = async () => {
     const buttons = await palette.evaluate((root) =>
@@ -138,21 +139,27 @@ test("a search the open tab lists nothing for says so at the top of the list and
   expect(Number(moreSetsMatched)).toBeGreaterThan(0);
   await expect(tab("sets").locator(".palette-tab-count")).toHaveText(moreSetsMatched);
   await expect(nothing).toHaveCount(0);
+  await expect(alsoOn).toBeInViewport();
+  await expect(alsoOn.locator('[data-show-tab="road"]')).toBeVisible();
+  const alsoOnTabs = await offersAndChips();
+  expect(alsoOnTabs.offers).toEqual(alsoOnTabs.chips);
+  const roadMatches = await tab("road").locator(".palette-tab-count").textContent();
+  await alsoOn.locator('[data-show-tab="road"]').click();
+  await expect(tab("road")).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveValue("road");
+  await expect(alsoOn).toHaveCount(0);
+  await expect(results).toHaveCount(Number(roadMatches));
 
   await tab("track").click();
   await expect(nothing).toHaveAttribute("data-nothing-on-tab", "track");
   await expect(nothing).toBeInViewport();
+  await expect(alsoOn).toHaveCount(0);
   await expect(nothing.locator('[data-show-tab="sets"]')).toBeVisible();
   await expect(nothing.locator('[data-show-tab="road"]')).toBeVisible();
   const { offers, chips } = await offersAndChips();
   expect(offers).toEqual(chips);
-  const roadMatches = await tab("road").locator(".palette-tab-count").textContent();
-  await nothing.locator('[data-show-tab="road"]').click();
-  await expect(tab("road")).toHaveAttribute("aria-selected", "true");
-  await expect(search).toHaveValue("road");
-  await expect(nothing).toHaveCount(0);
-  await expect(results).toHaveCount(Number(roadMatches));
 
+  await tab("road").click();
   await search.fill(PALETTE_SET_NUMBER);
   await expect(nothing).toHaveAttribute("data-nothing-on-tab", "road");
   await nothing.locator('[data-show-tab="sets"]').click();
@@ -165,6 +172,12 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await expect(nothing).toHaveAttribute("data-nothing-on-tab", "road");
   await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
   await expect(offered).toHaveCount(0);
+
+  await tab("sets").click();
+  await search.fill("road");
+  await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
+  await expect(tab("all").locator(".palette-tab-count")).not.toHaveText("0");
+  await expect(alsoOn).toHaveCount(0);
 });
 
 test("searching per tab, each library tab keeps its own search, and the searches come back after a reload", async ({

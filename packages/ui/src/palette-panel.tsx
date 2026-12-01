@@ -653,42 +653,53 @@ function searchPlaceholder(scope: LibraryFilterScope, tab: PaletteTab): string {
   return scope === "per-tab" ? `Search ${tabName(tab)}` : SHARED_PLACEHOLDER;
 }
 
-function NothingOnTab({
-  tab,
-  query,
-  elsewhere,
-  counts,
-  onShow,
-}: {
-  readonly tab: PaletteTab;
-  readonly query: string;
+interface ElsewhereProps {
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly onShow: (tab: PaletteTab) => void;
-}) {
+}
+
+function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
+  return elsewhere.map((option) => (
+    <button
+      key={option}
+      type="button"
+      className="palette-tab"
+      data-show-tab={option}
+      title={`Show the matches on the ${tabName(option)} tab`}
+      onClick={() => onShow(option)}
+    >
+      <Icon name={TAB_ICONS[option]} />
+      {tabName(option)}
+      <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+    </button>
+  ));
+}
+
+function NothingOnTab({
+  tab,
+  query,
+  ...offered
+}: ElsewhereProps & { readonly tab: PaletteTab; readonly query: string }) {
   return (
     <div className="palette-empty palette-nothing-on-tab" data-nothing-on-tab={tab}>
       <p>
         Nothing on the {tabName(tab)} tab matches “{query.trim()}”
       </p>
-      {elsewhere.length > 0 && (
+      {offered.elsewhere.length > 0 && (
         <div className="palette-elsewhere" role="group" aria-label="Tabs that match">
-          {elsewhere.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="palette-tab"
-              data-show-tab={option}
-              title={`Show the matches on the ${tabName(option)} tab`}
-              onClick={() => onShow(option)}
-            >
-              <Icon name={TAB_ICONS[option]} />
-              {tabName(option)}
-              <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
-            </button>
-          ))}
+          <ShowTabButtons {...offered} />
         </div>
       )}
+    </div>
+  );
+}
+
+function AlsoOn(props: ElsewhereProps) {
+  return (
+    <div className="palette-also-on" role="group" aria-label="Also on" data-also-on="">
+      <span className="palette-also-on-label">Also on:</span>
+      <ShowTabButtons {...props} />
     </div>
   );
 }
@@ -785,8 +796,8 @@ export const PalettePanel = memo(function PalettePanel({
     omrSets,
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
-  const nothingOnTab =
-    searching && nothingListed && (omrSets?.hits.length ?? 0) === 0 && tab !== "all";
+  const onlyUnderMoreSets = searching && nothingListed && (omrSets?.hits.length ?? 0) > 0;
+  const nothingOnTab = searching && nothingListed && !onlyUnderMoreSets && tab !== "all";
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);
@@ -915,6 +926,9 @@ export const PalettePanel = memo(function PalettePanel({
                     counts={counts}
                     onShow={showTab}
                   />
+                )}
+                {onlyUnderMoreSets && elsewhere.length > 0 && (
+                  <AlsoOn elsewhere={elsewhere} counts={counts} onShow={showTab} />
                 )}
                 <ul
                   id="palette-results"
