@@ -9406,7 +9406,16 @@ describe("selection groups", () => {
     expect({ flush, landed, oneIn, refused, cancelled, undone: posesOf(editor) }).toEqual({
       flush: {
         kind: "move",
-        gesture: { kind: "move", models: 1, pieces: 0, trains: 0, dx: -640, dz: 0, refusal: null },
+        gesture: {
+          kind: "move",
+          models: 1,
+          pieces: 0,
+          trains: 0,
+          dx: -640,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+        },
         ghost: { x: 640, z: 0, rot: 0 },
       },
       landed: {
@@ -9979,6 +9988,76 @@ describe("selection groups with laid track", () => {
     expect(undone).toEqual([turned, nudged, laid]);
   }, 120_000);
 
+  it("says how many joins with unselected track a held move or turn of a user's own track model and a laid piece would open, still moves them and undoes it, and counts nothing for a held piece that joins the run again elsewhere", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const file = await importUserFile(
+      editor,
+      "my-9v-run.ldr",
+      userRoadFile("my-9v-run.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    trackDrawer(editor, backend)([-ONE_STRAIGHT_LDU, 0], [-3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const laid = groupOutcome(editor);
+    const held = (from: Ground, to: Ground, turn: boolean) => {
+      backend.aim(...from);
+      editor.selectDragStart(0, 0, false);
+      backend.aim(...to);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      if (turn) editor.rotate(0, 1);
+      return toolHints(editor.snapshot()).detail;
+    };
+
+    boxSelect(
+      editor,
+      backend,
+      [-ONE_STRAIGHT_LDU - STUD, -5 * STUD],
+      [2 * ONE_STRAIGHT_LDU + STUD, 5 * STUD],
+    );
+    const selected = selectedItems(editor);
+    const moving = held([0, 0], [0, 16 * STUD], false);
+    editor.cancelGesture();
+    const turning = held([0, 0], [0, 16 * STUD], true);
+    editor.cancelGesture();
+    held([0, 0], [0, 16 * STUD], false);
+    editor.selectDragEnd(0, 0, 0);
+    const moved = groupOutcome(editor);
+    editor.undo(0);
+    const undone = groupOutcome(editor);
+
+    const east: Ground = [2.5 * ONE_STRAIGHT_LDU, 0];
+    expect(selectAt(editor, backend, ...east)?.item).toBe(STRAIGHT_PIECE);
+    const rejoining = held(east, [east[0] - 6 * ONE_STRAIGHT_LDU, 0], false);
+    editor.cancelGesture();
+    const elsewhere = held(east, [east[0], 16 * STUD], false);
+    editor.cancelGesture();
+
+    expect(selected).toEqual([file, STRAIGHT_PIECE].toSorted());
+    expect({ moving, turning }).toEqual({
+      moving: "by 0, 16 studs · opens 2 joins",
+      turning: expect.stringMatching(/ studs · opens 2 joins$/u),
+    });
+    expect(moved).toMatchObject({
+      joins: (laid.joins ?? 0) - 2,
+      openEnds: (laid.openEnds ?? 0) + 4,
+      undo: "move",
+    });
+    expect({ joins: undone.joins, openEnds: undone.openEnds, poses: undone.poses }).toEqual({
+      joins: laid.joins,
+      openEnds: laid.openEnds,
+      poses: laid.poses,
+    });
+    expect({ rejoining, elsewhere }).toEqual({
+      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs`,
+      elsewhere: "by 0, 16 studs · opens 1 join",
+    });
+  }, 120_000);
+
   it("drags a lone laid piece along its line until it joins the open end exactly, nudges it off that join and back by undo, and pastes a copy of it on the cursor in one undo step", async () => {
     const { editor, backend } = await startEditor([]);
     editor.chooseItem(TRACK_ITEM_ID);
@@ -10016,6 +10095,7 @@ describe("selection groups with laid track", () => {
           dx: -16 * STUD,
           dz: 0,
           refusal: null,
+          opensJoins: 0,
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
