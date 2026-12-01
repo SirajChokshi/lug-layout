@@ -3047,6 +3047,43 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
 
+it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its size and the ways to print it, and lets the same sheet tiled at 1:1 or as SVG through", async () => {
+  const { editor, container } = await startImportingEditor();
+  const planId = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const selection = { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS } as const;
+  const whole = { selection, format: "pdf", layout: { kind: "whole" } } as const;
+  const tiled = {
+    selection,
+    format: "pdf",
+    layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: 10 },
+  } as const;
+
+  expect({
+    whole: sheets.problems(editor, planId, [whole], "pdf"),
+    wholeSvg: sheets.problems(editor, planId, [whole], "svg"),
+    tiled: sheets.problems(editor, planId, [tiled], "pdf"),
+    all: sheets.problems(editor, planId, [tiled, whole], "pdf").length,
+  }).toEqual({
+    whole: [
+      expect.stringMatching(
+        /^Main plan is 6,\d{3} × 4,\d{3} mm on one page, past the 5,080 mm \(200 in\) a side a PDF page can be: choose Tiled at 1:1, or SVG\.$/u,
+      ),
+    ],
+    wholeSvg: [],
+    tiled: [],
+    all: 1,
+  });
+  await expect(sheets.download(editor, planId, whole)).rejects.toThrow(/past the 5,080 mm/u);
+  expect((await sheets.download(editor, planId, tiled)).pages).toBeGreaterThan(1);
+}, 120_000);
+
 it("names every export after the world, filesystem-safe: the world file, the plan file, a plan sheet alone and all the sheets together, and the parts lists of the world, a region, the selection and the plan", async () => {
   const { editor, backend, container } = await startImportingEditor();
   expect(await editor.newWorld("Spring Train Show: Bay Area LUG / Ölvebro")).toBe(true);

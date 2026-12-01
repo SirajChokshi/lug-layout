@@ -12,6 +12,7 @@ import {
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
 import {
@@ -60,6 +61,12 @@ export interface IPlanSheetSource extends IBomSource {
 
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string): string;
+  problems(
+    source: IPlanSheetSource,
+    planId: string,
+    requests: ReadonlyArray<SheetRequest>,
+    format: SheetFormat,
+  ): ReadonlyArray<string>;
   download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetFile>;
   downloadAll(
     source: IPlanSheetSource,
@@ -144,6 +151,22 @@ export class PlanSheetService implements IPlanSheetService {
     const [page] = this.composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION).pages;
     if (!page) throw new Error("a whole sheet has one page");
     return this.svg.pageSvg(page, sheet.name);
+  }
+
+  problems(
+    source: IPlanSheetSource,
+    planId: string,
+    requests: ReadonlyArray<SheetRequest>,
+    format: SheetFormat,
+  ): ReadonlyArray<string> {
+    if (format !== "pdf") return [];
+    const sheet = this.sheetOf(source, planId);
+    return requests.flatMap((request) =>
+      pdfPageProblems(
+        request.selection.name,
+        this.composer.compose(sheet, request.layout, request.selection).pages,
+      ),
+    );
   }
 
   async download(

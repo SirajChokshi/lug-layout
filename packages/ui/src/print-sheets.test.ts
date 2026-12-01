@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp() {
+function setUp(problems: IPlanSheetService["problems"] = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -67,6 +67,7 @@ function setUp() {
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {
     printable: () => "",
+    problems,
     download: async (_source, _planId, request) => {
       single.push(request);
       return file(`${request.selection.name}.${request.format}`, 3, request.format);
@@ -244,4 +245,31 @@ it("asks for an image at the largest pixels per stud that fits one image until a
     { kind: "image", pixelsPerStud: 8 },
     { kind: "image", pixelsPerStud: "auto" },
   ]);
+});
+
+it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
+  const tooLarge =
+    "Main plan is 6,037 × 4,023 mm on one page, past the 5,080 mm (200 in) a side a PDF page can be: choose Tiled at 1:1, or SVG.";
+  let refusing = true;
+  const { single, all, downloads } = setUp(() => (refusing ? [tooLarge] : []));
+
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  const refused = [...document.querySelectorAll("[data-sheet-refused]")].map(
+    (line) => line.textContent,
+  );
+  expect({ refused, single: single.length, all: all.length, downloads }).toEqual({
+    refused: [tooLarge],
+    single: 0,
+    all: 0,
+    downloads: [],
+  });
+
+  refusing = false;
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved /u);
+  expect({
+    refused: document.querySelectorAll("[data-sheet-refused]").length,
+    downloads: downloads.length,
+  }).toEqual({ refused: 0, downloads: 1 });
 });

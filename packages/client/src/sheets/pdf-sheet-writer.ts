@@ -19,6 +19,8 @@ import type { ISheetTypeface } from "./sheet-typeface.ts";
 const POINTS_PER_INCH = 72;
 const MM_PER_INCH = 25.4;
 const POINTS_PER_MM = POINTS_PER_INCH / MM_PER_INCH;
+const PDF_MAX_PAGE_UNITS = 14_400;
+const PDF_MAX_PAGE_INCHES = PDF_MAX_PAGE_UNITS / POINTS_PER_INCH;
 const SCALE_DECIMALS = 10;
 const COLOR_DECIMALS = 4;
 const BYTE = 255;
@@ -227,11 +229,30 @@ class PdfPageContent {
   }
 }
 
+function wholeMm(mm: number): string {
+  return Math.round(mm).toLocaleString("en-US");
+}
+
+export function pdfPageProblems(
+  sheetName: string,
+  pages: ReadonlyArray<SheetPage>,
+): ReadonlyArray<string> {
+  return pages.flatMap(({ size }) =>
+    Math.max(size.widthMm, size.heightMm) * POINTS_PER_MM > PDF_MAX_PAGE_UNITS
+      ? [
+          `${sheetName} is ${wholeMm(size.widthMm)} × ${wholeMm(size.heightMm)} mm on one page, past the ${wholeMm(PDF_MAX_PAGE_UNITS / POINTS_PER_MM)} mm (${PDF_MAX_PAGE_INCHES} in) a side a PDF page can be: choose Tiled at 1:1, or SVG.`,
+        ]
+      : [],
+  );
+}
+
 @injectable()
 export class PdfSheetWriter implements ISheetWriter {
   constructor(@inject(SHEET_TYPEFACE) private readonly typeface: ISheetTypeface) {}
 
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
+    const tooLarge = pdfPageProblems(document.title, document.pages);
+    if (tooLarge.length > 0) throw new Error(tooLarge.join(" "));
     const file = new PdfFile();
     const catalog = file.reserve();
     const pageTree = file.reserve();
