@@ -66,6 +66,9 @@ importers:
       '@brr/import-worker':
         specifier: workspace:*
         version: link:../../packages/workers/import-worker
+      '@brr/layout-wasm':
+        specifier: workspace:*
+        version: link:../../packages/layout-wasm
       '@brr/schema':
         specifier: workspace:*
         version: link:../../packages/schema

@@ -1017,7 +1017,7 @@ L0  math
 | `client` | math, schema (`@brr/schema/decode`, bundle wire types and running-gear overrides, world files), domain, catalog, render, storage, rpc, plus *types only* from sim and import (it reaches them through worker proxies) |
 | `workers/*` | rpc plus their engine (`sim`, `import`, later `render`) and its dependencies, plus inversify. `workers/import-worker` also depends on `storage`, whose IndexedDB asset cache (`brr-assets`) holds the precompiled library-bake and connector records it reads; persistence runs in the main thread and the worker (§4). |
 | `ui` | client (service interfaces, tokens, view models), schema types |
-| `apps/web` | ui, client, workers (as `new Worker(new URL(...))` entries), and *types only* from schema (owner ruling, 2026-11-17: no re-export layers, so `apps/web` names wire types where they are defined) |
+| `apps/web` | ui, client, workers (as `new Worker(new URL(...))` entries), wasm module packages (as `new URL("@brr/<name>-wasm/<file>.wasm", import.meta.url)` assets passed into `mainThreadModules`; decided Dec 1, pending owner review), and *types only* from schema (owner ruling, 2026-11-17: no re-export layers, so `apps/web` names wire types where they are defined) |
 | `tools/asset-pipeline` | math, schema, domain, catalog, valibot, the brick-compile CLI; never imported by apps |
 | `tools/e2e` | math, schema, catalog, import, client, render, storage and inversify; valibot, Playwright and Vitest. A test-tooling composition root like `apps/web` (owner ruling, 2026-11-19): it builds a `Container` from `client`'s `mainThreadModules` and rebinds only boundary tokens. Nothing imports it. |
 | `apps/catalog-api` | schema and valibot only; `@brr/config` presets as dev tooling. Nothing imports it. |

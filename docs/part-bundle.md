@@ -162,10 +162,10 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 | Module | Crate and target | Package and file | Loaded by | URL token |
 |---|---|---|---|---|
 | Compiler | `brick-compile-wasm`, `wasm32-wasip1` | `@brr/compile-wasm`, `brick-compile.wasm` | the import worker and its bake helpers, at the first import | `COMPILER_URL` in the import worker |
-| Layout (planned, slice A1 of the primitives plan) | `brick-layout-wasm`, `wasm32-unknown-unknown` | `@brr/layout-wasm`, `brick-layout.wasm` | the main thread (slices A1 to A6), then the layout worker (B1) | one per thread that loads it |
+| Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `@brr/layout-wasm`, `brick-layout.wasm` | the main thread, through `LayoutKernelLoader` (slices A1 to A6), then the layout worker (B1) | `LAYOUT_MODULE_URL` in the main thread, from `mainThreadModules({ layoutModuleUrl })` |
 
 - **One package per module.** `packages/<name>-wasm` holds only a `package.json` and a `turbo.json`. Its `build` compiles the crate for its target and copies the `cdylib` into the package's git-ignored `dist/`, and `exports` names that one file. Its `turbo.json` keys the build on `crates/**`, `Cargo.*` and `rust-toolchain.toml`. With one package per module, the layer table says exactly which packages, and so which threads, may load which module.
-- **Targets.** `rust-toolchain.toml` lists every wasm target. rustup installs a listed target the first time the toolchain is used, so `vercel-build.sh`'s `rustup install` and CI's toolchain steps pick up a new one.
+- **Targets.** `rust-toolchain.toml` lists every wasm target, and `vercel-build.sh`'s `rustup install` installs them all. The CI jobs that build the app (`verify`, `e2e`, `library-bake`) also name them in their toolchain step.
 - **Named once, by the thread that loads it.** The thread's composition root names the module with `new URL("@brr/<name>-wasm/<file>", import.meta.url)` and binds that URL to a token in its own container, and the module's driver reads the token. Vite emits the file as a content-hashed asset (`assets/<stem>-<hash>.wasm`) beside the chunk that names it, and `vite.config.ts` never inlines a `.wasm`, so even a small module stays its own cached file. `vite.config.ts` also fails the build, and `vite dev`'s transform, when a named module isn't built, instead of Vite's default of warning and leaving the URL unresolved. In `vite dev` the URL is the package's file path, not content-addressed, so a plan glyph cached before a compiler change can come back there; production URLs carry the content hash. No main-thread request carries a module URL, and nothing in the app reads one from a bundle manifest: `ImportContext` has no compiler path.
 - **Built before the app.** `@brr/web#build` reaches every module package through `^build`, because the packages that load a module depend on it. `vercel-build.sh` runs `pnpm --filter "@brr/web^..." --if-present run build`. A test that loads a module outside its thread names the module's build in `turbo.json` (`@brr/client#test` for the client's in-thread importer).
 - **Checked.** `tools/e2e/tests/model-import.spec.ts` imports a custom file while the served manifest names a compiler that doesn't exist, and fails if the app fetches any `.wasm` that isn't one of its own assets. Each module exports its own protocol number, which its driver checks before use, so a stale `dist/` in local dev fails clearly rather than being driven wrongly.
@@ -179,7 +179,7 @@ Adding a module:
 4. In each such thread's composition root, the `new URL(...)` and a token for the driver.
 5. Nothing in the part bundle or its manifest.
 
-Open for the owner: the layout module first runs on the main thread, whose composition root is `apps/web/src/main.tsx`. The layer table lets `apps/web` name only worker entries by URL. Slice A1 needs that row widened to wasm module packages, by URL only, with the URL passed into `mainThreadModules` (recommended, pending owner review).
+A module the main thread loads is named by `apps/web/src/main.tsx`, its composition root, and passed into `mainThreadModules`: the layer table lets `apps/web` name wasm module packages by URL only, as it names worker entries (decided Dec 1, pending owner review).
 
 ## Browser cache
 
