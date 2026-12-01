@@ -36,7 +36,9 @@ import {
   drawCorpusStroke,
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
+import type { SupportBandAt } from "./track-bands.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -51,6 +53,7 @@ const PROPERTY_SEED = 0x51de_c0de;
 const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
+const RAMPED_TO_PLATES = 4;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -183,6 +186,31 @@ function lineToLine(apart: number) {
 
 function allPieces(layout: TrackDrawing): ReadonlyArray<number> {
   return Array.from({ length: layout.pieceCount }, (_v, p) => p);
+}
+
+function pieceAt(layout: TrackDrawing, xStuds: number, zStuds: number): number {
+  const found = allPieces(layout).find((p) => {
+    const piece = layout.laidPieceView(p);
+    return piece.xLdu === xStuds * STUD_LDU && piece.zLdu === zStuds * STUD_LDU;
+  });
+  if (found === undefined) throw new Error(`no laid piece is centred on ${xStuds}, ${zStuds}`);
+  return found;
+}
+
+function raisedOnly([minX, minZ, maxX, maxZ]: readonly [
+  number,
+  number,
+  number,
+  number,
+]): SupportBandAt {
+  const obstacles: TrackObstacles = {
+    ...NO_TRACK_OBSTACLES,
+    rects: Float64Array.from([minX, minZ, maxX, maxZ], (studs) => studs * STUD_LDU),
+    owners: new Int32Array(1),
+    unseated: new Uint8Array(1),
+    labels: ["Raised deck"],
+  };
+  return (_low, high) => ({ obstacles: high > 0 ? obstacles : NO_TRACK_OBSTACLES, pending: false });
 }
 
 function isCrossing(id: string): boolean {
@@ -560,6 +588,52 @@ it(
     expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
     expect(laidTurnouts(crossing)).toHaveLength(2);
     expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps a crossing's replacement when a raised block past the crossing cuts a run ramped mid-drag: the change lays the crossing level, lifts exactly the straight it replaces, and one undo restores it, on a generated line and on a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of layouts) {
+      const layout = drawing(true);
+      await lay(layout);
+      layLine(layout, [72, 40], 12, 1);
+      layout.setBands(raisedOnly([64, -20, 80, -14]));
+      const before = layout.records();
+      const crossed = pieceAt(layout, 72, 0);
+      const points = polyline([
+        [72, 24],
+        [72.4, 0],
+        [72, -24],
+      ]);
+      layout.beginDrag(72 * STUD_LDU, 24 * STUD_LDU, 72 * STUD_LDU, 24 * STUD_LDU);
+      for (const [x, z] of points.slice(1)) layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
+      layout.setDrawingPlates(RAMPED_TO_PLATES);
+      const outcome = layout.endDrag();
+      layout.applyTrack(outcome.change);
+      const laid = outcome.change.lay;
+      const crossing = laid.find((at) =>
+        isCrossing(bundle.trackCatalog.pieces[at.piece]?.id ?? ""),
+      );
+      const faults = endsJoinedOrOpen(layout, allPieces(layout));
+      layout.applyTrack({ lift: outcome.change.lay, lay: outcome.change.lift });
+
+      expect(outcome.blocked).toMatchObject({ kind: "model" });
+      expect(crossing).toMatchObject({ yPlates: 0, rise: 0 });
+      expect(outcome.change.lift.map((at) => [at.index, at.piece])).toEqual([
+        [crossed, pieceIndex(STRAIGHT)],
+      ]);
+      expect(faults).toEqual([]);
+      expect(layout.records()).toEqual(before);
+    }
   },
   TIMEOUT_MS,
 );
