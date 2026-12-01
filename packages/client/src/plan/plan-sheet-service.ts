@@ -163,8 +163,8 @@ export class PlanSheetService implements IPlanSheetService {
     const sheet = this.sheetOf(source, planId);
     return requests.flatMap((request) =>
       pdfPageProblems(
-        request.selection.name,
         this.composer.compose(sheet, request.layout, request.selection).pages,
+        requests.length > 1 ? request.selection.name : null,
       ),
     );
   }

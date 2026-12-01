@@ -248,8 +248,7 @@ it("asks for an image at the largest pixels per stud that fits one image until a
 });
 
 it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
-  const tooLarge =
-    "Main plan is 6,037 × 4,023 mm on one page, past the 5,080 mm (200 in) a side a PDF page can be: choose Tiled at 1:1, or SVG.";
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
   let refusing = true;
   const { single, all, downloads } = setUp(() => (refusing ? [tooLarge] : []));
 

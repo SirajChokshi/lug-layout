@@ -3069,18 +3069,24 @@ it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its siz
     whole: sheets.problems(editor, planId, [whole], "pdf"),
     wholeSvg: sheets.problems(editor, planId, [whole], "svg"),
     tiled: sheets.problems(editor, planId, [tiled], "pdf"),
-    all: sheets.problems(editor, planId, [tiled, whole], "pdf").length,
+    all: sheets.problems(editor, planId, [tiled, whole], "pdf"),
   }).toEqual({
     whole: [
       expect.stringMatching(
-        /^Main plan is 6,\d{3} × 4,\d{3} mm on one page, past the 5,080 mm \(200 in\) a side a PDF page can be: choose Tiled at 1:1, or SVG\.$/u,
+        /^Too big for one PDF page \(6,\d{3} × 4,\d{3} mm\): use Tiled at 1:1, or SVG\.$/u,
       ),
     ],
     wholeSvg: [],
     tiled: [],
-    all: 1,
+    all: [
+      expect.stringMatching(
+        /^Too big for one PDF page \(Main plan, 6,\d{3} × 4,\d{3} mm\): use Tiled at 1:1, or SVG\.$/u,
+      ),
+    ],
   });
-  await expect(sheets.download(editor, planId, whole)).rejects.toThrow(/past the 5,080 mm/u);
+  await expect(sheets.download(editor, planId, whole)).rejects.toThrow(
+    /^Too big for one PDF page \(Main plan · Hall, 6,\d{3} × 4,\d{3} mm\)/u,
+  );
   expect((await sheets.download(editor, planId, tiled)).pages).toBeGreaterThan(1);
 }, 120_000);
 
