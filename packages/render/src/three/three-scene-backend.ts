@@ -397,6 +397,10 @@ function disposeInstancedChildren(layer: Group): void {
   }
 }
 
+function disposeChildObjects(group: Group): void {
+  for (const child of group.children) child.dispose();
+}
+
 const LOOKUP_TEXEL_FLOATS = 4;
 
 function lookupTexture(data: Float32Array): DataTexture {
@@ -1006,6 +1010,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.clearChunks();
     this.studBases = new StudBasisTable();
     this.uploadedStudBases = 0;
+    for (const node of this.farModelList) disposeChildObjects(node.group);
     this.farModelHolders.clear();
     this.farModelNodes.clear();
     this.farModelPlacements.clear();
@@ -1678,7 +1683,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   ): Anchored[] {
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
-      if (extra) group.remove(extra.object);
+      if (!extra) continue;
+      group.remove(extra.object);
+      extra.object.dispose();
     }
     return boxes.map((box, i) => {
       const reused = shown[i]?.object;
@@ -2402,6 +2409,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const existing = this.farModelNodes.get(id);
     if (existing) {
       this.farModelHolders.remove(existing.group);
+      disposeChildObjects(existing.group);
       this.farModelNodes.delete(id);
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }

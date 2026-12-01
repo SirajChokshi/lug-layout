@@ -36,6 +36,7 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -43,6 +44,7 @@ import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const CYCLES = 5;
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const CLOSE_EYE_LDU = 20;
 const DISTANT_EYE_LDU = 10_000_000;
@@ -900,6 +902,40 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 410", "at x 510"],
     ],
   ]);
+});
+
+it("lets the renderer release every selection box, issue box and far model mesh it drops, over repeated selections and moves, and leaves the ones still shown, and what they share, drawing", () => {
+  const backend = edgeBackend();
+  backend.setFarModelMesh(0, {
+    ...triangle(80),
+    groups: [{ ldrawColor: RED, indices: Uint32Array.of(0, 1, 2) }],
+  });
+  backend.setFarModel(9, FAR_MODEL);
+  backend.setSelectionBoxes([worldBox(0, 0, 20)]);
+  backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  const scene: Object3D = backend["scene"];
+  const stillShown = renderablesUnder(scene);
+  const stillDrawn = drawState(stillShown);
+  const watch = new DisposeWatch();
+  watch.watch(stillShown);
+
+  for (let cycle = 0; cycle < CYCLES; cycle++) {
+    backend.setSelectionBoxes([worldBox(0, 0, 20), worldBox(40, 0, 20)]);
+    backend.setIssueBoxes([worldBox(100, 0, 20), worldBox(140, 0, 20)]);
+    backend.setFarModel(7, { ...FAR_MODEL, originX: cycle * CHUNK_LDU });
+    watch.watch(renderablesUnder(scene));
+    backend.setSelectionBoxes([worldBox(0, 0, 20)]);
+    backend.setIssueBoxes([worldBox(100, 0, 20)]);
+  }
+  backend.setFarModel(7, null);
+  const dropped = watch.dropped(renderablesUnder(scene));
+
+  expect({
+    droppedUndisposed: dropped.kept,
+    stillShown: drawState(stillShown),
+    stillShownDisposed: watch.disposedAmong(stillShown),
+  }).toEqual({ droppedUndisposed: 0, stillShown: stillDrawn, stillShownDisposed: [] });
+  expect(dropped.disposed).toBeGreaterThan(0);
 });
 
 function settlingBackend() {
