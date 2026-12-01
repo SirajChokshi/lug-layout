@@ -767,6 +767,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
+  setSmartTrack(on: boolean): void;
   setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
   setShowGrid(show: boolean): void;
@@ -2731,7 +2732,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "track" || this.trackWorld.drawing() === null) return false;
     if (this.state.readOnly || this.tracks.holding()) return false;
     if (this.tracks.piering() || !this.groundHit(ndcX, ndcY)) return false;
-    this.tracks.beginDrag(this.hitX, this.hitZ, this.hoverX, this.hoverZ);
+    this.tracks.beginDrag(
+      this.hitX,
+      this.hitZ,
+      this.hoverX,
+      this.hoverZ,
+      this.state.allowThirdParty,
+    );
     this.update(this.tracks.view());
     return true;
   }
@@ -5579,6 +5586,11 @@ export class Editor implements IEditor, IEditedWorld {
   setShowJoins(show: boolean): void {
     this.update({ showJoins: show });
     this.showMarkers();
+  }
+
+  setSmartTrack(on: boolean): void {
+    this.tracks.setSmart(on);
+    this.update(this.tracks.view());
   }
 
   setPlayView(on: boolean): void {

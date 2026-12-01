@@ -65,10 +65,13 @@ import {
   pieceEnds,
   ovalBlueprint,
   doubleOvalBlueprint,
+  crossingOf,
   crossoverBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
+  poseLdu,
+  type Crossing,
   CLOSURE_BUDGET,
   type PlacedPiece,
   type TrackArrangement,
@@ -185,6 +188,7 @@ import {
 } from "./track-extension.ts";
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
+import { SmartRun, type SmartFit } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { TableOverhang } from "./table-overhang.ts";
 
@@ -259,6 +263,19 @@ interface HeadingOutline {
   readonly outline: Float64Array;
   readonly box: Float64Array;
 }
+
+interface CrossingPart {
+  readonly catalogIndex: number;
+  readonly crossing: Crossing;
+}
+
+export interface SmartDragOptions {
+  readonly canLift: (placement: number) => boolean;
+  readonly thirdParty: boolean;
+}
+
+const ANY_PIECE_LIFTS: SmartDragOptions = { canLift: () => true, thirdParty: false };
+const SMART_SITE_PIECES = 5;
 
 interface ScoredInsertion {
   readonly insertion: TrackInsertion;
@@ -417,6 +434,7 @@ export interface DragOutcome {
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
+  readonly noFit: boolean;
 }
 
 const NOTHING_LAID: DragOutcome = {
@@ -426,6 +444,7 @@ const NOTHING_LAID: DragOutcome = {
   refusal: null,
   blocked: null,
   withheld: null,
+  noFit: false,
 };
 
 export interface ExtensionPlan {
@@ -1029,6 +1048,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private lastPreviewLabels: ReadonlyArray<LabelView> = [];
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
+  private smartOn = false;
+  private readonly crossingParts: CrossingPart[] = [];
+  private readonly smartFits = new Map<number, ReadonlyArray<SmartFit>>();
+  private smartFitsVersion = -1;
+  private smartFitsBands = -1;
 
   constructor(
     { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
@@ -1077,6 +1101,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         yLdu: -part.boundsMin[1],
       };
       if (inKit) this.byDef.set(piece.id, kitPart);
+      const crossing = crossingOf(def, piece.routes);
+      if (crossing) this.crossingParts.push({ catalogIndex, crossing });
       this.byCatalogIndex.set(catalogIndex, kitPart);
       this.byPieceId.set(piece.id, kitPart);
       placeable.push([catalogIndex, piece]);
@@ -1500,7 +1526,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return best === NO_END ? null : best;
   }
 
-  beginDrag(hitX: number, hitZ: number, latticeX: number, latticeZ: number): void {
+  get smart(): boolean {
+    return this.smartOn;
+  }
+
+  setSmart(on: boolean): void {
+    this.smartOn = on;
+  }
+
+  beginDrag(
+    hitX: number,
+    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
+    smart: SmartDragOptions = ANY_PIECE_LIFTS,
+  ): void {
     const ends: DragEnds = {
       near: (x, z, except) => this.endNear(x, z, except, END_PICK_FLOOR_LDU),
       pose: (end) => {
@@ -1513,6 +1553,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const from = this.endNear(hitX, hitZ, null);
     this.dragPlates = from === null ? this.heightPlates : this.endHeight(from);
     const band = this.bands.laying(this.dragPlates, this.dragPlates);
+    const level = this.dragPlates === this.heightPlates;
     this.drag = new TrackDrag(
       this.active.closures.closeWhole,
       this.active.router,
@@ -1522,7 +1563,112 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       from,
       band.field,
       band.pending,
+      this.smartOn && level ? this.smartRun(smart) : null,
     );
+  }
+
+  private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+    return new SmartRun(
+      this.active.router,
+      this.active.outlines,
+      { crossingsNear: (placement) => this.crossingsNear(placement, thirdParty) },
+      this.layout.count,
+      canLift,
+    );
+  }
+
+  private crossingsNear(placement: number, thirdParty: boolean): ReadonlyArray<SmartFit> {
+    const near = this.runNeighbours(placement);
+    const seen = new Set<string>();
+    const fits: SmartFit[] = [];
+    for (const through of near) {
+      for (const fit of this.crossingsThrough(through, thirdParty)) {
+        const key = this.fitKey(fit);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        fits.push(fit);
+      }
+    }
+    return fits;
+  }
+
+  private fitKey({ piece, placement, carries, replaces }: SmartFit): string {
+    const ends = carries
+      .map((connector) => this.connectorKey(piece, placement, connector))
+      .toSorted();
+    return `${piece.id}|${ends.join("|")}|${[...replaces].join(",")}`;
+  }
+
+  private connectorKey(piece: TrackPieceDef, placement: Pose16, connector: number): string {
+    const local = piece.connectors[connector];
+    if (!local) throw new RangeError(`${piece.id} has no connector ${connector}`);
+    const end = composePose16(placement, local);
+    return `${normalizeHeading16(end.heading)}:${end.position.join(",")}`;
+  }
+
+  private runNeighbours(placement: number): ReadonlyArray<number> {
+    const { graph } = this;
+    const found = [placement];
+    for (let at = 0; at < found.length && found.length < SMART_SITE_PIECES; at++) {
+      const piece = found[at] ?? placement;
+      const last = graph.endStart[piece + 1] ?? 0;
+      for (let end = graph.endStart[piece] ?? 0; end < last; end++) {
+        const partner = graph.endPartner[end] ?? NO_END;
+        if (partner === NO_END) continue;
+        const next = graph.endPlacement[partner] ?? placement;
+        if (next < this.layout.count && !found.includes(next)) found.push(next);
+      }
+    }
+    return found.slice(0, SMART_SITE_PIECES);
+  }
+
+  private crossingsThrough(through: number, thirdParty: boolean): ReadonlyArray<SmartFit> {
+    if (this.smartFitsVersion !== this.changes || this.smartFitsBands !== this.bandsVersion) {
+      this.smartFits.clear();
+      this.smartFitsVersion = this.changes;
+      this.smartFitsBands = this.bandsVersion;
+    }
+    const key = through * 2 + (thirdParty ? 1 : 0);
+    const known = this.smartFits.get(key);
+    if (known) return known;
+    const fits: SmartFit[] = [];
+    for (const { catalogIndex, crossing } of this.crossingParts) {
+      const part = this.pieceByIndex(catalogIndex);
+      if (part.piece.thirdParty && !thirdParty) continue;
+      const arrangement = this.arrangementOfPiece(catalogIndex);
+      const insertions = trackInsertions(
+        this.graph,
+        this.combined,
+        this.layout.count,
+        through,
+        arrangement,
+      );
+      for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
+        if (otherRuns > 0) continue;
+        const matched = crossing.routes.findIndex(
+          ([a, b]) => (ends[0] === a && ends[1] === b) || (ends[0] === b && ends[1] === a),
+        );
+        const carries = crossing.routes[1 - matched];
+        if (matched < 0 || !carries) continue;
+        if (this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces) !== null) continue;
+        const [entry, exit] = carries.map((connector) =>
+          poseLdu(this.connectorPose(catalogIndex, placement, connector)),
+        );
+        if (!entry || !exit) continue;
+        fits.push({
+          catalogIndex,
+          piece: part.def,
+          placement,
+          replaces,
+          carries,
+          outline: placedOutline(part.outline, placement),
+          centreX: (entry.x + exit.x) / 2,
+          centreZ: (entry.z + exit.z) / 2,
+        });
+      }
+    }
+    this.smartFits.set(key, fits);
+    return fits;
   }
 
   setBands(source: SupportBandAt): void {
@@ -2594,11 +2740,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked };
     }
     const blocked = run?.blocked ?? route.blocked;
-    if (!run || run.moves.length === 0) return { ...NOTHING_LAID, blocked, withheld };
-    const { change, end } = this.runChange(run.start, run.moves, run.heights);
+    const { noFit } = route;
+    if (!run || run.moves.length === 0) return { ...NOTHING_LAID, blocked, withheld, noFit };
+    const replaces = run.moves === route.moves ? route.replaces : NO_PLACEMENTS;
+    const { change, end } = this.runChange(run.start, run.moves, run.heights, replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
-    return { change, goal, end, refusal: null, blocked, withheld };
+    return { change, goal, end, refusal: null, blocked, withheld, noFit };
   }
 
   extensionPlan(): ExtensionPlan | null {
@@ -2669,6 +2817,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     start: Pose16,
     moves: ReadonlyArray<TrackMove>,
     heights: RunHeights,
+    replaces: ReadonlySet<number> = NO_PLACEMENTS,
   ): { readonly change: TrackChange; readonly end: Pose16 } {
     const { placed, end } = layMoves(start, moves);
     const entries: Placed[] = [];
@@ -2682,14 +2831,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         rise: heights.rise[i] ?? 0,
       });
     });
-    return { change: this.appended(entries), end };
+    return { change: this.appended(entries, replaces), end };
   }
 
-  private appended(entries: ReadonlyArray<Placed>): TrackChange {
+  private appended(entries: ReadonlyArray<Placed>, replaces: ReadonlySet<number>): TrackChange {
+    const lift = [...replaces].toSorted((a, b) => a - b).map((p) => this.laidPiece(p));
+    const first = this.layout.count - lift.length;
     return {
-      lift: [],
+      lift,
       lay: entries.map((entry, i) => ({
-        index: this.layout.count + i,
+        index: first + i,
         piece: entry.part.catalogIndex,
         pose: entry.placement,
         yPlates: entry.yPlates,

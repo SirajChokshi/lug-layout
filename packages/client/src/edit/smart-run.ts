@@ -1,0 +1,549 @@
+import {
+  CLOSURE_BUDGET,
+  NO_OBSTACLE,
+  PROJECTED_ARC,
+  PROJECTED_DISTANCE,
+  PROJECTED_TANGENT,
+  PROJECTION_FLOATS,
+  PROJECTION_QUERY_FLOATS,
+  QUERY_FROM_ARC,
+  QUERY_TANGENT_HALF_SPAN,
+  QUERY_TO_ARC,
+  QUERY_X,
+  QUERY_Z,
+  RUN_CROSSING,
+  advance,
+  layMoves,
+  outlinesOverlap,
+  poseLdu,
+  runMoves,
+  shortClearClosure,
+  solveClosure,
+  studlessTopOf,
+  trackMove,
+  type ClosureResult,
+  type ClosureSite,
+  type FollowedRun,
+  type KitOutlines,
+  type RouteEnds,
+  type StrokeGoal,
+  type StrokePath,
+  type StrokeRouter,
+  type StrokeSite,
+  type TrackClearance,
+  type TrackMove,
+  type TrackPieceDef,
+  type TrackRun,
+} from "@brr/domain";
+import {
+  HALF_TURN_16,
+  ZETA16_ORDER,
+  composePose16,
+  normalizeHeading16,
+  pose16,
+  pose16Equals,
+  posesJoin16,
+  type Pose16,
+} from "@brr/math";
+import type { ClosureState, DragField, JoinWithheld } from "./track-drag.ts";
+
+export interface SmartFit {
+  readonly catalogIndex: number;
+  readonly piece: TrackPieceDef;
+  readonly placement: Pose16;
+  readonly replaces: ReadonlySet<number>;
+  readonly carries: RouteEnds;
+  readonly outline: Float64Array;
+  readonly centreX: number;
+  readonly centreZ: number;
+}
+
+export interface SmartParts {
+  crossingsNear(placement: number): ReadonlyArray<SmartFit>;
+}
+
+export interface SmartStart {
+  readonly pose: Pose16;
+  readonly fixed: boolean;
+  readonly owner: number;
+}
+
+export interface SmartRoute {
+  readonly start: Pose16;
+  readonly moves: ReadonlyArray<TrackMove>;
+  readonly blockedMove: TrackMove | null;
+  readonly blocker: number;
+  readonly closure: ClosureState;
+  readonly withheld: JoinWithheld | null;
+  readonly replaces: ReadonlySet<number>;
+  readonly noFit: boolean;
+}
+
+interface CarriedEnds {
+  readonly entry: number;
+  readonly exit: number;
+  readonly entryPose: Pose16;
+  readonly entryArc: number;
+  readonly exitArc: number;
+}
+
+interface Lead {
+  readonly start: Pose16;
+  readonly moves: ReadonlyArray<TrackMove>;
+}
+
+interface Crossed {
+  readonly fit: SmartFit;
+  readonly start: Pose16;
+  readonly lead: ReadonlyArray<TrackMove>;
+  readonly move: TrackMove;
+  readonly exit: Pose16;
+  readonly exitArc: number;
+  readonly owner: number;
+}
+
+interface Composed {
+  readonly start: Pose16;
+  readonly moves: ReadonlyArray<TrackMove>;
+  readonly replaces: ReadonlySet<number>;
+  readonly anchor: Pose16;
+  readonly owner: number;
+}
+
+const MAX_SMART_PARTS = 8;
+const FITS_TRIED = 3;
+const JOIN_BACKOFF_PIECES = 4;
+const JOIN_SLACK_PIECES = 2;
+const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
+const HEADING_WEIGHT_PIECES_PER_RADIAN = 0.5;
+const CACHED_SOLVES = 512;
+const NO_REPLACED: ReadonlySet<number> = new Set();
+const NO_MOVES: ReadonlyArray<TrackMove> = [];
+
+function poseKey(pose: Pose16): string {
+  return `${normalizeHeading16(pose.heading)}:${pose.position.join(",")}`;
+}
+
+function movesKey(moves: ReadonlyArray<TrackMove>): string {
+  return moves.map((move) => `${move.piece.id}:${move.from}>${move.to}`).join("/");
+}
+
+function flipped(pose: Pose16): Pose16 {
+  return pose16(pose.position, pose.heading + HALF_TURN_16);
+}
+
+function angleBetween(a: number, b: number): number {
+  const d = a - b;
+  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
+
+function bounded<V>(cache: Map<string, V>, key: string, value: V): V {
+  if (cache.size >= CACHED_SOLVES) cache.clear();
+  cache.set(key, value);
+  return value;
+}
+
+export class SmartRun {
+  private readonly query = new Float64Array(PROJECTION_QUERY_FLOATS);
+  private readonly projection = new Float64Array(PROJECTION_FLOATS);
+  private readonly leads = new Map<string, TrackRun | null>();
+  private readonly wholes = new Map<string, ClosureResult>();
+  private readonly lifts = new Map<number, boolean>();
+  private readonly headingWeightLdu: number;
+  private solvedIn: DragField | null = null;
+
+  constructor(
+    private readonly router: StrokeRouter,
+    private readonly outlines: KitOutlines,
+    private readonly parts: SmartParts,
+    private readonly liftable: number,
+    private readonly canLift: (placement: number) => boolean,
+  ) {
+    this.headingWeightLdu = HEADING_WEIGHT_PIECES_PER_RADIAN * outlines.maxLengthLdu;
+  }
+
+  plan(
+    start: SmartStart,
+    stroke: StrokePath,
+    field: DragField,
+    followed: FollowedRun,
+    goal: StrokeGoal | null,
+  ): SmartRoute | null {
+    const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
+    if (first === null) return null;
+    if (field !== this.solvedIn) {
+      this.leads.clear();
+      this.wholes.clear();
+      this.solvedIn = field;
+    }
+    const { clearance, support } = field;
+    const base = clearance.count;
+    try {
+      let anchor = start.pose;
+      let owner = start.owner;
+      let fixed = start.fixed;
+      let fromArc = 0;
+      let runStart = start.pose;
+      const moves: TrackMove[] = [];
+      const replaces = new Set<number>();
+      let segment = followed;
+      let blocked: number | null = first;
+      for (let parts = 0; blocked !== null && parts < MAX_SMART_PARTS; parts++) {
+        const signature = `${poseKey(runStart)}|${movesKey(moves)}`;
+        const crossed = this.cross(blocked, anchor, fixed, owner, segment, fromArc, stroke, field, {
+          signature,
+          clearance,
+        });
+        if (!crossed) {
+          return {
+            start: runStart,
+            moves: [...moves, ...segment.moves],
+            blockedMove: segment.blocked,
+            blocker: this.mapped(segment.blocker, base),
+            closure: null,
+            withheld: null,
+            replaces: replaces.size === 0 ? NO_REPLACED : replaces,
+            noFit: true,
+          };
+        }
+        if (!fixed) runStart = crossed.start;
+        moves.push(...crossed.lead, crossed.move);
+        for (const placement of crossed.fit.replaces) replaces.add(placement);
+        anchor = crossed.exit;
+        owner = crossed.owner;
+        fixed = true;
+        fromArc = crossed.exitArc;
+        const site: StrokeSite = { clearance, support, startOwner: owner };
+        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        blocked =
+          segment.blocker >= 0 && segment.blocker < base
+            ? this.liftedAt(field, segment.blocker, replaces)
+            : null;
+      }
+      return this.finish(
+        { start: runStart, moves, replaces, anchor, owner },
+        segment,
+        stroke,
+        field,
+        goal,
+        base,
+      );
+    } finally {
+      clearance.truncate(base);
+    }
+  }
+
+  private finish(
+    composed: Composed,
+    segment: FollowedRun,
+    stroke: StrokePath,
+    field: DragField,
+    goal: StrokeGoal | null,
+    base: number,
+  ): SmartRoute {
+    const { start, moves, replaces, anchor, owner } = composed;
+    const route = (
+      laid: ReadonlyArray<TrackMove>,
+      blockedMove: TrackMove | null,
+      blocker: number,
+      closure: ClosureState,
+      withheld: JoinWithheld | null,
+    ): SmartRoute => ({
+      start,
+      moves: laid,
+      blockedMove,
+      blocker: this.mapped(blocker, base),
+      closure,
+      withheld,
+      replaces: laid.length === 0 ? NO_REPLACED : replaces,
+      noFit: false,
+    });
+    if (!goal)
+      return route([...moves, ...segment.moves], segment.blocked, segment.blocker, null, null);
+    const { clearance, support } = field;
+    const site: StrokeSite = { clearance, support, startOwner: owner };
+    if (segment.joined) {
+      const top = this.router.studlessScan(anchor, segment.moves, site, goal.owner).blocker;
+      if (top === NO_OBSTACLE)
+        return route([...moves, ...segment.moves], null, NO_OBSTACLE, "exact", null);
+      return route([...moves, ...segment.moves.slice(0, -1)], null, top, "blocked", "unsupported");
+    }
+    const signature = `${poseKey(start)}|${movesKey(moves)}`;
+    const join = this.router.join(anchor, stroke, segment, goal, site, (closureSite) =>
+      this.closeWhole(anchor, goal.pose, closureSite, signature),
+    );
+    switch (join.kind) {
+      case "exact":
+        return route([...moves, ...join.moves], null, NO_OBSTACLE, "exact", null);
+      case "blocked":
+        if (studlessTopOf(join.blocker) !== NO_OBSTACLE) {
+          return route(
+            [...moves, ...segment.moves],
+            segment.blocked,
+            join.blocker,
+            "blocked",
+            "unsupported",
+          );
+        }
+        return route(NO_MOVES, null, join.blocker, "blocked", null);
+      case "impossible":
+      case "limit":
+        return route(NO_MOVES, null, NO_OBSTACLE, join.kind, null);
+      default: {
+        const unhandled: never = join;
+        throw new Error(`unhandled join ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private closeWhole(
+    from: Pose16,
+    goal: Pose16,
+    site: ClosureSite,
+    signature: string,
+  ): ClosureResult {
+    const key = `${signature}|${poseKey(from)}>${poseKey(goal)}|${site.startOwner}|${site.goalOwner}`;
+    const known = this.wholes.get(key);
+    if (known) return known;
+    return bounded(
+      this.wholes,
+      key,
+      solveClosure(this.outlines.kit, from, goal, CLOSURE_BUDGET, site),
+    );
+  }
+
+  private mapped(blocker: number, base: number): number {
+    return blocker >= base ? RUN_CROSSING : blocker;
+  }
+
+  private liftedAt(
+    field: DragField,
+    blocker: number,
+    replaced: ReadonlySet<number>,
+  ): number | null {
+    const placement = field.placementOf(blocker);
+    if (placement === null || placement >= this.liftable || replaced.has(placement)) return null;
+    return this.liftableCached(placement) ? placement : null;
+  }
+
+  private liftableCached(placement: number): boolean {
+    const known = this.lifts.get(placement);
+    if (known !== undefined) return known;
+    const lifts = this.canLift(placement);
+    this.lifts.set(placement, lifts);
+    return lifts;
+  }
+
+  private cross(
+    blocked: number,
+    anchor: Pose16,
+    fixed: boolean,
+    owner: number,
+    segment: FollowedRun,
+    fromArc: number,
+    stroke: StrokePath,
+    field: DragField,
+    { signature, clearance }: { readonly signature: string; readonly clearance: TrackClearance },
+  ): Crossed | null {
+    for (const fit of this.ranked(blocked, stroke, fromArc)) {
+      if (![...fit.replaces].every((placement) => this.liftableCached(placement))) continue;
+      const ends = this.carriedEnds(fit, stroke, fromArc);
+      const id = clearance.add(fit.outline);
+      const lead = fixed
+        ? this.leadFrom(anchor, owner, segment, fit, ends, id, field, signature)
+        : this.leadBack(ends, id, stroke, field);
+      const move = lead ? trackMove(fit.piece, ends.entry, ends.exit) : null;
+      const laid = lead && move ? layMoves(lead.start, [...lead.moves, move]) : null;
+      const placed = laid?.placed[laid.placed.length - 1];
+      if (!lead || !move || !laid || !placed || !pose16Equals(placed.placement, fit.placement)) {
+        clearance.truncate(id);
+        continue;
+      }
+      this.addMoves(clearance, lead.start, lead.moves);
+      return {
+        fit,
+        start: lead.start,
+        lead: lead.moves,
+        move,
+        exit: laid.end,
+        exitArc: ends.exitArc,
+        owner: id,
+      };
+    }
+    return null;
+  }
+
+  private ranked(blocked: number, stroke: StrokePath, fromArc: number): ReadonlyArray<SmartFit> {
+    const scored = this.parts.crossingsNear(blocked).map((fit) => {
+      this.project(stroke, fit.centreX, fit.centreZ, fromArc);
+      const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
+      const distance = this.projection[PROJECTED_DISTANCE] ?? Number.POSITIVE_INFINITY;
+      const local = fit.piece.connectors[fit.carries[1]];
+      const along = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
+      const error = Number.isNaN(tangent)
+        ? 0
+        : Math.min(angleBetween(along, tangent), angleBetween(along + Math.PI, tangent));
+      return { fit, cost: distance + this.headingWeightLdu * error };
+    });
+    return scored
+      .toSorted((a, b) => a.cost - b.cost)
+      .slice(0, FITS_TRIED)
+      .map(({ fit }) => fit);
+  }
+
+  private carriedEnds(fit: SmartFit, stroke: StrokePath, fromArc: number): CarriedEnds {
+    const [a, b] = fit.carries;
+    const poseA = this.connectorPose(fit, a);
+    const poseB = this.connectorPose(fit, b);
+    const arcA = this.arcOf(stroke, poseA, fromArc);
+    const arcB = this.arcOf(stroke, poseB, fromArc);
+    return arcA <= arcB
+      ? { entry: a, exit: b, entryPose: poseA, entryArc: arcA, exitArc: arcB }
+      : { entry: b, exit: a, entryPose: poseB, entryArc: arcB, exitArc: arcA };
+  }
+
+  private connectorPose(fit: SmartFit, connector: number): Pose16 {
+    const local = fit.piece.connectors[connector];
+    if (!local) throw new RangeError(`${fit.piece.id} has no connector ${connector}`);
+    return composePose16(fit.placement, local);
+  }
+
+  private arcOf(stroke: StrokePath, pose: Pose16, fromArc: number): number {
+    const at = poseLdu(pose);
+    this.project(stroke, at.x, at.z, fromArc);
+    return this.projection[PROJECTED_ARC] ?? fromArc;
+  }
+
+  private project(stroke: StrokePath, x: number, z: number, fromArc: number): void {
+    const query = this.query;
+    query[QUERY_X] = x;
+    query[QUERY_Z] = z;
+    query[QUERY_FROM_ARC] = fromArc;
+    query[QUERY_TO_ARC] = stroke.length;
+    query[QUERY_TANGENT_HALF_SPAN] = this.outlines.maxLengthLdu / 2;
+    stroke.project(query, this.projection);
+  }
+
+  private leadFrom(
+    anchor: Pose16,
+    owner: number,
+    segment: FollowedRun,
+    fit: SmartFit,
+    ends: CarriedEnds,
+    goalOwner: number,
+    field: DragField,
+    signature: string,
+  ): Lead | null {
+    const { outlines } = this;
+    const { clearance, support } = field;
+    const mark = clearance.count;
+    const poses: Pose16[] = [anchor];
+    try {
+      let pose = anchor;
+      let clear = segment.moves.length;
+      for (let i = 0; i < segment.moves.length; i++) {
+        const move = segment.moves[i];
+        if (!move) continue;
+        const frame = outlines.frameFor(move);
+        const entry = poseLdu(pose);
+        if (
+          clear === segment.moves.length &&
+          outlinesOverlap(
+            outlines.outline(frame, pose.heading),
+            entry.x,
+            entry.z,
+            fit.outline,
+            0,
+            0,
+          )
+        ) {
+          clear = i;
+        }
+        outlines.addTo(clearance, frame, pose.heading, entry.x, entry.z);
+        pose = advance(pose, move);
+        poses.push(pose);
+      }
+      const prefix = movesKey(segment.moves);
+      const lowest = Math.max(0, clear - JOIN_BACKOFF_PIECES);
+      for (let k = clear; k >= lowest; k--) {
+        clearance.truncate(mark + k);
+        const from = poses[k];
+        if (!from) continue;
+        const remaining = Math.max(0, ends.entryArc - (segment.progressLdu[k] ?? 0));
+        const maxPieces = Math.ceil(remaining / outlines.minLengthLdu) + JOIN_SLACK_PIECES;
+        const startOwner = k === 0 ? owner : mark + k - 1;
+        const key = `${signature}|${poseKey(anchor)}|${prefix}#${k}>${poseKey(ends.entryPose)}#${maxPieces}`;
+        let run = this.leads.get(key);
+        if (run === undefined) {
+          run = bounded(
+            this.leads,
+            key,
+            shortClearClosure(
+              outlines.kit,
+              from,
+              ends.entryPose,
+              { clearance, support, outlines, startOwner, goalOwner },
+              maxPieces,
+            ),
+          );
+        }
+        if (run)
+          return {
+            start: anchor,
+            moves: [...segment.moves.slice(0, k), ...runMoves(outlines.kit, run)],
+          };
+      }
+      return null;
+    } finally {
+      clearance.truncate(mark);
+    }
+  }
+
+  private leadBack(
+    ends: CarriedEnds,
+    owner: number,
+    stroke: StrokePath,
+    field: DragField,
+  ): Lead | null {
+    const { clearance, support } = field;
+    const back = this.router.follow(
+      ends.entryPose,
+      stroke.reversedUntil(ends.entryArc),
+      { clearance, support, startOwner: owner },
+      null,
+    );
+    let end = ends.entryPose;
+    for (const move of back.moves) end = advance(end, move);
+    const forward: TrackMove[] = [];
+    for (let i = back.moves.length - 1; i >= 0; i--) {
+      const move = back.moves[i];
+      const mirrored = move ? this.reversedMove(move) : null;
+      if (!mirrored) return null;
+      forward.push(mirrored);
+    }
+    const start = flipped(end);
+    return posesJoin16(layMoves(start, forward).end, ends.entryPose)
+      ? { start, moves: forward }
+      : null;
+  }
+
+  private reversedMove(move: TrackMove): TrackMove | null {
+    for (const frame of this.outlines.frames) {
+      if (normalizeHeading16(frame.turn + move.turn) === 0) return frame.move;
+    }
+    return null;
+  }
+
+  private addMoves(
+    clearance: TrackClearance,
+    start: Pose16,
+    moves: ReadonlyArray<TrackMove>,
+  ): void {
+    let pose = start;
+    for (const move of moves) {
+      const entry = poseLdu(pose);
+      this.outlines.addTo(clearance, this.outlines.frameFor(move), pose.heading, entry.x, entry.z);
+      pose = advance(pose, move);
+    }
+  }
+}
