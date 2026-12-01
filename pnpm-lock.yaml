@@ -251,6 +251,8 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
 
+  packages/layout-wasm: {}
+
   packages/math:
     devDependencies:
       '@brr/config':
