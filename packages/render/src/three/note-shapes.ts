@@ -11,10 +11,9 @@ import {
   Vector2,
 } from "three/webgpu";
 import type { NoteArea, NotePath, NoteShapes } from "../scene-backend.ts";
+import { NOTE_FILL_RENDER_ORDER, NOTE_LINE_RENDER_ORDER } from "./render-orders.ts";
 
 const FILL_OPACITY = 0.3;
-const FILL_RENDER_ORDER = 2;
-const LINE_RENDER_ORDER = 3;
 const FLOATS_PER_VERTEX = 3;
 const FLOATS_PER_POINT = 2;
 const VERTICES_PER_SEGMENT = 2;
@@ -72,8 +71,8 @@ export class NoteShapeLayer {
       object.frustumCulled = false;
       object.visible = false;
     }
-    this.fills.renderOrder = FILL_RENDER_ORDER;
-    this.lines.renderOrder = LINE_RENDER_ORDER;
+    this.fills.renderOrder = NOTE_FILL_RENDER_ORDER;
+    this.lines.renderOrder = NOTE_LINE_RENDER_ORDER;
   }
 
   set(shapes: NoteShapes): void {
