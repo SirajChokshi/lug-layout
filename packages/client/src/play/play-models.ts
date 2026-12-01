@@ -1,6 +1,7 @@
 import type { PartAsset, PartModel } from "@brr/catalog";
 import type { MergedParts } from "../edit/merged-parts.ts";
 import { instanceBoxes, vehicleTop } from "../running-gear/instance-boxes.ts";
+import { obsoleteMagnets } from "../running-gear/obsolete-magnets.ts";
 import type { GearModelSource } from "../running-gear/running-gear-editor.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 
@@ -46,6 +47,7 @@ export function playModel(
       sha256: identity.sha256,
       vehicles: model.vehicles,
       instanceBoxes: instanceBoxes(model, modelBundle),
+      obsoleteMagnets: obsoleteMagnets(model, modelBundle),
     },
   };
 }
