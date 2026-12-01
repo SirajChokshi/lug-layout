@@ -81,6 +81,7 @@ export interface TrackPieceView {
   readonly connectors: number;
   readonly mirror: string | null;
   readonly blocked: TrackBlockView | null;
+  readonly offJointStuds: number | null;
 }
 
 export interface TrackView {
@@ -1348,6 +1349,7 @@ export class TrackEditSession implements ITrackEditSession {
             ? track.pieceSet.element(mirror.catalogIndex).title
             : BLUEPRINT_LABELS[mirror.blueprint],
       blocked: held.blocked,
+      offJointStuds: held.snap?.offJointStuds ?? null,
     };
   }
 

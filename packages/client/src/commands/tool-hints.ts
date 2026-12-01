@@ -333,20 +333,27 @@ function extendView(extend: TrackExtendView, released: Omit<HintView, "hints"> |
   };
 }
 
+function outOfStepText(offJointStuds: number): string {
+  const studs = studsText(offJointStuds * STUD_LDU);
+  return `the other track is ${studs} ${studs === "1" ? "stud" : "studs"} out of step, so it can't join both`;
+}
+
 function heldPieceView(track: TrackView): HintView | null {
   const held = track.held;
   if (!held) return null;
   const { blocked } = held;
+  const fit = blocked
+    ? `would ${trackBlockText(blocked)}`
+    : held.replaces > 0
+      ? `replaces ${pieces(held.replaces)}`
+      : held.snapped
+        ? "attaches exactly"
+        : null;
+  const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
   return {
-    tone: blocked ? "warn" : "place",
+    tone: blocked || outOfStep !== null ? "warn" : "place",
     title: `Holding ${held.label}`,
-    detail: blocked
-      ? `would ${trackBlockText(blocked)}`
-      : held.replaces > 0
-        ? `replaces ${pieces(held.replaces)}`
-        : held.snapped
-          ? "attaches exactly"
-          : null,
+    detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
     hints: [
       gesture("Click", blocked ? "refused here" : "lay it"),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),

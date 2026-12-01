@@ -10996,10 +10996,10 @@ it("starts a drag from an open end of a user's own track file pressed ahead of i
   });
 }, 120_000);
 
-function twoStraightsAt(z: number): ReadonlyArray<string> {
+function twoStraightsAt(z: number, alongLdu = 0): ReadonlyArray<string> {
   return [
-    `1 16 -160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
-    `1 16 160 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 ${alongLdu - 160} 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 ${alongLdu + 160} 0 ${z} 1 0 0 0 1 0 0 0 1 74746.dat`,
   ];
 }
 
@@ -11036,6 +11036,40 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
     undo: "lay 4 pieces in place of 4",
   });
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
+it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const linesApartLdu = 640;
+  const near = -linesApartLdu / 2;
+  const far = linesApartLdu / 2;
+  const staggerLdu = ONE_STRAIGHT_LDU / 2;
+  const file = await importUserFile(
+    editor,
+    "my-staggered-double-track.ldr",
+    userRoadFile("my-staggered-double-track.ldr", [
+      ...twoStraightsAt(near),
+      ...twoStraightsAt(far, staggerLdu),
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runLdu = BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  const westEnd = (z: number) =>
+    Math.min(...editor.dump().trackEnds.flatMap((end) => (end.zLdu === z ? [end.xLdu] : [])));
+  const nearStart = westEnd(near);
+  const farStart = westEnd(far);
+  trackDrawer(editor, backend)([nearStart, near], [nearStart - runLdu, near]);
+  trackDrawer(editor, backend)([farStart, far], [farStart - runLdu, far]);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const details = [heldDetail(editor, backend, [nearStart - runLdu + 2 * ONE_STRAIGHT_LDU, near])];
+  for (let place = 1; place < BLUEPRINT_RUN_STRAIGHTS; place++) {
+    editor.cycleConnector();
+    details.push(toolHints(editor.snapshot()).detail);
+  }
+  const outOfStep = `; the other track is ${Math.abs(farStart - nearStart) / STUD_LDU} studs out of step, so it can't join both`;
+
+  expect(details.filter((detail) => !detail?.endsWith(outOfStep))).toEqual([]);
+  expect(details.some((detail) => detail?.startsWith("replaces 4 pieces"))).toBe(false);
 }, 120_000);
 
 const PASSING_LOOP_SCENE = new URL(

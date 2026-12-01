@@ -482,6 +482,7 @@ export interface PieceSnap {
   readonly misses: ReadonlyArray<number>;
   readonly replaces: ReadonlySet<number>;
   readonly ends: InsertionEnds | null;
+  readonly offJointStuds: number | null;
 }
 
 export interface SwitchThrow {
@@ -2571,6 +2572,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       misses: this.stableMisses(misses),
       replaces: NO_PLACEMENTS,
       ends: null,
+      offJointStuds: null,
     };
   }
 
@@ -2613,7 +2615,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const chosen = ranked[normalizeConnector(choice, ranked.length)]?.insertion;
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
-    return { placement, yPlates, end: null, joins, misses: NO_MISSES, replaces, ends };
+    const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
+      const off = insertion.offJointStuds;
+      return off !== null && (nearest === null || off < nearest) ? off : nearest;
+    }, null);
+    return {
+      placement,
+      yPlates,
+      end: null,
+      joins,
+      misses: NO_MISSES,
+      replaces,
+      ends,
+      offJointStuds,
+    };
   }
 
   private arrangementCentre(
