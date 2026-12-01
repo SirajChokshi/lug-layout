@@ -368,6 +368,7 @@ import type {
   ModelImportNotice,
   PlanContents,
   PlanImport,
+  PlanOpening,
   StoredContents,
   StoredPlan,
   WorldContents,
@@ -1336,6 +1337,14 @@ function remedy(action: GroupAction, other: string): string {
   return action === "delete"
     ? `Delete ${other} first, or select it too.`
     : `Select ${other} too to take it along.`;
+}
+
+function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): string {
+  return [refId, colorId, x, z, yPlates, rot].join(" ");
+}
+
+function laidPieceKey({ ref, heading, position, yPlates, rise }: TrackRecordV2): string {
+  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0]);
 }
 
 function samePose(a: PlacementPose, b: PlacementPose): boolean {
@@ -6718,14 +6727,17 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards }: StoredPlan): Promise<ReadonlyArray<Issue>> {
+  async addPlan({ plan, shards }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
-    if (!stored.ok) return stored.issues;
+    if (!stored.ok) return { kind: "refused", issues: stored.issues };
     const { models, pieces } = stored.value;
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };
     const refusal = this.groupRefusal(this.pasteEdit(models, pieces), targets);
-    if (refusal) return [{ path: plan.name, message: refusal.reason }];
+    if (refusal) {
+      if (this.holdsExactly(modelPoses, worldTrack(shards))) return { kind: "present" };
+      return { kind: "refused", issues: [{ path: plan.name, message: refusal.reason }] };
+    }
     const change = this.plans.addition(plan);
     const requests = modelPoses.map((to) => ({ placement: null, to: this.asNewPlacement(to) }));
     const opened = this.history.commit(
@@ -6736,7 +6748,20 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.show(opened, performance.now());
     if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
-    return [];
+    return { kind: "opened" };
+  }
+
+  private holdsExactly(
+    poses: ReadonlyArray<PlacementPose>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): boolean {
+    if (poses.length + track.length === 0) return false;
+    const placed = new Set(this.placed.models().map((model) => placementKey(poseOf(model))));
+    const laid = new Set(this.trackWorld.records().map(laidPieceKey));
+    return (
+      poses.every((pose) => placed.has(placementKey(pose))) &&
+      track.every((record) => laid.has(laidPieceKey(record)))
+    );
   }
 
   contents(): WorldContents {
