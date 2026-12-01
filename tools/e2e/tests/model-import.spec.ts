@@ -94,6 +94,44 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+const SELF_PLACING = "my-self-placing.ldr";
+
+function selfPlacing(): string {
+  return [
+    `0 FILE ${SELF_PLACING}`,
+    "0 A model that places itself",
+    `0 Name: ${SELF_PLACING}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 16 0 -24 0 1 0 0 0 1 0 0 0 1 ${SELF_PLACING}`,
+    "",
+  ].join("\n");
+}
+
+test("a model import that fails names its file, and the failure is gone once the next model imports", async ({
+  page,
+}) => {
+  const failing = test.info().outputPath(SELF_PLACING);
+  await writeFile(failing, selfPlacing());
+  const good = test.info().outputPath("custom-module.ldr");
+  await writeFile(good, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const failure = page.locator(".world-menu p.error");
+
+  await page.locator("input.model-file-import").setInputFiles(failing);
+  await expect(failure).toContainText(`importing ${SELF_PLACING} failed: `);
+  await expect(
+    page.locator(".toast", { hasText: `importing ${SELF_PLACING} failed: ` }),
+  ).toHaveCount(1);
+  const imported = await editor.importModel(good);
+
+  expect(imported.status, imported.text).toBe("placeable");
+  await expect(failure).toHaveCount(0);
+  await expect(page.locator(".toast", { hasText: " failed: " })).toHaveCount(0);
+});
+
 test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({
   page,
 }) => {

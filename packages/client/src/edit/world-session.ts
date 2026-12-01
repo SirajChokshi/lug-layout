@@ -400,6 +400,7 @@ export class WorldSession implements IWorldSession {
   private lease: WorldLease | null = null;
   private saveFailed = false;
   private lastSaveError: string | null = null;
+  private importFailure: string | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -1318,9 +1319,10 @@ export class WorldSession implements IWorldSession {
   }
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {
+    this.supersedeImportFailure();
     let outcome: ModelFileOutcome | null = null;
     await this.fileAction(
-      "model import",
+      `importing ${input.name}`,
       async () => {
         const sha256 = await contentSha256(input.bytes);
         const known = this.importedFiles.get(sha256);
@@ -1338,7 +1340,7 @@ export class WorldSession implements IWorldSession {
           this.importedFiles.set(sha256, file);
           if (this.state.storageError === null && stored?.number === undefined) {
             void this.fileAction(
-              "model import",
+              `storing ${file.name}`,
               () => this.repository.putImportedFile(file),
               true,
               false,
@@ -1350,7 +1352,15 @@ export class WorldSession implements IWorldSession {
       true,
       false,
     );
+    if (outcome === null) this.importFailure = this.state.fileError;
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  private supersedeImportFailure(): void {
+    if (this.importFailure !== null && this.state.fileError === this.importFailure) {
+      this.update({ fileError: null });
+    }
+    this.importFailure = null;
   }
 
   async addFrameVariant(

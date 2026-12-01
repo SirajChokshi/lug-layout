@@ -5963,7 +5963,7 @@ it("stops showing a builder's import as in progress once it fails, as when the p
     imported: false,
     first: [["progress", "Importing my-tree.ldr…"]],
     modelImport: null,
-    shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
+    shown: [["error", expect.stringMatching(/^importing my-tree\.ldr failed: .* 500$/u)]],
   });
 }, 120_000);
 
