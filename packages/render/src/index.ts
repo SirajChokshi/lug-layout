@@ -9,6 +9,7 @@ export type {
   FrameStats,
   GeometrySet,
   GhostGlyphs,
+  GhostSideMarks,
   GhostSprite,
   GhostTone,
   GhostVerdict,
@@ -54,6 +55,8 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   RAY_FLOATS,
+  SIDE_MARK_HOLE,
+  SIDE_MARK_PIN,
 } from "./scene-backend.ts";
 export type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "./plan-scene.ts";
 export {

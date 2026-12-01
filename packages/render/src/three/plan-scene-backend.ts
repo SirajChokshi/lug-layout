@@ -50,6 +50,7 @@ import {
   type ChunkInstances,
   type EdgeMarker,
   type GhostGlyphs,
+  type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
@@ -325,6 +326,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private heldSprite: number | null = null;
   private heldModel: ChunkInstances | null = null;
   private heldGlyphs: GhostGlyphs | null = null;
+  private heldSides: GhostSideMarks | null = null;
   private heldStale = false;
   private heldComplete = false;
   private readonly memberSlots: AtlasSlot[] = [];
@@ -343,10 +345,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.root.add(this.held.group);
   }
 
-  hold(sprite: number | null): void {
+  hold(sprite: number | null, sides: GhostSideMarks | null = null): void {
     this.heldSprite = sprite;
     this.heldModel = null;
     this.heldGlyphs = null;
+    this.heldSides = sides;
     this.restartHeld();
   }
 
@@ -354,6 +357,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.heldSprite = null;
     this.heldModel = model;
     this.heldGlyphs = glyphs;
+    this.heldSides = null;
     this.restartHeld();
   }
 
@@ -538,6 +542,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         marks: this.memberMarks,
       },
       this.atlas.pages,
+      this.heldSides,
     );
   }
 

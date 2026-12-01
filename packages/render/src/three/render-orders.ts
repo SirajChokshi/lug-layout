@@ -11,5 +11,7 @@ export const NOTE_LINE_RENDER_ORDER = 3;
 export const GHOST_HIT_RENDER_ORDER = 3;
 export const HELD_HALO_RENDER_ORDER = 3.25;
 export const HELD_INK_RENDER_ORDER = 3.5;
+export const HELD_SIDE_HALO_RENDER_ORDER = 3.625;
+export const HELD_SIDE_INK_RENDER_ORDER = 3.75;
 export const TRACK_END_GROUP_ORDER = 3;
 export const TRACK_END_RENDER_ORDER = 3;

@@ -31,6 +31,8 @@ import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
+  SIDE_MARK_PIN,
+  type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
@@ -38,6 +40,8 @@ import {
   HELD_GLYPH_RENDER_ORDER,
   HELD_HALO_RENDER_ORDER,
   HELD_INK_RENDER_ORDER,
+  HELD_SIDE_HALO_RENDER_ORDER,
+  HELD_SIDE_INK_RENDER_ORDER,
 } from "./render-orders.ts";
 
 export const GLYPH_AFFINE_FLOATS = 6;
@@ -54,6 +58,28 @@ const WARNED_WASH_SRGB = 0xf0b400;
 const WARNED_INK_SRGB = 0x9a5b00;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
+const SIDE_SRGB = 0x1d63c9;
+const SIDE_INK_HALF_WIDTH_PX = 1.5;
+const SIDE_HALO_HALF_WIDTH_PX = 3.5;
+const PIN_LENGTH_PX = 12;
+const HOLE_HALF_WIDTH_PX = 6;
+const HOLE_DEPTH_PX = 8;
+const STROKE_FLOATS = 4;
+const PIN_STROKES = Float32Array.of(0, 0, 0, PIN_LENGTH_PX);
+const HOLE_STROKES = Float32Array.of(
+  -HOLE_HALF_WIDTH_PX,
+  0,
+  -HOLE_HALF_WIDTH_PX,
+  -HOLE_DEPTH_PX,
+  -HOLE_HALF_WIDTH_PX,
+  -HOLE_DEPTH_PX,
+  HOLE_HALF_WIDTH_PX,
+  -HOLE_DEPTH_PX,
+  HOLE_HALF_WIDTH_PX,
+  -HOLE_DEPTH_PX,
+  HOLE_HALF_WIDTH_PX,
+  0,
+);
 const SEGMENT_FLOATS = 4;
 const VEC4 = 4;
 const HELD_GLYPH_OPACITY = 0.85;
@@ -74,6 +100,9 @@ const GLYPH_TINT = 4;
 const SEGMENT_ATTRIBUTES = ["heldSegment", "heldInk"] as const;
 const SEGMENT_AT = 0;
 const SEGMENT_INK = 1;
+const SIDE_ATTRIBUTES = ["sideFrom", "sideTo"] as const;
+const SIDE_FROM = 0;
+const SIDE_TO = 1;
 
 const TONE_INK: Readonly<Record<GhostTone, number>> = {
   fits: INK_SRGB,
@@ -215,7 +244,9 @@ class InstanceBuffers {
   }
 }
 
-function segmentMaterial(
+function strokeMaterial(
+  a: Node<"vec2">,
+  b: Node<"vec2">,
   halfWidthPx: number,
   color: Node<"vec3">,
   lduPerPx: Node<"float">,
@@ -227,9 +258,6 @@ function segmentMaterial(
     side: DoubleSide,
   });
   const corner = positionGeometry.xz;
-  const segment = attribute("heldSegment", "vec4");
-  const a = segment.xy;
-  const b = segment.zw;
   const along = normalize(b.sub(a));
   const across = vec2(along.y.negate(), along.x);
   const half = lduPerPx.mul(halfWidthPx);
@@ -239,6 +267,43 @@ function segmentMaterial(
   material.positionNode = vec3(point.x, 0, point.y);
   material.colorNode = color;
   return material;
+}
+
+function segmentMaterial(
+  halfWidthPx: number,
+  color: Node<"vec3">,
+  lduPerPx: Node<"float">,
+): MeshBasicNodeMaterial {
+  const segment = attribute("heldSegment", "vec4");
+  return strokeMaterial(segment.xy, segment.zw, halfWidthPx, color, lduPerPx);
+}
+
+function sideMaterial(
+  halfWidthPx: number,
+  color: Node<"vec3">,
+  lduPerPx: Node<"float">,
+): MeshBasicNodeMaterial {
+  const from = attribute("sideFrom", "vec4");
+  const to = attribute("sideTo", "vec4");
+  return strokeMaterial(
+    from.xy.add(from.zw.mul(lduPerPx)),
+    to.xy.add(to.zw.mul(lduPerPx)),
+    halfWidthPx,
+    color,
+    lduPerPx,
+  );
+}
+
+function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
+  return sides.kind[mark] === SIDE_MARK_PIN ? PIN_STROKES : HOLE_STROKES;
+}
+
+function sideStrokes(sides: GhostSideMarks | null): number {
+  let count = 0;
+  for (let mark = 0; mark < (sides?.count ?? 0); mark++) {
+    if (sides) count += strokesOf(sides, mark).length / STROKE_FLOATS;
+  }
+  return count;
 }
 
 function glyphMaterial(
@@ -314,6 +379,17 @@ export class HeldGlyph {
     ),
     HELD_INK_RENDER_ORDER,
   );
+  private readonly sides = new InstanceBuffers(SIDE_ATTRIBUTES);
+  private readonly sideHalo = overlayMesh(
+    this.sides.geometry,
+    sideMaterial(SIDE_HALO_HALF_WIDTH_PX, linearRgb(HALO_SRGB), this.lduPerPxAndTint.x),
+    HELD_SIDE_HALO_RENDER_ORDER,
+  );
+  private readonly sideInk = overlayMesh(
+    this.sides.geometry,
+    sideMaterial(SIDE_INK_HALF_WIDTH_PX, linearRgb(SIDE_SRGB), this.lduPerPxAndTint.x),
+    HELD_SIDE_INK_RENDER_ORDER,
+  );
   private readonly pages: Array<PageGlyphs | undefined> = [];
   private perPage = new Uint32Array(1);
   private readonly pose = new Float64Array(4);
@@ -331,9 +407,14 @@ export class HeldGlyph {
     return this.shown;
   }
 
-  show(members: HeldMembers, atlasPages: ReadonlyArray<AtlasPage>): void {
+  show(
+    members: HeldMembers,
+    atlasPages: ReadonlyArray<AtlasPage>,
+    sides: GhostSideMarks | null = null,
+  ): void {
     this.showGlyphs(members, atlasPages);
     this.showOutlines(members);
+    this.showSides(sides);
     this.shown = members.count > 0;
     this.group.updateMatrixWorld(true);
     this.reveal();
@@ -343,6 +424,8 @@ export class HeldGlyph {
     for (const page of this.pages) if (page) page.mesh.visible = false;
     this.halo.visible = false;
     this.inked.visible = false;
+    this.sideHalo.visible = false;
+    this.sideInk.visible = false;
     this.shown = false;
     this.reveal();
   }
@@ -503,6 +586,49 @@ export class HeldGlyph {
     this.segments.commit(total);
     this.halo.visible = true;
     this.inked.visible = true;
+  }
+
+  private showSides(sides: GhostSideMarks | null): void {
+    const total = sideStrokes(sides);
+    if (!sides || total === 0) {
+      this.sideHalo.visible = false;
+      this.sideInk.visible = false;
+      return;
+    }
+    if (this.sides.reserve(total)) {
+      this.sideHalo.geometry = this.sides.geometry;
+      this.sideInk.geometry = this.sides.geometry;
+    }
+    if (!this.sideHalo.parent) this.group.add(this.sideHalo, this.sideInk);
+    const from = this.sides.data[SIDE_FROM];
+    const to = this.sides.data[SIDE_TO];
+    if (!from || !to) return;
+    let at = 0;
+    for (let mark = 0; mark < sides.count; mark++) {
+      const x = sides.x[mark] ?? 0;
+      const z = sides.z[mark] ?? 0;
+      const outX = sides.outwardX[mark] ?? 0;
+      const outZ = sides.outwardZ[mark] ?? 0;
+      const strokes = strokesOf(sides, mark);
+      for (let k = 0; k < strokes.length; k += STROKE_FLOATS) {
+        const acrossFrom = strokes[k] ?? 0;
+        const outFrom = strokes[k + 1] ?? 0;
+        const acrossTo = strokes[k + 2] ?? 0;
+        const outTo = strokes[k + 3] ?? 0;
+        from[at] = x;
+        from[at + 1] = z;
+        from[at + 2] = outX * outFrom - outZ * acrossFrom;
+        from[at + 3] = outZ * outFrom + outX * acrossFrom;
+        to[at] = x;
+        to[at + 1] = z;
+        to[at + 2] = outX * outTo - outZ * acrossTo;
+        to[at + 3] = outZ * outTo + outX * acrossTo;
+        at += VEC4;
+      }
+    }
+    this.sides.commit(total);
+    this.sideHalo.visible = true;
+    this.sideInk.visible = true;
   }
 
   private position(): void {

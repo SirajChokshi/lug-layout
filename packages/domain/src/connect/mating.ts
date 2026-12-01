@@ -7,6 +7,7 @@ import {
   AXIS_POS_X,
   AXIS_POS_Y,
   AXIS_POS_Z,
+  GENDER_MALE,
 } from "./connector-table.ts";
 import {
   CAP_FAR,
@@ -190,6 +191,10 @@ export class SnapMating {
       return true;
     });
     return { spins: !locked, axis: axisLine(maleAxis), freeAboutVertical: !inserted };
+  }
+
+  widest(shape: number, gender: number): number {
+    return gender === GENDER_MALE ? this.widestMale(shape) : this.widestFemale(shape);
   }
 
   private widestMale(shape: number): number {
