@@ -99,6 +99,8 @@ export class TrackEndFinder implements PartnerNamingFinder {
 
   placedChanged(): void {}
 
+  pinModels(): void {}
+
   proposeOnLattice(
     model: ModelConnectors,
     window: SnapWindow,
