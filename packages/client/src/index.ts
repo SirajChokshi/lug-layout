@@ -197,6 +197,9 @@ export {
   NOT_YET_ASSIGNED,
   UNCHECKED_PLAN_RULES,
   buildableAsPlanned,
+  issueTally,
+  issueTallyText,
+  type IssueTally,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";
 export type {
