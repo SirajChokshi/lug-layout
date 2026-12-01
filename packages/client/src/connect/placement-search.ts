@@ -44,6 +44,7 @@ import { CellBounds, PosedCells, TurnedGrids, placeCell } from "./posed-cells.ts
 import type { IStudClearance } from "./stud-clearance.ts";
 import type { StudSolids } from "./stud-solids.ts";
 
+const POSE_WORDS = 4;
 const ORIGIN_INTS = 3;
 const X = 0;
 const Y = 1;
@@ -495,6 +496,8 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly verticalBox = new VerticalBox();
   private readonly grids = new TurnedGrids<FrozenVolumes>();
   private moving = NO_PLACEMENT;
+  private levelSlots = new Int32Array(0);
+  private levelPoses = new Int32Array(0);
   private withheld = NO_PLACEMENTS;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
@@ -910,6 +913,12 @@ export class PlacementSearch implements IPlacementSearch {
     counted.rot = rot;
     counted.yPlates = yPlates;
     const dyLdu = (yPlates - window.yPlates) * PLATE_LDU;
+    const across = 2 * window.cells + 1;
+    if (this.levelSlots.length < across * across) {
+      this.levelSlots = new Int32Array(across * across);
+      this.levelPoses = new Int32Array(across * across * POSE_WORDS);
+    }
+    let fresh = 0;
     for (let i = -window.cells; i <= window.cells; i++) {
       const dx = i * STUD_LDU;
       for (let j = -window.cells; j <= window.cells; j++) {
@@ -918,10 +927,23 @@ export class PlacementSearch implements IPlacementSearch {
         counted.x = window.x + dx;
         counted.z = window.z + dz;
         const slot = memo.slot(counted.x, counted.z, yPlates, rot);
-        if (memo.dense[slot] === UNKNOWN) {
-          memo.dense[slot] = this.solver.denseVotes(model, counted) + this.bridged(model, counted);
-        }
+        if (memo.dense[slot] !== UNKNOWN) continue;
+        memo.dense[slot] = this.solver.denseVotes(model, counted);
+        this.levelSlots[fresh] = slot;
+        this.levelPoses.set([counted.x, counted.z, yPlates, rot], fresh * POSE_WORDS);
+        fresh++;
       }
+    }
+    if (fresh === 0) return;
+    const bridged = this.holes.countPoses(
+      model,
+      this.levelPoses.subarray(0, fresh * POSE_WORDS),
+      this.moving === NO_PLACEMENT ? null : this.moving,
+    );
+    if (!bridged) return;
+    for (let k = 0; k < fresh; k++) {
+      const slot = this.levelSlots[k] ?? 0;
+      memo.dense[slot] = (memo.dense[slot] ?? 0) + (bridged[k] ?? 0);
     }
   }
 

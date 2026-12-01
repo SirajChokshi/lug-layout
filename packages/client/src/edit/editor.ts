@@ -1198,6 +1198,7 @@ function pinSeat(pin: Placeable, origin: ReadonlyArray<number>): LatticePose | n
 }
 const NO_PIN_POSES: ReadonlyArray<PlacementPose> = [];
 const NO_PIN_PLACEMENTS: ReadonlyArray<PinPlacement> = [];
+const PIN_OFFERS_REMEMBERED = 16;
 const NO_PIN_OFFERS: PinOffers = {
   counts: NO_BRIDGES,
   seated: NO_PIN_POSES,
@@ -1994,7 +1995,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private pinsStarted = false;
-  private pinOffersMemo: { readonly key: string; readonly offers: PinOffers } | null = null;
+  private readonly pinOffersMemo = new Map<string, PinOffers>();
+  private pinGateBumps = 0;
   private readonly framePoses: PlacementHandle[] = [];
 
   constructor(
@@ -4528,13 +4530,24 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
-    const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${this.search.revision()}`;
-    if (this.pinOffersMemo?.key === key) return this.pinOffersMemo.offers;
+    const worldRevision = this.search.revision() - this.pinGateBumps;
+    const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${worldRevision}`;
+    const known = this.pinOffersMemo.get(key);
+    if (known) return known;
     const pairs = this.holePins.pairs(connected.model, pose);
+    const before = this.search.revision();
     const offers =
       pairs.length === 0 ? NO_PIN_OFFERS : this.gatedPins(placeable, connected, pose, pairs);
-    this.pinOffersMemo = { key, offers };
-    if (offers.pending.length > 0) this.awaitPins(offers.pending);
+    this.pinGateBumps += this.search.revision() - before;
+    if (offers.pending.length > 0) {
+      this.awaitPins(offers.pending);
+      return offers;
+    }
+    if (this.pinOffersMemo.size >= PIN_OFFERS_REMEMBERED) {
+      const oldest = this.pinOffersMemo.keys().next().value;
+      if (oldest !== undefined) this.pinOffersMemo.delete(oldest);
+    }
+    this.pinOffersMemo.set(key, offers);
     return offers;
   }
 
@@ -4611,7 +4624,7 @@ export class Editor implements IEditor, IEditedWorld {
       .prepare(pins, (item) => this.studsLanding.get(item) ?? Promise.resolve())
       .then(
         () => {
-          this.pinOffersMemo = null;
+          this.pinOffersMemo.clear();
           const queued = this.queuedClick;
           if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
           else this.rehover();

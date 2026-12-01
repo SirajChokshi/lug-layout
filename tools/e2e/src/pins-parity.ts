@@ -8,6 +8,7 @@ const HIGH_WORD = 2 ** 32;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
+const POSE_WORDS = 4;
 
 const { values } = parseArgs({
   options: {
@@ -28,6 +29,11 @@ const Placement = v.object({
   yPlates: Whole,
   rot: Word,
 });
+const Counts = v.object({
+  poses: v.array(Whole),
+  near: v.object({ min: Triple, max: Triple }),
+  values: v.array(Word),
+});
 const ParityCase = v.object({
   name: v.string(),
   parts: v.array(v.object({ key: Whole, words: v.array(Word) })),
@@ -35,6 +41,7 @@ const ParityCase = v.object({
   held: v.nullable(Placement),
   near: v.object({ min: Triple, max: Triple }),
   out: v.array(Word),
+  counts: v.nullable(Counts),
 });
 const ParityRun = v.object({ protocol: Word, cases: v.array(ParityCase) });
 type ParityCase = v.InferOutput<typeof ParityCase>;
@@ -92,6 +99,11 @@ class RawLayout {
     return plugins;
   }
 
+  counts(length: number): Uint32Array {
+    const at = this.call("brr_layout_out") >>> 0;
+    return Uint32Array.from(new Uint32Array(this.memory.buffer, at, length));
+  }
+
   out(): Uint32Array {
     const at = this.call("brr_layout_out") >>> 0;
     const [completions = 0, unmet = 0] = new Uint32Array(
@@ -108,7 +120,12 @@ function halves(key: number): [number, number] {
   return [key % HIGH_WORD, Math.floor(key / HIGH_WORD)];
 }
 
-async function throughWasm(entry: ParityCase, protocol: number): Promise<Uint32Array> {
+interface Replayed {
+  readonly out: Uint32Array;
+  readonly counts: Uint32Array | null;
+}
+
+async function throughWasm(entry: ParityCase, protocol: number): Promise<Replayed> {
   const layout = await RawLayout.open(values.wasm);
   const speaks = layout.call("brr_layout_protocol");
   if (speaks !== protocol) {
@@ -167,7 +184,20 @@ async function throughWasm(entry: ParityCase, protocol: number): Promise<Uint32A
       )
     : layout.call("brr_layout_propose", ...entry.near.min, ...entry.near.max);
   if (completions < 0) throw new Error(`${entry.name}: propose answered ${completions}`);
-  return layout.out();
+  const out = layout.out();
+  const counted = entry.counts;
+  if (!held || !counted) return { out, counts: null };
+  const poses = layout.stageWords(counted.poses.map((word) => word >>> 0)) / POSE_WORDS;
+  const answered = layout.call(
+    "brr_layout_count_held_poses",
+    held.placement,
+    ...halves(held.part),
+    poses,
+    ...counted.near.min,
+    ...counted.near.max,
+  );
+  if (answered < 0) throw new Error(`${entry.name}: the batched count answered ${answered}`);
+  return { out, counts: layout.counts(answered) };
 }
 
 function firstDifference(a: ArrayLike<number>, b: ArrayLike<number>): number {
@@ -181,16 +211,23 @@ if (run.status !== 0) throw new Error(`pins-parity failed: ${run.stderr.toString
 const { protocol, cases: entries } = v.parse(ParityRun, JSON.parse(run.stdout.toString()));
 let different = 0;
 let words = 0;
+let counts = 0;
 for (const entry of entries) {
   const fromWasm = await throughWasm(entry, protocol);
-  const at = firstDifference(entry.out, fromWasm);
+  const at = firstDifference(entry.out, fromWasm.out);
+  const countsAt =
+    entry.counts && fromWasm.counts ? firstDifference(entry.counts.values, fromWasm.counts) : -1;
   words += entry.out.length;
-  if (at >= 0) different++;
+  counts += entry.counts?.values.length ?? 0;
+  if (at >= 0 || countsAt >= 0) different++;
+  const counted = entry.counts
+    ? `, batched count over ${entry.counts.values.length} poses ${countsAt < 0 ? "same" : `DIFFERENT at pose ${countsAt}`}`
+    : "";
   process.stdout.write(
-    `${at < 0 ? "same" : `DIFFERENT at word ${at}`}  ${entry.name}: ${entry.out[0] ?? 0} completions, ${entry.out[1] ?? 0} unmet, ${entry.out.length} words\n`,
+    `${at < 0 ? "same" : `DIFFERENT at word ${at}`}  ${entry.name}: ${entry.out[0] ?? 0} completions, ${entry.out[1] ?? 0} unmet, ${entry.out.length} words${counted}\n`,
   );
 }
 process.stdout.write(
-  `protocol ${protocol}: ${entries.length} cases, ${words} words, ${different} different\n`,
+  `protocol ${protocol}: ${entries.length} cases, ${words} words, ${counts} counted poses, ${different} different\n`,
 );
 if (different > 0) process.exitCode = 1;

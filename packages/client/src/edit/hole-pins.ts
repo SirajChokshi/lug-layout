@@ -36,6 +36,7 @@ const VECTOR_INTS = 3;
 const HELD_PLACEMENT = 2 ** 32 - 1;
 const NEAR_MARGIN_SIXTEENTHS = 16;
 const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
+const POSE_WORDS = 4;
 
 export interface PinPart {
   readonly part: string;
@@ -77,6 +78,7 @@ export interface IHoleWorld {
   remove(placement: number): void;
   clear(): void;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
+  countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null;
 }
 
 export interface IHolePins extends IHoleWorld {
@@ -160,6 +162,14 @@ function localBox(model: FaceColumns): LocalBox | null {
   };
 }
 
+function unionRegion(a: KernelRegion | null, b: KernelRegion): KernelRegion {
+  if (a === null) return b;
+  return {
+    min: [Math.min(a.min[0], b.min[0]), Math.min(a.min[1], b.min[1]), Math.min(a.min[2], b.min[2])],
+    max: [Math.max(a.max[0], b.max[0]), Math.max(a.max[1], b.max[1]), Math.max(a.max[2], b.max[2])],
+  };
+}
+
 function regionAround(box: LocalBox, pose: LatticePose): KernelRegion {
   const rot = pose.rot as Rot90;
   const cos = rot90Cos(rot);
@@ -219,6 +229,8 @@ export class HolePins implements IHolePins {
   private nextKey = 1;
   private readonly pins = new Map<number, PinPart>();
   private readonly placed = new Map<number, Placed>();
+  private readonly mirrored = new Map<number, Placed>();
+  private readonly stale = new Set<number>();
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
@@ -241,28 +253,57 @@ export class HolePins implements IHolePins {
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
-    this.remove(placement);
     this.placed.set(placement, { model, pose });
-    this.mirror(placement, model, pose);
+    this.stale.add(placement);
   }
 
   remove(placement: number): void {
-    if (this.placed.delete(placement)) this.kernel?.unplace(placement);
+    if (this.placed.delete(placement)) this.stale.add(placement);
   }
 
   clear(): void {
-    for (const placement of this.placed.keys()) this.kernel?.unplace(placement);
+    for (const placement of this.placed.keys()) this.stale.add(placement);
     this.placed.clear();
   }
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
-    const proposals = this.proposalsFor(model, pose, moving ?? HELD_PLACEMENT);
-    if (!proposals) return 0;
-    const fitted = new Set<string>();
-    for (const completion of proposals.completions) {
-      if (this.pins.has(completion.part)) fitted.add(pairKey(completion.joins));
+    const kernel = this.ready();
+    const part = kernel && this.keyOf(kernel, model);
+    const box = this.boxOf(model);
+    if (!kernel || part === null || part === undefined || box === null) return 0;
+    const placement = moving ?? HELD_PLACEMENT;
+    const count = kernel.countHeld({ placement, part, pose }, regionAround(box, pose));
+    return count === "unknown-part" ? 0 : count;
+  }
+
+  countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null {
+    const kernel = this.ready();
+    const part = kernel && this.keyOf(kernel, model);
+    const box = this.boxOf(model);
+    if (!kernel || part === null || part === undefined || box === null) return null;
+    let near: KernelRegion | null = null;
+    for (let at = 0; at + POSE_WORDS <= poses.length; at += POSE_WORDS) {
+      const pose = {
+        x: poses[at] ?? 0,
+        z: poses[at + 1] ?? 0,
+        yPlates: poses[at + 2] ?? 0,
+        rot: poses[at + 3] ?? 0,
+      };
+      near = unionRegion(near, regionAround(box, pose));
     }
-    return fitted.size;
+    if (near === null) return null;
+    const counts = kernel.countHeldPoses(
+      { placement: moving ?? HELD_PLACEMENT, part },
+      poses,
+      near,
+    );
+    return counts === "unknown-part" ? null : counts;
+  }
+
+  private ready(): LayoutKernel | null {
+    const kernel = this.kernel;
+    if (kernel) this.flush(kernel);
+    return kernel;
   }
 
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
@@ -296,6 +337,7 @@ export class HolePins implements IHolePins {
   ): KernelProposals | null {
     const kernel = this.kernel;
     if (!kernel) return null;
+    this.flush(kernel);
     const part = this.keyOf(kernel, model);
     const box = this.boxOf(model);
     if (part === null || box === null) return null;
@@ -336,15 +378,26 @@ export class HolePins implements IHolePins {
       const key = this.keyOf(kernel, table);
       if (key !== null) this.pins.set(key, pin);
     }
-    for (const [placement, { model, pose }] of this.placed) this.mirror(placement, model, pose);
+    for (const placement of this.placed.keys()) this.stale.add(placement);
     return true;
   }
 
-  private mirror(placement: number, model: FaceColumns, pose: LatticePose): void {
-    const kernel = this.kernel;
-    if (!kernel) return;
-    const key = this.keyOf(kernel, model);
-    if (key !== null) kernel.place(placement, key, pose);
+  private flush(kernel: LayoutKernel): void {
+    for (const placement of this.stale) {
+      const wanted = this.placed.get(placement);
+      const shown = this.mirrored.get(placement);
+      if (wanted === shown) continue;
+      if (shown) {
+        kernel.unplace(placement);
+        this.mirrored.delete(placement);
+      }
+      if (!wanted) continue;
+      const key = this.keyOf(kernel, wanted.model);
+      if (key !== null && kernel.place(placement, key, wanted.pose) === "placed") {
+        this.mirrored.set(placement, wanted);
+      }
+    }
+    this.stale.clear();
   }
 
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {

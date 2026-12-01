@@ -426,14 +426,13 @@ impl LayoutPlugin for Pins {
     }
 }
 
-impl Bridge for Pins {
-    fn propose(
+impl Pins {
+    fn open_pairs(
         &self,
         world: &WorldView<'_>,
         near: Region,
-        out: &mut Proposals,
         probes: &mut Probes,
-    ) {
+    ) -> Vec<(Hole, Hole)> {
         self.sync(world);
         let map = self.world_shapes.borrow();
         let local = &map.local_of;
@@ -442,7 +441,7 @@ impl Bridge for Pins {
         let (mut holes, held_males) = match world.held.as_ref() {
             Some(held) => {
                 let Some(part) = self.part_holes.get(&held.part) else {
-                    return;
+                    return Vec::new();
                 };
                 let mut holes = Vec::new();
                 for (own, males) in Self::held_faces(held, &part.holes)
@@ -487,13 +486,63 @@ impl Bridge for Pins {
             }
         };
         let with = world.held.as_ref().map(|held| held.placement);
-        for (first, second) in Self::lined_up(&mut holes, with) {
-            if self.occupied(world, local, &first, &held_males, line)
-                || self.occupied(world, local, &second, &held_males, line)
-            {
-                continue;
-            }
+        Self::lined_up(&mut holes, with)
+            .into_iter()
+            .filter(|(first, second)| {
+                !self.occupied(world, local, first, &held_males, line)
+                    && !self.occupied(world, local, second, &held_males, line)
+            })
+            .collect()
+    }
+
+    fn joins(
+        &self,
+        world: &WorldView<'_>,
+        first: &Hole,
+        second: &Hole,
+        probes: &mut Probes,
+    ) -> bool {
+        let joins = [
+            (first.face.placement, first.face.connector),
+            (second.face.placement, second.face.connector),
+        ];
+        self.candidates.iter().any(|(&part, candidate)| {
+            probes.pairs_tested += 1;
+            self.fit(candidate, first.snap, second.snap)
+                .is_some_and(|fit| {
+                    let (orientation, origin) = Self::seated_at(candidate, fit, &first.face);
+                    let at = Completion::at(
+                        part,
+                        origin,
+                        orientation,
+                        joins,
+                        Self::rank(candidate, fit),
+                    );
+                    world.collide.collides(part, at.pose, at.frame) != Verdict::Blocked
+                })
+        })
+    }
+}
+
+impl Bridge for Pins {
+    fn propose(
+        &self,
+        world: &WorldView<'_>,
+        near: Region,
+        out: &mut Proposals,
+        probes: &mut Probes,
+    ) {
+        for (first, second) in self.open_pairs(world, near, probes) {
             self.offer(world, &first, &second, out, probes);
         }
+    }
+
+    fn count(&self, world: &WorldView<'_>, near: Region, probes: &mut Probes) -> u32 {
+        let joined = self
+            .open_pairs(world, near, probes)
+            .iter()
+            .filter(|(first, second)| self.joins(world, first, second, probes))
+            .count();
+        u32::try_from(joined).unwrap_or(u32::MAX)
     }
 }
