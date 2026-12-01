@@ -1,5 +1,6 @@
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type {
+  CompilerVehicles,
   PoseStatus,
   ThirdPartyProvenance,
   TrackPartFrame,
@@ -514,7 +515,10 @@ export interface PlayTrack {
   readonly railPart: string;
   readonly railTopY: number;
   readonly halfWidthLdu: number;
+  readonly railHeads: CompilerVehicles["railHeads"];
 }
+
+export type DrawnTrack = Omit<PlayTrack, "railHeads">;
 
 export interface TrackEndView {
   readonly xLdu: number;
@@ -1202,7 +1206,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return most;
   }
 
-  playTrack(): PlayTrack {
+  playTrack(): DrawnTrack {
     const rail = this.mostLaidSystem();
     const box = rail.straight.footprints;
     return {
