@@ -1,4 +1,4 @@
-import type { PlanIssue } from "@brr/domain";
+import type { PlanIssue, PlanRuleId } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
 
 export interface UncheckedPlanRule {
@@ -43,11 +43,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
   { id: "realElements", text: "Real-element badges L1 and L2", owner: NOT_YET_ASSIGNED },
   {
-    id: "mixedTrack",
-    text: "Mixed 9V and plastic track in one powered loop",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "aisles",
     text: "Aisles: reach counts every free table edge as somewhere to stand",
     owner: NOT_YET_ASSIGNED,
@@ -75,8 +70,10 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
   return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
+const BOM_FLAGS: ReadonlySet<PlanRuleId> = new Set(["bomMapping", "trackMixedPower"]);
+
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return !BOM_FLAGS.has(issue.rule);
 }
 
 export function blockingIssueCount(plans: IPlanService, planId: string): number {

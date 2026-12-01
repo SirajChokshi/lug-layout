@@ -168,6 +168,7 @@ const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
+const LDCONFIG_FILE = "LDConfig.ldr";
 const auditRoot = join(repoRoot, ".cache", "ldraw-audit");
 const connectivityRoot = join(repoRoot, ".cache", "ldcad-shadow");
 const bundleConnectivityRoot = join(repoRoot, ".cache", "ldcad-shadow-bundle");
@@ -548,7 +549,11 @@ async function factsCommand(check: boolean): Promise<void> {
     primitives: primitiveTablePath,
   });
   const track = derivedTrack(palette.parts, curveSources, gate);
-  const catalog = derivedTrackCatalog(measuredLibrary, track);
+  const catalog = derivedTrackCatalog(
+    measuredLibrary,
+    track,
+    await readFile(join(ldrawRoot, LDCONFIG_FILE), "utf8"),
+  );
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
   const tablePlane = await deriveTablePlane(catalog);
   const crossing = levelCrossingData(
@@ -752,6 +757,7 @@ async function addVerifiedFacts(directory: string): Promise<void> {
     n: catalog["n"],
     pieces: catalog["pieces"],
     interlock: catalog["interlock"],
+    contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
   };
   const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);

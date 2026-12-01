@@ -810,7 +810,7 @@ function VenueEditors({
   );
 }
 
-type CheckedRule = Exclude<PlanRuleId, "unchecked">;
+export type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
 const PLAN_CHECKS = {
   footprint: "Room and tables",
@@ -828,6 +828,7 @@ const PLAN_CHECKS = {
   trackUnverified: "Track poses verified",
   trackUnidentified: "Model track on exact poses",
   trackReversing: "No reversing loops",
+  trackMixedPower: "No mixed-power loops",
   trackOffTable: "Track on the tables",
   trackSeam: "Track clear of seams",
 } satisfies Record<CheckedRule, string>;
@@ -883,6 +884,45 @@ function IssueRows({
           )}
         </li>
       ))}
+    </ul>
+  );
+}
+
+export function PlanCheckRows({
+  plans,
+  planId,
+  rules,
+}: {
+  readonly plans: IPlanService;
+  readonly planId: string;
+  readonly rules: ReadonlyArray<CheckedRule>;
+}) {
+  const byRule: IssuesByRule = Map.groupBy(plans.issues(planId), (issue) => issue.rule);
+  const flagged = rules.filter((rule) => byRule.has(rule));
+  if (flagged.length === 0) return null;
+  return (
+    <ul className="plan-checks">
+      {flagged.map((rule) => {
+        const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
+        const counts = issueTally(ruleIssues);
+        return (
+          <li
+            key={rule}
+            data-check={rule}
+            data-check-errors={counts.errors}
+            data-check-warnings={counts.warnings}
+          >
+            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {PLAN_CHECKS[rule]}
+            <ul className="plan-issues">
+              {ruleIssues.map((issue, i) => (
+                <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
+                  <span className="plan-issue">{issue.message}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -32,9 +32,15 @@ import {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TRACK_LAID_UNVERIFIED,
+  TRACK_MIXED_POWER,
   NO_REVERSING_SECTIONS,
   ReversingSectionFinder,
+  MixedPowerLoopFinder,
+  NO_MIXED_POWER_LOOPS,
+  pieceRails,
+  RAILS_UNKNOWN,
   SidingEndFinder,
+  type MixedPowerLoops,
   type PlanDelta,
   type ReversingSections,
   type TrackIssueRows,
@@ -994,6 +1000,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly reversing = new ReversingSectionFinder();
   private reversingGraph: TrackGraph | null = null;
   private reversingSections: ReversingSections = NO_REVERSING_SECTIONS;
+  private readonly mixedPower = new MixedPowerLoopFinder();
+  private mixedPowerGraph: TrackGraph | null = null;
+  private mixedPowerLoops: MixedPowerLoops = NO_MIXED_POWER_LOOPS;
+  private readonly contactColors: ReadonlySet<number>;
+  private catalogRails: Uint8Array;
+  private placementRails = new Uint8Array(0);
   private readonly sidings = new SidingEndFinder();
   private sidingsGraph: TrackGraph | null = null;
   private sidingEnds: Uint8Array = new Uint8Array(0);
@@ -1019,6 +1031,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     private readonly colors: ColorTable,
   ) {
     this.pieces = catalog.pieces;
+    this.contactColors = new Set(catalog.contactColors ?? []);
+    this.catalogRails = this.railsOf(catalog.pieces);
     const shapes = new Map(trackShapes.map((shape) => [shape.piece, shape]));
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
@@ -1371,6 +1385,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (pieces.length === 0) return;
     this.pieces = [...this.pieces, ...pieces];
     this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
+    this.catalogRails = this.railsOf(this.pieces);
+  }
+
+  private railsOf(pieces: ReadonlyArray<TrackPiece>): Uint8Array {
+    return Uint8Array.from(pieces, (piece) => pieceRails(piece.connectors, this.contactColors));
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {
@@ -3934,6 +3953,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     this.addReversingRows(rows);
+    this.addMixedPowerRows(rows);
     const carriers = this.carriers;
     for (let c = 0; c < carriers.length; c++) {
       const carrier = carriers[c];
@@ -3974,6 +3994,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.addEndOwner(rows, issue, sections.placements[k] ?? 0);
       }
     }
+  }
+
+  private addMixedPowerRows(rows: TrackIssueRows): void {
+    const graph = this.graph;
+    const loops = this.mixedPowerLoopsOfGraph();
+    for (let s = 0; s < loops.count; s++) {
+      const joint = loops.jointEnd[s] ?? 0;
+      const issue = rows.add(TRACK_MIXED_POWER, "", "");
+      rows.x[issue] = graph.endXLdu[joint] ?? 0;
+      rows.z[issue] = graph.endZLdu[joint] ?? 0;
+      const last = loops.placementStart[s + 1] ?? 0;
+      for (let k = loops.placementStart[s] ?? 0; k < last; k++) {
+        this.addEndOwner(rows, issue, loops.placements[k] ?? 0);
+      }
+    }
+  }
+
+  private mixedPowerLoopsOfGraph(): MixedPowerLoops {
+    if (this.mixedPowerGraph !== this.graph) {
+      this.mixedPowerGraph = this.graph;
+      this.mixedPowerLoops = this.mixedPower.find(this.graph, this.railsOfPlacements());
+    }
+    return this.mixedPowerLoops;
+  }
+
+  private railsOfPlacements(): Uint8Array {
+    const layout = this.combined;
+    if (this.placementRails.length < layout.count) {
+      this.placementRails = new Uint8Array(Math.max(layout.count, this.placementRails.length * 2));
+    }
+    for (let p = 0; p < layout.count; p++) {
+      this.placementRails[p] = this.catalogRails[layout.piece(p)] ?? RAILS_UNKNOWN;
+    }
+    return this.placementRails;
   }
 
   private sidingEndsOfGraph(): Uint8Array {
