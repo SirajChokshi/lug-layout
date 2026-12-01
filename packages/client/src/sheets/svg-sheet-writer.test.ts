@@ -79,6 +79,15 @@ describe("SvgSheetWriter", () => {
     );
   });
 
+  it("states the sheet's language on the root element, beside its title", () => {
+    const svg = writer.pageSvg(page("sheet", []), "Attic");
+
+    expect(svg.split("\n").slice(1, 3)).toEqual([
+      '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="210mm" height="297mm" viewBox="0 0 210 297" font-family="\'Courier New\', Courier, monospace">',
+      "<title>Attic</title>",
+    ]);
+  });
+
   it("escapes markup in names and labels and drops characters XML can't hold", () => {
     const svg = writer.pageSvg(
       page("sheet", [
