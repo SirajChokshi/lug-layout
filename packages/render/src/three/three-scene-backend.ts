@@ -78,6 +78,7 @@ import {
   DIRECT_COLOR_ALPHA,
   directColorSrgb,
   isDirectColor,
+  type MeshArrays,
   type PartAsset,
   type PartMesh,
   type StudPrimitiveAsset,
@@ -115,6 +116,7 @@ import {
   SELECTION_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
@@ -122,15 +124,18 @@ import {
   MESH_KIND_BODY,
   MESH_KIND_STUD,
   meshPageOf,
+  OPAQUE_ALPHA_SLOT,
   shownStateOf,
   type LevelGeometryCounts,
   type MeshPage,
   type ShownState,
 } from "./mesh-page.ts";
 import {
+  emptyGeometryLike,
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
+  studdedBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
@@ -286,21 +291,25 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
 }
 
 interface PartGeometries {
+  readonly source: PartAsset;
   readonly body: BufferGeometry | undefined;
+  readonly studdedBody: BufferGeometry | undefined;
   readonly fixed: ReadonlyArray<FixedColorGeometry>;
 }
 
 interface LevelGeometries {
-  readonly parts: Array<PartGeometries | undefined>;
+  parts: Array<PartGeometries | undefined>;
   studs: ReadonlyArray<BufferGeometry>;
+  studMeshes: ReadonlyArray<MeshArrays>;
 }
 
 function emptyLevel(): LevelGeometries {
-  return { parts: [], studs: [] };
+  return { parts: [], studs: [], studMeshes: [] };
 }
 
 function disposePart(part: PartGeometries | undefined): void {
   part?.body?.dispose();
+  part?.studdedBody?.dispose();
   for (const fixed of part?.fixed ?? []) fixed.geometry.dispose();
 }
 
@@ -432,6 +441,8 @@ function lookupLength(texels: number): number {
 }
 
 interface InstanceAttributes {
+  readonly sourceMatrices: Float32Array;
+  readonly sourceColors: Float32Array;
   readonly matrices: InstancedBufferAttribute;
   readonly colors: InstancedBufferAttribute;
 }
@@ -449,7 +460,7 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
   level.parts.forEach((part, p) => {
     if (!part) return;
     present[p] = 1;
-    bodyCount[p] = part.body ? 1 : 0;
+    bodyCount[p] = part.studdedBody ? 1 : 0;
     fixedCount[p] = part.fixed.length;
   });
   return {
@@ -633,7 +644,8 @@ interface AlphaSlots {
 
 function alphaSlotsOf(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): AlphaSlots {
   const colorCount = colorsSrgb.length / COLOR_CHANNELS;
-  const alphaSlots = [OPAQUE_ALPHA];
+  const alphaSlots: number[] = [];
+  alphaSlots[OPAQUE_ALPHA_SLOT] = OPAQUE_ALPHA;
   const colorAlphaSlot = new Uint8Array(colorCount);
   for (let c = 0; c < colorCount; c++) {
     const alpha = colorsAlpha[c] ?? OPAQUE_ALPHA;
@@ -654,6 +666,22 @@ function addContainerGroup(parent: Object3D): Group {
 function sphereOf(mesh: InstancedMesh | StudMesh): Sphere {
   if (mesh instanceof StudMesh) return mesh.boundingSphere;
   return (mesh.boundingSphere ??= new Sphere());
+}
+
+function orderBackToFront(mesh: InstancedMesh, views: InstanceAttributes, colored: boolean): void {
+  const matrices = new InstancedBufferAttribute(views.sourceMatrices.slice(), MATRIX4_FLOATS);
+  const colors = colored
+    ? new InstancedBufferAttribute(views.sourceColors.slice(), COLOR_CHANNELS)
+    : undefined;
+  mesh.instanceMatrix = matrices;
+  if (colors) mesh.instanceColor = colors;
+  const order = new TransparentInstanceOrder(
+    views.sourceMatrices,
+    colored ? views.sourceColors : undefined,
+    matrices,
+    colors,
+  );
+  mesh.onBeforeRender = (_renderer, _scene, camera) => order.order(camera, mesh);
 }
 
 function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): void {
@@ -975,17 +1003,26 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private readonly alphaOf = (code: number): number => this.ldrawColor(code).alpha;
 
-  private partGeometries(part: PartAsset): PartGeometries {
+  private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
+    const studdedBody = studdedBodyGeometry(part, studMeshes);
+    const body = inheritBodyGeometry(part) ?? (studdedBody && emptyGeometryLike(studdedBody));
     return {
-      body: inheritBodyGeometry(part),
-      fixed: fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf),
+      source: part,
+      body,
+      studdedBody,
+      fixed: fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf, {
+        studs: part,
+        primitives: studMeshes,
+      }),
     };
   }
 
   private level(set: GeometrySet): LevelGeometries {
+    const studMeshes = set.studPrimitives.map((primitive) => primitive.mesh);
     return {
-      parts: set.parts.map((part) => this.partGeometries(part)),
-      studs: set.studPrimitives.map((primitive) => primitiveGeometry(primitive.mesh)),
+      parts: set.parts.map((part) => this.partGeometries(part, studMeshes)),
+      studs: studMeshes.map((mesh) => primitiveGeometry(mesh)),
+      studMeshes,
     };
   }
 
@@ -1094,7 +1131,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.changed = true;
     for (const part of parts) {
       const index = this.detailedLevel.parts.length;
-      this.detailedLevel.parts.push(this.partGeometries(part));
+      this.detailedLevel.parts.push(this.partGeometries(part, this.detailedLevel.studMeshes));
       this.setPartBounds(index, part);
     }
     this.paletteCounts = undefined;
@@ -1110,7 +1147,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       }
       const geometries = level === "far" ? this.farLevel : this.detailedLevel;
       disposePart(geometries.parts[index]);
-      geometries.parts[index] = this.partGeometries(part);
+      geometries.parts[index] = this.partGeometries(part, geometries.studMeshes);
       this.paletteCounts = undefined;
       if (level === "detailed") {
         this.setPartBounds(index, part);
@@ -1147,7 +1184,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       throw new Error("the far stud primitives do not match the palette's stud primitives");
     }
     for (const stud of this.farLevel.studs) stud.dispose();
-    this.farLevel.studs = studPrimitives.map((primitive) => primitiveGeometry(primitive.mesh));
+    const studMeshes = studPrimitives.map((primitive) => primitive.mesh);
+    this.farLevel.studs = studMeshes.map((mesh) => primitiveGeometry(mesh));
+    this.farLevel.studMeshes = studMeshes;
+    this.farLevel.parts = this.farLevel.parts.map((part) => {
+      disposePart(part);
+      return part && this.partGeometries(part.source, studMeshes);
+    });
     this.paletteCounts = undefined;
     this.tiered = true;
     this.rebuildPages(() => true);
@@ -1789,6 +1832,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       swaps,
       shadowCasters,
       reuse,
+      true,
     );
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
@@ -1825,9 +1869,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private pageAttributes(page: InstancePage, start: number, end: number): InstanceAttributes {
+    const sourceMatrices = matricesOf(page, start, end);
+    const sourceColors = linearColorsOf(page, start, end);
     return {
-      matrices: new InstancedBufferAttribute(matricesOf(page, start, end), MATRIX4_FLOATS),
-      colors: new InstancedBufferAttribute(linearColorsOf(page, start, end), COLOR_CHANNELS),
+      sourceMatrices,
+      sourceColors,
+      matrices: new InstancedBufferAttribute(sourceMatrices, MATRIX4_FLOATS),
+      colors: new InstancedBufferAttribute(sourceColors, COLOR_CHANNELS),
     };
   }
 
@@ -1837,7 +1885,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     materials: PlasticMaterials,
   ): MeshPage {
     const meshes = meshPageOf(page, this.levelCounts().detailed, undefined);
-    this.addInstances(holder, page, meshes, materials, materials, undefined, undefined, undefined);
+    this.addInstances(
+      holder,
+      page,
+      meshes,
+      materials,
+      materials,
+      undefined,
+      undefined,
+      undefined,
+      false,
+    );
     return meshes;
   }
 
@@ -1850,6 +1908,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     swaps: SwapColumns | undefined,
     shadowCasters: Group | undefined,
     reuse: SphereReuse | undefined,
+    ordersTransparent: boolean,
   ): void {
     let views: InstanceAttributes | undefined;
     let viewsStart = -1;
@@ -1878,7 +1937,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
         viewsStart = start;
         viewsEnd = end;
       }
-      const partMesh = this.partRow(meshes, row, views, materials, shellMaterials, swaps, reuse);
+      const partMesh = this.partRow(
+        meshes,
+        row,
+        views,
+        materials,
+        shellMaterials,
+        swaps,
+        reuse,
+        ordersTransparent,
+      );
       shareIdentityOnParent(partMesh, holder);
       holder.add(partMesh);
       if (shadowCasters && !this.tiered) this.addShadowCaster(shadowCasters, meshes, row, views);
@@ -1890,10 +1958,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const part = level.parts[meshes.shape[row] ?? 0];
     const geometry =
       meshes.kind[row] === MESH_KIND_BODY
-        ? part?.body
+        ? this.bodyGeometry(part, meshes.alphaSlot[row] ?? OPAQUE_ALPHA_SLOT)
         : part?.fixed[meshes.geometryIndex[row] ?? 0]?.geometry;
     if (!geometry) throw new Error(`mesh row ${row} names a geometry its level does not have`);
     return this.handed(geometry, meshes, row);
+  }
+
+  private bodyGeometry(
+    part: PartGeometries | undefined,
+    alphaSlot: number,
+  ): BufferGeometry | undefined {
+    return alphaSlot === OPAQUE_ALPHA_SLOT ? part?.body : part?.studdedBody;
   }
 
   private handed(geometry: BufferGeometry, meshes: MeshPage, row: number): BufferGeometry {
@@ -1913,6 +1988,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return materials.vertexColored(fixed?.alpha ?? OPAQUE_ALPHA);
   }
 
+  private rowMayBlend(meshes: MeshPage, row: number): boolean {
+    if (meshes.kind[row] === MESH_KIND_BODY) {
+      return (meshes.alphaSlot[row] ?? OPAQUE_ALPHA_SLOT) !== OPAQUE_ALPHA_SLOT;
+    }
+    const shape = meshes.shape[row] ?? 0;
+    const index = meshes.geometryIndex[row] ?? 0;
+    const blends = (level: LevelGeometries): boolean =>
+      (level.parts[shape]?.fixed[index]?.alpha ?? OPAQUE_ALPHA) !== OPAQUE_ALPHA;
+    return blends(this.detailedLevel) || blends(this.shellLevel(meshes, row));
+  }
+
   private shellLevel(meshes: MeshPage, row: number): LevelGeometries {
     return meshes.shellFromDetailed[row] === 1 ? this.detailedLevel : this.farLevel;
   }
@@ -1925,18 +2011,23 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     shellMaterials: PlasticMaterials,
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
+    ordersTransparent: boolean,
   ): InstancedMesh {
     const nearCount = meshes.nearCount[row] ?? 0;
     const shellCount = meshes.shellCount[row] ?? 0;
     const firstLevel = nearCount > 0 ? this.detailedLevel : this.shellLevel(meshes, row);
     const geometry = this.partGeometry(firstLevel, meshes, row);
+    const colored = meshes.kind[row] === MESH_KIND_BODY;
     const mesh = this.instancedMesh(
       geometry,
       this.partMaterial(firstLevel, meshes, row, materials),
       Math.max(nearCount, shellCount),
       views.matrices,
-      meshes.kind[row] === MESH_KIND_BODY ? views.colors : undefined,
+      colored ? views.colors : undefined,
     );
+    if (ordersTransparent && this.rowMayBlend(meshes, row)) {
+      orderBackToFront(mesh, views, colored);
+    }
     if (!swaps) {
       this.fillSphere(
         mesh,

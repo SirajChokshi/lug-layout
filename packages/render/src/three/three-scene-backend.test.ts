@@ -15,6 +15,7 @@ import {
   Matrix4,
   Mesh,
   Object3D,
+  PerspectiveCamera,
   Vector3,
   type BufferGeometry,
   type Camera,
@@ -307,12 +308,14 @@ function drawnArrows(backend: ThreeSceneBackend, camera: Camera): InstancedBuffe
     throw new Error("no track-end arrow mesh");
   }
   camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
   mesh.onBeforeRender(
     null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
     backend["scene"],
     camera,
     mesh.geometry,
-    mesh.material,
+    material,
     arrows.group,
   );
   return mesh.geometry;
@@ -1488,4 +1491,104 @@ it.each([
   viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
 
   expect(shadowed.backend.needsFrame()).toBe(false);
+});
+
+const OPAQUE_INDEX = 0;
+const TRANSLUCENT_INDEX = 1;
+const TRANSLUCENT_RED = 36;
+const ROW_Z_LDU = [0, 40, 80];
+const OPAQUE_Z_LDU = -200;
+const EYE_DISTANCE_LDU = 1_000;
+
+function brickWithStud(): PartAsset {
+  return {
+    ...part("brick", 20),
+    studPrimitiveIndex: Uint8Array.of(0),
+    studColors: Uint16Array.of(INHERIT_COLOR),
+    studMatrices: Float32Array.from(IDENTITY),
+  };
+}
+
+function atZ(z: number): number[] {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z];
+}
+
+function oneOpaqueAndARow(): ChunkInstances {
+  const placed = [
+    { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+    ...ROW_Z_LDU.map((z) => ({ z, color: TRANSLUCENT_INDEX })),
+  ];
+  const matrices = Float32Array.from(placed.flatMap(({ z }) => atZ(z)));
+  const colorIndex = Uint16Array.from(placed, ({ color }) => color);
+  return {
+    originX: 0,
+    originZ: 0,
+    count: placed.length,
+    partIndex: new Uint16Array(placed.length),
+    colorIndex,
+    matrices,
+    studs: {
+      count: placed.length,
+      primitiveIndex: new Uint8Array(placed.length),
+      colorIndex,
+      matrices,
+    },
+  };
+}
+
+function drawnRowZ(backend: ThreeSceneBackend, mesh: InstancedMesh, eyeZ: number): number[] {
+  const camera = new PerspectiveCamera(40, 4 / 3, 20, 100_000);
+  camera.position.set(0, EYE_DISTANCE_LDU / 4, eyeZ);
+  camera.lookAt(0, 0, ROW_Z_LDU[1] ?? 0);
+  camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    material,
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[5],
+  );
+  const placed = new Matrix4();
+  return Array.from(
+    { length: mesh.count },
+    (_, i) => placed.fromArray(mesh.instanceMatrix.array, i * 16).elements[14] ?? 0,
+  );
+}
+
+it("draws a chunk's transparent parts back to front from either side, each with its own studs, and keeps an opaque part's studs in the stud stream", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colorsSrgb: TWO_COLOURS_SRGB,
+    colorsAlpha: Uint8Array.of(OPAQUE, TRANSLUCENT),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }],
+    ]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  const studMeshes = children.filter((child) => child instanceof StudMesh);
+  const translucent = children.find(
+    (child): child is InstancedMesh =>
+      child instanceof InstancedMesh &&
+      !Array.isArray(child.material) &&
+      child.material.transparent,
+  );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(
+    studMeshes.map((mesh) => ({
+      studs: mesh.geometry.instanceCount,
+      translucent: mesh.material.transparent,
+    })),
+  ).toEqual([{ studs: 1, translucent: false }]);
+  expect(translucent.geometry.index?.count).toBe(
+    (triangle(20).groups[0]?.indices.length ?? 0) + stud().mesh.indices.length,
+  );
+  expect(drawnRowZ(backend, translucent, EYE_DISTANCE_LDU)).toEqual(ROW_Z_LDU);
+  expect(drawnRowZ(backend, translucent, -EYE_DISTANCE_LDU)).toEqual(ROW_Z_LDU.toReversed());
 });

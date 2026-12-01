@@ -10,6 +10,7 @@ import {
 export const MESH_KIND_BODY = 0;
 export const MESH_KIND_FIXED = 1;
 export const MESH_KIND_STUD = 2;
+export const OPAQUE_ALPHA_SLOT = 0;
 
 export interface PartGeometryCounts {
   readonly present: Uint8Array;
@@ -193,11 +194,11 @@ function writeStudRows(
   const studs = page.studRuns;
   for (let run = 0; run < studs.shape.length; run++) {
     const primitive = studs.shape[run] ?? 0;
-    if ((detailed.studs[primitive] ?? 0) === 0) continue;
+    const alphaSlot = studs.alphaSlot[run] ?? 0;
+    if ((detailed.studs[primitive] ?? 0) === 0 || alphaSlot !== OPAQUE_ALPHA_SLOT) continue;
     const start = studs.start[run] ?? 0;
     const size = (studs.end[run] ?? 0) - start;
     const shell = far && (far.studs[primitive] ?? 0) !== 0 ? size : 0;
-    const alphaSlot = studs.alphaSlot[run] ?? 0;
     const mirrored = isMirrored(studs.instanceClass[run] ?? 0);
     rows.write(MESH_KIND_STUD, primitive, alphaSlot, 0, start, size, shell, false, false, mirrored);
   }
