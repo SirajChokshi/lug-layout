@@ -10,6 +10,7 @@ import {
   lduFromMm,
   lowestFreeTableNumber,
   placedTableCounts,
+  roomOriginCentredOn,
   studsText,
   tableName,
   type HeldItemView,
@@ -40,20 +41,26 @@ const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 
-function CommitInput({
+function CommitInput<T>({
   value,
   name,
+  type = "number",
   step,
+  maxLength,
+  className,
   ariaLabel,
   parse,
   onCommit,
 }: {
   readonly value: string;
   readonly name: string;
-  readonly step: string;
+  readonly type?: "number" | "text";
+  readonly step?: string;
+  readonly maxLength?: number;
+  readonly className?: string;
   readonly ariaLabel?: string;
-  readonly parse: (text: string) => number | null;
-  readonly onCommit: (parsed: number) => void;
+  readonly parse: (text: string) => T | null;
+  readonly onCommit: (parsed: T) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [shown, setShown] = useState(value);
@@ -74,8 +81,10 @@ function CommitInput({
   };
   return (
     <input
-      type="number"
+      type={type}
       step={step}
+      maxLength={maxLength}
+      className={className}
       name={name}
       aria-label={ariaLabel}
       value={draft}
@@ -90,6 +99,11 @@ function CommitInput({
       }}
     />
   );
+}
+
+function namedText(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed === "" ? null : trimmed;
 }
 
 function wholeNumber(text: string): number | null {
@@ -357,13 +371,12 @@ function NewPlanForm({
         type="button"
         data-action="new-plan"
         onClick={() => {
-          const origin = camera.targetChunk();
+          const target = camera.target();
           const id = plans.createPlan({
             name: `Plan ${plans.plans().length + 1}`,
             roomWidthMm: width,
             roomDepthMm: depth,
-            originChunkX: origin.chunkX,
-            originChunkZ: origin.chunkZ,
+            ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
         }}
@@ -995,6 +1008,17 @@ function ActivePlan({
   return (
     <>
       <PlanEdits readOnly={readOnly}>
+        <CommitInput
+          key={plan.id}
+          type="text"
+          className="plan-name"
+          name="plan-name"
+          ariaLabel="Plan name"
+          value={plan.name}
+          maxLength={editor.worldNameMaxLength}
+          parse={namedText}
+          onCommit={(name) => plans.updatePlan(plan.id, { name })}
+        />
         <div className="plan-grid">
           <MmField
             name="room-width"
@@ -1144,7 +1168,7 @@ export function PlanPanel({
   const regions = plans.plans();
   const activePlanId = plans.activePlanId();
   const active = regions.find((p) => p.id === activePlanId) ?? null;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
   if (activeId !== openedFor) {
