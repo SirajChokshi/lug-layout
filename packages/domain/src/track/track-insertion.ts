@@ -14,6 +14,7 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
+import { WORLD_TRACK_FRAME, type TrackFrame } from "./end-gaps.ts";
 import type { TrackArrangement } from "./track-arrangement.ts";
 import { NO_END, type TrackGraph } from "./track-graph.ts";
 import type { TrackLayout } from "./track-layout.ts";
@@ -173,9 +174,11 @@ function offJointOf(
   yPlates: number,
   pose: Pose16,
 ): number | null {
+  const { xLdu, zLdu } = lduOf(pose);
   for (let placement = 0; placement < liftable; placement++) {
-    if (!inRun(graph, layout, liftable, placement, yPlates)) continue;
     const start = graph.endStart[placement] ?? 0;
+    if (!betweenEnds(graph, layout, start, xLdu, zLdu)) continue;
+    if (!inRun(graph, layout, liftable, placement, yPlates)) continue;
     const off = studsFromNearerEnd(
       endPose(graph, layout, start),
       endPose(graph, layout, start + 1),
@@ -198,12 +201,48 @@ function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | n
 }
 
 function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
+  const { xLdu, zLdu } = lduOf(pose);
   for (let end = 0; end < graph.endPlacement.length; end++) {
     const placement = graph.endPlacement[end] ?? 0;
     if (placement >= liftable) continue;
+    const frame = frameOf(graph, layout, end);
+    if (Math.abs((graph.endXLdu[end] ?? 0) - frame.xLdu - xLdu) > SPAN_CHECK_LDU) continue;
+    if (Math.abs((graph.endZLdu[end] ?? 0) - frame.zLdu - zLdu) > SPAN_CHECK_LDU) continue;
     if (pose16Equals(endPose(graph, layout, end), pose)) return end;
   }
   return NO_END;
+}
+
+function lduOf(pose: Pose16): { readonly xLdu: number; readonly zLdu: number } {
+  const studs = zeta16ToStuds(pose.position);
+  return { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU };
+}
+
+function frameOf(graph: TrackGraph, layout: TrackLayout, end: number): TrackFrame {
+  const id = graph.endFrame[end] ?? WORLD_TRACK_FRAME.id;
+  return id === WORLD_TRACK_FRAME.id
+    ? WORLD_TRACK_FRAME
+    : layout.frame(graph.endPlacement[end] ?? 0);
+}
+
+function betweenEnds(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  start: number,
+  xLdu: number,
+  zLdu: number,
+): boolean {
+  const frame = frameOf(graph, layout, start);
+  const ax = (graph.endXLdu[start] ?? 0) - frame.xLdu;
+  const bx = (graph.endXLdu[start + 1] ?? 0) - frame.xLdu;
+  const az = (graph.endZLdu[start] ?? 0) - frame.zLdu;
+  const bz = (graph.endZLdu[start + 1] ?? 0) - frame.zLdu;
+  return (
+    xLdu >= Math.min(ax, bx) - SPAN_CHECK_LDU &&
+    xLdu <= Math.max(ax, bx) + SPAN_CHECK_LDU &&
+    zLdu >= Math.min(az, bz) - SPAN_CHECK_LDU &&
+    zLdu <= Math.max(az, bz) + SPAN_CHECK_LDU
+  );
 }
 
 function stretchFrom(

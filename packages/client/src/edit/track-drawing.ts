@@ -240,6 +240,8 @@ const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
 const BETWEEN_CANDIDATES = 3;
+const REACH_CANDIDATES = 32;
+const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
@@ -264,6 +266,10 @@ interface ScoredInsertion {
 
 function meetsAnotherTrack({ otherRuns, offJointStuds }: TrackInsertion): boolean {
   return otherRuns > 0 || offJointStuds !== null;
+}
+
+function joinsAnotherRun({ insertion, blocked }: ScoredInsertion): boolean {
+  return !blocked && insertion.otherRuns > 0;
 }
 
 function sameEnds(a: InsertionEnds | null, b: InsertionEnds | null): boolean {
@@ -538,6 +544,7 @@ export interface PieceSnap {
   readonly replaces: ReadonlySet<number>;
   readonly ends: InsertionEnds | null;
   readonly offJointStuds: number | null;
+  readonly newOpenEnds: number;
 }
 
 export interface SwitchThrow {
@@ -932,11 +939,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private overhangVerdicts = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
   private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
+  private readonly reachPieces = new Int32Array(REACH_CANDIDATES);
+  private readonly reachPieceDistances = new Float64Array(REACH_CANDIDATES);
   private readonly arrangementReaches = new WeakMap<TrackArrangement, number>();
   private readonly scoredThrough = new Map<number, ReadonlyArray<ScoredInsertion>>();
+  private readonly bothRunsScored = new WeakMap<
+    ReadonlyArray<ScoredInsertion>,
+    ReadonlyArray<ScoredInsertion>
+  >();
   private scoredArrangement: TrackArrangement | null = null;
   private scoredVersion = -1;
   private scoredBands = -1;
+  private newOpenEndsFor: TrackInsertion | null = null;
+  private newOpenEndsCount = 0;
   private drag: TrackDrag | null = null;
   private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
@@ -2910,6 +2925,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       replaces: NO_PLACEMENTS,
       ends: null,
       offJointStuds: null,
+      newOpenEnds: Math.max(connectors.length - joins, 0),
     };
   }
 
@@ -2931,6 +2947,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         (a, b) =>
           Number(a.blocked) - Number(b.blocked) ||
           Number(a.unwanted) - Number(b.unwanted) ||
+          Number(b.insertion.otherRuns > 0) - Number(a.insertion.otherRuns > 0) ||
           b.insertion.joins - a.insertion.joins ||
           a.distance - b.distance,
       );
@@ -2951,7 +2968,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       replaces,
       ends,
       offJointStuds,
+      newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
     };
+  }
+
+  private newOpenEndsOf(arrangement: TrackArrangement, insertion: TrackInsertion): number {
+    if (insertion === this.newOpenEndsFor) return this.newOpenEndsCount;
+    const { placement, yPlates, replaces, otherRuns } = insertion;
+    const studs = this.endStuds();
+    let mated = 0;
+    for (const local of arrangement.ends) {
+      const end = composePose16(placement, local);
+      const at = zeta16ToStuds(end.position);
+      for (let slot = 0; slot + 1 < studs.length; slot += 2) {
+        if (!sameStuds(studs[slot] ?? 0, studs[slot + 1] ?? 0, at.x, at.z)) continue;
+        const index = slot >> 1;
+        const open = this.ends[index];
+        const owner = this.endOwners[index] ?? -1;
+        if (!open || this.endPlates[index] !== yPlates || replaces.has(owner)) continue;
+        if (!posesJoin16(open, end)) continue;
+        mated++;
+        break;
+      }
+    }
+    const matched = ENDS_PER_RUN * (1 + otherRuns);
+    this.newOpenEndsFor = insertion;
+    this.newOpenEndsCount = Math.max(arrangement.ends.length - matched - mated, 0);
+    return this.newOpenEndsCount;
   }
 
   private insertionsNear(
@@ -2960,8 +3003,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     zLdu: number,
   ): ReadonlyArray<ScoredInsertion> {
     const under = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
-    if (under !== null) return this.insertionsThrough(arrangement, under);
-    const count = this.laidPiecesNear(xLdu, zLdu, this.heightPlates, this.reachOf(arrangement));
+    if (under !== null) return this.insertionsOnto(arrangement, under, xLdu, zLdu);
+    const count = this.laidPiecesNear(
+      xLdu,
+      zLdu,
+      this.reachOf(arrangement),
+      this.nearPieces,
+      this.nearPieceDistances,
+    );
     for (let k = 0; k < count; k++) {
       const through = this.nearPieces[k] ?? 0;
       const between = this.insertionsThrough(arrangement, through).filter(({ insertion }) =>
@@ -2970,6 +3019,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (between.length > 0) return between;
     }
     return NO_INSERTIONS;
+  }
+
+  private insertionsOnto(
+    arrangement: TrackArrangement,
+    under: number,
+    xLdu: number,
+    zLdu: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    const through = this.insertionsThrough(arrangement, under);
+    if (arrangement.ends.length < 2 * ENDS_PER_RUN || through.some(joinsAnotherRun)) {
+      return through;
+    }
+    const count = this.laidPiecesNear(
+      xLdu,
+      zLdu,
+      this.reachOf(arrangement),
+      this.reachPieces,
+      this.reachPieceDistances,
+    );
+    for (let k = 0; k < count; k++) {
+      const near = this.reachPieces[k] ?? under;
+      if (near === under) continue;
+      const both = this.bothRunsThrough(arrangement, near);
+      if (both.length > 0) return both;
+    }
+    return through;
+  }
+
+  private bothRunsThrough(
+    arrangement: TrackArrangement,
+    through: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    const scored = this.insertionsThrough(arrangement, through);
+    const known = this.bothRunsScored.get(scored);
+    if (known) return known;
+    const both = scored.some(joinsAnotherRun) ? scored.filter(joinsAnotherRun) : NO_INSERTIONS;
+    this.bothRunsScored.set(scored, both);
+    return both;
   }
 
   private insertionsThrough(
@@ -3021,10 +3108,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return ldu;
   }
 
-  private laidPiecesNear(xLdu: number, zLdu: number, yPlates: number, reachLdu: number): number {
+  private laidPiecesNear(
+    xLdu: number,
+    zLdu: number,
+    reachLdu: number,
+    into: Int32Array,
+    distances: Float64Array,
+  ): number {
+    const yPlates = this.heightPlates;
     const boxes = this.pieceBoxes;
-    const into = this.nearPieces;
-    const distances = this.nearPieceDistances;
     const most = into.length;
     let count = 0;
     for (let p = 0; p < this.layout.count; p++) {
