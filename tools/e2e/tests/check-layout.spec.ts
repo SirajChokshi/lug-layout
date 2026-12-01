@@ -83,7 +83,6 @@ test("Table under layout plans what's laid, a user's own model over a baseplate 
   const panel = page.locator(".plan-panel");
   const check = panel.getByRole("button", { name: "Table under layout" });
   await editor.chooseMode("plan");
-  await panel.locator("> summary").click();
   await expect(check).toBeDisabled();
 
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });

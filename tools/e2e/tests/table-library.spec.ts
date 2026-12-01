@@ -87,7 +87,6 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await editor.zoom(900);
 
   await editor.chooseMode("plan");
-  await page.locator(".plan-panel > summary").click();
   await addTableType(page, CLUB_6FT);
   await addTableType(page, FOLDING_4FT);
   await expect(page.locator("[data-table-type]")).toHaveCount(2);
@@ -151,4 +150,38 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await page.locator('section[aria-label="Table library"]').scrollIntoViewIfNeeded();
   await editor.waitForFarTierAndMeshesSettled();
   await page.screenshot({ path: test.info().outputPath("library-tables-reloaded.png") });
+});
+
+const COMPACT_VIEWPORT = { width: 1280, height: 800 } as const;
+const THREE_DIGIT_STUDS = { width: "225", x: "409" } as const;
+
+test("a table's studs and cm fields show three-digit values whole in the compact layout", async ({
+  page,
+}) => {
+  await page.setViewportSize(COMPACT_VIEWPORT);
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  const panel = page.locator(".plan-panel");
+  if ((await panel.getAttribute("open")) === null) await panel.locator("> summary").click();
+  await panel.locator('[data-action="new-plan"]').click();
+  await panel.locator('[data-action="add-table"]').click();
+  for (const [field, studs] of Object.entries(THREE_DIGIT_STUDS)) {
+    const input = panel.locator(`.table-fields input[name$="-${field}-studs"]`).first();
+    await input.fill(studs);
+    await input.press("Enter");
+    await expect(input).toHaveValue(studs);
+  }
+
+  const fields = await panel.locator(".table-fields .stud-cm input").evaluateAll((inputs) =>
+    inputs.map((input) => ({
+      name: input.getAttribute("name"),
+      value: input instanceof HTMLInputElement ? input.value : "",
+      overflow: input.scrollWidth - input.clientWidth,
+    })),
+  );
+
+  expect(fields.map(({ value }) => value)).toEqual(
+    expect.arrayContaining([THREE_DIGIT_STUDS.width, THREE_DIGIT_STUDS.x]),
+  );
+  expect(fields.filter(({ overflow }) => overflow > 0)).toEqual([]);
 });
