@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { BomCounter } from "./bom-counter.ts";
-import { resolveLines, toCatalog, type Crosswalk } from "./catalog-ids.ts";
+import { resolveLines, toCatalog, type Crosswalk, type PartCrosswalkEntry } from "./catalog-ids.ts";
 import { brickLinkWantedListXml, plainBomCsv, rebrickableCsv } from "./export-formats.ts";
 
 const DISCLAIMER = "LEGO® is a trademark of the LEGO Group, which does not endorse this project.";
@@ -60,7 +60,7 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
 it("asks BrickLink and Rebrickable for one sticker sheet, at each catalog's sheet colour, however many of its stickers the parts use in whatever colours, and remarks every BrickLink lot whose id came from an LDraw keyword only", () => {
   const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
   const stickers: Crosswalk = {
-    parts: new Map([
+    parts: new Map<string, PartCrosswalkEntry>([
       ["ldraw:4174735a", { ...sheet, stickerSheet: true }],
       ["ldraw:4174735b", { ...sheet, stickerSheet: true }],
       [
