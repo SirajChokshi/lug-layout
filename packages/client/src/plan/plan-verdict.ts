@@ -55,10 +55,10 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
 ];
 
 function blocksBuilding(issue: PlanIssue): boolean {
-  return issue.rule !== "bomMapping";
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 
