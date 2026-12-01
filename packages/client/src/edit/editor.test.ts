@@ -6612,8 +6612,7 @@ it.each([
       editor.chooseItem(TRACK_ITEM_ID);
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
-    refusedFor:
-      ", Green; lifting the 4 plates under it would leave Train Track 9V Straight #1 unsupported",
+    refusedFor: ", Green · lift strands Train Track 9V Straight #1",
   },
 ])(
   "my own module isn't offered the plates under it while $what stands on one of them, and is refused naming the plate it hits",

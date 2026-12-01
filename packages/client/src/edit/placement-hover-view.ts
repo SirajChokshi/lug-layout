@@ -332,12 +332,11 @@ export function refusalText(
   const part = hit.partLabel || hit.part;
   const model = hit.placed.label || hit.placed.item;
   const overlap = `${heldLabel} overlaps ${part} in ${model}`;
-  return liftWithheld === null ? overlap : `${overlap}; ${liftWithheld}`;
+  return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
 }
 
-export function liftWithheldText(plates: number, piece: string): string {
-  const under = plates === 1 ? "the plate" : `the ${plates} plates`;
-  return `lifting ${under} under it would leave ${piece} unsupported`;
+export function liftWithheldText(piece: string): string {
+  return `lift strands ${piece}`;
 }
 
 export function blockRefusalText(label: string, block: TrackBlockView): string {

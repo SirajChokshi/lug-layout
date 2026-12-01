@@ -3345,7 +3345,7 @@ export class Editor implements IEditor, IEditedWorld {
         return NO_LIFT;
       case "lost": {
         const piece = this.trackWorld.drawing()?.footprintAt(track.piece).label ?? "";
-        return { kind: "withheld", reason: liftWithheldText(models.size, piece) };
+        return { kind: "withheld", reason: liftWithheldText(piece) };
       }
       default: {
         const exhaustive: never = track;
