@@ -11220,6 +11220,41 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+it("says how big the held oval is in its holding line, one straight longer on each '.', the size of the oval it then lays", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, OPEN_GROUND);
+  const held = [toolHints(editor.snapshot()).title];
+  for (let step = 0; step < 2; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+    heldDetail(editor, backend, OPEN_GROUND);
+    held.push(toolHints(editor.snapshot()).title);
+  }
+  editor.click(0, 0, 0);
+  const [x, z] = OPEN_GROUND;
+  const reach = 20 * ONE_STRAIGHT_LDU;
+  boxSelect(editor, backend, [x - reach, z - reach], [x + reach, z + reach]);
+  const laid = editor.snapshot().labels.find((label) => label.kind === "selection")?.text;
+  const sized = held.map((title) =>
+    /^Holding Oval · (\d+) a side · ([\d.]+) × ([\d.]+)$/u.exec(title),
+  );
+  const [first] = sized;
+  const straightStuds = ONE_STRAIGHT_LDU / STUD;
+
+  expect({
+    sides: sized.map((match) => Number(match?.[1])),
+    longer: sized.map((match) => Number(match?.[2]) - Number(first?.[2])),
+    across: sized.map((match) => match?.[3]),
+    laid,
+  }).toEqual({
+    sides: [0, 1, 2].map((step) => Number(first?.[1]) + step),
+    longer: [0, straightStuds, 2 * straightStuds],
+    across: [first?.[3], first?.[3], first?.[3]],
+    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs · `, "u")),
+  });
+}, 120_000);
+
 function laidBeside(before: ReadonlyArray<TrackRecordV2>, editor: IEditor) {
   const partsBefore = new Set(before.map((record) => record.ref));
   const laid = editor.dump().laidTrack;
@@ -11691,8 +11726,8 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
   expect(offered).toEqual({ nineVolt: true, plastic: false });
   expect({ detail, shorter, longer }).toEqual({
     detail: null,
-    shorter: "Holding Double oval, inner loop 2 straights a side, tracks 32 studs apart",
-    longer: "Holding Double oval, inner loop 6 straights a side, tracks 32 studs apart",
+    shorter: "Holding Double oval · inner 2 a side · 32 apart · 184 × 152",
+    longer: "Holding Double oval · inner 6 a side · 32 apart · 248 × 152",
   });
   expect(laid).toMatchObject({ openEnds: 0, undoLabel: `lay ${laid.pieces} pieces` });
   expect(laid.joins).toBe(laid.pieces);

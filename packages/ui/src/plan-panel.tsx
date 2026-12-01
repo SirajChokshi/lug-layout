@@ -380,6 +380,8 @@ function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   return `${top.studs.studsWide} × ${top.studs.studsDeep} studs`;
 }
 
+const HOLD_TO_FILL = "Hold a baseplate";
+
 function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
   if (held === null) return "Fill tables";
   if (held.tables === "loading") return "Loading…";
@@ -403,6 +405,7 @@ function FillTablesButton({
       type="button"
       data-action="fill-tables"
       disabled={!ready || tables === 0}
+      title={held === null ? HOLD_TO_FILL : undefined}
       onClick={(event) => editor.fillTables(event.timeStamp)}
     >
       {fillTablesText(held, fillGridStuds)}
