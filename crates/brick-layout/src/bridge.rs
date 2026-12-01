@@ -157,6 +157,12 @@ pub trait Bridge: LayoutPlugin {
         out: &mut Proposals,
         probes: &mut Probes,
     );
+
+    fn count(&self, world: &WorldView<'_>, near: Region, probes: &mut Probes) -> u32 {
+        let mut out = Proposals::default();
+        self.propose(world, near, &mut out, probes);
+        u32::try_from(out.completions.len()).unwrap_or(u32::MAX)
+    }
 }
 
 #[cfg(test)]

@@ -16,7 +16,10 @@ function isCall(value: unknown): value is Call {
 }
 
 export async function layoutKernelOf(module: WebAssembly.Module): Promise<LayoutKernel> {
-  const instance = await WebAssembly.instantiate(module, {});
+  return new LayoutKernel(layoutExportsOf(await WebAssembly.instantiate(module, {})));
+}
+
+export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
   const memory = instance.exports["memory"];
   if (!isMemory(memory)) throw new Error("module is not the brick-layout module (no memory)");
   const calls = new Map<LayoutExportName, Call>();
@@ -48,6 +51,8 @@ export async function layoutKernelOf(module: WebAssembly.Module): Promise<Layout
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
+    brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_count_held_poses: take("brr_layout_count_held_poses"),
   };
-  return new LayoutKernel(exports);
+  return exports;
 }

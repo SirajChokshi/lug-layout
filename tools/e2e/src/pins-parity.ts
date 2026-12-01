@@ -12,7 +12,7 @@ const { values } = parseArgs({
   options: {
     root: { type: "string", default: "../.." },
     native: { type: "string", default: "../../target/release/pins-parity" },
-    wasm: { type: "string", default: "../../packages/layout-wasm/dist/brick-layout.wasm" },
+    wasm: { type: "string", default: "../../packages/engine-wasm/dist/brick-layout.wasm" },
   },
 });
 

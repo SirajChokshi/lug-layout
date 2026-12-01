@@ -1,5 +1,5 @@
 {
-  "name": "@brr/layout-wasm",
+  "name": "@brr/engine-wasm",
   "private": true,
   "type": "module",
   "exports": {
