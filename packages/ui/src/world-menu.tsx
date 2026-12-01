@@ -112,7 +112,11 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       {view.report && (
         <details className="model-import-report">
           <summary>Import report</summary>
-          <ImportReportDetails report={view.report} studio={view.studio}>
+          <ImportReportDetails
+            report={view.report}
+            studio={view.studio}
+            offLattice={view.offLattice}
+          >
             {view.numbered && (
               <div>
                 <dt>Listed as</dt>
