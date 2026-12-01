@@ -722,7 +722,7 @@ async function kinkedRunBesidePlasticOval(): Promise<string> {
   return file;
 }
 
-test("a plan lists the kink in a user's 9V run as ends that don't join, closes the user's plastic oval on its curves while warning that their poses are unverified, and lists drawn track past the table edge", async ({
+test("a plan lists the kink in a user's 9V run as ends that don't join, closes the user's plastic oval on its curves with an error saying their poses are unverified, and lists drawn track past the table edge", async ({
   page,
 }) => {
   const editor = await importAndPlace(page, await kinkedRunBesidePlasticOval());
@@ -749,10 +749,13 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
+  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual(
+    [],
+  );
+  expect(placed.filter((row) => row.rule === "trackUnverified")).toEqual([
     {
       rule: "trackUnverified",
-      severity: "warning",
+      severity: "error",
       message: expect.stringMatching(
         /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ holds 16 × 53400 Train Track 6 Studs Wide Curved, poses unverified$/u,
       ),

@@ -11,9 +11,9 @@ const KINDS: ReadonlyArray<readonly [string, PlanRuleId, IssueSeverity]> = [
   ["track crossing a seam off a module edge", "trackSeam", "error"],
   ["a plan that couldn't be checked", "unchecked", "error"],
   ["a dead-end siding", "trackOpenEnd", "warning"],
-  ["track the plan can't certify", "trackUnverified", "warning"],
-  ["track whose ends the plan can't identify", "trackUnidentified", "warning"],
-  ["a reversing loop", "trackReversing", "warning"],
+  ["track the plan can't certify", "trackUnverified", "error"],
+  ["track whose ends the plan can't identify", "trackUnidentified", "error"],
+  ["a reversing loop", "trackReversing", "error"],
   ["parts with no Rebrickable or BrickLink id", "bomMapping", "warning"],
 ];
 
@@ -30,7 +30,7 @@ function issueOf(rule: PlanRuleId, severity: IssueSeverity): PlanIssue {
   };
 }
 
-it("counts only a plan's errors as keeping it from being buildable as planned: no warning blocks, a dead-end siding's included", () => {
+it("counts only a plan's errors as keeping it from being buildable as planned: uncertified, unidentified and reversing track block as errors, while a dead-end siding and unmapped parts, as warnings, don't", () => {
   const blocking = KINDS.map(([kind, rule, severity]) => [
     kind,
     blockingIssueCount({ issues: () => [issueOf(rule, severity)] }, PLAN),
@@ -47,10 +47,10 @@ it("counts only a plan's errors as keeping it from being buildable as planned: n
     ["track crossing a seam off a module edge", 1],
     ["a plan that couldn't be checked", 1],
     ["a dead-end siding", 0],
-    ["track the plan can't certify", 0],
-    ["track whose ends the plan can't identify", 0],
-    ["a reversing loop", 0],
+    ["track the plan can't certify", 1],
+    ["track whose ends the plan can't identify", 1],
+    ["a reversing loop", 1],
     ["parts with no Rebrickable or BrickLink id", 0],
   ]);
-  expect(all).toBe(5);
+  expect(all).toBe(8);
 });

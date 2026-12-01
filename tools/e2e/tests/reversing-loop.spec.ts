@@ -147,7 +147,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
-test("a user's own balloon loop of 9V track is one reversing-loop warning naming the model, at its switch's entry, while its stem's far end is the only open end; undo and redo take it away and back", async ({
+test("a user's own balloon loop of 9V track is one reversing-loop error naming the model, at its switch's entry, while its stem's far end is the only open end; undo and redo take it away and back", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -161,7 +161,7 @@ test("a user's own balloon loop of 9V track is one reversing-loop warning naming
   await editor.placeAt(outcome.item, PLACED_AT);
   await editor.escape();
   const placed = await editor.planRows();
-  await shot(page, "balloon-loop-warning");
+  await shot(page, "balloon-loop-error");
   const [pose] = await editor.poses();
   const [plan] = await editor.plans();
   const openEnds = await editor.trackEnds();
@@ -174,16 +174,16 @@ test("a user's own balloon loop of 9V track is one reversing-loop warning naming
   if (!pose || !plan || !stemEnd) throw new Error("the balloon wasn't placed in a plan");
   const toEntry = stemEndToSwitchEntry();
   const entry = `(${planMm(stemEnd.xLdu + toEntry.x, plan.originChunkX)} mm, ${planMm(stemEnd.zLdu + toEntry.z, plan.originChunkZ)} mm)`;
-  const warning = {
+  const reversing = {
     rule: "trackReversing",
-    severity: "warning",
+    severity: "error",
     message: `Reversing loop through my-balloon.ldr at stud ${pose.x / STUD_LDU}, ${pose.z / STUD_LDU}, ${entry}`,
   };
   expect({ x: pose.x, z: pose.z }).toEqual(PLACED_AT);
   expect(openEnds).toHaveLength(1);
-  expect(ruled(placed, "trackReversing")).toEqual([warning]);
+  expect(ruled(placed, "trackReversing")).toEqual([reversing]);
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(1);
   expect(ruled(placed, "trackJoin")).toEqual([]);
   expect(ruled(undone, "trackReversing")).toEqual([]);
-  expect(ruled(redone, "trackReversing")).toEqual([warning]);
+  expect(ruled(redone, "trackReversing")).toEqual([reversing]);
 });

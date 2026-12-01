@@ -796,10 +796,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   const plastic = editor.dump().laidTrack;
   const counts = editor.snapshot().track;
   const toolStates = editor.snapshot().trackTools;
-  const warnings = plans
+  const unverified = plans
     .issues(planId)
     .filter((issue) => issue.rule === "trackUnverified")
-    .map((issue) => issue.message);
+    .map((issue) => [issue.severity, issue.message]);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [-24 * STUD, 120 * STUD], [24 * STUD, 120 * STUD]);
   const nineVolt = editor.dump().laidTrack.slice(plastic.length);
@@ -820,13 +820,16 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
     { item: TRACK_ITEM_ID, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "unverified", active: true },
   ]);
-  expect(warnings).toEqual([
-    expect.stringMatching(
-      new RegExp(
-        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
-        "u",
+  expect(unverified).toEqual([
+    [
+      "error",
+      expect.stringMatching(
+        new RegExp(
+          `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
+          "u",
+        ),
       ),
-    ),
+    ],
   ]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
