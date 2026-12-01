@@ -7391,7 +7391,7 @@ it.each([
     const lifted = await place(module, 0, 0);
 
     expect({ offered, lifted, placed: posesOf(editor) }).toEqual({
-      offered: "Magnetic · 0° · Click lifts 4 plates",
+      offered: "Magnetic · 0° · Click replaces 4 plates",
       lifted: { placements: kept.length + 1, refusedClicks: 0, reason: null },
       placed: [`${module} 0,0 y0`, ...kept].toSorted(),
     });
@@ -7461,11 +7461,11 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
     poses: posesOf(editor),
   }).toEqual({
-    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click lifts 1 plate" },
+    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click replaces 1 plate" },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
       at: [2240, CHAIN_ROW_Z],
-      hint: expect.stringMatching(/^Magnetic · 0° · Click lifts 1 plate · 2 pin holes /u),
+      hint: expect.stringMatching(/^Magnetic · 0° · Click replaces 1 plate · 2 pin holes /u),
     },
     secondPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     ends: [
