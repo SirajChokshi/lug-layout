@@ -174,7 +174,7 @@ export interface GhostVerdict {
   readonly precise: boolean;
 }
 
-export type TrackEndKind = "open" | "gap" | "target";
+export type TrackEndKind = "open" | "gap" | "target" | "joinable";
 
 export interface TrackEndMarker {
   readonly xLdu: number;

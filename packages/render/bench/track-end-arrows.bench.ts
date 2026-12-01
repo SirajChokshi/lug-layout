@@ -21,7 +21,7 @@ const EYE_DISTANCE_LDU = 30_000;
 const EYE_HEIGHT_LDU = 18_000;
 const CHUNK_LDU = 640;
 const CLOSE_EYE_HEIGHT_LDU = 1_500;
-const KINDS: ReadonlyArray<TrackEndKind> = ["open", "gap", "target"];
+const KINDS: ReadonlyArray<TrackEndKind> = ["open", "gap", "target", "joinable"];
 const SEED = 0x2545f491;
 
 function markers(count: number): TrackEndMarker[] {

@@ -11449,6 +11449,56 @@ it("warns while track is drawn on from a user's own track file, extended or held
   });
 }, 120_000);
 
+const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
+const BRICK_AHEAD_LDU = 720;
+
+it("marks every open end, a user's own track file's among them, while a straight is held, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(run, 0, 0);
+  const straight = `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`;
+  const shown = () => {
+    backend.aim(...AWAY_FROM_THE_ENDS);
+    editor.pointerMove(0, 0);
+    const marked = backend.trackEnds.map(({ xLdu, zLdu }) => [xLdu, zLdu]);
+    const open = editor.dump().trackEnds.map(({ xLdu, zLdu }) => [xLdu, zLdu]);
+    return {
+      everyEnd:
+        marked.length === open.length &&
+        open.every(([x, z]) => marked.some(([mx, mz]) => mx === x && mz === z)),
+      joinable: backend.trackEnds
+        .filter(({ kind }) => kind === "joinable")
+        .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
+    };
+  };
+
+  editor.chooseItem(straight);
+  const onTheFile = shown();
+  backend.aim(ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const afterLaying = shown();
+  await place(brick, BRICK_AHEAD_LDU, 0);
+  editor.chooseItem(straight);
+  const blocked = shown();
+
+  expect({ onTheFile, afterLaying, blocked }).toEqual({
+    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]] },
+    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]] },
+    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]] },
+  });
+}, 120_000);
+
 const TABLE_BASEPLATES_ACROSS = 9;
 const TABLE_BASEPLATES_DEEP = 6;
 const TABLE_BASEPLATE_PITCH_LDU = 640;
