@@ -29,16 +29,33 @@ export function spaced(words: ReadonlyArray<string>): string {
   return `${SPACE}${words.join(SPACE)}${SPACE}`;
 }
 
-export function textScore(text: string, word: string, exact: number, prefix: number): number {
-  if (text.includes(`${SPACE}${word}${SPACE}`)) return exact;
-  return text.includes(`${SPACE}${word}`) ? prefix : 0;
+const DIGIT = /\d/u;
+
+export interface MatchScores {
+  readonly exact: number;
+  readonly prefix: number;
+  readonly longerNumber: number;
+}
+
+export function continuesNumber(typed: string, word: string, at = 0): boolean {
+  return DIGIT.test(typed.at(-1) ?? "") && DIGIT.test(word[at + typed.length] ?? "");
+}
+
+export function textScore(text: string, word: string, scores: MatchScores): number {
+  const start = `${SPACE}${word}`;
+  if (text.includes(`${start}${SPACE}`)) return scores.exact;
+  let best = 0;
+  for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, at + 1)) {
+    if (!continuesNumber(word, text, at + SPACE.length)) return scores.prefix;
+    best = scores.longerNumber;
+  }
+  return best;
 }
 
 export function phraseScore(
   text: string,
   words: ReadonlyArray<string>,
-  exact: number,
-  prefix: number,
+  scores: MatchScores,
 ): number {
-  return textScore(text, words.join(SPACE), exact, prefix) * words.length;
+  return textScore(text, words.join(SPACE), scores) * words.length;
 }

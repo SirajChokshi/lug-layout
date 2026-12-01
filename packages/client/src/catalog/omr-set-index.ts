@@ -1,7 +1,7 @@
 import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
-import { phraseScore, searchWords, spaced, textScore } from "./search-text.ts";
+import { phraseScore, searchWords, spaced, textScore, type MatchScores } from "./search-text.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -39,12 +39,10 @@ interface Ranked {
 
 export const OMR_SETS_LOD: BundleLod = "standard";
 
-const EXACT_NUMBER = 8;
-const PREFIX_NUMBER = 6;
-const EXACT_NAME_WORD = 5;
-const EXACT_TAG = 4;
-const PREFIX_NAME_WORD = 3;
-const PREFIX_TAG = 1;
+const LONGER_NUMBER = 1;
+const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
+const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
+const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 
 function modelView(file: OmrSetsFile, index: number): OmrModelView {
   const modelFile = file.models.file[index] ?? "";
@@ -163,16 +161,16 @@ export class OmrSetIndex {
     switch (term.kind) {
       case "word":
         return Math.max(
-          textScore(numbers, term.word, EXACT_NUMBER, PREFIX_NUMBER),
-          textScore(name, term.word, EXACT_NAME_WORD, PREFIX_NAME_WORD),
-          textScore(tags, term.word, EXACT_TAG, PREFIX_TAG),
+          textScore(numbers, term.word, NUMBER),
+          textScore(name, term.word, NAME_WORD),
+          textScore(tags, term.word, TAG),
         );
       case "number":
-        return textScore(numbers, term.number, EXACT_NUMBER, PREFIX_NUMBER);
+        return textScore(numbers, term.number, NUMBER);
       case "phrase":
         return Math.max(
-          phraseScore(name, term.words, EXACT_NAME_WORD, PREFIX_NAME_WORD),
-          phraseScore(tags, term.words, EXACT_TAG, PREFIX_TAG),
+          phraseScore(name, term.words, NAME_WORD),
+          phraseScore(tags, term.words, TAG),
         );
       default: {
         const unhandled: never = term;

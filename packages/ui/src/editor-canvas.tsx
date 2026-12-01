@@ -216,9 +216,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     const onDoubleClick = (event: MouseEvent): void => {
       const [x, y] = ndc(canvas, event);
       const scope = event.shiftKey ? "network" : "run";
-      if (play.snapshot().status !== "running" && editor.selectTrackPath(x, y, scope)) return;
-      const box = editor.snapshot().selection?.box;
-      if (box) camera.focus(box);
+      if (play.snapshot().status !== "running") editor.selectTrackPath(x, y, scope);
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
     const onLeave = (): void => editor.pointerLeave();
