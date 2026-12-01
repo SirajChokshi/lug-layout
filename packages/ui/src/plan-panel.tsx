@@ -10,6 +10,7 @@ import {
   lduFromMm,
   lowestFreeTableNumber,
   placedTableCounts,
+  roomOriginCentredOn,
   studsText,
   tableName,
   type HeldItemView,
@@ -357,13 +358,12 @@ function NewPlanForm({
         type="button"
         data-action="new-plan"
         onClick={() => {
-          const origin = camera.targetChunk();
+          const target = camera.target();
           const id = plans.createPlan({
             name: `Plan ${plans.plans().length + 1}`,
             roomWidthMm: width,
             roomDepthMm: depth,
-            originChunkX: origin.chunkX,
-            originChunkZ: origin.chunkZ,
+            ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
         }}
