@@ -49,6 +49,13 @@ name = "brick-layout"
 version = "0.1.0"
 
 [[package]]
+name = "brick-layout-wasm"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

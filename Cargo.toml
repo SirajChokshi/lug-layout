@@ -5,6 +5,7 @@ members = [
   "crates/brick-compile-cli",
   "crates/brick-compile-wasm",
   "crates/brick-layout",
+  "crates/brick-layout-wasm",
 ]
 
 [workspace.package]
