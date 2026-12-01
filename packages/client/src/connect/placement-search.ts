@@ -169,6 +169,7 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number): number;
   partners(placement: number, out: Set<number>): void;
+  connectorCount(placement: number): number;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
 }
@@ -1253,6 +1254,11 @@ export class PlacementSearch implements IPlacementSearch {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
     }
+  }
+
+  connectorCount(placement: number): number {
+    const { model } = this.placedAt(placement);
+    return model.count + model.trackEndCount;
   }
 
   overlapOf(placement: number): number {

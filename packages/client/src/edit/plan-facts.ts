@@ -30,6 +30,7 @@ import {
   type Crosswalk,
   type RoadJoinReport,
 } from "@brr/domain";
+import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
@@ -45,6 +46,17 @@ export interface SearchedModels {
 interface UnmappedParts {
   readonly rebrickable: number;
   readonly bricklink: number;
+}
+
+function boxesTouch(a: WorldBox, b: WorldBox): boolean {
+  return (
+    a.minX <= b.maxX &&
+    b.minX <= a.maxX &&
+    a.minZ <= b.maxZ &&
+    b.minZ <= a.maxZ &&
+    a.minY <= b.maxY &&
+    b.minY <= a.maxY
+  );
 }
 
 function sortedMeetings(met: ReadonlyArray<number>): number[] {
@@ -79,6 +91,7 @@ export class PlanFacts {
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
   private readonly near: PlacedModel[] = [];
+  private readonly bridges: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
   private readonly partnerSets = new Map<number, Set<number>>();
@@ -241,12 +254,11 @@ export class PlanFacts {
         theirs,
         other.handle.x,
         other.handle.z,
-        false,
         stretches,
       );
       const otherId = this.placedIdOf(other);
       if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(otherId)) continue;
-      const joined = this.joined(id, otherId) ? 1 : 0;
+      const joined = this.joined(model, id, other, otherId) ? 1 : 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
         for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
@@ -255,12 +267,23 @@ export class PlanFacts {
     return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
   }
 
-  private joined(id: number, otherId: number): boolean {
-    const mine = this.partnersOf(id);
-    if (mine.has(otherId)) return true;
-    const theirs = this.partnersOf(otherId);
-    for (const bridge of mine) if (theirs.has(bridge)) return true;
+  private joined(model: PlacedModel, id: number, other: PlacedModel, otherId: number): boolean {
+    if (this.mated(id, otherId)) return true;
+    this.placed.touching(model.box, this.bridges);
+    for (const bridge of this.bridges) {
+      if (bridge === model || bridge === other || !boxesTouch(bridge.box, other.box)) continue;
+      const bridgeId = this.placedIdOf(bridge);
+      if (bridgeId === NOT_PLACED) continue;
+      if (this.mated(bridgeId, id) && this.mated(bridgeId, otherId)) return true;
+    }
     return false;
+  }
+
+  private mated(a: number, b: number): boolean {
+    const search = this.search;
+    return search.connectorCount(a) <= search.connectorCount(b)
+      ? this.partnersOf(a).has(b)
+      : this.partnersOf(b).has(a);
   }
 
   private partnersOf(id: number): ReadonlySet<number> {
@@ -313,18 +336,18 @@ export class PlanFacts {
     const searchable = id !== NOT_PLACED;
     const unmapped = this.unmappedOf(model.placeable);
     facts[FACT_FLAGS] = searchable && unmapped !== null ? 0 : FLAG_UNMEASURED;
-    let met = false;
+    let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);
       this.writePartner(model, id);
       this.writeHeld(model, id);
-      met = this.writeMeetings(model, id);
+      meetingsChanged = this.writeMeetings(model, id);
     } else {
       this.walked.delete(model.id);
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       this.unsupportedIds.delete(model.id);
-      met = model.meetings !== NO_MEETINGS;
+      meetingsChanged = model.meetings !== NO_MEETINGS;
       model.meetings = NO_MEETINGS;
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
@@ -333,7 +356,7 @@ export class PlanFacts {
     for (let k = 0; k < FACT_STRIDE; k++) {
       if (facts[k] !== before[k]) return true;
     }
-    return met;
+    return meetingsChanged;
   }
 
   private partnerOf(id: number): number {

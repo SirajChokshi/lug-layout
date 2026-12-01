@@ -45,7 +45,6 @@ export function meetingStretches(
   high: Float64Array,
   highX: number,
   highZ: number,
-  joined: boolean,
   out: number[],
 ): void {
   const pieces: number[] = [];
@@ -86,7 +85,7 @@ export function meetingStretches(
       p += PIECE_FLOATS;
       to = Math.max(to, sorted[p + 3] ?? Number.NaN);
     }
-    out.push(axis, line, from, to, joined ? 1 : 0);
+    out.push(axis, line, from, to, 0);
   }
 }
 
