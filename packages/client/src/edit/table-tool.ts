@@ -233,37 +233,86 @@ function edgeGuides(handle: TableHandle, y: number, out: GuideSegment[]): void {
   if (edges.minX) out.push({ kind: "draft", ax: minX, ay: y, az: minZ, bx: minX, by: y, bz: maxZ });
 }
 
-function widthRuler(rect: LduRect): Ruler {
-  const z = rect.minZ - DIMENSION_OFFSET_LDU;
-  return { ax: rect.minX, az: z, bx: rect.maxX, bz: z };
+type TableSide = "minX" | "maxX" | "minZ" | "maxZ";
+
+const FACING: Readonly<Record<TableSide, TableSide>> = {
+  minX: "maxX",
+  maxX: "minX",
+  minZ: "maxZ",
+  maxZ: "minZ",
+};
+
+interface TableDimensions {
+  readonly width: Ruler | null;
+  readonly depth: Ruler | null;
 }
 
-function depthRuler(rect: LduRect): Ruler {
-  const x = rect.maxX + DIMENSION_OFFSET_LDU;
-  return { ax: x, az: rect.minZ, bx: x, bz: rect.maxZ };
+function touchingAt(
+  rect: LduRect,
+  side: TableSide,
+  others: ReadonlyArray<LduRect>,
+): ReadonlyArray<LduRect> {
+  const acrossX = side === "minZ" || side === "maxZ";
+  return others.filter(
+    (other) =>
+      other[FACING[side]] === rect[side] &&
+      (acrossX
+        ? other.minX < rect.maxX && rect.minX < other.maxX
+        : other.minZ < rect.maxZ && rect.minZ < other.maxZ),
+  );
 }
 
-function dimensionLabels(id: string, rect: LduRect, y: number, out: LabelView[]): void {
-  const width = widthRuler(rect);
-  const depth = depthRuler(rect);
-  out.push(
-    {
+function widthRulerZ(rect: LduRect, others: ReadonlyArray<LduRect>): number | null {
+  const behind = touchingAt(rect, "minZ", others);
+  if (behind.some((other) => other.minX === rect.minX && other.maxX === rect.maxX)) return null;
+  if (behind.length === 0) return rect.minZ - DIMENSION_OFFSET_LDU;
+  if (touchingAt(rect, "maxZ", others).length === 0) return rect.maxZ + DIMENSION_OFFSET_LDU;
+  return rect.minZ + DIMENSION_OFFSET_LDU;
+}
+
+function depthRulerX(rect: LduRect, others: ReadonlyArray<LduRect>): number | null {
+  const right = touchingAt(rect, "maxX", others);
+  if (right.some((other) => other.minZ === rect.minZ && other.maxZ === rect.maxZ)) return null;
+  if (right.length === 0) return rect.maxX + DIMENSION_OFFSET_LDU;
+  if (touchingAt(rect, "minX", others).length === 0) return rect.minX - DIMENSION_OFFSET_LDU;
+  return rect.maxX - DIMENSION_OFFSET_LDU;
+}
+
+function tableDimensions(rect: LduRect, others: ReadonlyArray<LduRect>): TableDimensions {
+  const z = widthRulerZ(rect, others);
+  const x = depthRulerX(rect, others);
+  return {
+    width: z === null ? null : { ax: rect.minX, az: z, bx: rect.maxX, bz: z },
+    depth: x === null ? null : { ax: x, az: rect.minZ, bx: x, bz: rect.maxZ },
+  };
+}
+
+function dimensionLabels(
+  id: string,
+  { width, depth }: TableDimensions,
+  y: number,
+  out: LabelView[],
+): void {
+  if (width) {
+    out.push({
       id: `${id}-width`,
       kind: "table",
-      text: lengthText(rect.maxX - rect.minX),
+      text: lengthText(width.bx - width.ax),
       x: (width.ax + width.bx) / 2,
       y,
       z: width.az,
-    },
-    {
+    });
+  }
+  if (depth) {
+    out.push({
       id: `${id}-depth`,
       kind: "table",
-      text: lengthText(rect.maxZ - rect.minZ),
+      text: lengthText(depth.bz - depth.az),
       x: depth.ax,
       y,
       z: (depth.az + depth.bz) / 2,
-    },
-  );
+    });
+  }
 }
 
 function numberLabel(top: TableTop, rect: LduRect, y: number): LabelView {
@@ -436,9 +485,9 @@ export class TableTool {
 
   guides(): ReadonlyArray<GuideSegment> {
     const out: GuideSegment[] = [];
-    for (const { rect } of this.shown()) {
-      rulerGuides(widthRuler(rect), this.y, "ruler", out);
-      rulerGuides(depthRuler(rect), this.y, "ruler", out);
+    for (const { dimensions } of this.dimensioned()) {
+      if (dimensions.width) rulerGuides(dimensions.width, this.y, "ruler", out);
+      if (dimensions.depth) rulerGuides(dimensions.depth, this.y, "ruler", out);
     }
     const draft = this.drag?.rect ?? this.stamp;
     if (draft) outline(draft, this.y, out);
@@ -455,7 +504,9 @@ export class TableTool {
     }
     const plan = this.plans.plans().find((p) => p.id === this.plans.activePlanId());
     if (plan) venueLabels(plan, this.y, out);
-    for (const { id, rect } of this.shown()) dimensionLabels(id, rect, this.y, out);
+    for (const { id, dimensions } of this.dimensioned()) {
+      dimensionLabels(id, dimensions, this.y, out);
+    }
     return out;
   }
 
@@ -483,6 +534,20 @@ export class TableTool {
     if (drag?.rect && draggedId === null) shown.push({ id: DRAFT_TABLE_ID, rect: drag.rect });
     if (this.stamp) shown.push({ id: STAMP_TABLE_ID, rect: this.stamp });
     return shown;
+  }
+
+  private dimensioned(): ReadonlyArray<{
+    readonly id: string;
+    readonly dimensions: TableDimensions;
+  }> {
+    const shown = this.shown();
+    return shown.map(({ id, rect }, index) => ({
+      id,
+      dimensions: tableDimensions(
+        rect,
+        shown.flatMap((other, at) => (at === index ? [] : [other.rect])),
+      ),
+    }));
   }
 
   private tops(): ReadonlyArray<TableTop> {

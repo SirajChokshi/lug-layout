@@ -15,6 +15,7 @@ import {
   mmRectFromWorld,
   mmRectInWorld,
   MODEL_SEGMENT,
+  placementInside,
   regionAround,
   regionAroundEach,
   retypedRegion,
@@ -128,6 +129,7 @@ export interface IPlanService {
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
   contains(planId: string, row: number): boolean;
+  containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
   sandboxCount(): number;
@@ -319,6 +321,7 @@ export class PlanService implements IPlanService {
   private readonly evaluation = new PlanEvaluation();
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
+  private readonly boxScratch = new Float64Array(BOX_STRIDE);
   private nextId = 1;
   private regions: ReadonlyArray<PlanRegion> = [];
   private active: string | null = null;
@@ -424,6 +427,19 @@ export class PlanService implements IPlanService {
   contains(planId: string, row: number): boolean {
     const index = this.indexOf(planId);
     return !this.evaluation.unchecked() && this.evaluation.isInside(index, row);
+  }
+
+  containsBox(planId: string, box: WorldBox): boolean {
+    const index = this.indexOf(planId);
+    if (this.evaluation.unchecked()) return false;
+    const scratch = this.boxScratch;
+    scratch[BOX_MIN_X] = box.minX;
+    scratch[BOX_MIN_Y] = box.minY;
+    scratch[BOX_MIN_Z] = box.minZ;
+    scratch[BOX_MAX_X] = box.maxX;
+    scratch[BOX_MAX_Y] = box.maxY;
+    scratch[BOX_MAX_Z] = box.maxZ;
+    return placementInside(this.evaluation.context(index), scratch, 0);
   }
 
   issueVersion(planId: string): number {

@@ -35,7 +35,9 @@ import { HELD, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
 import {
   ALONG_X,
+  ALONG_Z,
   EDGE_AXIS,
+  EDGE_FLOATS,
   EDGE_FROM,
   EDGE_LINE,
   EDGE_TO,
@@ -95,6 +97,7 @@ export interface PlanPlacement {
   readonly lowClearance?: PlateClearance;
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
+  readonly run?: ReadonlyArray<TrackOutline> | null;
   readonly carried?: CarriedTrack | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
@@ -595,8 +598,64 @@ function crossesSeam(
 const outlineBox = new Float64Array(BOX_STRIDE);
 const seamSides = new Float64Array(2 * RECT_STRIDE);
 
+const tableEdge = new Float64Array(EDGE_FLOATS);
+const tabClip = new Float64Array(RECT_STRIDE);
+const clippedPiece = new Float64Array(RECT_STRIDE);
+const TAB_MIN_X = 0;
+const TAB_MIN_Z = 1;
+const TAB_MAX_X = 2;
+const TAB_MAX_Z = 3;
+
+function excuseTabs(
+  outline: TrackOutline,
+  axis: number,
+  line: number,
+  from: number,
+  to: number,
+): void {
+  const alongX = axis === ALONG_X;
+  const acrossMin = alongX ? outline.minZ : outline.minX;
+  const acrossMax = alongX ? outline.maxZ : outline.maxX;
+  const alongMin = alongX ? outline.minX : outline.minZ;
+  const alongMax = alongX ? outline.maxX : outline.maxZ;
+  if (!(acrossMin < line && line < acrossMax && alongMin < to && from < alongMax)) return;
+  tableEdge[EDGE_AXIS] = axis;
+  tableEdge[EDGE_LINE] = line;
+  tableEdge[EDGE_FROM] = from;
+  tableEdge[EDGE_TO] = to;
+  const facing = outline.endFacingOff(tableEdge, 0);
+  if (facing === 0) return;
+  const slot = alongX ? (facing > 0 ? TAB_MAX_Z : TAB_MIN_Z) : facing > 0 ? TAB_MAX_X : TAB_MIN_X;
+  const bound = tabClip[slot] ?? Number.NaN;
+  tabClip[slot] = facing > 0 ? Math.min(bound, line) : Math.max(bound, line);
+}
+
+function clipTabs(coverage: CoverageContext, outline: TrackOutline): void {
+  tabClip[TAB_MIN_X] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MIN_Z] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MAX_X] = Number.POSITIVE_INFINITY;
+  tabClip[TAB_MAX_Z] = Number.POSITIVE_INFINITY;
+  const tables = coverage.surfaceEdges;
+  for (let t = 0; t < tables.length; t += RECT_STRIDE) {
+    const minX = tables[t] ?? Number.NaN;
+    const minZ = tables[t + 1] ?? Number.NaN;
+    const maxX = tables[t + 2] ?? Number.NaN;
+    const maxZ = tables[t + 3] ?? Number.NaN;
+    excuseTabs(outline, ALONG_X, minZ, minX, maxX);
+    excuseTabs(outline, ALONG_X, maxZ, minX, maxX);
+    excuseTabs(outline, ALONG_Z, minX, minZ, maxZ);
+    excuseTabs(outline, ALONG_Z, maxX, minZ, maxZ);
+  }
+}
+
 function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline): boolean {
-  const box = { minX: outline.minX, minZ: outline.minZ, maxX: outline.maxX, maxZ: outline.maxZ };
+  const box = {
+    minX: Math.max(outline.minX, tabClip[TAB_MIN_X] ?? Number.NaN),
+    minZ: Math.max(outline.minZ, tabClip[TAB_MIN_Z] ?? Number.NaN),
+    maxX: Math.min(outline.maxX, tabClip[TAB_MAX_X] ?? Number.NaN),
+    maxZ: Math.min(outline.maxZ, tabClip[TAB_MAX_Z] ?? Number.NaN),
+  };
+  if (!(box.minX < box.maxX && box.minZ < box.maxZ)) return false;
   const frame = frameFor(box, coverage.surfaces, coverage.reachLdu);
   const grow = frame.of(coverage.reachLdu);
   const pieces = exactUncovered(
@@ -616,11 +675,17 @@ function outlineOffTable(
   outlineBox[BOX_MAX_X] = outline.maxX;
   outlineBox[BOX_MAX_Z] = outline.maxZ;
   const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
+  if (pieces === 0) return false;
+  clipTabs(coverage, outline);
   if (pieces === UNDECIDED) return outlineOffTableExactly(coverage, outline);
   const rects = scratch.pieces;
   for (let p = 0; p < pieces; p++) {
     const at = p * RECT_STRIDE;
-    if (outline.meetsOpenRect(rects, at)) return true;
+    clippedPiece[0] = Math.max(rects[at] ?? Number.NaN, tabClip[TAB_MIN_X] ?? Number.NaN);
+    clippedPiece[1] = Math.max(rects[at + 1] ?? Number.NaN, tabClip[TAB_MIN_Z] ?? Number.NaN);
+    clippedPiece[2] = Math.min(rects[at + 2] ?? Number.NaN, tabClip[TAB_MAX_X] ?? Number.NaN);
+    clippedPiece[3] = Math.min(rects[at + 3] ?? Number.NaN, tabClip[TAB_MAX_Z] ?? Number.NaN);
+    if (outline.meetsOpenRect(clippedPiece, 0)) return true;
   }
   return false;
 }
@@ -800,16 +865,209 @@ function seamPairs(ctx: PlanRegionContext, rects: Float64Array, count: number): 
 }
 
 const movedSeam = new Float64Array(SEAM_FLOATS);
+const moveScratch = new CoverageScratch();
+
+interface MovingBody {
+  readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly footing: Float64Array | null;
+}
 
 function clearedByMove(
   edges: Float64Array,
-  seam: number,
-  outlines: ReadonlyArray<TrackOutline>,
+  axis: number,
+  body: ReadonlyArray<TrackOutline>,
   move: number,
 ): boolean {
-  movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
-  movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-  return !outlines.some((outline) => outlineCrossesSeam(movedSeam, 0, outline));
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (edges[seam + EDGE_AXIS] !== axis) continue;
+    movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
+    movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
+    if (body.some((outline) => outlineCrossesSeam(movedSeam, 0, outline))) return false;
+  }
+  return true;
+}
+
+function coverageMovedBack(coverage: CoverageContext, axis: number, move: number): CoverageContext {
+  const alongX = axis === ALONG_X;
+  return coverageContext(
+    coverage.surfaces.map((table) =>
+      alongX
+        ? { ...table, minZ: table.minZ - move, maxZ: table.maxZ - move }
+        : { ...table, minX: table.minX - move, maxX: table.maxX - move },
+    ),
+    coverage.reachLdu,
+  );
+}
+
+interface TablesNow {
+  readonly outlines: ReadonlyArray<boolean>;
+  readonly footing: boolean;
+}
+
+function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
+  return {
+    outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline, moveScratch)),
+    footing:
+      body.footing !== null && measuredFitIssueCount(coverage, body.footing, 0, moveScratch) > 0,
+  };
+}
+
+function staysOnTables(
+  coverage: CoverageContext,
+  axis: number,
+  body: MovingBody,
+  now: TablesNow,
+  move: number,
+): boolean {
+  const moved = coverageMovedBack(coverage, axis, move);
+  const footing = body.footing;
+  if (
+    footing !== null &&
+    !now.footing &&
+    measuredFitIssueCount(moved, footing, 0, moveScratch) > 0
+  ) {
+    return false;
+  }
+  return body.outlines.every(
+    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline, moveScratch),
+  );
+}
+
+interface AxisMoves {
+  readonly square: number;
+  readonly onGrid: number;
+  readonly lines: number;
+  readonly under: number;
+  readonly apartStuds: number;
+  readonly pitchStuds: number;
+  readonly towardLow: number;
+  readonly towardHigh: number;
+  readonly offTables: boolean;
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) [x, y] = [y, x % y];
+  return x;
+}
+
+function jointPitchStuds(across: ReadonlyArray<number>): number {
+  const first = across[0] ?? 0;
+  return across.reduce((pitch, at) => gcd(pitch, (at - first) / STUD_LDU), 0);
+}
+
+function linesApartStuds(lines: ReadonlyArray<number>, pitchStuds: number): number {
+  if (pitchStuds === 0) return 0;
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const apart = Math.abs((lines[j] ?? 0) - (lines[i] ?? 0)) / STUD_LDU;
+      if (apart % pitchStuds !== 0) return apart;
+    }
+  }
+  return 0;
+}
+
+function seamLinesUnder(
+  edges: Float64Array,
+  axis: number,
+  body: ReadonlyArray<TrackOutline>,
+  withJoints: boolean,
+): ReadonlyArray<number> {
+  const lines: number[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+    if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
+    const reaches = body.some(
+      (outline) =>
+        outlineCrossesSeam(edges, seam, outline) ||
+        (withJoints && outline.jointOnSeam(edges, seam)),
+    );
+    if (reaches) lines.push(line);
+  }
+  return lines.toSorted((a, b) => a - b);
+}
+
+interface NearestMoves {
+  readonly towardLow: number;
+  readonly towardHigh: number;
+  readonly offTables: boolean;
+}
+
+function nearestMoves(
+  ctx: PlanRegionContext,
+  axis: number,
+  body: MovingBody,
+  candidates: ReadonlyArray<number>,
+): NearestMoves {
+  const edges = ctx.seams.edges;
+  let towardLow = Number.NEGATIVE_INFINITY;
+  let towardHigh = Number.POSITIVE_INFINITY;
+  let offTables = false;
+  let now: TablesNow | null = null;
+  const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
+  for (const move of ordered) {
+    const open =
+      move < 0
+        ? towardLow === Number.NEGATIVE_INFINITY
+        : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
+    if (!open || !clearedByMove(edges, axis, body.outlines, move)) continue;
+    now ??= offTablesNow(ctx.coverage, body);
+    if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
+      offTables = true;
+      continue;
+    }
+    if (move < 0) towardLow = move;
+    else towardHigh = move;
+    if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
+  }
+  return { towardLow, towardHigh, offTables };
+}
+
+function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
+  const edges = ctx.seams.edges;
+  const outlines = body.outlines;
+  const lines = seamLinesUnder(edges, axis, outlines, false);
+  const under = seamLinesUnder(edges, axis, outlines, true).filter((line) => line % STUD_LDU === 0);
+  let square = 0;
+  const across: number[] = [];
+  for (const outline of outlines) {
+    const ends = outline.squareEnds(axis);
+    square += ends.count;
+    across.push(...ends.across);
+  }
+  const gridLines = lines.filter((line) => line % STUD_LDU === 0);
+  const pitchStuds = jointPitchStuds(across);
+  const apartStuds = linesApartStuds(under, pitchStuds);
+  const candidates =
+    apartStuds === 0 ? gridLines.flatMap((line) => across.map((at) => line - at)) : [];
+  return {
+    square,
+    onGrid: across.length,
+    lines: lines.length,
+    under: under.length,
+    apartStuds,
+    pitchStuds,
+    ...nearestMoves(ctx, axis, body, candidates),
+  };
+}
+
+const knownMoves = new WeakMap<
+  Float64Array,
+  WeakMap<ReadonlyArray<TrackOutline>, Map<number, AxisMoves>>
+>();
+
+function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
+  const edges = ctx.seams.edges;
+  const bySeams = knownMoves.get(edges) ?? new WeakMap();
+  knownMoves.set(edges, bySeams);
+  const byAxis = bySeams.get(body.outlines) ?? new Map<number, AxisMoves>();
+  bySeams.set(body.outlines, byAxis);
+  const known = byAxis.get(axis);
+  if (known) return known;
+  const moves = axisMoves(ctx, axis, body);
+  byAxis.set(axis, moves);
+  return moves;
 }
 
 function studsText(studs: number): string {
@@ -821,49 +1079,57 @@ interface SeamMove {
   readonly table: string;
 }
 
-function movesText([nearest, other]: ReadonlyArray<SeamMove>): string {
-  if (nearest === undefined) return "no move puts a joint on the seam";
-  const first = `${studsText(nearest.studs)} toward "${nearest.table}"`;
-  if (other === undefined) return `move it ${first} to put a joint on the seam`;
+function noMoveText(lines: number, offTables: boolean): string {
+  if (offTables) return "no move keeps track on the tables";
+  return lines > 1
+    ? "no single move lands joints on every seam"
+    : "no move lands a joint on the seam";
+}
+
+function movesText(
+  [nearest, other]: ReadonlyArray<SeamMove>,
+  lines: number,
+  offTables: boolean,
+): string {
+  if (nearest === undefined) return noMoveText(lines, offTables);
+  const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
+  if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
-  return `move it ${first} or ${studs} toward "${other.table}" to put a joint on the seam`;
+  return `${first} or ${studs} toward "${other.table}"`;
+}
+
+function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
+  const seams = under === 2 ? "seams" : "two seams";
+  return `no single move · ${seams} ${apartStuds} studs apart, joints every ${pitchStuds}`;
 }
 
 function seamMoveClause(
-  edges: Float64Array,
+  ctx: PlanRegionContext,
   seam: number,
-  outlines: ReadonlyArray<TrackOutline>,
+  body: MovingBody,
   sides: SeamSides,
 ): string {
-  let square = 0;
-  const offsets: number[] = [];
-  for (const outline of outlines) {
-    if (!outlineCrossesSeam(edges, seam, outline)) continue;
-    const ends = outline.squareEnds(edges, seam);
-    square += ends.count;
-    offsets.push(...ends.offsets);
+  const edges = ctx.seams.edges;
+  const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  if (moves.square === 0) {
+    return "no move · no end faces across the seam";
   }
-  if (square === 0) return "none of its ends faces across the seam, so no move puts a joint on it";
   if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
-    return "the seam is off the stud grid, so no move puts a joint on it";
+    return "no move · seam off the stud grid";
   }
-  if (offsets.length === 0)
-    return "its ends are off the stud grid, so no move puts a joint on the seam";
-  let towardLow = Number.NEGATIVE_INFINITY;
-  let towardHigh = Number.POSITIVE_INFINITY;
-  for (const move of offsets) {
-    const nearer = move < 0 ? move > towardLow : move > 0 && move < towardHigh;
-    if (!nearer || !clearedByMove(edges, seam, outlines, move)) continue;
-    if (move < 0) towardLow = move;
-    else towardHigh = move;
+  if (moves.onGrid === 0) {
+    return "no move · ends off the stud grid";
   }
+  if (moves.apartStuds > 0) return apartText(moves);
   return movesText(
     [
-      { studs: -towardLow / STUD_LDU, table: sides.low },
-      { studs: towardHigh / STUD_LDU, table: sides.high },
+      { studs: -moves.towardLow / STUD_LDU, table: sides.low },
+      { studs: moves.towardHigh / STUD_LDU, table: sides.high },
     ]
       .filter((move) => Number.isFinite(move.studs))
       .toSorted((a, b) => a.studs - b.studs),
+    moves.lines,
+    moves.offTables,
   );
 }
 
@@ -876,6 +1142,7 @@ function outlineSeamIssue(
   key: PlacementKey,
   subject: string,
   outlines: ReadonlyArray<TrackOutline>,
+  body: MovingBody,
 ): PlanIssue | null {
   const { edges, pairs, sides } = ctx.seams;
   const crossed: string[] = [];
@@ -887,7 +1154,7 @@ function outlineSeamIssue(
     const side = sides[index];
     if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
     crossed.push(pair);
-    clauses.push(seamMoveClause(edges, seam, outlines, side));
+    clauses.push(seamMoveClause(ctx, seam, body, side));
   }
   if (crossed.length === 0) return null;
   const moves =
@@ -1029,7 +1296,10 @@ export function placementIssues(
   const anchor = placement.anchor ?? NO_ANCHOR;
   const scratch = listScratch;
   if (outline !== null) {
-    const crossing = outlineSeamIssue(ctx, key, label, [outline]);
+    const crossing = outlineSeamIssue(ctx, key, label, [outline], {
+      outlines: placement.run ?? [outline],
+      footing: null,
+    });
     if (crossing) out.push(crossing);
   } else {
     if (shape !== null && ctx.seams.edges.length > 0) {
@@ -1046,7 +1316,10 @@ export function placementIssues(
       }
     }
     if (carried !== null) {
-      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines);
+      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
+        outlines: carried.outlines,
+        footing: carried.bodyBox,
+      });
       if (crossing) out.push(crossing);
     }
   }

@@ -1,5 +1,6 @@
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type {
+  CompilerVehicles,
   PoseStatus,
   ThirdPartyProvenance,
   TrackPartFrame,
@@ -58,6 +59,7 @@ import {
   outlineContains,
   trackInsertions,
   type InsertionEnds,
+  type TrackInsertion,
   arranged,
   pieceArrangement,
   ovalBlueprint,
@@ -158,7 +160,13 @@ import {
 import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
 import type { TrackSupport } from "./track-support.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
-import { TrackBands, type BandPieces, type LayingBand, type SupportBandAt } from "./track-bands.ts";
+import {
+  TrackBands,
+  type BandPieces,
+  type LayingBand,
+  type SupportBand,
+  type SupportBandAt,
+} from "./track-bands.ts";
 import { TrackPlacements, contentOf, type TrackPlacement } from "./track-placements.ts";
 import { PlacementEnds } from "./placement-ends.ts";
 import { PlacementBands, type PlacementBand } from "./placement-bands.ts";
@@ -219,10 +227,20 @@ const RAMP_CONNECTORS = 2;
 const INT16_MAX = 2 ** 15 - 1;
 const DEFAULT_RAMP_PLATES = 1;
 const NO_PIECE = -1;
+const SUPPORT_KEPT: SupportAfter = { kind: "kept" };
+const SUPPORT_PENDING: SupportAfter = { kind: "pending" };
+
+function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): LayingBand {
+  const band = bands.get(yPlates);
+  if (!band) throw new Error(`no support band was built for ${yPlates} plates up`);
+  return band;
+}
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
+const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
+const BETWEEN_CANDIDATES = 3;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
@@ -236,6 +254,17 @@ interface SkippedIds {
 interface HeadingOutline {
   readonly outline: Float64Array;
   readonly box: Float64Array;
+}
+
+interface ScoredInsertion {
+  readonly insertion: TrackInsertion;
+  readonly blocked: boolean;
+  readonly centreX: number;
+  readonly centreZ: number;
+}
+
+function meetsAnotherTrack({ otherRuns, offJointStuds }: TrackInsertion): boolean {
+  return otherRuns > 0 || offJointStuds !== null;
 }
 
 function sameEnds(a: InsertionEnds | null, b: InsertionEnds | null): boolean {
@@ -366,6 +395,13 @@ export interface UnsupportedPiece {
   readonly tilted: boolean;
 }
 
+export type SupportBandFor = (range: readonly [number, number], reach: Float64Array) => SupportBand;
+
+export type SupportAfter =
+  | { readonly kind: "kept" }
+  | { readonly kind: "lost"; readonly piece: number }
+  | { readonly kind: "pending" };
+
 export interface DragOutcome {
   readonly change: TrackChange;
   readonly goal: Pose16 | null;
@@ -479,7 +515,10 @@ export interface PlayTrack {
   readonly railPart: string;
   readonly railTopY: number;
   readonly halfWidthLdu: number;
+  readonly railHeads: CompilerVehicles["railHeads"];
 }
+
+export type DrawnTrack = Omit<PlayTrack, "railHeads">;
 
 export interface TrackEndView {
   readonly xLdu: number;
@@ -787,6 +826,25 @@ export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
 
+function runRoot(runs: Int32Array, piece: number): number {
+  let root = piece;
+  while ((runs[root] ?? root) !== root) root = runs[root] ?? root;
+  let at = piece;
+  while (at !== root) {
+    const next = runs[at] ?? root;
+    runs[at] = root;
+    at = next;
+  }
+  return root;
+}
+
+function joinRuns(runs: Int32Array, a: number, b: number): void {
+  const first = runRoot(runs, a);
+  const second = runRoot(runs, b);
+  if (first < second) runs[second] = first;
+  else if (second < first) runs[first] = second;
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -876,6 +934,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private overhangMoves: ReadonlyArray<TrackMove> = [];
   private overhangTables = -1;
   private overhangVerdicts = new Uint8Array(0);
+  private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
+  private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
+  private readonly arrangementReaches = new WeakMap<TrackArrangement, number>();
+  private readonly scoredThrough = new Map<number, ReadonlyArray<ScoredInsertion>>();
+  private scoredArrangement: TrackArrangement | null = null;
+  private scoredVersion = -1;
+  private scoredBands = -1;
   private drag: TrackDrag | null = null;
   private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
@@ -1141,7 +1206,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return most;
   }
 
-  playTrack(): PlayTrack {
+  playTrack(): DrawnTrack {
     const rail = this.mostLaidSystem();
     const box = rail.straight.footprints;
     return {
@@ -1445,8 +1510,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let p = 0; p < count; p++) {
       const entry = this.placements.at(p);
       if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
-      const band = bands.get(entry.yPlates);
-      if (!band) throw new Error(`no support band was built for ${entry.yPlates} plates up`);
+      const band = builtBand(bands, entry.yPlates);
       if (band.pending) return null;
       if (entry.rise !== 0) {
         ramps.push(p);
@@ -1457,11 +1521,70 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       else found.push({ piece: p, block: verdict.block, tilted: false });
     }
     for (const p of ramps) {
-      const rests = this.rampRests(p, support, bands, levelHeld);
+      const rests = this.rampRests(
+        p,
+        support,
+        (yPlates) => builtBand(bands, yPlates),
+        (neighbour) => levelHeld[neighbour] === 1,
+      );
       if (rests === null) return null;
       if (!rests) found.push({ piece: p, block: null, tilted: true });
     }
     return found;
+  }
+
+  supportAfter(pieces: ReadonlyArray<number>, bandFor: SupportBandFor): SupportAfter {
+    const support = this.support;
+    if (!support) return SUPPORT_PENDING;
+    const reachAt = new Map<number, number[]>();
+    const judged: number[] = [];
+    for (const p of pieces) {
+      const entry = this.placements.at(p);
+      if (!this.outlines.has(entry.piece) || !this.pieces[entry.piece]) continue;
+      const boxes = this.supportReach.of(entry, support);
+      if (!boxes) continue;
+      judged.push(p);
+      const heights = entry.rise === 0 ? [entry.yPlates] : this.endHeightsOf(p);
+      for (const yPlates of heights) {
+        const reach = reachAt.get(yPlates) ?? [];
+        reachAt.set(yPlates, reach);
+        reach.push(...boxes);
+      }
+    }
+    const bands = new Map<number, LayingBand>();
+    for (const [yPlates, reach] of reachAt) {
+      const { bottomLdu, topLdu } = this.bands.span(yPlates, yPlates);
+      bands.set(
+        yPlates,
+        this.bands.detached(bandFor([bottomLdu, topLdu], Float64Array.from(reach))),
+      );
+    }
+    const held = new Set<number>();
+    const ramps: number[] = [];
+    for (const p of judged) {
+      const entry = this.placements.at(p);
+      const band = builtBand(bands, entry.yPlates);
+      if (band.pending) return SUPPORT_PENDING;
+      if (entry.rise !== 0) {
+        ramps.push(p);
+        continue;
+      }
+      if (!this.judgeLevel(entry, support, band).held) return { kind: "lost", piece: p };
+      held.add(p);
+    }
+    const levelHeldAt = (neighbour: number): boolean => {
+      if (held.has(neighbour)) return true;
+      if (judged.includes(neighbour)) return false;
+      const entry = this.placements.at(neighbour);
+      const band = this.bands.laying(entry.yPlates, entry.yPlates);
+      return !band.pending && this.levelVerdicts.of(entry, support, band).held;
+    };
+    for (const p of ramps) {
+      const rests = this.rampRests(p, support, (yPlates) => builtBand(bands, yPlates), levelHeldAt);
+      if (rests === null) return SUPPORT_PENDING;
+      if (!rests) return { kind: "lost", piece: p };
+    }
+    return SUPPORT_KEPT;
   }
 
   private judgeLevel(entry: TrackPlacement, support: TrackSupport, band: LayingBand): LevelVerdict {
@@ -1502,8 +1625,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private rampRests(
     p: number,
     support: TrackSupport,
-    bands: ReadonlyMap<number, LayingBand>,
-    levelHeld: Uint8Array,
+    bandAt: (yPlates: number) => LayingBand,
+    levelHeldAt: (neighbour: number) => boolean,
   ): boolean | null {
     const graph = this.graph;
     const layout = this.combined;
@@ -1514,10 +1637,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let end = graph.endStart[p] ?? 0; end < last; end++) {
       const partner = graph.endPartner[end] ?? -1;
       const neighbour = partner < 0 ? -1 : (graph.endPlacement[partner] ?? -1);
-      if (neighbour >= 0 && layout.rise(neighbour) === 0 && levelHeld[neighbour] === 1) continue;
+      if (neighbour >= 0 && layout.rise(neighbour) === 0 && levelHeldAt(neighbour)) continue;
       const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
-      const band = bands.get(yPlates);
-      if (!band) throw new Error(`no support band was built for ${yPlates} plates up`);
+      const band = bandAt(yPlates);
       if (band.pending) return null;
       const at = {
         xLdu: graph.endXLdu[end] ?? 0,
@@ -2802,27 +2924,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     zLdu: number,
     preferredEnds: InsertionEnds | null,
   ): PieceSnap | null {
-    const through = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
-    if (through === null) return null;
-    const ranked = trackInsertions(
-      this.graph,
-      this.combined,
-      this.layout.count,
-      through,
-      arrangement,
-    )
-      .map((insertion) => {
-        const { placement, yPlates, replaces } = insertion;
-        const centre = this.arrangementCentre(arrangement, placement);
-        const blocked = this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null;
-        const unwanted = preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds);
-        return {
-          insertion,
-          blocked,
-          unwanted,
-          distance: planeHypot(centre.x - xLdu, centre.z - zLdu),
-        };
-      })
+    const ranked = this.insertionsNear(arrangement, xLdu, zLdu)
+      .map(({ insertion, blocked, centreX, centreZ }) => ({
+        insertion,
+        blocked,
+        unwanted: preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds),
+        distance: planeHypot(centreX - xLdu, centreZ - zLdu),
+      }))
       .toSorted(
         (a, b) =>
           Number(a.blocked) - Number(b.blocked) ||
@@ -2848,6 +2956,99 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ends,
       offJointStuds,
     };
+  }
+
+  private insertionsNear(
+    arrangement: TrackArrangement,
+    xLdu: number,
+    zLdu: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    const under = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
+    if (under !== null) return this.insertionsThrough(arrangement, under);
+    const count = this.laidPiecesNear(xLdu, zLdu, this.heightPlates, this.reachOf(arrangement));
+    for (let k = 0; k < count; k++) {
+      const through = this.nearPieces[k] ?? 0;
+      const between = this.insertionsThrough(arrangement, through).filter(({ insertion }) =>
+        meetsAnotherTrack(insertion),
+      );
+      if (between.length > 0) return between;
+    }
+    return NO_INSERTIONS;
+  }
+
+  private insertionsThrough(
+    arrangement: TrackArrangement,
+    through: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    if (
+      arrangement !== this.scoredArrangement ||
+      this.changes !== this.scoredVersion ||
+      this.bandsVersion !== this.scoredBands
+    ) {
+      this.scoredThrough.clear();
+      this.scoredArrangement = arrangement;
+      this.scoredVersion = this.changes;
+      this.scoredBands = this.bandsVersion;
+    }
+    const known = this.scoredThrough.get(through);
+    if (known) return known;
+    const scored = trackInsertions(
+      this.graph,
+      this.combined,
+      this.layout.count,
+      through,
+      arrangement,
+    ).map((insertion): ScoredInsertion => {
+      const { placement, yPlates, replaces } = insertion;
+      const centre = this.arrangementCentre(arrangement, placement);
+      return {
+        insertion,
+        blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
+        centreX: centre.x,
+        centreZ: centre.z,
+      };
+    });
+    this.scoredThrough.set(through, scored);
+    return scored;
+  }
+
+  private reachOf(arrangement: TrackArrangement): number {
+    const known = this.arrangementReaches.get(arrangement);
+    if (known !== undefined) return known;
+    const ends = arrangement.ends.map((end) => zeta16ToStuds(end.position));
+    let reach = 0;
+    for (const a of ends) {
+      for (const b of ends) reach = Math.max(reach, planeHypot(b.x - a.x, b.z - a.z));
+    }
+    const ldu = (reach * STUD_LDU) / 2;
+    this.arrangementReaches.set(arrangement, ldu);
+    return ldu;
+  }
+
+  private laidPiecesNear(xLdu: number, zLdu: number, yPlates: number, reachLdu: number): number {
+    const boxes = this.pieceBoxes;
+    const into = this.nearPieces;
+    const distances = this.nearPieceDistances;
+    const most = into.length;
+    let count = 0;
+    for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.yPlates(p) !== yPlates) continue;
+      const at = p * PIECE_BOX_FLOATS;
+      const dx = Math.max((boxes[at] ?? 0) - xLdu, 0, xLdu - (boxes[at + 3] ?? 0));
+      const dz = Math.max((boxes[at + 2] ?? 0) - zLdu, 0, zLdu - (boxes[at + 5] ?? 0));
+      const distance = planeHypot(dx, dz);
+      if (distance > reachLdu) continue;
+      if (count === most && distance >= (distances[most - 1] ?? 0)) continue;
+      let slot = count < most ? count++ : most - 1;
+      while (slot > 0 && (distances[slot - 1] ?? 0) > distance) {
+        distances[slot] = distances[slot - 1] ?? 0;
+        into[slot] = into[slot - 1] ?? 0;
+        slot--;
+      }
+      distances[slot] = distance;
+      into[slot] = p;
+    }
+    return count;
   }
 
   private arrangementCentre(
@@ -3633,6 +3834,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.addPartRows(rows, TRACK_UNIDENTIFIED, carrier.unidentified, carrier.model);
     }
     this.addLaidUnverifiedRows(rows);
+    this.writeRuns(delta);
+  }
+
+  private writeRuns(delta: PlanDelta): void {
+    const laid = this.layout.count;
+    const runs = delta.writeTrackRuns(laid);
+    for (let p = 0; p < laid; p++) runs[p] = p;
+    const { endStart, endPlacement, endPartner } = this.graph;
+    for (let p = 0; p < laid; p++) {
+      const last = endStart[p + 1] ?? 0;
+      for (let end = endStart[p] ?? 0; end < last; end++) {
+        const partner = endPartner[end] ?? NO_END;
+        const other = partner === NO_END ? p : (endPlacement[partner] ?? p);
+        if (other < laid) joinRuns(runs, p, other);
+      }
+    }
+    for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
   }
 
   private addReversingRows(rows: TrackIssueRows): void {

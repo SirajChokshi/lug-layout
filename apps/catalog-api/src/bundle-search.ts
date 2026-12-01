@@ -43,9 +43,10 @@ const SECTION_LABEL: Readonly<Record<BundleSearchSection, string>> = {
   road: "Road",
   sets: "Sets",
 };
-const IDENTIFIER_WORD = 3;
-const WHOLE_WORD = 2;
-const PREFIX_WORD = 1;
+const IDENTIFIER_WORD = 6;
+const WHOLE_WORD = 4;
+const PREFIX_WORD = 2;
+const LONGER_NUMBER = 1;
 const KEPT_INDEXES = 4;
 const NOT_PUBLISHED = 404;
 const manifestFetch = {
@@ -57,6 +58,7 @@ const manifestFetch = {
 };
 const LDRAW_NAMESPACE = /^ldraw:/u;
 const queryWord = /[\p{L}\p{N}]+/gu;
+const digit = /\d/u;
 const sizeWords = /(\d+)\s*x\s*(\d+)/gu;
 
 function wordsOf(...texts: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -149,12 +151,21 @@ function trackItems(index: SearchedIndex): ReadonlyArray<IndexedItem> {
   });
 }
 
+function continuesNumber(token: string, word: string): boolean {
+  return digit.test(token.at(-1) ?? "") && digit.test(word[token.length] ?? "");
+}
+
 function wordScore(item: IndexedItem, token: string, prefix: boolean): number {
   if (item.identifiers.has(token)) return IDENTIFIER_WORD;
   if (item.words.has(token)) return WHOLE_WORD;
   if (!prefix) return 0;
-  for (const word of item.words) if (word.startsWith(token)) return PREFIX_WORD;
-  return 0;
+  let best = 0;
+  for (const word of item.words) {
+    if (!word.startsWith(token)) continue;
+    if (!continuesNumber(token, word)) return PREFIX_WORD;
+    best = LONGER_NUMBER;
+  }
+  return best;
 }
 
 export class BundleSearchIndex {

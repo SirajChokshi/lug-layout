@@ -110,7 +110,10 @@ export interface UnsupportedTrack {
   readonly carriers: ReadonlySet<number>;
 }
 
-export type TrackBundle = Pick<BundleIndex, "trackCatalog" | "trackShapes" | "levelCrossing">;
+export type TrackBundle = Pick<
+  BundleIndex,
+  "trackCatalog" | "trackShapes" | "levelCrossing" | "compiler"
+>;
 
 interface CrossingInputs {
   readonly ramps: CrossingRamps;
@@ -474,7 +477,8 @@ export class TrackWorld implements ITrackWorld {
       const pose = { refId, colorId, x, z, yPlates, rot };
       return [{ pose, first: laid + range[0], count: range[1] - range[0] }];
     });
-    return { track: track?.playTrack() ?? null, carriers };
+    const railHeads = this.bundle?.compiler?.vehicles?.railHeads ?? [];
+    return { track: track ? { ...track.playTrack(), railHeads } : null, carriers };
   }
 
   invalidateObstacles(): void {

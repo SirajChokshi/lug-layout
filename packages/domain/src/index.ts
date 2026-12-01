@@ -248,11 +248,15 @@ export {
   placedTableCounts,
   retypedRegion,
   tableName,
+  tableNeeds,
   tableTypeRect,
   tableTypeSize,
   turnedTable,
   withTypeKept,
+  type TableNeeds,
   type TableTurn,
+  type TableTypeNeed,
+  type UntypedTableNeed,
 } from "./plan/table-library.ts";
 export {
   BOX_MAX_X,

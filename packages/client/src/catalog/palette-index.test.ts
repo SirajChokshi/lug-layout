@@ -144,6 +144,19 @@ it("ranks an exact part number above parts that only contain it", () => {
   expect(keys("2865")).toEqual(["track:ldraw:74746"]);
 });
 
+it("ranks a printed variant of a number above a longer number that only starts with it", () => {
+  const bricks = new PaletteIndex([
+    ...plate("3001", "Brick 2 x 4", "baseplate", 2, [GREEN]),
+    ...plate("30010", "Panel 1 x 2 x 1 with Square Corners", "baseplate", 1, [GREEN]),
+    ...plate("3001p01", "Brick 2 x 4 with Pattern", "baseplate", 2, [GREEN]),
+  ]);
+  expect(bricks.search(LibraryQuery.parse("3001"), "all").map((hit) => hit.entry.key)).toEqual([
+    "ldraw:3001",
+    "ldraw:3001p01",
+    "ldraw:30010",
+  ]);
+});
+
 it("finds a part by its Rebrickable number and a colour by its LEGO element id, codes exactly", () => {
   expect(keys("44336pr0003")).toEqual(["ldraw:44336p03"]);
   expect(keys("44336pr0004")).toEqual([]);

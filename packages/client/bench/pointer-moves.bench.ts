@@ -55,8 +55,20 @@ const TABLE_SEAM_X = 3200;
 const TABLE_END_X = 6400;
 const OFF_PLAN_Z = -9600;
 const NEAR_ENDS_Z = 12800;
+const BETWEEN_Z = 19200;
+const LINES_APART_LDU = 640;
+const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
 const DOUBLE_OVAL = "track-blueprint:double-oval:ldraw:74746";
+const BASEPLATE = "ldraw:3811@2";
+const MODULAR = "omr:10185-1";
+const PLATES_X = -32_000;
+const PLATES_ACROSS = 5;
+const MAGNETIC_VIEW_HALF_WIDTH_LDU = 4000;
+const SETTLE_FRAMES = 1000;
+const WARM_AIMS = 50;
+const NEAR_CELLS = 9;
+const STUD_OFF_LDU = 20;
 const P95 = 0.95;
 const MICROSECONDS_PER_MS = 1000;
 const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
@@ -108,6 +120,7 @@ class DirectoryStarterFiles implements IStarterFiles {
 class AimedBackend implements ISceneBackend {
   private aimX = 0;
   private aimZ = 0;
+  viewHalfWidthLdu = 0;
   async init(): Promise<BackendInfo> {
     return {
       requestedApi: "webgl2",
@@ -145,8 +158,8 @@ class AimedBackend implements ISceneBackend {
     this.aimX = x;
     this.aimZ = z;
   }
-  rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX;
+  rayThrough(ndcX: number, _ndcY: number, out: Float64Array): void {
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
     out[1] = RAY_HEIGHT_LDU;
     out[2] = this.aimZ;
     out[3] = 0;
@@ -238,7 +251,11 @@ const collect = globalThis.gc;
 if (!collect) throw new Error("run with --expose-gc");
 const gc: () => void = collect;
 
-Reflect.set(globalThis, "requestAnimationFrame", () => 0);
+let scheduledFrame: FrameRequestCallback | null = null;
+Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => {
+  scheduledFrame = callback;
+  return 0;
+});
 const container = new Container();
 container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -347,7 +364,77 @@ function drawTablesAlongEdge(): void {
   });
 }
 
-function moves(): (i: number) => void {
+async function fillPlates(): Promise<void> {
+  await hold(BASEPLATE);
+  for (let i = 0; i < PLATES_ACROSS; i++) {
+    for (let j = 0; j < PLATES_ACROSS; j++) {
+      aimAt(PLATES_X + i * TILE_LDU, j * TILE_LDU);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 1);
+    }
+  }
+}
+
+function hoverSettled(): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.settled === true && placement.turnSettled;
+}
+
+let settleFrames = 0;
+
+function framesUntilSettled(): void {
+  for (let f = 0; f < SETTLE_FRAMES && !hoverSettled(); f++) {
+    const frame = scheduledFrame;
+    scheduledFrame = null;
+    if (!frame) throw new Error("the hover is unsettled with no frame scheduled");
+    frame(performance.now());
+    settleFrames++;
+  }
+  if (!hoverSettled())
+    throw new Error(`the hover is still unsettled after ${SETTLE_FRAMES} frames`);
+}
+
+async function settledAfterLoads(): Promise<void> {
+  for (let f = 0; f < SETTLE_FRAMES && !hoverSettled(); f++) {
+    const frame = scheduledFrame;
+    scheduledFrame = null;
+    frame?.(performance.now());
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+}
+
+function aimOverPlates(i: number): void {
+  aimAt(PLATES_X + TILE_LDU + (i % 41) * 23.7, TILE_LDU + (i % 37) * 31.3);
+  editor.pointerMove(0, 0);
+}
+
+function aimNearCells(i: number): void {
+  const cell = i % NEAR_CELLS;
+  aimAt(
+    PLATES_X + TILE_LDU * (1 + (cell % 3)) + ((i % 5) - 2) * STUD_OFF_LDU + 3.7,
+    TILE_LDU * (1 + Math.floor(cell / 3)) + ((i % 7) % 5) * STUD_OFF_LDU - 2 * STUD_OFF_LDU + 5.3,
+  );
+  editor.pointerMove(0, 0);
+}
+
+async function modularOverPlates(
+  aim: (i: number) => void,
+  settle: boolean,
+): Promise<(i: number) => void> {
+  await fillPlates();
+  await hold(MODULAR);
+  backend.viewHalfWidthLdu = MAGNETIC_VIEW_HALF_WIDTH_LDU;
+  for (let i = 0; i < WARM_AIMS; i++) {
+    aim(i);
+    await settledAfterLoads();
+  }
+  return (i) => {
+    aim(i);
+    if (settle) framesUntilSettled();
+  };
+}
+
+async function moves(): Promise<(i: number) => void> {
   switch (mode) {
     case "held": {
       editor.chooseItem(switchItem());
@@ -412,6 +499,22 @@ function moves(): (i: number) => void {
         editor.pointerMove(0, 0);
       };
     }
+    case "crossover-between": {
+      editor.chooseItem(TRACK_ITEM);
+      for (const z of [BETWEEN_Z - LINES_APART_LDU / 2, BETWEEN_Z + LINES_APART_LDU / 2]) {
+        stroke([
+          [-3840, z],
+          [-1920, z],
+          [0, z],
+        ]);
+      }
+      editor.dropTrackEnd();
+      editor.chooseItem(CROSSOVER);
+      return (i) => {
+        aimAt(-3200 + (i % 37) * 53.1, BETWEEN_Z + ((i % 7) - 3) * 23.7);
+        editor.pointerMove(0, 0);
+      };
+    }
     case "drag-off-plan":
       drawTablesAlongEdge();
       dragFrom(320, OFF_PLAN_Z);
@@ -436,6 +539,14 @@ function moves(): (i: number) => void {
         );
         editor.dragMove(0, 0);
       };
+    case "modular-over-plates":
+      return modularOverPlates(aimOverPlates, false);
+    case "modular-over-plates-settled":
+      return modularOverPlates(aimOverPlates, true);
+    case "modular-near-cells":
+      return modularOverPlates(aimNearCells, false);
+    case "modular-near-cells-settled":
+      return modularOverPlates(aimNearCells, true);
     case "drag-join": {
       editor.chooseItem(TRACK_ITEM);
       stroke([
@@ -540,6 +651,10 @@ function measureWindows(move: (i: number) => void): void {
   let i = warmupMoves + counted;
   const times = timedMoves(move, i, counted);
   i += counted;
+  const framesBefore = settleFrames;
+  timedMoves(move, i, counted);
+  const framesPerMove = (settleFrames - framesBefore) / counted;
+  i += counted;
   const typedArrayBytes = countTypedArrayBytes(() => {
     for (let m = 0; m < counted; m++) move(i++);
   });
@@ -556,6 +671,7 @@ function measureWindows(move: (i: number) => void): void {
     harnessBytesPerMove: median(harness.bytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
+    framesPerMove,
     ...times,
     windows: perMove,
   });
@@ -600,5 +716,5 @@ function measureLongSession(): void {
 }
 
 if (mode === "long-session") measureLongSession();
-else measureWindows(moves());
+else measureWindows(await moves());
 process.exit(0);

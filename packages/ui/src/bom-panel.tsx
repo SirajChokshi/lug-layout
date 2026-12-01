@@ -12,6 +12,7 @@ import type {
 } from "@brr/client";
 import { useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
+import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
@@ -57,24 +58,6 @@ function regionOf(draft: RegionDraft): PlacementRegion | string {
   return { minX, minZ, maxX, maxZ };
 }
 
-function fileStem(bom: BillOfMaterials): string {
-  const { scope } = bom;
-  switch (scope.kind) {
-    case "world":
-    case "selection":
-    case "plan":
-      return bom.name;
-    case "region": {
-      const { minX, minZ, maxX, maxZ } = scope.region;
-      return `${bom.name}.region_${minX}_${minZ}_${maxX}_${maxZ}`;
-    }
-    default: {
-      const unhandled: never = scope;
-      throw new Error(`unhandled scope ${String(unhandled)}`);
-    }
-  }
-}
-
 function catalogText(catalog: CatalogBom): string {
   const parts = catalog.lines.reduce((sum, line) => sum + line.quantity, 0);
   const unmapped = catalog.unmapped.reduce((sum, line) => sum + line.quantity, 0);
@@ -109,6 +92,33 @@ function scopeOf(
   }
 }
 
+function scopeKeyOf(
+  kind: BomScope["kind"],
+  draft: RegionDraft,
+  plan: PlanRegion | null,
+  selectionLabel: string | null,
+): string {
+  switch (kind) {
+    case "world":
+      return kind;
+    case "selection":
+      return `${kind}:${selectionLabel ?? ""}`;
+    case "region":
+      return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
+    case "plan":
+      return `${kind}:${plan?.id ?? ""}`;
+    default: {
+      const unhandled: never = kind;
+      throw new Error(`unhandled scope ${String(unhandled)}`);
+    }
+  }
+}
+
+interface BuiltList {
+  readonly scopeKey: string;
+  readonly bom: BillOfMaterials;
+}
+
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
   if (catalog.unmapped.length === 0) return null;
   return (
@@ -141,8 +151,10 @@ export function BomPanel({
   const [chosenKind, setScopeKind] = useState<BomScope["kind"]>(region ? "region" : "world");
   const scopeKind = chosenKind === "plan" && !plan ? "world" : chosenKind;
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
-  const [bom, setBom] = useState<BillOfMaterials | null>(null);
+  const [built, setBuilt] = useState<BuiltList | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
+  const bom = built?.scopeKey === scopeKey ? built.bom : null;
 
   const build = (): void => {
     setError(null);
@@ -151,7 +163,10 @@ export function BomPanel({
       setError(scope);
       return;
     }
-    service.billOfMaterials(source, scope).then(setBom, (e: unknown) => setError(String(e)));
+    service.billOfMaterials(source, scope).then(
+      (list) => setBuilt({ scopeKey, bom: list }),
+      (e: unknown) => setError(String(e)),
+    );
   };
 
   return (
@@ -249,7 +264,8 @@ export function BomPanel({
               <dd>{catalogText(bom.bricklink)}</dd>
             </div>
           </dl>
-          <PartsListDownloads title="Whole list" files={bom.files} stem={fileStem(bom)} />
+          {bom.tables && <BomTables needs={bom.tables} />}
+          <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
           {bom.rebrickable.custom.length > 0 && (
             <details data-kind="customParts" open>
               <summary>Custom parts ({integer.format(bom.rebrickable.custom.length)})</summary>
@@ -301,12 +317,7 @@ export function BomPanel({
           )}
         </>
       )}
-      <OwnVsBuy
-        service={service}
-        ownedParts={ownedParts}
-        bom={bom}
-        stem={bom ? fileStem(bom) : ""}
-      />
+      <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
     </section>
   );
 }

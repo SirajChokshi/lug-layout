@@ -258,15 +258,14 @@ describe("the whole plan sheet", () => {
       }),
     );
     expect({
-      verdict: all.find((line) => line.includes("buildable as planned")),
+      verdict: all.find((line) => line.includes("not made yet")),
       partsList: all.find((line) => line.startsWith("Parts list")),
       notChecked: all.slice(all.indexOf("Not checked yet:"), all.indexOf("Not checked yet:") + 2),
       buildable:
         buildable.includes("Buildable as planned") && !buildable.includes("Not checked yet:"),
       unchecked: unchecked.filter((line) => /^(Plan rules|Parts list)/u.test(line)),
     }).toEqual({
-      verdict:
-        "Not buildable as planned yet: 1 error, 2 placements not measured yet, 1 check not made yet (see the key)",
+      verdict: "1 error · 2 placements not measured yet · 1 check not made yet",
       partsList:
         "Parts list: 14 parts in 3 part and colour lines, from 2 placements, and 1 item it can't count",
       notChecked: ["Not checked yet:", "· Open and unjoined track ends (#47)"],

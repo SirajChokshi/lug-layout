@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { writeStoredZip } from "@brr/storage/zip";
 import { EditorPage, type PlanRow } from "./editor-page.ts";
 
 const SEAM_LDU = 320;
@@ -9,7 +10,7 @@ const STUD_LDU = 20;
 const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements.`;
 
 function toward(first: string, second: string): string {
-  return `Move it ${first} toward "Table 1" or ${second} toward "Table 2" to put a joint on the seam.`;
+  return `Move ${first} toward "Table 1" or ${second} toward "Table 2".`;
 }
 const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
 
@@ -28,6 +29,50 @@ function userFile(name: string, lines: ReadonlyArray<string>): string {
     ...lines,
     "",
   ].join("\n");
+}
+
+const SIGNAL_BOX_PARTS: ReadonlyArray<string> = [
+  "2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "4 0 -24 -180 1 0 0 0 1 0 0 0 1 3001.dat",
+  "4 0 -48 -180 1 0 0 0 1 0 0 0 1 3001.dat",
+  "72 0 -56 -180 1 0 0 0 1 0 0 0 1 3020.dat",
+  "14 30 -64 -190 1 0 0 0 1 0 0 0 1 3024.dat",
+];
+
+function studioLine(line: string): string {
+  const [colour, ...placement] = line.split(" ");
+  return `11 ${colour} 3 False 0 ${placement.join(" ")}`;
+}
+
+function studioModule(name: string, parts: ReadonlyArray<string>): Uint8Array {
+  const utf8 = new TextEncoder();
+  const header = [
+    `0 FILE ${name}`,
+    `0 ${name}`,
+    `0 Name:  ${name}`,
+    "0 Author:  lug-layout e2e (a user's Studio file written at test time from official parts)",
+    "0 CustomBrick",
+    `0 NumOfBricks:  ${parts.length}`,
+  ];
+  const model = (lines: ReadonlyArray<string>) =>
+    utf8.encode([...header, ...lines, "0 NOFILE", ""].join("\n"));
+  return writeStoredZip([
+    {
+      name: ".info",
+      bytes: utf8.encode(JSON.stringify({ version: "2.2.12_1", total_parts: parts.length })),
+    },
+    { name: "model.ldr", bytes: model(parts.map((line) => `1 ${line}`)) },
+    { name: "modelv2.ldr", bytes: model(parts.map(studioLine)) },
+    { name: "errorPartList.err", bytes: new Uint8Array(0) },
+  ]);
 }
 
 function twoStraights(part: string): ReadonlyArray<string> {
@@ -155,5 +200,30 @@ test("a wall standing in the cell a user's run's end joiner reaches into keeps i
   ]);
   expect(outlineRows(twoWallRows)).toEqual([
     `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM}`,
+  ]);
+});
+
+test("a user's Studio module whose baseplate ends exactly on the seam stands on its baseplate alone, so the side pins reaching onto the next table don't put it across the seam; moved half a baseplate east its baseplate does", async ({
+  page,
+}) => {
+  const editor = await twoTables(page);
+  const file = test.info().outputPath("my-signal-box-module.io");
+  await writeFile(file, studioModule("my-signal-box-module.io", SIGNAL_BOX_PARTS));
+  const outcome = await editor.importModel(file);
+  expect(outcome.status, outcome.text).toBe("placeable");
+
+  await editor.placeAt(outcome.item, { x: 0, z: 0 });
+  await editor.escape();
+  const onTheSeam = await editor.planRows();
+  await shot(page, "module-baseplate-on-the-seam");
+  await editor.undo();
+  await editor.placeAt(outcome.item, { x: SEAM_LDU / 2, z: 0 });
+  await editor.escape();
+  const straddling = await editor.planRows();
+  await shot(page, "module-baseplate-across-the-seam");
+
+  expect(outlineRows(onTheSeam)).toEqual([]);
+  expect(outlineRows(straddling).filter((row) => row.startsWith("seam: "))).toEqual([
+    `seam: my-signal-box-module.io at stud ${SEAM_LDU / 2 / STUD_LDU}, 0 stands across the seam ${ACROSS_THE_SEAM}`,
   ]);
 });

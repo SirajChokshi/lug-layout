@@ -396,7 +396,7 @@ function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
 
 export interface SquareEnds {
   readonly count: number;
-  readonly offsets: ReadonlyArray<number>;
+  readonly across: ReadonlyArray<number>;
 }
 
 export class TrackOutline {
@@ -471,20 +471,41 @@ export class TrackOutline {
     return false;
   }
 
-  squareEnds(seams: Float64Array, seam: number): SquareEnds {
-    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-    const line = seams[seam + EDGE_LINE] ?? Number.NaN;
+  endFacingOff(edges: Float64Array, edge: number): Sign {
+    const alongX = edges[edge + EDGE_AXIS] === ALONG_X;
+    const line = edges[edge + EDGE_LINE] ?? Number.NaN;
+    const across = alongX ? AT_Z : AT_X;
+    const along = alongX ? AT_X : AT_Z;
+    const ends = this.placedEnds();
+    for (let e = 0; e < ends.heading.length; e++) {
+      const heading = ends.heading[e] ?? -1;
+      if (!seamNormal(heading, alongX)) continue;
+      const at = 2 * e;
+      if (ends.exact[at + across] !== 1 || ends.coordinates[at + across] !== line) continue;
+      if (!this.endWithin(ends, e, along, edges, edge)) continue;
+      const facing: Sign = heading === (alongX ? QUARTER_TURN_16 : 0) ? 1 : -1;
+      let behind = true;
+      for (let k = 0; k < ends.heading.length && behind; k++) {
+        behind = k === e || endSign(ends, k, across, line) === -facing;
+      }
+      if (behind) return facing;
+    }
+    return 0;
+  }
+
+  squareEnds(seamAxis: number): SquareEnds {
+    const alongX = seamAxis === ALONG_X;
     const across = alongX ? AT_Z : AT_X;
     const ends = this.placedEnds();
     let count = 0;
-    const offsets: number[] = [];
+    const coordinates: number[] = [];
     for (let e = 0; e < ends.heading.length; e++) {
       if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
       count++;
       const at = 2 * e + across;
-      if (ends.exact[at] === 1) offsets.push(line - (ends.coordinates[at] ?? Number.NaN));
+      if (ends.exact[at] === 1) coordinates.push(ends.coordinates[at] ?? Number.NaN);
     }
-    return { count, offsets };
+    return { count, across: coordinates };
   }
 
   private endWithin(

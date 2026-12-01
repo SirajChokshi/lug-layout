@@ -10,6 +10,16 @@ const emptyIndex = {
   trackCatalog: { n: 16, pieces: [] },
 };
 
+function greenGroundPart(number: string, title: string) {
+  return {
+    id: `ldraw:${number}`,
+    role: "ground",
+    title,
+    producedColors: { rebrickable: number, colors: [{ ldraw: 2, elements: [] }] },
+    shape: { file: `shapes/${number}.json` },
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -39,6 +49,27 @@ it("finds parts in a manifest published before catalog parts carried ldrawCatego
   expect(loaded.kind).toBe("found");
   if (loaded.kind !== "found") return;
   expect(loaded.index.search(["3811"], 5).map((hit) => hit.id)).toEqual(["ldraw:3811@2"]);
+});
+
+it("ranks a printed variant of a typed number above a longer number that only starts with it", async () => {
+  const index = {
+    ...emptyIndex,
+    colors: [{ code: 2, name: "Green", rgb: "#237841", alpha: 255 }],
+    catalogParts: [
+      greenGroundPart("30010", "Panel 1 x 2 x 1 with Square Corners"),
+      greenGroundPart("3001p01", "Brick 2 x 4 with Pattern"),
+    ],
+  };
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(index), { status: 200 }));
+
+  const loaded = await new BundleSearchDirectory().find(BUNDLE_BASE_URL, KEY);
+
+  expect(loaded.kind).toBe("found");
+  if (loaded.kind !== "found") return;
+  expect(loaded.index.search(["3001"], 5).map((hit) => hit.id)).toEqual([
+    "ldraw:3001p01@2",
+    "ldraw:30010@2",
+  ]);
 });
 
 it("asks the edge to keep a published manifest for a year and never keep a 404 or a failure, in the edge or in memory", async () => {

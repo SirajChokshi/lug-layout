@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import { EDITOR } from "../tokens.ts";
 import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
+import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -23,16 +24,24 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
+function addedText({ file, numbered }: ModelImportView): string {
+  return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
+}
+
+function sameNameText({ numbered }: ModelImportView): string {
+  return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
+}
+
 export function modelImportText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
       return `Importing ${view.file}…`;
     case "checking":
-      return `${view.file} added, checking studs`;
+      return `${addedText(view)}, checking studs`;
     case "placeable":
-      return `${view.file} added`;
+      return `${addedText(view)}${sameNameText(view)}`;
     case "check-failed":
-      return `${view.file} added, ${view.reason ?? "stud check failed"}`;
+      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}`;
     case "refused":
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
