@@ -1203,7 +1203,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   private showGhost(ghost: PreviewGhost | null, hinted = true): void {
     this.shownOverhangs = hinted ? (ghost?.overhangs ?? 0) : 0;
-    this.backend.setGhost(ghost ? ghost.instances : null);
+    this.backend.setGhost(ghost ? ghost.instances : null, null, ghost ? ghost.glyphs : null);
     if (ghost) this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
   }
 

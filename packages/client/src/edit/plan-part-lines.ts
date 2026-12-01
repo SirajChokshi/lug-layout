@@ -1,12 +1,33 @@
 import type { PartShapeAsset } from "@brr/catalog";
 import { placeSegments, pointOnSegment, type PlacedSegment } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, zeta16ToStuds } from "@brr/math";
-import type { PlanPartLines } from "@brr/render";
-import { OUTLINE_UNITS_PER_LDU, type PlanOutline, type TrackPiece } from "@brr/schema/bundle";
+import type { PlanPartLines, PlanSprite } from "@brr/render";
+import {
+  OUTLINE_UNITS_PER_LDU,
+  decodePlanGlyph,
+  type PlanOutline,
+  type TrackPiece,
+} from "@brr/schema/bundle";
 
 const HEADING_STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_STEP_RADIANS / 2;
 const CENTRELINE_STEP_RADIANS = Math.PI / 64;
+
+function ringArea(ring: PlanOutline[number]): number {
+  let twice = 0;
+  for (let k = 0; k < ring.length; k++) {
+    const [ax = 0, az = 0] = ring[k] ?? [];
+    const [bx = 0, bz = 0] = ring[(k + 1) % ring.length] ?? [];
+    twice += ax * bz - bx * az;
+  }
+  return twice;
+}
+
+function outerRings(outline: PlanOutline): PlanOutline {
+  const areas = outline.map(ringArea);
+  const largest = areas.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
+  return outline.filter((_, k) => Math.sign(areas[k] ?? 0) === Math.sign(largest));
+}
 
 function outlineSegments(outline: PlanOutline): Float32Array {
   const segments: number[] = [];
@@ -71,5 +92,23 @@ export function planPartLines(
     topY: part.boundsMax[1],
     outline: outlineSegments(part.outline),
     centre: centreSegments(pieces.filter((piece) => piece.part === part.id)),
+  };
+}
+
+export interface PlanPartGlyph {
+  readonly sprite: PlanSprite;
+  readonly outline: Float32Array;
+}
+
+export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
+  if (!part.glyph || !part.outline || part.producedColor === undefined) return null;
+  const decoded = decodePlanGlyph(part.glyph);
+  if (!decoded.ok) {
+    const reasons = decoded.issues.map((issue) => issue.message).join("; ");
+    throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
+  }
+  return {
+    sprite: { glyph: decoded.value, inheritedColor: part.producedColor, shiftX: 0, shiftZ: 0 },
+    outline: outlineSegments(outerRings(part.outline)),
   };
 }
