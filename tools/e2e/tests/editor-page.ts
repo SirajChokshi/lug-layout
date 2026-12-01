@@ -737,6 +737,11 @@ export class EditorPage {
     await this.settle();
   }
 
+  async throwSelectedSwitch(): Promise<void> {
+    await this.page.locator('section.selection-panel [data-action="throw-switch"]').click();
+    await this.settle();
+  }
+
   async shiftClickAt(target: LatticePoint): Promise<void> {
     const point = await this.screenOf(target);
     await this.page.keyboard.down("Shift");
