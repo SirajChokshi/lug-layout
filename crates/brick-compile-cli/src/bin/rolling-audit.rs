@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use brick_compile::compile::{required_stud_roundness, RollingMode};
-use brick_compile::flatten::{Library, Lod};
+use brick_compile::library::{Library, Lod};
 use brick_compile::{compile_part, CompileOptions, TechnicPrimitives};
 use serde_json::json;
 

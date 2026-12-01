@@ -8,8 +8,8 @@ use brick_compile::end_rails::{
     identify_end_rail, measured_rails, midpoint_of, rational_from_f64, EndFaceLine, RailReason,
 };
 use brick_compile::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
-use brick_compile::flatten::Library;
 use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
+use brick_compile::library::Library;
 use brick_compile::rail_profile::measure_rail_profile;
 use brick_compile::rail_scan::{on_rail_head, rail_heads_at_end, rail_section, RailHeads};
 use brick_compile::rolling::RollingSurface;

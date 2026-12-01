@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::cover::{
-    model_cover, CellLattice, CoverInstance, CoverShard, ModelCells, Opacity, PartSolid, StudShape,
+    model_cover, CellLattice, CoverInstance, CoverShard, ModelCells, Opacity, PartSolid,
 };
+use brick_compile::stud_fit::StudShape;
 use brick_compile::{compile_part, CompileOptions};
 use brick_math::affine::Affine;
 use common::fixture_library;

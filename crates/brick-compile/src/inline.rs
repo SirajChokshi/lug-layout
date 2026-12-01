@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::compile::{refuse_malformed, CompileError};
-use crate::flatten::{Flattened, Flattener, Library, Lod};
+use crate::flatten::{Flattened, Flattener};
+use crate::library::{Library, Lod};
 use crate::mesh::WELD_EPSILON_LDU;
 use crate::model::mpd_sections;
 use crate::surface::{surface_match, Face, SurfaceMatch};

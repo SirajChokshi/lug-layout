@@ -26,8 +26,8 @@ use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::clip::{clip_to_box, polygon_area};
 use crate::flatten::INHERIT_COLOR;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::record::{BakeRecord, RecordError};
 use crate::round::PlacedRound;
+use crate::stud_fit::StudShape;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
@@ -148,16 +148,13 @@ impl PartSolid {
         PartSolid::assemble(mesh, triangles, &colors, tree, &order)
     }
 
-    pub fn from_record(record: &BakeRecord) -> Result<Self, RecordError> {
-        let (triangles, colors) = mesh_triangles(&record.mesh);
-        if !is_permutation(&record.tree_order, triangles.len()) {
-            return Err(RecordError::Order);
+    pub fn from_ordered(mesh: &Mesh, tree_order: &[usize], rounds: &[PlacedRound]) -> Option<Self> {
+        let (triangles, colors) = mesh_triangles(mesh);
+        if !is_permutation(tree_order, triangles.len()) {
+            return None;
         }
-        let tree = TriangleTree::from_order(&triangles, &record.tree_order);
-        Ok(
-            PartSolid::assemble(&record.mesh, triangles, &colors, tree, &record.tree_order)
-                .with_rounds(&record.rounds),
-        )
+        let tree = TriangleTree::from_order(&triangles, tree_order);
+        Some(PartSolid::assemble(mesh, triangles, &colors, tree, tree_order).with_rounds(rounds))
     }
 
     pub fn with_rounds(self, rounds: &[PlacedRound]) -> Self {
@@ -280,13 +277,6 @@ fn enclosure_directions() -> Vec<Vec3> {
         }
     }
     directions
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StudShape {
-    pub height: f64,
-    pub radius: f64,
-    pub inscribed_radius: f64,
 }
 
 #[derive(Clone, Copy)]

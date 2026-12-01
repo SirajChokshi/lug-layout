@@ -3,11 +3,11 @@ use serde_json::{json, Value};
 
 use crate::cover::{part_cover_fits, CellsTooLarge};
 use crate::flatten::{
-    ExactTriangle, FlattenError, Flattened, Flattener, Library, Lod, RoundReference, StudReference,
-    Triangle,
+    ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
 };
 use crate::glb;
-use crate::lattice::{describe_malformed, MalformedGeometry};
+use crate::library::{Library, Lod};
+use crate::malformed::{describe_malformed, MalformedGeometry};
 use crate::mesh::{self, Mesh};
 use crate::occlusion;
 use crate::rolling::{read_rolling, PartRolling, Roundness};
