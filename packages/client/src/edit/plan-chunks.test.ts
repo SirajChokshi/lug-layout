@@ -6,45 +6,13 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { fixtureModelChecks } from "./fixture-model.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
-import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 
 const MODEL = "brick-2x4";
 const AT_X = 330;
 const AT_Z = 950;
 const Y_PLATES = 2;
 const QUARTER_TURNS = 1;
-
-function u32(value: number): ReadonlyArray<number> {
-  return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, value >>> 24];
-}
-
-function onePixelGlyph(code: number): Uint8Array {
-  return Uint8Array.from([
-    ..."BRRGLYF1".split("").map((char) => char.charCodeAt(0)),
-    8,
-    4,
-    ...u32(0),
-    ...u32(0),
-    ...u32(1),
-    ...u32(1),
-    ...u32(1),
-    ...u32(code),
-    ...u32(1),
-    0,
-    16,
-    0,
-    ...u32(1),
-    0,
-    0,
-    0,
-    0,
-    ...u32(4),
-    8,
-    8,
-    7,
-    7,
-  ]);
-}
 
 function handleAt(): PlacementHandle {
   return {

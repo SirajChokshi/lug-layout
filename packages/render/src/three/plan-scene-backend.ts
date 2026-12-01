@@ -41,8 +41,14 @@ import {
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
-import { COLOR_CHANNELS, MARKER_COLORS, type EdgeMarker } from "../scene-backend.ts";
+import {
+  COLOR_CHANNELS,
+  MARKER_COLORS,
+  type EdgeMarker,
+  type GhostTone,
+} from "../scene-backend.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
+import { HeldGlyph, heldOutline } from "./held-glyph.ts";
 import {
   MATRIX4_FLOATS,
   STUD_COLOR_INDEX_SHIFT,
@@ -299,6 +305,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private renderOriginZ = 0;
   private detail = NO_DETAIL;
   private readonly dotColor = new Color();
+  private readonly heldOutlines: Array<Float32Array | undefined> = [];
+  private readonly held = new HeldGlyph();
+  private heldSprite: number | null = null;
+  private heldStale = false;
 
   constructor(private readonly source: PlanSceneSource) {
     this.root.matrixAutoUpdate = false;
@@ -306,6 +316,29 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.root.add(this.markerGroup);
+    this.root.add(this.held.group);
+  }
+
+  hold(sprite: number | null): void {
+    this.held.unpose();
+    if (sprite === this.heldSprite) return;
+    this.heldSprite = sprite;
+    this.heldStale = true;
+    this.held.clear();
+    this.source.changed();
+  }
+
+  placeHeld(x: number, yLdu: number, z: number, rot: number): void {
+    if (this.held.place(x, yLdu, z, rot)) this.source.changed();
+  }
+
+  setHeldTone(tone: GhostTone | null): void {
+    this.held.setTone(tone);
+    this.source.changed();
+  }
+
+  drawsHeld(): boolean {
+    return this.heldSprite !== null && this.held.drawn;
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
@@ -402,15 +435,18 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const batch of this.batches.values())
       this.placeGroup(batch.group, batch.originX, batch.originZ);
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
+    this.held.rebase(renderOriginX, renderOriginZ);
   }
 
-  prepare(studPitchPx: number): void {
+  prepare(studPitchPx: number, lduPerPx: number): void {
     if (this.unpacked.length > 0) this.packSprites();
     for (let i = 0; i < this.dirty.length; i++) {
       const batch = this.dirty[i];
       if (batch) this.rebuild(batch);
     }
     this.dirty.length = 0;
+    if (this.heldStale) this.showHeld();
+    this.held.setScale(lduPerPx);
     const detail = detailAt(studPitchPx);
     if (detail === this.detail) return;
     this.detail = detail;
@@ -430,9 +466,23 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     return true;
   }
 
+  private showHeld(): void {
+    const sprite = this.heldSprite;
+    if (sprite === null) {
+      this.heldStale = false;
+      return;
+    }
+    const slot = this.slots[sprite];
+    if (slot === undefined) return;
+    this.heldStale = false;
+    const page = slot ? (this.atlas.pages[slot.page] ?? null) : null;
+    this.held.show(slot, page, this.heldOutlines[sprite] ?? new Float32Array(0));
+  }
+
   private packSprites(): void {
     for (const [id, sprite] of this.unpacked) {
       this.slots[id] = this.atlas.add(sprite, this.source.ldrawColor);
+      this.heldOutlines[id] = heldOutline(sprite);
     }
     this.unpacked.length = 0;
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {

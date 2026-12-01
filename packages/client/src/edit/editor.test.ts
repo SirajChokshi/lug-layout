@@ -172,6 +172,7 @@ import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-sessi
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
+import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
@@ -438,11 +439,13 @@ class HeadlessBackend implements ISceneBackend {
   }
   setNeededMeshListener(): void {}
   ghostInstances = 0;
+  ghostPlanSprite: number | null = null;
   ghostColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
-  setGhost(model: ChunkInstances | null): void {
+  setGhost(model: ChunkInstances | null, planSprite?: number | null): void {
     this.ghostInstances = model?.count ?? 0;
+    this.ghostPlanSprite = planSprite ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
     this.ghost = null;
   }
@@ -5631,8 +5634,10 @@ async function importChecking(editor: IEditor): Promise<string> {
   return editor.snapshot().modelImport?.item ?? "";
 }
 
+const IMPORTED_GLYPH_COLOR = 4;
+
 it("keeps an imported train's bake and train model through its stud check, and adds the plan glyph the import brings", async () => {
-  const glyph = new TextEncoder().encode("the import's plan glyph");
+  const glyph = onePixelGlyph(IMPORTED_GLYPH_COLOR);
   const { editor, importer, importedPlaceable, catalog } = await checkingImport(
     new BundleDirectoryFetcher(),
     "10205-1",
@@ -5659,6 +5664,29 @@ it("keeps an imported train's bake and train model through its stud check, and a
   expect({ bake: catalog.baked(checked), train: catalog.playModel(checked) }).toEqual({
     ...whileChecking,
     bake: { ...whileChecking.bake, glyph },
+  });
+}, 120_000);
+
+it("draws an import held through its stud check in the 2D plan from the plan glyph the check brings", async () => {
+  const { editor, backend, importer } = await checkingImport(
+    new BundleDirectoryFetcher(),
+    PLACEABLE_SET,
+    [],
+    false,
+    onePixelGlyph(IMPORTED_GLYPH_COLOR),
+  );
+  const item = await importChecking(editor);
+  await chosen(editor, item);
+  const whileChecking = { held: editor.snapshot().activeItem, sprite: backend.ghostPlanSprite };
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    whileChecking,
+    landed: { held: editor.snapshot().activeItem, drawn: backend.ghostPlanSprite !== null },
+  }).toEqual({
+    whileChecking: { held: item, sprite: null },
+    landed: { held: item, drawn: true },
   });
 }, 120_000);
 

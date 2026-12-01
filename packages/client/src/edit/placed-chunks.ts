@@ -1128,6 +1128,10 @@ export class PlacedChunks {
     return this.farModels.get(placeable) ?? placeable.farModel;
   }
 
+  planSprite(placeable: Placeable): number | null {
+    return this.planChunks.sprite(placeable);
+  }
+
   useFarModel(placeable: Placeable, farModel: number): RebuildReport {
     this.farModels.set(placeable, farModel);
     const keys = new Set<number>();

@@ -105,6 +105,10 @@ export class PlanChunks {
     this.plan.setPlacements(key, { originX, originZ, count, sprite, pose });
   }
 
+  sprite(placeable: Placeable): number | null {
+    return this.spriteOf(placeable)?.id ?? null;
+  }
+
   private spriteOf(placeable: Placeable): PlanSpriteRef | null {
     const known = this.sprites.get(placeable.id);
     if (known) return known;
