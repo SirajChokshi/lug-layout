@@ -34,53 +34,67 @@ function isSolid(item: DrawItem): boolean {
 }
 
 const INDEX_CELL_MM = 10;
+const INDEX_ROW_SPAN = 1 << 20;
+const INDEX_ROW_MIDDLE = INDEX_ROW_SPAN / 2;
 
-class BoxIndex<T extends { readonly box: Box }> {
-  private readonly cells = new Map<string, T[]>();
+function cellKey(x: number, y: number): number {
+  return x * INDEX_ROW_SPAN + y + INDEX_ROW_MIDDLE;
+}
 
-  constructor(entries: ReadonlyArray<T> = []) {
-    for (const entry of entries) this.add(entry);
+class ClaimIndex {
+  private readonly cells = new Map<number, Claim[]>();
+
+  constructor(claims: ReadonlyArray<Claim> = []) {
+    for (const claim of claims) this.add(claim);
   }
 
-  add(entry: T): void {
-    for (const key of this.keys(entry.box)) {
-      const cell = this.cells.get(key);
-      if (cell) cell.push(entry);
-      else this.cells.set(key, [entry]);
+  add(claim: Claim): void {
+    const { box } = claim;
+    const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
+    const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
+    for (let x = Math.floor(box.x / INDEX_CELL_MM); x <= toX; x++) {
+      for (let y = Math.floor(box.y / INDEX_CELL_MM); y <= toY; y++) {
+        const key = cellKey(x, y);
+        const cell = this.cells.get(key);
+        if (cell) cell.push(claim);
+        else this.cells.set(key, [claim]);
+      }
     }
   }
 
-  some(box: Box, test: (entry: T) => boolean): boolean {
-    for (const key of this.keys(box)) {
-      if (this.cells.get(key)?.some(test)) return true;
+  overlaps(box: Box, solidOnly: boolean): boolean {
+    const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
+    const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
+    for (let x = Math.floor(box.x / INDEX_CELL_MM); x <= toX; x++) {
+      for (let y = Math.floor(box.y / INDEX_CELL_MM); y <= toY; y++) {
+        const cell = this.cells.get(cellKey(x, y));
+        if (cell === undefined) continue;
+        for (const claim of cell) {
+          if ((!solidOnly || claim.solid) && boxesOverlap(box, claim.box)) return true;
+        }
+      }
     }
     return false;
-  }
-
-  private *keys(box: Box): Generator<string> {
-    const fromX = Math.floor(box.x / INDEX_CELL_MM);
-    const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
-    const fromY = Math.floor(box.y / INDEX_CELL_MM);
-    const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
-    for (let x = fromX; x <= toX; x++) {
-      for (let y = fromY; y <= toY; y++) yield `${x},${y}`;
-    }
   }
 }
 
 export class LabelPlacer {
-  private readonly taken = new BoxIndex<Claim>();
-  private readonly keepClear: BoxIndex<{ readonly box: Box }>;
+  private readonly taken = new ClaimIndex();
+  private readonly keepClear: ClaimIndex;
 
   constructor(
     private readonly bounds: DrawBounds,
     private readonly area: Box,
     keepClear: ReadonlyArray<Box>,
   ) {
-    this.keepClear = new BoxIndex(keepClear.map((box) => ({ box })));
+    this.keepClear = new ClaimIndex(keepClear.map((box) => ({ box, solid: true })));
   }
 
-  place(spots: ReadonlyArray<LabelSpot>): ReadonlyArray<DrawItem> {
+  free(box: Box | null, solid: boolean): boolean {
+    return box === null || this.clear(box, solid);
+  }
+
+  place(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
     for (const spot of spots) {
       const claims = this.claims(spot);
       if (claims === null) continue;
@@ -90,15 +104,29 @@ export class LabelPlacer {
     return [];
   }
 
-  placeOrForce(spots: ReadonlyArray<LabelSpot>): ReadonlyArray<DrawItem> {
-    const placed = this.place(spots);
-    const [first] = spots;
-    if (placed.length > 0 || first === undefined) return placed;
+  placeOrForce(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
+    let first: LabelSpot | undefined;
+    for (const spot of spots) {
+      first ??= spot;
+      const claims = this.claims(spot);
+      if (claims === null) continue;
+      for (const claim of claims) this.taken.add(claim);
+      return spot.items;
+    }
+    if (first === undefined) return [];
     for (const item of first.items) {
       const box = this.bounds.boxOf(item);
       if (box !== null) this.taken.add({ box, solid: isSolid(item) });
     }
     return first.items;
+  }
+
+  private clear(box: Box, solid: boolean): boolean {
+    return (
+      contains(this.area, box) &&
+      !this.keepClear.overlaps(box, false) &&
+      !this.taken.overlaps(box, !solid)
+    );
   }
 
   private claims({ items, inside }: LabelSpot): Claim[] | null {
@@ -107,12 +135,8 @@ export class LabelPlacer {
       const box = this.bounds.boxOf(item);
       if (box === null) continue;
       const solid = isSolid(item);
-      if (!contains(this.area, box)) return null;
       if (inside !== null && item.kind === "text" && !contains(inside, box)) return null;
-      if (this.keepClear.some(box, (clear) => boxesOverlap(box, clear.box))) return null;
-      if (this.taken.some(box, (taken) => (solid || taken.solid) && boxesOverlap(box, taken.box))) {
-        return null;
-      }
+      if (!this.clear(box, solid)) return null;
       claims.push({ box, solid });
     }
     return claims;

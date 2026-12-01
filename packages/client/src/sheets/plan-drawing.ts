@@ -344,6 +344,10 @@ const MARKER_SIDES: ReadonlyArray<Point> = [
   [-1, 1],
 ];
 const MARKER_RINGS = 6;
+const MARKER_DIRECTIONS = MARKER_SIDES.map((side) => {
+  const length = Math.hypot(side[0], side[1]);
+  return { side, ux: side[0] / length, uy: side[1] / length };
+});
 
 function boxHolds(outer: Box, inner: Box): boolean {
   return (
@@ -410,10 +414,11 @@ export class PlanDrawing implements IPlanDrawing {
     heights: TableHeights | null = null,
   ): SheetDrawing {
     const frame = new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers));
+    const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const drawn: SheetLayer[] = [];
     for (const id of SHEET_LAYER_IDS) {
       if (!layers.has(id)) continue;
-      const items = this.layerItems(id, sheet, frame, heights, layers);
+      const items = this.layerItems(id, sheet, frame, heights, layers, markers);
       if (items.length === 0) continue;
       drawn.push({
         id,
@@ -431,6 +436,7 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     heights: TableHeights | null,
     layers: ReadonlySet<SheetLayerId>,
+    markers: ReadonlyArray<DrawItem>,
   ): DrawItem[] {
     switch (id) {
       case "room":
@@ -479,9 +485,9 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
       case "dimensions":
-        return this.dimensionItems(sheet, frame, layers);
+        return this.dimensionItems(sheet, frame, layers, markers);
       case "numbers":
-        return this.numberItems(sheet, frame, layers);
+        return [...markers];
       case "table-numbers":
         return this.tableNumberItems(sheet, frame);
       default: {
@@ -511,8 +517,13 @@ export class PlanDrawing implements IPlanDrawing {
     sheet: PlanSheet,
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
+    markers: ReadonlyArray<DrawItem>,
   ): DrawItem[] {
-    const placer = new LabelPlacer(this.bounds, frame.extent, this.keptClear(sheet, frame, layers));
+    const placer = new LabelPlacer(
+      this.bounds,
+      frame.extent,
+      this.keptClear(sheet, frame, layers, markers),
+    );
     const items: DrawItem[] = [];
     const add = (spots: ReadonlyArray<LabelSpot>): void => {
       items.push(...placer.place(spots));
@@ -553,9 +564,10 @@ export class PlanDrawing implements IPlanDrawing {
     sheet: PlanSheet,
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
+    markers: ReadonlyArray<DrawItem>,
   ): ReadonlyArray<Box> {
     const badges = [
-      ...(layers.has("numbers") ? this.numberItems(sheet, frame, layers) : []),
+      ...markers,
       ...(layers.has("table-numbers") ? this.tableNumberItems(sheet, frame) : []),
     ];
     return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
@@ -666,7 +678,7 @@ export class PlanDrawing implements IPlanDrawing {
     return [
       ...markers.filter((marker) => marker.fits),
       ...markers.filter((marker) => !marker.fits),
-    ].flatMap((marker) => placer.placeOrForce(this.markerSpots(marker, marker.fits)));
+    ].flatMap((marker) => placer.placeOrForce(this.markerSpots(marker, marker.fits, placer)));
   }
 
   private markerAt(placement: SheetPlacement, centre: Point): DrawItem[] {
@@ -695,20 +707,30 @@ export class PlanDrawing implements IPlanDrawing {
     return marker !== null && boxHolds(box, marker);
   }
 
-  private markerSpots({ placement, box, centre }: NumberedPlacement, fits: boolean): LabelSpot[] {
+  private *markerSpots(
+    { placement, box, centre }: NumberedPlacement,
+    fits: boolean,
+    placer: LabelPlacer,
+  ): Generator<LabelSpot> {
     const centred = this.markerAt(placement, centre);
+    if (fits) yield { inside: null, items: centred };
     const [circle] = centred;
     const marker = circle === undefined ? null : this.bounds.boxOf(circle);
     const radius = marker === null ? NUMBER_RADIUS_MM : marker.width / 2;
     const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
-    const beside = Array.from({ length: MARKER_RINGS }, (_, ring) => ring + 1).flatMap((ring) =>
-      MARKER_SIDES.map((side): LabelSpot => {
-        const length = Math.hypot(side[0], side[1]);
-        const [ux, uy] = [side[0] / length, side[1] / length];
+    const badge = placement.flagged ? PAINTS.numberFlagged : PAINTS.number;
+    let unfiltered = !fits;
+    for (let ring = 1; ring <= MARKER_RINGS; ring++) {
+      const reach = (ring + 1) * radius;
+      for (const { side, ux, uy } of MARKER_DIRECTIONS) {
         const [ax, ay] = sideAnchor(box, side);
-        const reach = (ring + 1) * radius;
         const at: Point = [ax + ux * reach, ay + uy * reach];
-        return {
+        if (!unfiltered && !placer.free(this.bounds.circleBox(at, NUMBER_RADIUS_MM, badge), true)) {
+          continue;
+        }
+        unfiltered = false;
+        const beside = this.markerAt(placement, at);
+        yield {
           inside: null,
           items: [
             {
@@ -718,11 +740,10 @@ export class PlanDrawing implements IPlanDrawing {
               from: [ax + ux * paint.strokeMm, ay + uy * paint.strokeMm],
               to: [at[0] - ux * radius, at[1] - uy * radius],
             },
-            ...this.markerAt(placement, at),
+            ...beside,
           ],
         };
-      }),
-    );
-    return fits ? [{ inside: null, items: centred }, ...beside] : beside;
+      }
+    }
   }
 }
