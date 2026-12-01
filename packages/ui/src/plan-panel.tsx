@@ -1249,7 +1249,7 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Check this layout
+              Table under layout
             </button>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
