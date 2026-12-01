@@ -753,6 +753,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   previewTrackLoop(key: string | null): void;
   closeTrackLoop(key: string | null, eventTimeMs: number): void;
   deleteSelection(eventTimeMs: number): void;
+  throwSelectedSwitches(eventTimeMs: number): void;
   removeTrain(index: number, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
@@ -3158,22 +3159,24 @@ export class Editor implements IEditor, IEditedWorld {
 
   private throwRefused(next: EditSummary | null): boolean {
     if (next?.kind !== "throw-switch") return false;
-    const lever = this.trackWorld
-      .drawing()
-      ?.switchLevers()
-      .find((view) => view.placement === next.switchAt);
-    const refusal = this.tracks.switchRefusal(next.switchAt, lever?.xLdu ?? 0, lever?.zLdu ?? 0);
-    if (refusal === null) return false;
-    this.refuseTrack(refusal);
-    return true;
+    const levers = this.trackWorld.drawing()?.switchLevers() ?? [];
+    for (const placement of next.switches) {
+      const lever = levers.find((view) => view.placement === placement);
+      const refusal = this.tracks.switchRefusal(placement, lever?.xLdu ?? 0, lever?.zLdu ?? 0);
+      if (refusal === null) continue;
+      this.refuseTrack(refusal);
+      return true;
+    }
+    return false;
   }
 
   private throwSwitchAt(xLdu: number, zLdu: number, eventTimeMs: number): boolean {
     return this.attemptThrow(this.tracks.throwSwitchAt(xLdu, zLdu), eventTimeMs);
   }
 
-  private throwSwitch(placement: number, xLdu: number, zLdu: number, eventTimeMs: number): boolean {
-    return this.attemptThrow(this.tracks.throwSwitch(placement, xLdu, zLdu), eventTimeMs);
+  throwSelectedSwitches(eventTimeMs: number): void {
+    if (this.state.mode !== "select" || this.gesture || this.state.readOnly) return;
+    this.attemptThrow(this.tracks.throwSwitches(this.selection.pieces), eventTimeMs);
   }
 
   private attemptThrow(attempt: SwitchAttempt, eventTimeMs: number): boolean {
@@ -4466,23 +4469,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: refusal });
       return;
     }
-    if (picked?.kind === "track") {
-      this.clickTrack(picked.placement, ndcX, ndcY, eventTimeMs);
-      return;
-    }
-    if (
-      !picked &&
-      this.groundHit(ndcX, ndcY) &&
-      this.throwSwitchAt(this.hitX, this.hitZ, eventTimeMs)
-    ) {
-      return;
-    }
     this.select(picked ? [picked] : []);
-  }
-
-  private clickTrack(placement: number, ndcX: number, ndcY: number, eventTimeMs: number): void {
-    if (this.groundHit(ndcX, ndcY)) this.throwSwitch(placement, this.hitX, this.hitZ, eventTimeMs);
-    this.select([{ kind: "track", placement }]);
   }
 
   toggleSelected(ndcX: number, ndcY: number): void {
@@ -5887,6 +5874,7 @@ export class Editor implements IEditor, IEditedWorld {
       yPlates: piece.yPlates,
       heading: piece.heading,
       box: piece.box,
+      lever: piece.lever,
     };
   }
 

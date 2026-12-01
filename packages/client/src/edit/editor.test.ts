@@ -995,7 +995,7 @@ it("sets a train held where both legs of a switch still reach under the cursor, 
   const setStraight = await legsWith({ x: branch.xLdu - SHORT_OF_A_LEG_END_LDU, z: branch.zLdu });
   const lever = editor.snapshot().track?.switches[0];
   if (!lever) throw new Error("the laid switch has no lever");
-  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
   const setBranching = await legsWith({
     x: straight.xLdu - SHORT_OF_A_LEG_END_LDU,
     z: straight.zLdu,
@@ -4996,6 +4996,56 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   return editor.snapshot().selection?.primary ?? null;
 }
 
+function throwSwitchAt(editor: IEditor, backend: AimedBackend, x: number, z: number): void {
+  selectAt(editor, backend, x, z);
+  editor.throwSelectedSwitches(0);
+}
+
+it("selects a switch's run on a double-click in select mode without throwing it or adding an undo step, and throws the selected switch from the Throw action, one undo step that undo sets back", async () => {
+  const { editor, backend } = await startEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  const state = () => {
+    const { track, history, selection } = editor.snapshot();
+    return {
+      lever: track?.switches[0]?.lever,
+      undoLabel: history.undoLabel,
+      undoDepth: history.undoDepth,
+      selected: selection?.members.length ?? 0,
+    };
+  };
+
+  const laid = state();
+  backend.aim(lever.xLdu, lever.zLdu);
+  editor.click(0, 0, 0);
+  editor.click(0, 0, 0);
+  editor.selectTrackPath(0, 0, "run");
+  const doubleClicked = state();
+  expect(doubleClicked).toEqual({ ...laid, selected: editor.snapshot().track?.pieces });
+  editor.throwSelectedSwitches(0);
+  const thrown = state();
+  editor.undo(0);
+  const undone = state();
+
+  expect({ thrown, undone }).toEqual({
+    thrown: {
+      lever: "branching",
+      undoLabel: "throw switch",
+      undoDepth: laid.undoDepth + 1,
+      selected: doubleClicked.selected,
+    },
+    undone: doubleClicked,
+  });
+}, 120_000);
+
 function turnOutcome(editor: IEditor, direction: 1 | -1) {
   editor.rotate(0, direction);
   const { selection, selectionRefusal, lastRefusal } = editor.snapshot();
@@ -5287,7 +5337,7 @@ it("undoes and redoes model and track edits in the order they happened, each tra
   const lever = editor.snapshot().track?.switches[0];
   if (!lever) throw new Error("the laid switch has no lever");
   const drawnBeforeThrow = drawnChunks(backend);
-  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
   const drawnAfterThrow = drawnChunks(backend);
   record();
   await place(BASEPLATE, 64 * STUD, 0);
@@ -5422,7 +5472,7 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
     () => {
       const lever = editor.snapshot().track?.switches[0];
       if (!lever) throw new Error("the laid switch has no lever");
-      selectAt(editor, backend, lever.xLdu, lever.zLdu);
+      throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
     },
   ];
   const committed = gestures.map((gesture, i) => {
