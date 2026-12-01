@@ -191,10 +191,9 @@ fn bake_color(entry: &Value) -> Option<u64> {
         .or_else(|| entry["producedColors"]["colors"][0]["ldraw"].as_u64())
 }
 
-fn part_cells<L: Library>(
+fn part_cells<'s, L: Library>(
     baker: &mut ModelBaker<'_, L>,
-    shapes: &[LatticeShape],
-    part_index: &HashMap<String, usize>,
+    shape_of: impl Fn(&str) -> Option<&'s LatticeShape>,
     reference: &str,
     color: u64,
 ) -> Result<Value, String> {
@@ -205,9 +204,7 @@ fn part_cells<L: Library>(
         .instances
         .iter()
         .map(|instance| {
-            part_index
-                .get(&instance.part)
-                .and_then(|&index| shapes.get(index))
+            shape_of(&instance.part)
                 .ok_or_else(|| format!("{reference}: {} has no lattice shape", instance.part))
         })
         .collect::<Result<Vec<&LatticeShape>, String>>()?;
@@ -762,13 +759,8 @@ fn run(args: &Args) -> Result<(), String> {
     for (entry, summary) in palette_parts.iter().zip(parts.iter_mut()) {
         let id = entry["id"].as_str().ok_or("part id must be a string")?;
         let color = bake_color(entry).ok_or(format!("{id} has no display or produced colour"))?;
-        let cells = part_cells(
-            &mut baker,
-            &shapes,
-            &part_index,
-            &format!("{id}.dat"),
-            color,
-        )?;
+        let shape_of = |part: &str| part_index.get(part).and_then(|&index| shapes.get(index));
+        let cells = part_cells(&mut baker, shape_of, &format!("{id}.dat"), color)?;
         if !cells.is_null() {
             summary["cells"] = cells;
         }
@@ -1142,8 +1134,8 @@ fn run(args: &Args) -> Result<(), String> {
         let reference = format!("{}.dat", part.name);
         let Compiled {
             mut summary,
+            shape,
             dominant_color,
-            ..
         } = compile_entry(
             &library,
             PartRef {
@@ -1168,6 +1160,12 @@ fn run(args: &Args) -> Result<(), String> {
             format!("{}-{}.glyph", part.namespace, stem(&reference)),
             third_party_baker.part_glyph(&reference),
         )?;
+        let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        let color = bake_color(&summary).ok_or(format!("{reference} has no display colour"))?;
+        let cells = part_cells(&mut third_party_baker, |_| Some(&shape), &reference, color)?;
+        if !cells.is_null() {
+            summary["cells"] = cells;
+        }
         parts.push(summary);
     }
     let indexes = connector_records(&mut extractor, &mut extractions, &parts, &args.out)?;
