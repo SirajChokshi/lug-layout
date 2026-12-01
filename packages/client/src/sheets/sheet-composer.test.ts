@@ -43,7 +43,8 @@ container.load(
   }),
 );
 const composer = container.get(SHEET_COMPOSER);
-const PARTS_CREDIT = "Parts from the LDraw library (ldraw.org); model credits in the plan file.";
+const PARTS_CREDIT =
+  "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
 
 const REGION: PlanRegion = {
   id: "plan-1",

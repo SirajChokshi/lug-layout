@@ -40,6 +40,7 @@ import {
   imageDenominator,
   MAX_PIXELS_PER_STUD,
   MIN_PIXELS_PER_STUD,
+  SHEET_CREDIT,
   sheetLayoutProblems,
   type ResolvedSheetLayout,
   type SheetDocument,
@@ -104,7 +105,6 @@ const TILE_FOOTER_LINES = 5;
 const LINE_SPACING = 1.3;
 const FOOTER_MM = FOOTER_LINES * SMALL_MM * LINE_SPACING + 2;
 const TILE_FOOTER_MM = TILE_FOOTER_LINES * SMALL_MM * LINE_SPACING + 2;
-const SHEET_CREDITS = "Parts from the LDraw library (ldraw.org); model credits in the plan file.";
 const REGISTRATION_REACH = 0.45;
 const TILE_NAME_GAP_MM = 4;
 const CHECK_TICK_MM = 2;
@@ -728,7 +728,7 @@ export class SheetComposer implements ISheetComposer {
           ),
           text(
             [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
-            SHEET_CREDITS,
+            SHEET_CREDIT,
             textStyle(SMALL_MM),
             "footer",
           ),
@@ -739,7 +739,7 @@ export class SheetComposer implements ISheetComposer {
           [
             `${job.title} · ${footer.label} · page ${number} of ${total}`,
             sheet.disclaimer,
-            SHEET_CREDITS,
+            SHEET_CREDIT,
           ],
           width,
         );
@@ -787,7 +787,7 @@ export class SheetComposer implements ISheetComposer {
       [
         `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
         job.sheet.disclaimer,
-        SHEET_CREDITS,
+        SHEET_CREDIT,
       ],
       size.widthMm - 2 * PAPER_MARGIN_MM,
     );
