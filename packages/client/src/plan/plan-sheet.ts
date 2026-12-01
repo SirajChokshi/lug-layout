@@ -39,8 +39,15 @@ export interface SheetVerdict {
   readonly unchecked: string | null;
 }
 
+export interface SheetEvent {
+  readonly title: string | null;
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+}
+
 export interface PlanSheet {
   readonly name: string;
+  readonly event: SheetEvent | null;
   readonly originX: number;
   readonly originZ: number;
   readonly room: LduRect;

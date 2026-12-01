@@ -413,6 +413,7 @@ export function TrackHeightPanel({
         </button>
       </div>
       <div className="track-height-row" role="group" aria-label="Ramp rise per piece">
+        <span>Ramp</span>
         {height.rampRates.map((rate) => (
           <button
             key={rate}
