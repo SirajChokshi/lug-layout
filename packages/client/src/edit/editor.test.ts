@@ -107,6 +107,8 @@ import {
   type WorldChange,
 } from "@brr/storage";
 import { readZip } from "@brr/storage/zip";
+import { eventDraft } from "../event/event-details.ts";
+import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -132,6 +134,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
+  EVENT_DETAILS,
   CONNECTION_SOLVER,
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
@@ -12857,6 +12860,49 @@ function sheetPaths(svg: string, kind: string): string[] {
     .filter((match) => (match[1] ?? "").split(" ")[0] === kind)
     .map((match) => match[2] ?? "");
 }
+
+it("prints the event's title and dates under a plan sheet's name once they're set, and the title block as before while they aren't", async () => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const printed = async () =>
+    sheetTexts(
+      new TextDecoder().decode(
+        (
+          await sheets.download(editor, planId, {
+            selection: WHOLE_PLAN_SELECTION,
+            layout: { kind: "whole" },
+            format: "svg",
+          })
+        ).bytes,
+      ),
+    );
+
+  const before = await printed();
+  const recorded = container.get(EVENT_DETAILS).edit({
+    ...eventDraft(null),
+    title: "Spring Train Show",
+    club: "Bay Area LUG",
+    venue: "Hall B",
+    startDate: "2027-03-14",
+    endDate: "2027-03-15",
+  });
+  const after = await printed();
+
+  const event = "Spring Train Show · 14–15 March 2027";
+  expect({ recorded, titleBlock: after.slice(0, 5) }).toEqual({
+    recorded: { kind: "recorded" },
+    titleBlock: [
+      "Plan 1",
+      event,
+      "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
+      "10 checks not made yet",
+      "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
+    ],
+  });
+  expect(before).toEqual(after.filter((text) => text !== event));
+});
 
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(

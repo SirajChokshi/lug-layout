@@ -67,6 +67,7 @@ function tableTop(): TableTop {
 
 const SHEET: PlanSheet = {
   name: REGION.name,
+  event: null,
   originX: ORIGIN_X,
   originZ: ORIGIN_Z,
   room: mmRectInWorld(REGION, { x: 0, z: 0, width: 2999, depth: 1801 }),
@@ -133,6 +134,14 @@ function attribute(element: string, name: string): string {
   return value;
 }
 
+function eventLine(
+  title: string | null,
+  startDate: string | null,
+  endDate: string | null,
+): string | undefined {
+  return texts(planSheetSvg({ ...SHEET, event: { title, startDate, endDate } }))[1];
+}
+
 describe("the whole plan sheet", () => {
   const svg = planSheetSvg(SHEET);
 
@@ -178,6 +187,24 @@ describe("the whole plan sheet", () => {
     expect(paths).toEqual([
       ["model", "M220 200L340 200L340 320L220 320Z"],
       ["track flagged", "M579.877 360L719.5 372.25L670 460Z"],
+    ]);
+  });
+
+  it("puts the event's title and dates under the sheet's name: one day, days in one month, across months, across years, and either alone", () => {
+    expect([
+      eventLine("Spring Train Show", "2027-03-14", null),
+      eventLine("Spring Train Show", "2027-03-14", "2027-03-15"),
+      eventLine("Spring Train Show", "2027-04-30", "2027-05-02"),
+      eventLine("Spring Train Show", "2026-12-31", "2027-01-02"),
+      eventLine("Spring Train Show", null, null),
+      eventLine(null, "2027-03-14", "2027-03-14"),
+    ]).toEqual([
+      "Spring Train Show · 14 March 2027",
+      "Spring Train Show · 14–15 March 2027",
+      "Spring Train Show · 30 April – 2 May 2027",
+      "Spring Train Show · 31 December 2026 – 2 January 2027",
+      "Spring Train Show",
+      "14 March 2027",
     ]);
   });
 
