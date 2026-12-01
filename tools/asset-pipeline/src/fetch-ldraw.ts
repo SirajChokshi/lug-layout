@@ -562,7 +562,7 @@ export async function renderModelAttribution(
     "",
     "### Modified from OMR",
     "",
-    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour erratum, from the set's pinned Rebrickable inventory, which lists the part in that colour where the file's colour was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other colour errata.",
+    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.",
     "",
     "| Model | Line | From | To | Evidence |",
     "|---|---|---|---|---|",
