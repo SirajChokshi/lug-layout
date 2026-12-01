@@ -249,7 +249,7 @@ function sorted(placements: ReadonlyArray<number>): ReadonlyArray<number> {
 
 it.each(LAYOUTS)("finds the reversing sections of %s", (_name, build) => {
   const { layout, sections } = build();
-  const graph = new TrackGraph(layout);
+  const graph = TrackGraph.of(layout);
 
   expect(graph.issues).toEqual([]);
   expect(sectionsOf(graph, new ReversingSectionFinder().find(graph))).toEqual(
@@ -267,14 +267,14 @@ it("clears a balloon loop once any one piece of it is lifted, and keeps it when 
     const piece = layout.piece(placement);
     const pose = layout.pose(placement);
     layout.remove(placement);
-    const count = finder.find(new TrackGraph(layout)).count;
+    const count = finder.find(TrackGraph.of(layout)).count;
     layout.insert(placement, piece, pose, 0);
     return count;
   };
 
   expect([turnout, ...loop].map(countWithout)).toEqual([turnout, ...loop].map(() => 0));
   expect(countWithout(stem)).toBe(1);
-  expect(finder.find(new TrackGraph(layout)).count).toBe(1);
+  expect(finder.find(TrackGraph.of(layout)).count).toBe(1);
 });
 
 interface Link {

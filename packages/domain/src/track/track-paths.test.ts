@@ -102,7 +102,7 @@ class Fixture {
   }
 
   graph(): TrackGraph {
-    return new TrackGraph(this.layout);
+    return TrackGraph.of(this.layout);
   }
 }
 

@@ -89,12 +89,12 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
   for (const { piece, placement } of arrangement.pieces) {
     layout.place(piece, composePose16(frame, placement), 0);
   }
-  return new TrackGraph(layout);
+  return TrackGraph.of(layout);
 }
 
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
-  const graph = new TrackGraph(run);
+  const graph = TrackGraph.of(run);
   const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
@@ -191,7 +191,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const layout = doubleTrack(apart);
     const insertion = trackInsertions(
-      new TrackGraph(layout),
+      TrackGraph.of(layout),
       layout,
       layout.count,
       RUN / 2,
@@ -213,7 +213,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
-      trackInsertions(new TrackGraph(closer), closer, closer.count, RUN / 2, crossover).filter(
+      trackInsertions(TrackGraph.of(closer), closer, closer.count, RUN / 2, crossover).filter(
         reachesBesideLine,
       ),
     ).toEqual([]);
