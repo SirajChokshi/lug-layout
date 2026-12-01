@@ -7,11 +7,12 @@ import {
 } from "@brr/schema/starters";
 import { MANIFEST_FILE, decodeWorldManifest, parseJsonText } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
+import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
 import type { IWorldSession } from "../edit/world-session.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { EDITOR, PLAN_SERVICE, STARTER_FILES, WORLD_SESSION } from "../tokens.ts";
+import { EDITOR, EDITOR_CAMERA, PLAN_SERVICE, STARTER_FILES, WORLD_SESSION } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 
 export interface StarterWorldView {
@@ -76,6 +77,7 @@ export class StarterWorlds implements IStarterWorlds {
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "importWorldFiles">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
+    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll">,
   ) {
     editor.subscribe(() => this.editorChanged());
     this.editorChanged();
@@ -111,7 +113,10 @@ export class StarterWorlds implements IStarterWorlds {
     } catch (caught) {
       error = errorText(caught);
     }
-    if (opened) this.offer = "none";
+    if (opened) {
+      this.offer = "none";
+      this.camera.fitAll();
+    }
     this.publish({ opening: null, error });
     return opened;
   }
