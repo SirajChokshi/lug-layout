@@ -1264,6 +1264,98 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
   expect(awayFromIt.rollingStock).toBeUndefined();
 }, 240_000);
 
+const HOPPER = "omr:10017-1";
+const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
+const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
+
+const CREDITS_HEADINGS = new Set([
+  "LDraw Official Model Repository models",
+  "Imported models",
+  "Connector data",
+]);
+
+function creditsSection(credits: string, heading: string): ReadonlyArray<string> {
+  const lines = credits.split("\n");
+  const start = lines.indexOf(heading);
+  if (start < 0) return [];
+  const end = lines.findIndex((line, i) => i > start && CREDITS_HEADINGS.has(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end).filter((line) => line !== "");
+}
+
+function credited(credits: string) {
+  return {
+    models: creditsSection(credits, "LDraw Official Model Repository models").filter(
+      (line) => line !== "" && !line.startsWith(" ") && !line.startsWith("Source:"),
+    ),
+    imported: creditsSection(credits, "Imported models"),
+  };
+}
+
+it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4), HOPPER.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const show = plans.createPlan({
+    name: "Show",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -4,
+    originChunkZ: -4,
+  });
+  drawOval(editor, backend);
+  for (const item of [LOCOMOTIVE, HOPPER]) await loadCatalogItem(catalog, item);
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(HOPPER, 0, 0);
+  await editor.importModelFile({ name: "4557-1.mpd", bytes: await readFile(FREIGHT_STATION) });
+  const station = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: "my-odd-parts.ldr", bytes: await readFile(MY_ODD_PARTS) });
+  const oddParts = editor.snapshot().modelImport?.item ?? "";
+  await place(station, 3200, 0);
+  await place(oddParts, 2000, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(show)).toBe(0), { timeout: 60_000 });
+  const repository = container.get(WORLD_REPOSITORY);
+  const world = await repository.readArchive((await editor.exportWorld()).bytes);
+  const plan = await editor.exportPlan(show);
+  const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
+
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
+    `10017-1 Hopper Wagon (2001) + ${LOCOMOTIVE_LABEL}`,
+  ]);
+  const expected = {
+    models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
+    imported: [
+      "  4557-1.mpd (sha256 f454f0b69b518da6186a2fc3c4a71cc34eb45991e749c55b356493989e08fcf8)",
+      "    Authors: TotalyWicked [TotalyWicked]",
+      "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "    Custom parts, compiled from this file and drawn only on the device that opens it:",
+      "      4557 - ls60.dat: !LEOCAD MODEL BACKGROUND GRADIENT 0 0 0.74902 1 1 1, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
+      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
+      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+    ],
+  };
+  expect(world.ok && credited(world.value.credits)).toEqual(expected);
+  expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
+}, 480_000);
+
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
   const pivot = gear.snapshot().view?.pivots[0];

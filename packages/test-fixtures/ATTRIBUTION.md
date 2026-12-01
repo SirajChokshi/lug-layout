@@ -2041,6 +2041,18 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 
 | File | Section | Author | License | History |
 |---|---|---|---|---|
+| `packages/import/test-data/4557-1.mpd` | `4557 - main.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - station.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - crane.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - crane - movable.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - truck.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - truck - back.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - truck - front.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - container.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - chain.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - minifig 1.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - minifig 2.ldr` | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2020-03-18 [bercik] OMR version by Robert Paciorek [bercik] with perrmision of TotalyWicked |
+| `packages/import/test-data/4557-1.mpd` | `4557 - ls60.dat` | Larry Pieniazek | Redistributable under CCAL version 2.0 : see CAreadme.txt | 2006-11-25 [kclague] Place holder part, can be replaced as needed; 2007-02-25 [Holly-Wood] Renamed, BFCed, set black to main color |
 | `packages/import/test-data/critic-gap-3.mpd` | `critic-gap-3.ldr` | critic | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/critic-gap-3.mpd` | `9996-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-17 [critic] Modified from LDraw parts/3001.dat: an 8 x 5 LDU hole cut in the front face, which is retessellated as four quads around it |
 | `packages/import/test-data/critic-gap.mpd` | `critic-gap.ldr` | critic | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2051,6 +2063,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
