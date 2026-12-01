@@ -1,9 +1,15 @@
-import { ELEMENT_EXISTENCE_FORMAT, ElementExistence, NO_ELEMENT_FAMILY } from "@brr/schema/bundle";
+import {
+  ELEMENT_EXISTENCE_FORMAT,
+  ElementExistence,
+  NO_ELEMENT_FAMILY,
+  REBRICKABLE_ANY_COLOR,
+} from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import type { BomLine } from "./bom-counter.ts";
 import type { ColorCrosswalkEntry, Crosswalk, PartCrosswalkEntry } from "./catalog-ids.ts";
 import { realElementsOf } from "./real-elements.ts";
 
+const BLACK = 0;
 const RED = 4;
 const WHITE = 15;
 const GLOW = 21;
@@ -15,10 +21,10 @@ const existence = new ElementExistence({
   sources: {},
   relaxedRelations: ["P", "M"],
   parts: {
-    rebrickable: ["3001", "3070b", "3626c", "3815"],
-    colorCount: [2, 0, 1, 1],
-    colors: [RED, WHITE, 14, RED],
-    family: [NO_ELEMENT_FAMILY, 0, NO_ELEMENT_FAMILY, NO_ELEMENT_FAMILY],
+    rebrickable: ["3001", "3070b", "3626c", "3815", "41790"],
+    colorCount: [2, 0, 1, 1, 1],
+    colors: [RED, WHITE, 14, RED, REBRICKABLE_ANY_COLOR],
+    family: [NO_ELEMENT_FAMILY, 0, NO_ELEMENT_FAMILY, NO_ELEMENT_FAMILY, NO_ELEMENT_FAMILY],
   },
   families: { colorCount: [1], colors: [WHITE] },
 });
@@ -39,6 +45,7 @@ const crosswalk: Crosswalk = {
     ["ldraw:3815", mappedTo("3815")],
     ["ldraw:973", mappedTo(null)],
     ["ldraw:30000", mappedTo("30000")],
+    ["ldraw:4159998c", mappedTo("41790")],
     [
       "ldraw:76382",
       mappedTo(null, {
@@ -50,6 +57,7 @@ const crosswalk: Crosswalk = {
     ],
   ]),
   colors: new Map([
+    [BLACK, color(BLACK)],
     [RED, color(RED)],
     [WHITE, color(WHITE)],
     [GLOW, color(GLOW)],
@@ -84,6 +92,16 @@ describe("badge L1, real elements", () => {
           rebrickableColor: WHITE,
         },
       ],
+      neverProduced: [],
+      unverifiable: [],
+    });
+  });
+
+  it("counts 10205-1's electric part, which Rebrickable lists only in no colour or any colour, as produced in the black the model gives it", () => {
+    expect(realElementsOf([line("ldraw:4159998c", BLACK, 6)], crosswalk, existence)).toEqual({
+      level: "real",
+      checked: 1,
+      relative: [],
       neverProduced: [],
       unverifiable: [],
     });
