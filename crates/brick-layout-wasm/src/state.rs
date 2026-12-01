@@ -1,4 +1,4 @@
-use brick_layout::{LayoutPlugin, LayoutPlugins, PartKey, PluginLoadError};
+use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
 
 pub const PROTOCOL: u32 = 1;
 pub const LOADED: i32 = 0;
@@ -21,9 +21,9 @@ fn part_key(low: u32, high: u32) -> PartKey {
 }
 
 impl State {
-    pub fn new(plugins: Vec<Box<dyn LayoutPlugin>>) -> Self {
+    pub fn new(plugins: Option<LayoutPlugins>) -> Self {
         Self {
-            plugins: LayoutPlugins::new(plugins).ok(),
+            plugins,
             words: Vec::new(),
             text: Vec::new(),
             detail: 0,
@@ -58,10 +58,10 @@ impl State {
         let Some(plugins) = &self.plugins else {
             return REGISTRY_BROKEN;
         };
-        let Some(plugin) = plugins.get(index as usize) else {
+        let Some(descriptor) = plugins.descriptor(index as usize) else {
             return NO_SUCH_PLUGIN;
         };
-        let id = plugin.id().as_bytes();
+        let id = descriptor.id.as_str().as_bytes();
         self.text.clear();
         self.text.extend_from_slice(id);
         id.len() as i32
@@ -72,8 +72,8 @@ impl State {
             return REGISTRY_BROKEN;
         };
         plugins
-            .get(index as usize)
-            .map_or(NO_SUCH_PLUGIN, |plugin| plugin.format() as i32)
+            .descriptor(index as usize)
+            .map_or(NO_SUCH_PLUGIN, |descriptor| descriptor.format as i32)
     }
 
     pub fn plugin_load(
@@ -132,19 +132,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::PluginRefusal;
+    use brick_layout::{LayoutPlugin, PluginRefusal};
+    use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
 
+    impl Described for Keeps {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("keeps"), 2)
+        }
+    }
+
     impl LayoutPlugin for Keeps {
-        fn id(&self) -> &'static str {
-            "keeps"
-        }
-
-        fn format(&self) -> u32 {
-            2
-        }
-
         fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
             if words.first() == Some(&0) {
                 return Err(PluginRefusal(11));
@@ -158,6 +157,12 @@ mod tests {
         }
     }
 
+    fn keeping() -> State {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Keeps(Vec::new()))).unwrap();
+        State::new(Some(LayoutPlugins::new(registry.seal().unwrap())))
+    }
+
     fn stage(state: &mut State, id: &str, words: &[u32]) {
         state.text(id.len());
         state.text[..id.len()].copy_from_slice(id.as_bytes());
@@ -167,7 +172,7 @@ mod tests {
 
     #[test]
     fn routes_staged_words_to_the_named_plugin_with_the_part_key_split_in_two_halves() {
-        let mut state = State::new(vec![Box::new(Keeps(Vec::new()))]);
+        let mut state = keeping();
         assert_eq!(state.plugins(), 1);
         assert_eq!(state.plugin_id(0), 5);
         assert_eq!(&state.text[..5], b"keeps");
@@ -187,14 +192,16 @@ mod tests {
     }
 
     #[test]
-    fn answers_every_plugin_call_with_registry_broken_when_two_plugins_share_an_id() {
-        let mut state = State::new(vec![
-            Box::new(Keeps(Vec::new())),
-            Box::new(Keeps(Vec::new())),
-        ]);
+    fn answers_every_plugin_call_with_registry_broken_when_the_profile_did_not_seal() {
+        let mut state = State::new(None);
         assert_eq!(state.plugins(), REGISTRY_BROKEN);
         assert_eq!(state.plugin_id(0), REGISTRY_BROKEN);
         stage(&mut state, "keeps", &[1]);
         assert_eq!(state.plugin_load(5, 0, 0, 1, 2), REGISTRY_BROKEN);
+    }
+
+    #[test]
+    fn seals_the_lug_layout_profile_for_the_layout_module() {
+        assert!(lug_engine::layout_plugins().is_ok());
     }
 }
