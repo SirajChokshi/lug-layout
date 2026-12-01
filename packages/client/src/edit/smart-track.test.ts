@@ -639,6 +639,51 @@ it(
 );
 
 it(
+  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line and comes back still lays its switches, on a generated line and on a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of layouts) {
+      const traced = drawing(true);
+      await lay(traced);
+      const before = traced.records();
+      const along = stroke(
+        traced,
+        polyline([
+          [24, 0.3],
+          [56, -0.4],
+          [88, 0.3],
+        ]),
+      );
+      const looped = drawing(true);
+      await lay(looped);
+      const loop = stroke(
+        looped,
+        polyline([
+          [8, 0.3],
+          [24, -28],
+          [64, -28],
+          [88, 0.3],
+        ]),
+      );
+
+      expect(along.view).toMatchObject({ replaces: 0, noFit: false });
+      expect(along.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(traced.records()).toEqual(before);
+      expect(laidTurnouts(looped).length).toBeGreaterThan(0);
+      expect(loop.outcome.change.lift.length).toBeGreaterThan(0);
+      expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "every piece a smart stroke lays, over generated lines, an oval and a user's own layout, starting, crossing or ending on laid track, has each end joined exactly or reported open",
   async () => {
     const random = seeded(PROPERTY_SEED);
