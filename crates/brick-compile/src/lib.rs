@@ -35,6 +35,8 @@ pub mod rail_scan;
 pub mod record;
 pub mod road_cells;
 pub mod rolling;
+pub mod round;
+pub mod seat;
 pub mod stud_fit;
 pub mod studio;
 pub mod surface;

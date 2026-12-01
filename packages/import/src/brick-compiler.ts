@@ -26,6 +26,7 @@ import {
   type ModelSection,
   type RidesHead,
   type RollingSurface,
+  type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
 import { BlueBrickRead } from "@brr/schema/bluebrick";
@@ -147,6 +148,7 @@ export interface BakedModel {
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
   readonly latticeIssue: string | null;
+  readonly seatRefusals: ReadonlyArray<SeatRefusal>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
   readonly vehicles: ReadonlyArray<PartVehicle>;
@@ -282,6 +284,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             framed: lattice.framed === true,
           },
     latticeIssue: header.latticeIssue ?? null,
+    seatRefusals: header.seatRefusals ?? [],
     studCover: {
       studs: cover.studs,
       covered: cover.coveredStuds,
