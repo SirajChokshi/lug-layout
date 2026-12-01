@@ -65,3 +65,53 @@ it("labels each width two touching tables share once above their column and each
     },
   });
 });
+
+const CLUB_TABLE = {
+  name: "Club table",
+  widthMm: 1800,
+  depthMm: 750,
+  heightMm: 750,
+  owned: 8,
+  color: "#b58b5a",
+};
+const BACK_ROW_CURSORS_X = [6000, 10500, 15000];
+const BACK_ROW_CURSOR_Z = 4680;
+const LEG_CURSOR_X = 16337.5;
+const LEG_CURSOR_Z = 7890;
+
+it("stamps a club table turned under the end of a row flush with the row's outer edge and against its front, when the pointer leaves both edges just past half a guide cell but the grid lands within one", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType(CLUB_TABLE);
+  if (!added.ok) throw new Error("the club table type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const tool = new TableTool(plans, 0);
+  tool.planChanged();
+  tool.arm(added.value);
+  const stampAt = (x: number, z: number): void => {
+    tool.hoverAt(x, z, 0);
+    tool.begin(x, z, 0);
+    tool.end();
+  };
+  for (const x of BACK_ROW_CURSORS_X) stampAt(x, BACK_ROW_CURSOR_Z);
+  tool.turn();
+  stampAt(LEG_CURSOR_X, LEG_CURSOR_Z);
+
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  const rowEnd = tables[2]?.rect;
+  const leg = tables[3]?.rect;
+  expect({
+    rowEnd: rowEnd && { right: rowEnd.x + rowEnd.width, front: rowEnd.z + rowEnd.depth },
+    leg,
+  }).toEqual({
+    rowEnd: { right: 6872, front: 2222 },
+    leg: { x: 6122, z: 2222, width: 750, depth: 1800 },
+  });
+});

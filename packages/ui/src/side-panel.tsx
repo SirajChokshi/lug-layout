@@ -1,6 +1,7 @@
 import type { IPanelLayout } from "@brr/client";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
+import { SIDE_PANEL_ID } from "./skip-links.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
 
 const SIDE_PANEL_BODY_ID = "side-panel-body";
@@ -56,8 +57,11 @@ export function SidePanel({
     return () => body.removeEventListener("click", unfoldFromHeading, true);
   }, [body, open, panels]);
   return (
-    <div
+    <aside
+      id={SIDE_PANEL_ID}
       className="side-panel"
+      aria-label="Side panel"
+      tabIndex={-1}
       data-open={open}
       data-sections={sectionsFolded ? "folded" : undefined}
     >
@@ -82,6 +86,6 @@ export function SidePanel({
       <div id={SIDE_PANEL_BODY_ID} ref={setBody} className="side-panel-body">
         {children}
       </div>
-    </div>
+    </aside>
   );
 }

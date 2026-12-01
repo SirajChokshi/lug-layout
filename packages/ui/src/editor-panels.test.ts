@@ -22,6 +22,7 @@ const PLAY_SAFE_BUTTONS = [/^Select/u, /^Find/u, /^Shortcuts/u];
 const SELECTED: ModelSelectionView = {
   kind: "model",
   item: "ldraw:3811",
+  label: "3811 Baseplate 32 x 32",
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
@@ -168,7 +169,16 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...selecting,
-        gesture: { kind: "move", dx: 0, dz: 0, refusal: null, models: 1, pieces: 0, trains: 0 },
+        gesture: {
+          kind: "move",
+          dx: 0,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+          models: 1,
+          pieces: 0,
+          trains: 0,
+        },
       },
       "idle",
     ),
@@ -200,7 +210,16 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...grouped,
-        gesture: { kind: "move", dx: 0, dz: 0, refusal: null, models: 2, pieces: 0, trains: 0 },
+        gesture: {
+          kind: "move",
+          dx: 0,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+          models: 2,
+          pieces: 0,
+          trains: 0,
+        },
       },
       "idle",
     ),

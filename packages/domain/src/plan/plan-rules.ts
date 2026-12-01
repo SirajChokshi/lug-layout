@@ -99,6 +99,7 @@ export interface PlanPlacement {
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
   readonly carried?: CarriedTrack | null;
+  readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
 }
@@ -107,6 +108,10 @@ export interface CarriedTrack {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly bodyBox: Float64Array | null;
 }
+
+export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
+
+export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
 export interface PlanIssue {
   readonly rule: PlanRuleId;
@@ -363,6 +368,17 @@ export interface CoverageContext {
   readonly reachLdu: number;
 }
 
+interface StandingObstacle {
+  readonly name: string;
+  readonly rect: LduRect;
+}
+
+interface ReachStanding {
+  readonly standing: ReadonlyArray<LduRect>;
+  readonly obstacles: ReadonlyArray<StandingObstacle>;
+  readonly limitLdu: number;
+}
+
 export interface PlanRegionContext {
   readonly region: PlanRegion;
   readonly room: LduRect;
@@ -373,6 +389,7 @@ export interface PlanRegionContext {
   readonly coverage: CoverageContext;
   readonly seams: TableSeams;
   readonly reach: ReachContext | null;
+  readonly reachStanding: ReachStanding | null;
 }
 
 export class CoverageScratch {
@@ -401,17 +418,38 @@ export function coverageContext(
 }
 
 const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
+const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
+
+function sameEdges(a: Float64Array, b: Float64Array): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+function obstaclesCuttingStanding(
+  standing: ReadonlyArray<LduRect>,
+  obstacles: ReadonlyArray<StandingObstacle>,
+): ReadonlyArray<StandingObstacle> {
+  const open = freeTableEdges(standing, []);
+  return obstacles.filter(
+    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect]), open),
+  );
+}
 
 export function regionContext(region: PlanRegion): PlanRegionContext {
   const room = roomRect(region);
   const tables = tableTops(region);
   const obstacles = region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect));
-  const blocking = blockingObstacles(region).map((o) => mmRectInWorld(region, o.rect));
+  const blockers = blockingObstacles(region).map((o) => ({
+    name: o.name,
+    rect: mmRectInWorld(region, o.rect),
+  }));
+  const blocking = blockers.map((blocker) => blocker.rect);
   const crewAisles = crewAisleRects(region);
   const surfaces = tables.map((table) => table.surface);
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
+  const limitLdu = lduFromMm(region.maxReachMm);
+  const reachable = measurable && reachLimitValid(region);
   return {
     region,
     room,
@@ -421,10 +459,10 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
-    reach:
-      measurable && reachLimitValid(region)
-        ? reachContext(freeTableEdges(standing, blocking), lduFromMm(region.maxReachMm))
-        : null,
+    reach: reachable ? reachContext(freeTableEdges(standing, blocking), limitLdu) : null,
+    reachStanding: reachable
+      ? { standing, obstacles: obstaclesCuttingStanding(standing, blockers), limitLdu }
+      : null,
   };
 }
 
@@ -779,6 +817,49 @@ function rowReachFails(
   return reachFails(reach, coverage.surfaceEdges, coverage.surfaces, rects, count, scratch.reach);
 }
 
+function obstaclesInTheWay(
+  ctx: PlanRegionContext,
+  rects: Float64Array,
+  count: number,
+  scratch: CoverageScratch,
+): ReadonlyArray<StandingObstacle> {
+  const standing = ctx.reachStanding;
+  if (standing === null || standing.obstacles.length === 0) return NO_STANDING_OBSTACLES;
+  const failsAmong = (present: ReadonlyArray<StandingObstacle>) =>
+    rowReachFails(
+      ctx,
+      reachContext(
+        freeTableEdges(
+          standing.standing,
+          present.map((obstacle) => obstacle.rect),
+        ),
+        standing.limitLdu,
+      ),
+      rects,
+      count,
+      scratch,
+    );
+  if (failsAmong(NO_STANDING_OBSTACLES)) return NO_STANDING_OBSTACLES;
+  let present: ReadonlyArray<StandingObstacle> = NO_STANDING_OBSTACLES;
+  const inTheWay: StandingObstacle[] = [];
+  for (const obstacle of standing.obstacles) {
+    const restored = [...present, obstacle];
+    if (failsAmong(restored)) inTheWay.push(obstacle);
+    else present = restored;
+  }
+  return inTheWay;
+}
+
+function outOfReachText(region: PlanRegion, inTheWay: ReadonlyArray<StandingObstacle>): string {
+  const [only] = inTheWay;
+  if (only === undefined) {
+    return `part of it is more than ${region.maxReachMm} mm from ${reachSource(region)}`;
+  }
+  return inTheWay.length === 1
+    ? `${only.name} is in the way`
+    : `${inTheWay.length} obstacles are in the way`;
+}
+
 export function placementIssueCount(
   ctx: PlanRegionContext,
   rows: PlanRows,
@@ -870,6 +951,12 @@ const moveScratch = new CoverageScratch();
 interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
+  readonly keepsConnections: KeepsConnections | null;
+}
+
+function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): boolean {
+  if (body.keepsConnections === null) return true;
+  return axis === ALONG_X ? body.keepsConnections(0, move) : body.keepsConnections(move, 0);
 }
 
 function clearedByMove(
@@ -943,6 +1030,7 @@ interface AxisMoves {
   readonly towardLow: number;
   readonly towardHigh: number;
   readonly offTables: boolean;
+  readonly disconnects: boolean;
 }
 
 function gcd(a: number, b: number): number {
@@ -992,6 +1080,7 @@ interface NearestMoves {
   readonly towardLow: number;
   readonly towardHigh: number;
   readonly offTables: boolean;
+  readonly disconnects: boolean;
 }
 
 function nearestMoves(
@@ -1004,6 +1093,7 @@ function nearestMoves(
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
+  let disconnects = false;
   let now: TablesNow | null = null;
   const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
   for (const move of ordered) {
@@ -1017,11 +1107,15 @@ function nearestMoves(
       offTables = true;
       continue;
     }
+    if (!keepsConnectionsMoved(body, axis, move)) {
+      disconnects = true;
+      continue;
+    }
     if (move < 0) towardLow = move;
     else towardHigh = move;
     if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
   }
-  return { towardLow, towardHigh, offTables };
+  return { towardLow, towardHigh, offTables, disconnects };
 }
 
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
@@ -1058,6 +1152,7 @@ const knownMoves = new WeakMap<
 >();
 
 function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
+  if (body.keepsConnections !== null) return axisMoves(ctx, axis, body);
   const edges = ctx.seams.edges;
   const bySeams = knownMoves.get(edges) ?? new WeakMap();
   knownMoves.set(edges, bySeams);
@@ -1079,7 +1174,11 @@ interface SeamMove {
   readonly table: string;
 }
 
-function noMoveText(lines: number, offTables: boolean): string {
+function noMoveText(lines: number, offTables: boolean, disconnects: boolean): string {
+  if (disconnects && offTables) {
+    return "no move of the model alone keeps its connections and track on the tables";
+  }
+  if (disconnects) return "no move of the model alone keeps its connections";
   if (offTables) return "no move keeps track on the tables";
   return lines > 1
     ? "no single move lands joints on every seam"
@@ -1088,10 +1187,9 @@ function noMoveText(lines: number, offTables: boolean): string {
 
 function movesText(
   [nearest, other]: ReadonlyArray<SeamMove>,
-  lines: number,
-  offTables: boolean,
+  { lines, offTables, disconnects }: AxisMoves,
 ): string {
-  if (nearest === undefined) return noMoveText(lines, offTables);
+  if (nearest === undefined) return noMoveText(lines, offTables, disconnects);
   const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
@@ -1128,8 +1226,7 @@ function seamMoveClause(
     ]
       .filter((move) => Number.isFinite(move.studs))
       .toSorted((a, b) => a.studs - b.studs),
-    moves.lines,
-    moves.offTables,
+    moves,
   );
 }
 
@@ -1299,6 +1396,7 @@ export function placementIssues(
     const crossing = outlineSeamIssue(ctx, key, label, [outline], {
       outlines: placement.run ?? [outline],
       footing: null,
+      keepsConnections: null,
     });
     if (crossing) out.push(crossing);
   } else {
@@ -1319,6 +1417,7 @@ export function placementIssues(
       const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
         outlines: carried.outlines,
         footing: carried.bodyBox,
+        keepsConnections: placement.keepsConnections ?? null,
       });
       if (crossing) out.push(crossing);
     }
@@ -1336,12 +1435,9 @@ export function placementIssues(
         : placedShapeRects(shape.occupancy, anchor, scratch.occupancy);
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
     if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) {
+      const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects, scratch);
       out.push(
-        issue(
-          "reach",
-          [key],
-          `${label} is out of reach: part of it is more than ${region.maxReachMm} mm from ${reachSource(region)}.`,
-        ),
+        issue("reach", [key], `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`),
       );
     }
   }

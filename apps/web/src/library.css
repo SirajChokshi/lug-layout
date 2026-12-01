@@ -80,8 +80,18 @@
 }
 
 .library button:focus-visible,
-.library input:focus-visible,
+.library input:is([type="checkbox"], [type="radio"]):focus-visible,
 .library summary:focus-visible {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-offset);
+}
+
+.palette-section > summary:focus-visible,
+.kit-library > summary:focus-visible {
+  outline-offset: var(--focus-visible-inset-offset);
+}
+
+.library input:not([type="checkbox"], [type="radio"]):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -504,33 +514,32 @@
   font: inherit;
   font-size: var(--text-body);
   font-weight: var(--weight-strong);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--text-on-accent);
+  background: var(--surface-panel-solid);
+  color: var(--text-primary);
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
 .palette-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
 }
 
 .palette-primary[aria-pressed="true"],
-.palette-primary[aria-pressed="true"]:hover {
-  background: var(--accent-soft-strong);
+.palette-primary[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-ink);
 }
 
 .palette-primary:disabled {
   cursor: default;
   opacity: 0.45;
-}
-
-.palette-primary kbd {
-  border-color: rgb(255 255 255 / 0.45);
-  background: rgb(255 255 255 / 0.16);
-  color: inherit;
 }
 
 .palette-primary[aria-pressed="true"] kbd {

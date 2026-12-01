@@ -70,6 +70,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
+import { SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -79,7 +80,7 @@ const PLAYING: ReadonlyArray<ShellMode> = ["play"];
 function selectionLabel(selection: SelectionView | null): string | null {
   if (!selection) return null;
   const { members, primary } = selection;
-  return members.length === 1 ? primary.item : tallyText(selection.tally);
+  return members.length === 1 ? primary.label : tallyText(selection.tally);
 }
 
 interface EditorAppProps {
@@ -220,6 +221,7 @@ export function EditorApp({
     [editor],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
+  useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -287,6 +289,7 @@ export function EditorApp({
       data-shell-mode={mode}
       data-latency-samples={snapshot.latencies.length}
     >
+      <SkipLinks libraryShown={mode !== "play"} />
       <EditorCanvas
         editor={editor}
         camera={camera}
@@ -297,12 +300,7 @@ export function EditorApp({
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        hotbarShown={mode !== "play"}
-      />
+      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
