@@ -14341,3 +14341,86 @@ it("refuses a held model where a stud off the stud lattice would push into anoth
     sideStudAwayFromTheBrick: { pose: [300, 120, 0], accepted: true, joints: 1, hits: null },
   });
 }, 180_000);
+
+it("names the same model in a stud refusal however the world was reached: a user's side-stud brick held with its stud in two of the user's plates, and the user's brick held between two of the user's side studs, as built and after the model first by height, then x, z and turn is deleted and undone", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const imported = (name: string, lines: ReadonlyArray<string>) =>
+    importUserFile(editor, name, userRoadFile(name, lines));
+  const plate = ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
+  const lowPlate = await imported("my-low-plate.ldr", plate);
+  const pillar = await imported("my-pillar.ldr", plate);
+  const tallPillar = await imported("my-tall-pillar.ldr", [
+    ...plate,
+    "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+  ]);
+  const lowerBridge = await imported("my-lower-bridge.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3623.dat",
+  ]);
+  const upperBridge = await imported("my-upper-bridge.ldr", [
+    "1 1 0 0 0 0 0 1 0 1 0 -1 0 0 3623.dat",
+  ]);
+  const sideStud = await imported("my-side-stud.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 87087.dat"]);
+  const turnedSideStud = await imported("my-turned-side-stud.ldr", [
+    "1 15 0 0 0 -1 0 0 0 1 0 0 0 -1 87087.dat",
+  ]);
+  const brick = await imported("my-brick.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat"]);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  editor.setPlacementMode("precise");
+  await place(lowPlate, 300, 100);
+  await place(pillar, 320, 100);
+  editor.setPlacementMode("assist");
+  await place(lowerBridge, 310, 90);
+  editor.setPlacementMode("precise");
+  await place(tallPillar, 290, 110);
+  editor.setPlacementMode("assist");
+  await place(upperBridge, 290, 110);
+  await place(sideStud, 100, 80);
+  await place(turnedSideStud, 100, 120);
+  const hitBy = async (item: string, x: number, z: number) => {
+    editor.setPlacementMode("precise");
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    editor.setPlacementMode("assist");
+    const hit = placement?.hit;
+    return {
+      accepted: placement?.accepted,
+      hits: hit ? `${hit.partLabel} in ${hit.placed.label}` : null,
+    };
+  };
+  const shown = async () => ({
+    poses: posesOf(editor),
+    sideStudAgainstTheBridges: await hitBy(sideStud, 290, 70),
+    brickBetweenTheSideStuds: await hitBy(brick, 90, 90),
+  });
+  const deletedAndUndone = (x: number, z: number) => {
+    selectAt(editor, backend, x, z);
+    editor.deleteSelection(0);
+    editor.undo(0);
+  };
+
+  const asBuilt = await shown();
+  deletedAndUndone(330, 90);
+  deletedAndUndone(90, 70);
+  const expected = {
+    poses: asBuilt.poses,
+    sideStudAgainstTheBridges: { accepted: false, hits: "Plate 1 x 3 in my-lower-bridge.ldr" },
+    brickBetweenTheSideStuds: {
+      accepted: false,
+      hits: "Brick 1 x 1 with Stud on 1 Side in my-side-stud.ldr",
+    },
+  };
+  expect([asBuilt, await shown()]).toEqual([expected, expected]);
+}, 180_000);

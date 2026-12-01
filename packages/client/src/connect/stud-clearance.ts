@@ -19,6 +19,7 @@ import { PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr
 import { inject, injectable } from "inversify";
 import { SNAP_MATING } from "../tokens.ts";
 import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
+import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
 import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
@@ -40,6 +41,7 @@ export interface IStudClearance {
     bodies: VolumeIndex,
     placed: ReadonlyMap<number, PlacedStuds>,
     bystander: Bystander,
+    ahead: OwnerOrder,
     out: OverlapHit,
   ): boolean;
 }
@@ -59,6 +61,8 @@ const Z = 2;
 const TURNS = 4;
 const HELD_STUDS = 0;
 const PLACED_STUDS = 1;
+const NO_BYSTANDER: Bystander = () => false;
+const NEVER_AHEAD: OwnerOrder = () => false;
 
 function turnCos(rot: number): number {
   return isRot90(rot) ? rot90Cos(rot) : 1;
@@ -120,6 +124,23 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private heldPose: LatticePose | null = null;
   private placed: ReadonlyMap<number, PlacedStuds> | null = null;
   private pushing = HELD_STUDS;
+  private bystander = NO_BYSTANDER;
+  private ahead = NEVER_AHEAD;
+  private leader = 0;
+  private readonly rival: OverlapHit = {
+    owner: 0,
+    instance: NO_PART_INSTANCE,
+    candidateInstance: NO_PART_INSTANCE,
+    bottomLdu: 0,
+    topLdu: 0,
+    cellX: 0,
+    cellZ: 0,
+    candidateBottomLdu: 0,
+    candidateTopLdu: 0,
+  };
+
+  private readonly notAheadOfLeader = (owner: number): boolean =>
+    this.bystander(owner) || !this.ahead(owner, this.leader);
 
   constructor(@inject(SNAP_MATING) private readonly mating: SnapMating) {}
 
@@ -149,11 +170,14 @@ export class StudClearance implements IStudClearance, PairExcuse {
     bodies: VolumeIndex,
     placed: ReadonlyMap<number, PlacedStuds>,
     bystander: Bystander,
+    ahead: OwnerOrder,
     out: OverlapHit,
   ): boolean {
     this.heldStuds = studs;
     this.heldPose = pose;
     this.placed = placed;
+    this.bystander = bystander;
+    this.ahead = ahead;
     try {
       return (
         this.heldStudsPushIn(studs, pose, bodies, bystander, out) ||
@@ -163,6 +187,8 @@ export class StudClearance implements IStudClearance, PairExcuse {
       this.heldStuds = null;
       this.heldPose = null;
       this.placed = null;
+      this.bystander = NO_BYSTANDER;
+      this.ahead = NEVER_AHEAD;
     }
   }
 
@@ -199,6 +225,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
       if (!bodies.firstUnexcusedOverlapExcept(cellX, cellZ, world, e, bystander, this, out)) {
         continue;
       }
+      this.leastAt(bodies, cellX, cellZ, world, e, out);
       out.cellX = cellX;
       out.cellZ = cellZ;
       out.candidateInstance = studs.instance[out.candidateInstance] ?? NO_PART_INSTANCE;
@@ -223,6 +250,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
       if (!this.reach.firstUnexcusedOverlapExcept(cellX, cellZ, world, c, bystander, this, out)) {
         continue;
       }
+      this.leastAt(this.reach, cellX, cellZ, world, c, out);
       out.cellX = cellX;
       out.cellZ = cellZ;
       const studs = this.placed?.get(out.owner)?.studs;
@@ -230,6 +258,32 @@ export class StudClearance implements IStudClearance, PairExcuse {
       return true;
     }
     return false;
+  }
+
+  private leastAt(
+    index: VolumeIndex,
+    cellX: number,
+    cellZ: number,
+    world: CellVolumes,
+    cell: number,
+    out: OverlapHit,
+  ): void {
+    const rival = this.rival;
+    this.leader = out.owner;
+    while (
+      index.firstUnexcusedOverlapExcept(
+        cellX,
+        cellZ,
+        world,
+        cell,
+        this.notAheadOfLeader,
+        this,
+        rival,
+      )
+    ) {
+      copyBlocker(rival.owner, rival, out);
+      this.leader = rival.owner;
+    }
   }
 
   private clearOrMated(

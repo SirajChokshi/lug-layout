@@ -1010,6 +1010,7 @@ export class PlacementSearch implements IPlacementSearch {
       this.volumes,
       this.placed,
       this.bystands,
+      this.ahead,
       this.hit,
     );
   }
