@@ -175,6 +175,20 @@ export type TrackRoute = v.InferOutput<typeof TrackRoute>;
 export const TrackPartFrame = v.object({ xLdu: Finite, zLdu: Finite, headingHalfSteps: Integer });
 export type TrackPartFrame = v.InferOutput<typeof TrackPartFrame>;
 
+export const LdrawHelpPose = v.pipe(
+  v.object({
+    kind: v.literal("ldraw-help"),
+    file: v.pipe(v.string(), v.minLength(1)),
+    line: v.pipe(Integer, v.minValue(1)),
+    text: v.pipe(v.string(), v.minLength(1)),
+    sha256: Sha256Hex,
+  }),
+  v.description(
+    "a curve's exit taken as LDraw's own value: the arc about the rotation point its part file's !HELP line gives, certified from that line of the pinned file rather than by the field test",
+  ),
+);
+export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -188,6 +202,7 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
+    poseSource: v.optional(LdrawHelpPose),
   }),
   v.check(
     (piece) =>
