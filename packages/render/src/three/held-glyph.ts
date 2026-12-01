@@ -1,7 +1,6 @@
 import { STUD_LDU } from "@brr/math";
 import {
   BufferAttribute,
-  BufferGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
@@ -28,7 +27,14 @@ import {
   vec3,
 } from "three/tsl";
 import type { PlanSprite } from "../plan-scene.ts";
-import { SIDE_MARK_PIN, type GhostSideMarks, type GhostTone } from "../scene-backend.ts";
+import {
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
+  SIDE_MARK_PIN,
+  type GhostSideMarks,
+  type GhostTone,
+} from "../scene-backend.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
 import {
   HELD_GLYPH_RENDER_ORDER,
@@ -38,24 +44,23 @@ import {
   HELD_SIDE_INK_RENDER_ORDER,
 } from "./render-orders.ts";
 
+export const GLYPH_AFFINE_FLOATS = 6;
+const AFFINE_XX = 0;
+const AFFINE_XZ = 1;
+const AFFINE_ZX = 2;
+const AFFINE_ZZ = 3;
+const AFFINE_TX = 4;
+const AFFINE_TZ = 5;
 const HALO_SRGB = 0xffffff;
 const INK_SRGB = 0x1e1e1e;
 const REFUSED_SRGB = 0xc42b2b;
+const WARNED_WASH_SRGB = 0xf0b400;
+const WARNED_INK_SRGB = 0x9a5b00;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
 const SIDE_SRGB = 0x1d63c9;
 const SIDE_INK_HALF_WIDTH_PX = 1.5;
 const SIDE_HALO_HALF_WIDTH_PX = 3.5;
-const SEGMENT_FLOATS = 4;
-const VEC4 = 4;
-const HELD_GLYPH_OPACITY = 0.85;
-const REFUSED_GLYPH_TINT = 0.45;
-const ALPHA_FLOOR = 1 / 255;
-const QUARTER_TURN = Math.PI / 2;
-const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
-const SEGMENT_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
-const VERTEX_FLOATS = 3;
-const TEXEL_FLOATS = 2;
 const PIN_LENGTH_PX = 12;
 const HOLE_HALF_WIDTH_PX = 6;
 const HOLE_DEPTH_PX = 8;
@@ -75,12 +80,91 @@ const HOLE_STROKES = Float32Array.of(
   HOLE_HALF_WIDTH_PX,
   0,
 );
+const SEGMENT_FLOATS = 4;
+const VEC4 = 4;
+const HELD_GLYPH_OPACITY = 0.85;
+const REFUSED_GLYPH_TINT = 0.45;
+const WARNED_GLYPH_TINT = 0.6;
+const ALPHA_FLOOR = 1 / 255;
+const QUARTER_TURN = Math.PI / 2;
+const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
+const QUAD_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
+const VERTEX_FLOATS = 3;
+const FIRST_CAPACITY = 16;
+const GLYPH_ATTRIBUTES = ["ghostBox", "ghostAxes", "ghostAt", "ghostRect", "ghostTint"] as const;
+const GLYPH_BOX = 0;
+const GLYPH_AXES = 1;
+const GLYPH_AT = 2;
+const GLYPH_RECT = 3;
+const GLYPH_TINT = 4;
+const SEGMENT_ATTRIBUTES = ["heldSegment", "heldInk"] as const;
+const SEGMENT_AT = 0;
+const SEGMENT_INK = 1;
+const SIDE_ATTRIBUTES = ["sideFrom", "sideTo"] as const;
+const SIDE_FROM = 0;
+const SIDE_TO = 1;
 
 const TONE_INK: Readonly<Record<GhostTone, number>> = {
   fits: INK_SRGB,
   mates: INK_SRGB,
   refused: REFUSED_SRGB,
 };
+
+function markColors(
+  plainAmount: number,
+  refusedSrgb: number,
+  refusedAmount: number,
+  warnedSrgb: number,
+  warnedAmount: number,
+): Float32Array {
+  const out = new Float32Array((GHOST_PART_WARNED + 1) * VEC4);
+  const color = new Color();
+  out[GHOST_PART_PLAIN * VEC4 + 3] = plainAmount;
+  color.setHex(refusedSrgb).toArray(out, GHOST_PART_REFUSED * VEC4);
+  out[GHOST_PART_REFUSED * VEC4 + 3] = refusedAmount;
+  color.setHex(warnedSrgb).toArray(out, GHOST_PART_WARNED * VEC4);
+  out[GHOST_PART_WARNED * VEC4 + 3] = warnedAmount;
+  return out;
+}
+
+const MARK_TINTS = markColors(
+  0,
+  REFUSED_SRGB,
+  REFUSED_GLYPH_TINT,
+  WARNED_WASH_SRGB,
+  WARNED_GLYPH_TINT,
+);
+const MARK_INKS = markColors(1, REFUSED_SRGB, 0, WARNED_INK_SRGB, 0);
+
+export interface HeldMembers {
+  readonly count: number;
+  readonly slots: ReadonlyArray<AtlasSlot>;
+  readonly outlines: ReadonlyArray<Float32Array>;
+  readonly affines: Float32Array;
+  readonly marks: Uint8Array;
+}
+
+export function quarterTurnAffine(
+  x: number,
+  z: number,
+  rot: number,
+  out: Float32Array,
+  at: number,
+): void {
+  const c = Math.round(Math.cos(rot * QUARTER_TURN));
+  const s = Math.round(Math.sin(rot * QUARTER_TURN));
+  out[at + AFFINE_XX] = c;
+  out[at + AFFINE_XZ] = s;
+  out[at + AFFINE_ZX] = -s;
+  out[at + AFFINE_ZZ] = c;
+  out[at + AFFINE_TX] = x;
+  out[at + AFFINE_TZ] = z;
+}
+
+function linearRgb(srgb: number): Node<"vec3"> {
+  const color = new Color(srgb);
+  return vec3(color.r, color.g, color.b);
+}
 
 function loopArea(vertices: Uint16Array, start: number, end: number): number {
   let twice = 0;
@@ -123,9 +207,48 @@ export function heldOutline(sprite: PlanSprite): Float32Array {
   return out;
 }
 
-function segmentMaterial(
+class InstanceBuffers {
+  geometry = new InstancedBufferGeometry();
+  readonly data: Float32Array[] = [];
+  private capacity = 0;
+
+  constructor(private readonly names: ReadonlyArray<string>) {}
+
+  reserve(count: number): boolean {
+    if (count <= this.capacity) return false;
+    this.capacity = Math.max(count, 2 * this.capacity, FIRST_CAPACITY);
+    this.geometry.dispose();
+    const geometry = new InstancedBufferGeometry();
+    geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
+    geometry.setAttribute("position", new Float32BufferAttribute(QUAD_CORNERS, VERTEX_FLOATS));
+    this.data.length = 0;
+    for (const name of this.names) {
+      const values = new Float32Array(this.capacity * VEC4);
+      this.data.push(values);
+      geometry.setAttribute(name, new InstancedBufferAttribute(values, VEC4));
+    }
+    this.geometry = geometry;
+    return true;
+  }
+
+  commit(count: number): void {
+    this.geometry.instanceCount = count;
+    for (let k = 0; k < this.names.length; k++) {
+      const values = this.geometry.getAttribute(this.names[k] ?? "");
+      if (values instanceof InstancedBufferAttribute) values.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+  }
+}
+
+function strokeMaterial(
+  a: Node<"vec2">,
+  b: Node<"vec2">,
   halfWidthPx: number,
-  color: UniformNode<"color", Color>,
+  color: Node<"vec3">,
   lduPerPx: Node<"float">,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
@@ -135,10 +258,6 @@ function segmentMaterial(
     side: DoubleSide,
   });
   const corner = positionGeometry.xz;
-  const from = attribute("heldFrom", "vec4");
-  const to = attribute("heldTo", "vec4");
-  const a = from.xy.add(from.zw.mul(lduPerPx));
-  const b = to.xy.add(to.zw.mul(lduPerPx));
   const along = normalize(b.sub(a));
   const across = vec2(along.y.negate(), along.x);
   const half = lduPerPx.mul(halfWidthPx);
@@ -150,10 +269,47 @@ function segmentMaterial(
   return material;
 }
 
+function segmentMaterial(
+  halfWidthPx: number,
+  color: Node<"vec3">,
+  lduPerPx: Node<"float">,
+): MeshBasicNodeMaterial {
+  const segment = attribute("heldSegment", "vec4");
+  return strokeMaterial(segment.xy, segment.zw, halfWidthPx, color, lduPerPx);
+}
+
+function sideMaterial(
+  halfWidthPx: number,
+  color: Node<"vec3">,
+  lduPerPx: Node<"float">,
+): MeshBasicNodeMaterial {
+  const from = attribute("sideFrom", "vec4");
+  const to = attribute("sideTo", "vec4");
+  return strokeMaterial(
+    from.xy.add(from.zw.mul(lduPerPx)),
+    to.xy.add(to.zw.mul(lduPerPx)),
+    halfWidthPx,
+    color,
+    lduPerPx,
+  );
+}
+
+function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
+  return sides.kind[mark] === SIDE_MARK_PIN ? PIN_STROKES : HOLE_STROKES;
+}
+
+function sideStrokes(sides: GhostSideMarks | null): number {
+  let count = 0;
+  for (let mark = 0; mark < (sides?.count ?? 0); mark++) {
+    if (sides) count += strokesOf(sides, mark).length / STROKE_FLOATS;
+  }
+  return count;
+}
+
 function glyphMaterial(
   page: AtlasPage,
-  tint: UniformNode<"color", Color>,
-  tintAmount: Node<"float">,
+  refused: UniformNode<"color", Color>,
+  refusedAmount: Node<"float">,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
@@ -162,108 +318,27 @@ function glyphMaterial(
     depthWrite: false,
     side: DoubleSide,
   });
-  const sampled = texture(page.texture, varying(attribute("heldTexel", "vec2").div(page.size)));
-  material.colorNode = mix(sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))), tint, tintAmount);
+  const corner = positionGeometry.xz;
+  const box = attribute("ghostBox", "vec4");
+  const axes = attribute("ghostAxes", "vec4");
+  const at = attribute("ghostAt", "vec4");
+  const rect = attribute("ghostRect", "vec4");
+  const tint = varying(attribute("ghostTint", "vec4"));
+  const local = mix(box.xy, box.zw, corner);
+  material.positionNode = vec3(
+    axes.x.mul(local.x).add(axes.y.mul(local.y)).add(at.x),
+    0,
+    axes.z.mul(local.x).add(axes.w.mul(local.y)).add(at.y),
+  );
+  const sampled = texture(page.texture, varying(rect.xy.add(corner.mul(rect.zw)).div(page.size)));
+  const marked = mix(sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))), tint.rgb, tint.a);
+  material.colorNode = mix(marked, refused, refusedAmount);
   material.opacityNode = sampled.a.mul(HELD_GLYPH_OPACITY);
   return material;
 }
 
-function glyphQuad(slot: AtlasSlot): BufferGeometry {
-  const geometry = new BufferGeometry();
-  geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
-  const position = new Float32Array(4 * VERTEX_FLOATS);
-  position.set([
-    slot.minX,
-    0,
-    slot.minZ,
-    slot.maxX,
-    0,
-    slot.minZ,
-    slot.maxX,
-    0,
-    slot.maxZ,
-    slot.minX,
-    0,
-    slot.maxZ,
-  ]);
-  const left = slot.texelX;
-  const right = slot.texelX + slot.width;
-  const top = slot.texelY;
-  const bottom = slot.texelY + slot.depth;
-  const texel = new Float32Array(4 * TEXEL_FLOATS);
-  texel.set([left, top, right, top, right, bottom, left, bottom]);
-  geometry.setAttribute("position", new BufferAttribute(position, VERTEX_FLOATS));
-  geometry.setAttribute("heldTexel", new BufferAttribute(texel, TEXEL_FLOATS));
-  return geometry;
-}
-
-function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
-  return sides.kind[mark] === SIDE_MARK_PIN ? PIN_STROKES : HOLE_STROKES;
-}
-
-function markStrokes(sides: GhostSideMarks): number {
-  let count = 0;
-  for (let mark = 0; mark < sides.count; mark++) {
-    count += strokesOf(sides, mark).length / STROKE_FLOATS;
-  }
-  return count;
-}
-
-function strokeGeometry(from: Float32Array, to: Float32Array): InstancedBufferGeometry {
-  const geometry = new InstancedBufferGeometry();
-  geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
-  geometry.setAttribute("position", new Float32BufferAttribute(SEGMENT_CORNERS, VERTEX_FLOATS));
-  geometry.setAttribute("heldFrom", new InstancedBufferAttribute(from, VEC4));
-  geometry.setAttribute("heldTo", new InstancedBufferAttribute(to, VEC4));
-  geometry.instanceCount = from.length / VEC4;
-  return geometry;
-}
-
-function outlineGeometry(outline: Float32Array): InstancedBufferGeometry {
-  const count = outline.length / SEGMENT_FLOATS;
-  const from = new Float32Array(count * VEC4);
-  const to = new Float32Array(count * VEC4);
-  for (let s = 0; s < count; s++) {
-    from[s * VEC4] = outline[s * SEGMENT_FLOATS] ?? 0;
-    from[s * VEC4 + 1] = outline[s * SEGMENT_FLOATS + 1] ?? 0;
-    to[s * VEC4] = outline[s * SEGMENT_FLOATS + 2] ?? 0;
-    to[s * VEC4 + 1] = outline[s * SEGMENT_FLOATS + 3] ?? 0;
-  }
-  return strokeGeometry(from, to);
-}
-
-function sideGeometry(sides: GhostSideMarks): InstancedBufferGeometry {
-  const count = markStrokes(sides);
-  const from = new Float32Array(count * VEC4);
-  const to = new Float32Array(count * VEC4);
-  let at = 0;
-  for (let mark = 0; mark < sides.count; mark++) {
-    const x = sides.x[mark] ?? 0;
-    const z = sides.z[mark] ?? 0;
-    const outX = sides.outwardX[mark] ?? 0;
-    const outZ = sides.outwardZ[mark] ?? 0;
-    const strokes = strokesOf(sides, mark);
-    for (let k = 0; k < strokes.length; k += STROKE_FLOATS) {
-      const acrossFrom = strokes[k] ?? 0;
-      const outFrom = strokes[k + 1] ?? 0;
-      const acrossTo = strokes[k + 2] ?? 0;
-      const outTo = strokes[k + 3] ?? 0;
-      from[at] = x;
-      from[at + 1] = z;
-      from[at + 2] = outX * outFrom - outZ * acrossFrom;
-      from[at + 3] = outZ * outFrom + outX * acrossFrom;
-      to[at] = x;
-      to[at + 1] = z;
-      to[at + 2] = outX * outTo - outZ * acrossTo;
-      to[at + 3] = outZ * outTo + outX * acrossTo;
-      at += VEC4;
-    }
-  }
-  return strokeGeometry(from, to);
-}
-
 function overlayMesh(
-  geometry: BufferGeometry,
+  geometry: InstancedBufferGeometry,
   material: MeshBasicNodeMaterial,
   renderOrder: number,
 ): Mesh {
@@ -271,33 +346,55 @@ function overlayMesh(
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
   mesh.renderOrder = renderOrder;
+  mesh.visible = false;
   return mesh;
+}
+
+interface PageGlyphs {
+  readonly buffers: InstanceBuffers;
+  readonly mesh: Mesh;
 }
 
 export class HeldGlyph {
   readonly group = new Group();
   private readonly lduPerPxAndTint = uniform(new Vector2(1, 0));
   private readonly ink = uniform(new Color(INK_SRGB));
-  private readonly tint = uniform(new Color(REFUSED_SRGB));
-  private readonly halo = segmentMaterial(
-    HALO_HALF_WIDTH_PX,
-    uniform(new Color(HALO_SRGB)),
-    this.lduPerPxAndTint.x,
+  private readonly refused = uniform(new Color(REFUSED_SRGB));
+  private readonly segments = new InstanceBuffers(SEGMENT_ATTRIBUTES);
+  private readonly halo = overlayMesh(
+    this.segments.geometry,
+    segmentMaterial(HALO_HALF_WIDTH_PX, linearRgb(HALO_SRGB), this.lduPerPxAndTint.x),
+    HELD_HALO_RENDER_ORDER,
   );
-  private readonly inked = segmentMaterial(INK_HALF_WIDTH_PX, this.ink, this.lduPerPxAndTint.x);
-  private readonly sideHalo = segmentMaterial(
-    SIDE_HALO_HALF_WIDTH_PX,
-    uniform(new Color(HALO_SRGB)),
-    this.lduPerPxAndTint.x,
+  private readonly inked = overlayMesh(
+    this.segments.geometry,
+    segmentMaterial(
+      INK_HALF_WIDTH_PX,
+      mix(
+        varying(attribute("heldInk", "vec4").xyz),
+        this.ink,
+        varying(attribute("heldInk", "vec4").w),
+      ),
+      this.lduPerPxAndTint.x,
+    ),
+    HELD_INK_RENDER_ORDER,
   );
-  private readonly sideInk = segmentMaterial(
-    SIDE_INK_HALF_WIDTH_PX,
-    uniform(new Color(SIDE_SRGB)),
-    this.lduPerPxAndTint.x,
+  private readonly sides = new InstanceBuffers(SIDE_ATTRIBUTES);
+  private readonly sideHalo = overlayMesh(
+    this.sides.geometry,
+    sideMaterial(SIDE_HALO_HALF_WIDTH_PX, linearRgb(HALO_SRGB), this.lduPerPxAndTint.x),
+    HELD_SIDE_HALO_RENDER_ORDER,
   );
-  private readonly glyphMaterials: Array<MeshBasicNodeMaterial | undefined> = [];
+  private readonly sideInk = overlayMesh(
+    this.sides.geometry,
+    sideMaterial(SIDE_INK_HALF_WIDTH_PX, linearRgb(SIDE_SRGB), this.lduPerPxAndTint.x),
+    HELD_SIDE_INK_RENDER_ORDER,
+  );
+  private readonly pages: Array<PageGlyphs | undefined> = [];
+  private perPage = new Uint32Array(1);
   private readonly pose = new Float64Array(4);
   private posed = false;
+  private shown = false;
   private originX = 0;
   private originZ = 0;
 
@@ -307,53 +404,35 @@ export class HeldGlyph {
   }
 
   get drawn(): boolean {
-    return this.group.children.length > 0;
+    return this.shown;
   }
 
   show(
-    slot: AtlasSlot | null,
-    page: AtlasPage | null,
-    outline: Float32Array,
+    members: HeldMembers,
+    atlasPages: ReadonlyArray<AtlasPage>,
     sides: GhostSideMarks | null = null,
   ): void {
-    this.disposeMeshes();
-    if (slot && page) {
-      let material = this.glyphMaterials[slot.page];
-      if (!material) {
-        material = glyphMaterial(page, this.tint, this.lduPerPxAndTint.y);
-        this.glyphMaterials[slot.page] = material;
-      }
-      this.group.add(overlayMesh(glyphQuad(slot), material, HELD_GLYPH_RENDER_ORDER));
-    }
-    if (outline.length > 0) {
-      const geometry = outlineGeometry(outline);
-      this.group.add(overlayMesh(geometry, this.halo, HELD_HALO_RENDER_ORDER));
-      this.group.add(overlayMesh(geometry, this.inked, HELD_INK_RENDER_ORDER));
-      if (sides && sides.count > 0) {
-        const marks = sideGeometry(sides);
-        this.group.add(overlayMesh(marks, this.sideHalo, HELD_SIDE_HALO_RENDER_ORDER));
-        this.group.add(overlayMesh(marks, this.sideInk, HELD_SIDE_INK_RENDER_ORDER));
-      }
-    }
+    this.showGlyphs(members, atlasPages);
+    this.showOutlines(members);
+    this.showSides(sides);
+    this.shown = members.count > 0;
     this.group.updateMatrixWorld(true);
     this.reveal();
   }
 
   clear(): void {
-    this.disposeMeshes();
+    for (const page of this.pages) if (page) page.mesh.visible = false;
+    this.halo.visible = false;
+    this.inked.visible = false;
+    this.sideHalo.visible = false;
+    this.sideInk.visible = false;
+    this.shown = false;
     this.reveal();
   }
 
   unpose(): void {
     this.posed = false;
     this.reveal();
-  }
-
-  private disposeMeshes(): void {
-    for (const child of this.group.children) {
-      if (child instanceof Mesh) child.geometry.dispose();
-    }
-    this.group.clear();
   }
 
   setTone(tone: GhostTone | null): void {
@@ -386,6 +465,172 @@ export class HeldGlyph {
     if (this.posed) this.position();
   }
 
+  private pageGlyphs(page: number, atlasPage: AtlasPage): PageGlyphs {
+    const known = this.pages[page];
+    if (known) return known;
+    const buffers = new InstanceBuffers(GLYPH_ATTRIBUTES);
+    buffers.reserve(FIRST_CAPACITY);
+    const mesh = overlayMesh(
+      buffers.geometry,
+      glyphMaterial(atlasPage, this.refused, this.lduPerPxAndTint.y),
+      HELD_GLYPH_RENDER_ORDER,
+    );
+    this.group.add(mesh);
+    const made = { buffers, mesh };
+    this.pages[page] = made;
+    return made;
+  }
+
+  private showGlyphs(members: HeldMembers, atlasPages: ReadonlyArray<AtlasPage>): void {
+    const { count, slots, affines, marks } = members;
+    if (this.perPage.length < atlasPages.length) this.perPage = new Uint32Array(atlasPages.length);
+    const perPage = this.perPage;
+    perPage.fill(0);
+    for (let m = 0; m < count; m++) {
+      const slot = slots[m];
+      if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
+    }
+    for (let page = 0; page < atlasPages.length; page++) {
+      const atlasPage = atlasPages[page];
+      const wanted = perPage[page] ?? 0;
+      const known = this.pages[page];
+      if (wanted === 0 || !atlasPage) {
+        if (known) known.mesh.visible = false;
+        continue;
+      }
+      const { buffers, mesh } = this.pageGlyphs(page, atlasPage);
+      if (buffers.reserve(wanted)) mesh.geometry = buffers.geometry;
+      perPage[page] = 0;
+      mesh.visible = true;
+    }
+    for (let m = 0; m < count; m++) {
+      const slot = slots[m];
+      const glyphs = slot ? this.pages[slot.page] : undefined;
+      if (!slot || !glyphs) continue;
+      const i = perPage[slot.page] ?? 0;
+      perPage[slot.page] = i + 1;
+      const { data } = glyphs.buffers;
+      const box = data[GLYPH_BOX];
+      const axes = data[GLYPH_AXES];
+      const at = data[GLYPH_AT];
+      const rect = data[GLYPH_RECT];
+      const tint = data[GLYPH_TINT];
+      if (!box || !axes || !at || !rect || !tint) continue;
+      const o = i * VEC4;
+      const a = m * GLYPH_AFFINE_FLOATS;
+      box[o] = slot.minX;
+      box[o + 1] = slot.minZ;
+      box[o + 2] = slot.maxX;
+      box[o + 3] = slot.maxZ;
+      axes[o] = affines[a + AFFINE_XX] ?? 0;
+      axes[o + 1] = affines[a + AFFINE_XZ] ?? 0;
+      axes[o + 2] = affines[a + AFFINE_ZX] ?? 0;
+      axes[o + 3] = affines[a + AFFINE_ZZ] ?? 0;
+      at[o] = affines[a + AFFINE_TX] ?? 0;
+      at[o + 1] = affines[a + AFFINE_TZ] ?? 0;
+      rect[o] = slot.texelX;
+      rect[o + 1] = slot.texelY;
+      rect[o + 2] = slot.width;
+      rect[o + 3] = slot.depth;
+      const mark = (marks[m] ?? 0) * VEC4;
+      for (let k = 0; k < VEC4; k++) tint[o + k] = MARK_TINTS[mark + k] ?? 0;
+    }
+    for (let page = 0; page < atlasPages.length; page++) {
+      const glyphs = this.pages[page];
+      if (glyphs?.mesh.visible) glyphs.buffers.commit(perPage[page] ?? 0);
+    }
+  }
+
+  private showOutlines(members: HeldMembers): void {
+    const { count, outlines, affines, marks } = members;
+    let total = 0;
+    for (let m = 0; m < count; m++) total += (outlines[m]?.length ?? 0) / SEGMENT_FLOATS;
+    if (total === 0) {
+      this.halo.visible = false;
+      this.inked.visible = false;
+      return;
+    }
+    if (this.segments.reserve(total)) {
+      this.halo.geometry = this.segments.geometry;
+      this.inked.geometry = this.segments.geometry;
+    }
+    if (!this.halo.parent) this.group.add(this.halo, this.inked);
+    const segment = this.segments.data[SEGMENT_AT];
+    const ink = this.segments.data[SEGMENT_INK];
+    if (!segment || !ink) return;
+    let at = 0;
+    for (let m = 0; m < count; m++) {
+      const outline = outlines[m];
+      if (!outline) continue;
+      const a = m * GLYPH_AFFINE_FLOATS;
+      const xx = affines[a + AFFINE_XX] ?? 0;
+      const xz = affines[a + AFFINE_XZ] ?? 0;
+      const zx = affines[a + AFFINE_ZX] ?? 0;
+      const zz = affines[a + AFFINE_ZZ] ?? 0;
+      const tx = affines[a + AFFINE_TX] ?? 0;
+      const tz = affines[a + AFFINE_TZ] ?? 0;
+      const mark = (marks[m] ?? 0) * VEC4;
+      for (let s = 0; s < outline.length; s += SEGMENT_FLOATS) {
+        const ax = outline[s] ?? 0;
+        const az = outline[s + 1] ?? 0;
+        const bx = outline[s + 2] ?? 0;
+        const bz = outline[s + 3] ?? 0;
+        segment[at] = xx * ax + xz * az + tx;
+        segment[at + 1] = zx * ax + zz * az + tz;
+        segment[at + 2] = xx * bx + xz * bz + tx;
+        segment[at + 3] = zx * bx + zz * bz + tz;
+        for (let k = 0; k < VEC4; k++) ink[at + k] = MARK_INKS[mark + k] ?? 0;
+        at += SEGMENT_FLOATS;
+      }
+    }
+    this.segments.commit(total);
+    this.halo.visible = true;
+    this.inked.visible = true;
+  }
+
+  private showSides(sides: GhostSideMarks | null): void {
+    const total = sideStrokes(sides);
+    if (!sides || total === 0) {
+      this.sideHalo.visible = false;
+      this.sideInk.visible = false;
+      return;
+    }
+    if (this.sides.reserve(total)) {
+      this.sideHalo.geometry = this.sides.geometry;
+      this.sideInk.geometry = this.sides.geometry;
+    }
+    if (!this.sideHalo.parent) this.group.add(this.sideHalo, this.sideInk);
+    const from = this.sides.data[SIDE_FROM];
+    const to = this.sides.data[SIDE_TO];
+    if (!from || !to) return;
+    let at = 0;
+    for (let mark = 0; mark < sides.count; mark++) {
+      const x = sides.x[mark] ?? 0;
+      const z = sides.z[mark] ?? 0;
+      const outX = sides.outwardX[mark] ?? 0;
+      const outZ = sides.outwardZ[mark] ?? 0;
+      const strokes = strokesOf(sides, mark);
+      for (let k = 0; k < strokes.length; k += STROKE_FLOATS) {
+        const acrossFrom = strokes[k] ?? 0;
+        const outFrom = strokes[k + 1] ?? 0;
+        const acrossTo = strokes[k + 2] ?? 0;
+        const outTo = strokes[k + 3] ?? 0;
+        from[at] = x;
+        from[at + 1] = z;
+        from[at + 2] = outX * outFrom - outZ * acrossFrom;
+        from[at + 3] = outZ * outFrom + outX * acrossFrom;
+        to[at] = x;
+        to[at + 1] = z;
+        to[at + 2] = outX * outTo - outZ * acrossTo;
+        to[at + 3] = outZ * outTo + outX * acrossTo;
+        at += VEC4;
+      }
+    }
+    this.sides.commit(total);
+    this.sideHalo.visible = true;
+    this.sideInk.visible = true;
+  }
+
   private position(): void {
     const pose = this.pose;
     this.group.position.set(
@@ -399,6 +644,6 @@ export class HeldGlyph {
   }
 
   private reveal(): void {
-    this.group.visible = this.posed && this.drawn;
+    this.group.visible = this.posed && this.shown;
   }
 }

@@ -271,4 +271,28 @@ describe("the plan scene", () => {
       100, 8, 200, 100, 8, 180,
     ]);
   });
+  it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    const ghost = chunkWithStuds(0, []);
+    const drawnWith = (sprites: ReadonlyArray<number>) => {
+      backend.plan.holdGlyphs(ghost, {
+        sprites: sprites.map((sprite, at) => ({ sprite, x: at * 40, z: 0, rot: 0 })),
+        parts: null,
+      });
+      backend.plan.placeHeld(0, 0, 0, 0);
+      backend.plan.prepare(1, 1);
+      return { drawsHeld: backend.plan.drawsHeld(), visible: backend.plan["held"].group.visible };
+    };
+
+    expect({ missingOne: drawnWith([0, 1]), allDrawn: drawnWith([0]) }).toEqual({
+      missingOne: { drawsHeld: false, visible: false },
+      allDrawn: { drawsHeld: true, visible: true },
+    });
+  });
 });

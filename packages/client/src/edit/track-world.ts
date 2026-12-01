@@ -57,7 +57,7 @@ import {
   type UnsupportedPiece,
 } from "./track-drawing.ts";
 import { ModelBands } from "./model-bands.ts";
-import { planPartLines } from "./plan-part-lines.ts";
+import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
@@ -207,7 +207,8 @@ export class TrackWorld implements ITrackWorld {
     >,
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
-    @inject(PLAN_SCENE_BACKEND) private readonly plan: Pick<IPlanSceneBackend, "setPartLines">,
+    @inject(PLAN_SCENE_BACKEND)
+    private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
   ) {}
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
@@ -219,7 +220,10 @@ export class TrackWorld implements ITrackWorld {
     this.track = this.newDrawing(bundle);
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
-      if (lines) this.plan.setPartLines(index, lines);
+      if (!lines) return;
+      this.plan.setPartLines(index, lines);
+      const glyph = planPartGlyph(part);
+      if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
     });
     this.crossingRamps = new CrossingRamps(
       bundle.levelCrossing,

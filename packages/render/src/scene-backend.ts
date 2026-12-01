@@ -139,6 +139,23 @@ export interface EdgeMarker {
 
 export type GhostTone = "fits" | "mates" | "refused";
 
+export const GHOST_PART_HIDDEN = 0;
+export const GHOST_PART_PLAIN = 1;
+export const GHOST_PART_REFUSED = 2;
+export const GHOST_PART_WARNED = 3;
+
+export interface GhostSprite {
+  readonly sprite: number;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+}
+
+export interface GhostGlyphs {
+  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly parts: Uint8Array | null;
+}
+
 export const SIDE_MARK_PIN = 0;
 export const SIDE_MARK_HOLE = 1;
 
@@ -251,6 +268,7 @@ export interface ISceneBackend {
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
+    glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;

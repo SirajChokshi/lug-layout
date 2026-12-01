@@ -32,4 +32,5 @@ export interface IPlanSceneBackend {
   setPlacements(key: number, instances: PlanInstances): void;
   deletePlacements(key: number): void;
   setPartLines(partIndex: number, lines: PlanPartLines): void;
+  setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void;
 }

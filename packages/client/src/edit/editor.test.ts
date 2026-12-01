@@ -42,6 +42,7 @@ import {
   type ChunkInstances,
   type ChunkTier,
   type FarModelPlacement,
+  type GhostGlyphs,
   type GhostSideMarks,
   type GhostVerdict,
   type ISceneBackend,
@@ -449,6 +450,7 @@ class HeadlessBackend implements ISceneBackend {
   setGhost(
     model: ChunkInstances | null,
     planSprite?: number | null,
+    _glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;

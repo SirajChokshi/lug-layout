@@ -86,6 +86,7 @@ import {
   planeHypot,
 } from "@brr/math";
 import {
+  GHOST_PART_PLAIN,
   PLAN_SCENE_BACKEND,
   PROJECTION_FLOATS,
   RAY_FLOATS,
@@ -93,6 +94,8 @@ import {
   type BackendInfo,
   type EdgeMarker,
   type ChunkTier,
+  type GhostGlyphs,
+  type GhostSprite,
   type GhostVerdict,
   type GraphicsApi,
   type ChunkInstances,
@@ -261,6 +264,7 @@ import {
   nearestStud,
   pieceTranslated,
   pieceTurnedAbout,
+  relativePose,
   translated,
   turnedAbout,
   unionBox,
@@ -3538,6 +3542,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setGhost(
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
+      null,
       this.connectorTables.loaded(placeable)
         ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
         : null,
@@ -5761,7 +5766,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdGroup(held: HeldGroup): void {
     this.gesture = held;
-    this.backend.setGhost(this.heldGhost(held));
+    const ghost = this.heldGhost(held);
+    this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
     this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET), selectionRefusal: null });
     if (this.hovering) this.aimHeld(held);
   }
@@ -5774,6 +5780,22 @@ export class Editor implements IEditor, IEditedWorld {
       ghosts.push({ placeable: { parts: pieces, studs: pieces.studs }, pose: held.frame });
     }
     return groupGhost(ghosts, held.frame);
+  }
+
+  private heldGhostGlyphs(held: HeldGroup, ghost: ChunkInstances): GhostGlyphs | null {
+    const sprites: GhostSprite[] = [];
+    let modelParts = 0;
+    for (const { placeable, pose } of held.models) {
+      const sprite = this.placed.planSprite(placeable);
+      if (sprite === null) return null;
+      const { x, z, rot } = relativePose(pose, held.frame);
+      sprites.push({ sprite, x, z, rot });
+      modelParts += placeable.parts.count;
+    }
+    if (ghost.count === modelParts) return { sprites, parts: null };
+    const parts = new Uint8Array(ghost.count);
+    parts.fill(GHOST_PART_PLAIN, modelParts);
+    return { sprites, parts };
   }
 
   private turnHeld(held: HeldGroup, direction: TurnDirection): void {
