@@ -14,7 +14,7 @@ const USER_BOOTH = [
   "",
 ].join("\n");
 
-const PLAN_CORNER: LatticePoint = { x: 2560, z: 1920 };
+const PLAN_MIDDLE: LatticePoint = { x: 7560, z: 5660 };
 const TABLE: readonly [LatticePoint, LatticePoint] = [
   { x: 4160, z: 3840 },
   { x: 8960, z: 5760 },
@@ -108,7 +108,7 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
   const booth = await editor.importModel(boothFile);
   expect(booth.status, booth.text).toBe("placeable");
   await editor.escape();
-  await editor.goTo(PLAN_CORNER);
+  await editor.goTo(PLAN_MIDDLE);
   await editor.chooseMode("plan");
   await page.locator('[data-action="new-plan"]').click();
   await editor.drawTable(...TABLE);

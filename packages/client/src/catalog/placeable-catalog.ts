@@ -20,6 +20,7 @@ import type {
   LayoutPart,
   ModelBake,
   PlacedImport,
+  PlacementBake,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -51,7 +52,7 @@ import {
   type Placeable,
   type PlacementModel,
 } from "../edit/placeable.ts";
-import type { CustomPartCredit } from "../credits/credits-view.ts";
+import type { ImportPartCredits } from "../credits/credits-view.ts";
 import {
   diagnosedPart,
   type DiagnosedPart,
@@ -63,7 +64,7 @@ import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
-import { customPartCredits } from "./custom-part-credits.ts";
+import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
@@ -100,6 +101,7 @@ export interface CatalogItemView {
   readonly thirdPartyVendor?: string;
   readonly unverified?: true;
   readonly numbered?: NumberedName;
+  readonly officialSet?: true;
 }
 
 export interface SkippedCatalogModel {
@@ -178,9 +180,10 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
+  vehicleIssue(placeable: Placeable): string | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
-  customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null;
+  importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
   partSolids(): IPartSolids;
@@ -194,6 +197,11 @@ interface CatalogSlot {
   readonly view: CatalogItemView;
   readonly model: string | null;
   readonly credit: ModelCredit | null;
+}
+
+interface ImportNaming {
+  readonly label: string;
+  readonly officialSet: boolean;
 }
 
 interface SkippedModel extends SkippedCatalogModel {
@@ -392,9 +400,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly loads = new Map<number, Promise<Placeable>>();
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
-  private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
+  private readonly importPartsById = new Map<string, ImportPartCredits | null>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
+  private readonly vehicleIssues = new Map<string, string>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
@@ -780,7 +789,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async addImported(file: LibraryImport): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
-    const label = this.importLabel(file);
+    const naming = this.importNaming(file);
     this.importing.add(file.sha256);
     const settled = (): void => {
       this.importing.delete(file.sha256);
@@ -788,10 +797,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     imported.then(settled, settled);
     const first = await Promise.race([placement, imported.then(() => null)]);
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
-      return this.completeImport(file, await imported, await label);
+      return this.completeImport(file, await imported, await naming);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
-    const added = await this.addPlaceable(file, placedModel(first), first, await label);
+    const added = await this.addPlaceable(file, placedModel(first), first, await naming);
+    this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
       item: added.slot.view,
@@ -809,20 +819,21 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private importLabel(file: ImportedFile): Promise<string> {
+  private importNaming(file: ImportedFile): Promise<ImportNaming> {
+    const asFile = { label: file.name, officialSet: false };
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? file.name : omrModelLabel(pinned);
+        return pinned === null ? asFile : { label: omrModelLabel(pinned), officialSet: true };
       },
-      () => file.name,
+      () => asFile,
     );
   }
 
   private async completeImport(
     file: LibraryImport,
     result: ImportResult,
-    label: string,
+    naming: ImportNaming,
   ): Promise<ImportOutcome> {
     this.keepImportedRecords(file, result, result.report.refusedConnectorRecords);
     const reports = { report: result.report, studio: result.studio ?? null };
@@ -834,9 +845,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const added = await this.addPlaceable(file, model, result, label);
+    const added = await this.addPlaceable(file, model, result, naming);
+    this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
-    this.customPartsById.set(added.placeable.id, customPartCredits(result.report));
+    this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
   }
 
@@ -844,11 +856,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     file: LibraryImport,
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
-    label: string,
+    naming: ImportNaming,
   ): Promise<AddedPlaceable> {
     return this.requests.adopt(
       this.loader.loadPartSet(this.lod, parts.partIds, parts.compiled),
-      (set) => this.adoptPlaceable(file, model, parts, set, label),
+      (set) => this.adoptPlaceable(file, model, parts, set, naming),
     );
   }
 
@@ -857,7 +869,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
-    label: string,
+    { label, officialSet }: ImportNaming,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
@@ -881,7 +893,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.installMerged(palette, before);
     this.bakes.set(placeable.id, remapped);
-    this.customPartsById.set(placeable.id, null);
+    this.importPartsById.set(placeable.id, null);
     this.placeablesByRefId.push(placeable);
     const plain = placeableSlot(placeable, this.bundleColors, new Map(), undefined);
     const view: CatalogItemView = {
@@ -889,6 +901,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       customParts: parts.partIds.filter(isCustomPartId).length,
       shelf: YOUR_MODELS,
       ...(numbered === null ? {} : { numbered }),
+      ...(officialSet ? { officialSet } : {}),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
@@ -911,7 +924,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     result: ImportResult,
   ): CheckedStuds {
     const reports = { report: result.report, studio: result.studio ?? null };
-    this.customPartsById.set(pending.id, customPartCredits(result.report));
+    this.importPartsById.set(pending.id, importPartCredits(result.report));
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
@@ -973,6 +986,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.playModels.get(placeable.id) ?? null;
   }
 
+  vehicleIssue(placeable: Placeable): string | null {
+    return this.vehicleIssues.get(placeable.id) ?? null;
+  }
+
+  private noteVehicleIssue(placeable: Placeable, bake: Pick<PlacementBake, "vehicleIssue">): void {
+    if (bake.vehicleIssue !== null) this.vehicleIssues.set(placeable.id, bake.vehicleIssue);
+  }
+
   partSolids(): IPartSolids {
     if (!this.solids) throw new Error("the catalog has no part solids before it starts");
     return this.solids;
@@ -991,8 +1012,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.notDrawnSections.get(placeable) ?? [];
   }
 
-  customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null {
-    return this.customPartsById.get(placeable.id) ?? null;
+  importParts(placeable: Placeable): ImportPartCredits | null {
+    return this.importPartsById.get(placeable.id) ?? null;
   }
 
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {
