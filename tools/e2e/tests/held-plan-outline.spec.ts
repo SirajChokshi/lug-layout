@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, type LatticePoint, type ScreenPoint } from "./editor-page.ts";
+import { EditorPage, STUD, type LatticePoint, type ScreenPoint } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const MODEL_FILE = "my-ticket-booth.ldr";
@@ -18,14 +18,34 @@ const NEUTRAL_SPREAD = 24;
 const HALO_MIN = 200;
 const REFUSED_MIN_RED = 150;
 const REFUSED_LEAD = 60;
+const REFUSED_GREEN_BLUE_SPREAD = 8;
+const WARNED_MIN_RED = 130;
+const WARNED_LEAD = 120;
+const WARNED_RED_OVER_GREEN = 30;
 const SIZE_SLACK_PX = 5;
-const OVERLAY_HIDDEN = ".scene-labels, .placement-chip { display: none !important; }";
+const STRAIGHT_PIECE = "track-piece:ldraw:74746";
+const TABLE_UNDER_HALF: readonly [LatticePoint, LatticePoint] = [
+  { x: -800, z: -800 },
+  { x: 0, z: 800 },
+];
+const MOVED_TO: LatticePoint = { x: 0, z: 160 };
+const PIECE_ON_TABLE: LatticePoint = { x: -640, z: -280 };
+const PIECE_OVER_BOOTH: LatticePoint = { x: -160, z: 0 };
+const PIECE_OVER_EDGE: LatticePoint = { x: -160, z: 320 };
+const LEAST_TRACK_PX_PER_LDU = 0.5;
+const MOST_TRACK_PX_PER_LDU = 0.8;
+const TIGHT_MARGIN_PX = 40;
+const MARKED_PX = 40;
+const DRAG_STEPS = 6;
+const TABLE_ZOOM_OUT = 400;
+const OVERLAY_HIDDEN = ".scene-labels, .placement-chip, .tool-hud { display: none !important; }";
 const AWAY_PX = 300;
 
 interface Inked {
   readonly ink: number;
   readonly halo: number;
   readonly refused: number;
+  readonly warned: number;
   readonly widthPx: number;
   readonly heightPx: number;
 }
@@ -53,11 +73,15 @@ async function frames(page: Page): Promise<void> {
   );
 }
 
-async function zoomOntoFootprint(editor: EditorPage): Promise<number> {
+async function zoomOntoFootprint(
+  editor: EditorPage,
+  least = LEAST_PX_PER_LDU,
+  most = MOST_PX_PER_LDU,
+): Promise<number> {
   for (let step = 0; step < ZOOM_STEPS; step++) {
     const pxPerLdu = await screenScale(editor);
-    if (pxPerLdu < LEAST_PX_PER_LDU) await editor.zoomAt(HELD_AT, -ZOOM_STEP);
-    else if (pxPerLdu > MOST_PX_PER_LDU) await editor.zoomAt(HELD_AT, ZOOM_STEP);
+    if (pxPerLdu < least) await editor.zoomAt(HELD_AT, -ZOOM_STEP);
+    else if (pxPerLdu > most) await editor.zoomAt(HELD_AT, ZOOM_STEP);
     else return pxPerLdu;
   }
   throw new Error(`${ZOOM_STEPS} wheel steps didn't bring the footprint to a readable size`);
@@ -98,6 +122,7 @@ async function inkedAround(
       let ink = 0;
       let halo = 0;
       let refused = 0;
+      let warned = 0;
       let minX = width;
       let minY = height;
       let maxX = -1;
@@ -114,12 +139,20 @@ async function inkedAround(
           const isRefused =
             r >= limits.refusedMinRed &&
             r - Math.max(g, b) >= limits.refusedLead &&
-            Math.abs(g - b) <= limits.neutralSpread;
+            Math.abs(g - b) <= limits.refusedGreenBlueSpread;
           if (
             Math.min(r, g, b) >= limits.haloMin &&
             Math.max(r, g, b) - Math.min(r, g, b) <= limits.neutralSpread
           ) {
             halo++;
+          }
+          if (
+            r >= limits.warnedMinRed &&
+            r - b >= limits.warnedLead &&
+            r - g >= limits.warnedRedOverGreen &&
+            !isRefused
+          ) {
+            warned++;
           }
           if (isInk) ink++;
           if (isRefused) refused++;
@@ -135,6 +168,7 @@ async function inkedAround(
         ink,
         halo,
         refused,
+        warned,
         widthPx: maxX < 0 ? 0 : (maxX - minX + 1) * cssPerPx,
         heightPx: maxY < 0 ? 0 : (maxY - minY + 1) * cssPerPx,
       };
@@ -148,14 +182,22 @@ async function inkedAround(
         haloMin: HALO_MIN,
         refusedMinRed: REFUSED_MIN_RED,
         refusedLead: REFUSED_LEAD,
+        refusedGreenBlueSpread: REFUSED_GREEN_BLUE_SPREAD,
+        warnedMinRed: WARNED_MIN_RED,
+        warnedLead: WARNED_LEAD,
+        warnedRedOverGreen: WARNED_RED_OVER_GREEN,
       },
     },
   );
 }
 
-test("in the 2D plan a user's own model held over a green baseplate is outlined along its footprint in ink on a white halo, the outline turns with R, and it takes the refusal colour where the model can't go", async ({
-  page,
-}) => {
+interface BoothInThePlan {
+  readonly editor: EditorPage;
+  readonly item: string;
+  readonly pxPerLdu: number;
+}
+
+async function boothOverBaseplateInThePlan(page: Page): Promise<BoothInThePlan> {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const modelFile = test.info().outputPath(MODEL_FILE);
@@ -165,15 +207,21 @@ test("in the 2D plan a user's own model held over a green baseplate is outlined 
   await editor.escape();
   await editor.placeAt(GREEN_BASEPLATE, BASEPLATE_AT);
   await editor.escape();
-  await page.locator('[data-action="view-plan"]').click();
+  await page.locator('.view-controls [data-action="view-plan"]').click();
   await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
   await editor.zoom(-ZOOM_STEP);
-  const pxPerLdu = await zoomOntoFootprint(editor);
+  return { editor, item: model.item, pxPerLdu: await zoomOntoFootprint(editor) };
+}
+
+test("in the 2D plan a user's own model held over a green baseplate is outlined along its footprint in ink on a white halo, the outline turns with R, and it takes the refusal colour where the model can't go", async ({
+  page,
+}) => {
+  const { editor, item, pxPerLdu } = await boothOverBaseplateInThePlan(page);
   const reachPx = FOOTPRINT_X_LDU * pxPerLdu + CAPTURE_MARGIN_PX;
   const long = FOOTPRINT_X_LDU * pxPerLdu;
   const short = FOOTPRINT_Z_LDU * pxPerLdu;
 
-  const point = await editor.aim(model.item, HELD_AT, 0);
+  const point = await editor.aim(item, HELD_AT, 0);
   await editor.hoverIn("assist");
   const facing = await inkedAround(page, "held-facing", point, reachPx);
   await editor.turnGhostTo(1);
@@ -204,4 +252,73 @@ test("in the 2D plan a user's own model held over a green baseplate is outlined 
   expect(Math.abs(facing.heightPx - short)).toBeLessThan(SIZE_SLACK_PX);
   expect(Math.abs(turned.widthPx - short)).toBeLessThan(SIZE_SLACK_PX);
   expect(Math.abs(turned.heightPx - long)).toBeLessThan(SIZE_SLACK_PX);
+});
+
+test("in the 2D plan a moved selection and the track tool's held pieces draw from their own glyphs in ink on a white halo, a refused piece in the refusal colour and a piece over a table's edge in the overhang colour", async ({
+  page,
+}) => {
+  const { editor, item } = await boothOverBaseplateInThePlan(page);
+  await editor.zoom(TABLE_ZOOM_OUT);
+  await editor.drawTable(...TABLE_UNDER_HALF);
+  const pxPerLdu = await zoomOntoFootprint(editor, LEAST_TRACK_PX_PER_LDU, MOST_TRACK_PX_PER_LDU);
+  const reachPx = (FOOTPRINT_X_LDU / 2) * pxPerLdu + TIGHT_MARGIN_PX;
+  const long = FOOTPRINT_X_LDU * pxPerLdu;
+  const short = FOOTPRINT_Z_LDU * pxPerLdu;
+  await editor.placeAt(item, HELD_AT);
+  await editor.escape();
+
+  await editor.select(HELD_AT);
+  const grab = await editor.screenOf(HELD_AT);
+  const moved = await editor.screenOf(MOVED_TO);
+  await page.mouse.move(grab.sx, grab.sy);
+  await page.mouse.down();
+  await page.mouse.move(moved.sx, moved.sy, { steps: DRAG_STEPS });
+  const movedSelection = await inkedAround(page, "moved-selection", moved, reachPx);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await editor.escape();
+
+  const { wide, deep } = await editor.itemStuds(STRAIGHT_PIECE);
+  const halfLength = Math.round(wide / 2) * STUD;
+  const pieceReachPx = halfLength * pxPerLdu + TIGHT_MARGIN_PX;
+  const pieceAt = async (at: LatticePoint) => ({
+    aim: await editor.screenOf(at),
+    centre: await editor.screenOf({ x: at.x + halfLength, z: at.z }),
+  });
+  const onTable = await pieceAt(PIECE_ON_TABLE);
+  const overBooth = await pieceAt(PIECE_OVER_BOOTH);
+  const overEdge = await pieceAt(PIECE_OVER_EDGE);
+  const holdPiece = async (
+    name: string,
+    { aim, centre }: { readonly aim: ScreenPoint; readonly centre: ScreenPoint },
+  ): Promise<Inked> => {
+    await page.mouse.move(aim.sx, aim.sy, { steps: DRAG_STEPS });
+    return inkedAround(page, name, centre, pieceReachPx);
+  };
+  await editor.choose(STRAIGHT_PIECE);
+  const plainPiece = await holdPiece("piece-on-table", onTable);
+  const refusedPiece = await holdPiece("piece-over-booth", overBooth);
+  const warnedPiece = await holdPiece("piece-over-edge", overEdge);
+  const hint = await editor.toolHint();
+
+  expect({
+    moved: movedSelection.ink > 0 && movedSelection.halo > 0,
+    plain: {
+      outlined: plainPiece.ink > 0 && plainPiece.halo > 0,
+      marked: plainPiece.refused + plainPiece.warned,
+    },
+    refused: refusedPiece.refused > MARKED_PX,
+    warned: warnedPiece.warned > MARKED_PX,
+    hint,
+  }).toEqual({
+    moved: true,
+    plain: { outlined: true, marked: 0 },
+    refused: true,
+    warned: true,
+    hint: expect.stringContaining("would overhang the tables"),
+  });
+  expect(Math.abs(movedSelection.widthPx - long)).toBeLessThan(SIZE_SLACK_PX);
+  expect(Math.abs(movedSelection.heightPx - short)).toBeLessThan(SIZE_SLACK_PX);
+  expect(plainPiece.widthPx).toBeGreaterThan((wide - 1) * STUD * pxPerLdu);
+  expect(plainPiece.heightPx).toBeLessThan((deep + 1) * STUD * pxPerLdu);
 });

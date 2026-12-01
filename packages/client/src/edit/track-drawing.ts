@@ -129,7 +129,15 @@ import {
   rotateZeta16,
   subtractZeta16,
 } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS, type ChunkInstances, type WorldBox } from "@brr/render";
+import {
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
+  INSTANCE_MATRIX_FLOATS,
+  type ChunkInstances,
+  type GhostGlyphs,
+  type WorldBox,
+} from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
@@ -540,9 +548,16 @@ export interface TrackBomLine {
 
 export interface PreviewGhost {
   readonly instances: ChunkInstances;
+  readonly glyphs: GhostGlyphs;
   readonly x: number;
   readonly z: number;
   readonly overhangs: number;
+}
+
+const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+
+function partGlyphs(parts: Uint8Array): GhostGlyphs {
+  return { sprites: NO_GHOST_SPRITES, parts };
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -2298,6 +2313,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const count = placed.length;
     const partIndex = new Uint16Array(count);
     const colorIndex = new Uint16Array(count);
+    const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     const origin = zeta16ToStuds(start.position);
     const originX = origin.x * STUD_LDU;
@@ -2314,6 +2330,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const over = laying && overhanging[i] === 1;
       if (over) overhangs++;
       colorIndex[i] = !laying ? this.refusedColor : over ? this.overhangColor : part.color;
+      marks[i] = !laying ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       const yPlates = route.heights.yPlates[i] ?? GROUND_PLATES;
       const rise = route.heights.rise[i] ?? 0;
       const lifted = { part, placement: piece.placement, yPlates, rise };
@@ -2325,6 +2342,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
     return {
       instances: withStuds(base, this.parts, this.colors),
+      glyphs: partGlyphs(marks),
       x: originX,
       z: originZ,
       overhangs,
@@ -2875,6 +2893,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const originZ = origin.z * STUD_LDU;
     const partIndex = new Uint16Array(pieces.length);
     const colorIndex = new Uint16Array(pieces.length);
+    const marks = new Uint8Array(pieces.length);
     const matrices = new Float32Array(pieces.length * INSTANCE_MATRIX_FLOATS);
     let overhangs = 0;
     pieces.forEach(({ piece, placement: local }, slot) => {
@@ -2888,6 +2907,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.overhang.overhangs(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose);
       if (over) overhangs++;
       colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;
+      marks[slot] = refused ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
     });
     const base: ChunkPartInstances = {
@@ -2900,6 +2920,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     };
     const ghost: PreviewGhost = {
       instances: withStuds(base, this.parts, this.colors),
+      glyphs: partGlyphs(marks),
       x: originX,
       z: originZ,
       overhangs,

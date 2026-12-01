@@ -4,6 +4,7 @@ export class RecordingPlanScene implements IPlanSceneBackend {
   readonly sprites = new Map<number, PlanSprite>();
   readonly placements = new Map<number, PlanInstances>();
   readonly partLines = new Map<number, PlanPartLines>();
+  readonly partGlyphs = new Map<number, PlanSprite>();
 
   setSprite(id: number, sprite: PlanSprite): void {
     this.sprites.set(id, sprite);
@@ -19,6 +20,10 @@ export class RecordingPlanScene implements IPlanSceneBackend {
 
   setPartLines(partIndex: number, lines: PlanPartLines): void {
     this.partLines.set(partIndex, lines);
+  }
+
+  setPartGlyph(partIndex: number, sprite: PlanSprite): void {
+    this.partGlyphs.set(partIndex, sprite);
   }
 }
 

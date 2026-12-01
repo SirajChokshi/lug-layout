@@ -1,8 +1,15 @@
 import type { PlanGlyph } from "@brr/schema/bundle";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
-import type { GhostTone } from "../src/scene-backend.ts";
-import { HeldGlyph, heldOutline } from "../src/three/held-glyph.ts";
+import { GHOST_PART_PLAIN, GHOST_PART_WARNED, type GhostTone } from "../src/scene-backend.ts";
+import type { AtlasSlot } from "../src/three/glyph-atlas.ts";
+import {
+  GLYPH_AFFINE_FLOATS,
+  HeldGlyph,
+  heldOutline,
+  quarterTurnAffine,
+  type HeldMembers,
+} from "../src/three/held-glyph.ts";
 
 const STAIR_STEPS: ReadonlyArray<number> = [100, 2_000];
 const CALLS = 1_000;
@@ -15,6 +22,20 @@ const TONES: ReadonlyArray<GhostTone | null> = ["fits", "mates", "refused", null
 const SAMPLES_PER_PIXEL = 16;
 const SAMPLES_PER_PIXEL_SIDE = 4;
 const BLUE = 1;
+const RUN_PIECES = 32;
+const RUN_OUTLINE_STEPS = 24;
+const REBUILD_WARMUP_CALLS = 3_000;
+const SLOT: AtlasSlot = {
+  page: 0,
+  texelX: 0,
+  texelY: 0,
+  width: 1,
+  depth: 1,
+  minX: 0,
+  minZ: 0,
+  maxX: 1,
+  maxZ: 1,
+};
 
 function staircase(steps: number): PlanGlyph {
   const side = Math.ceil(steps / SAMPLES_PER_PIXEL_SIDE);
@@ -46,8 +67,12 @@ const observer = new PerformanceObserver((list) => {
 });
 observer.observe({ entryTypes: ["gc"] });
 
-async function probe(name: string, call: (index: number) => void): Promise<string> {
-  for (let i = 0; i < WARMUP_CALLS; i++) call(i);
+async function probe(
+  name: string,
+  call: (index: number) => void,
+  warmup = WARMUP_CALLS,
+): Promise<string> {
+  for (let i = 0; i < warmup; i++) call(i);
   await new Promise((resolve) => setTimeout(resolve, 50));
   const gcBefore = collections;
   const heapBefore = process.memoryUsage().heapUsed;
@@ -59,13 +84,42 @@ async function probe(name: string, call: (index: number) => void): Promise<strin
   return `| ${name} | ${((elapsedMs * 1000) / CALLS).toFixed(1)} | ${collections - gcBefore} | ${(heapGrowth / CALLS).toFixed(1)} |`;
 }
 
+function oneMember(outline: Float32Array): HeldMembers {
+  const affines = new Float32Array(GLYPH_AFFINE_FLOATS);
+  quarterTurnAffine(0, 0, 0, affines, 0);
+  return {
+    count: 1,
+    slots: [SLOT],
+    outlines: [outline],
+    affines,
+    marks: Uint8Array.of(GHOST_PART_PLAIN),
+  };
+}
+
+function trackRun(): HeldMembers {
+  const outline = heldOutline({
+    glyph: staircase(RUN_OUTLINE_STEPS),
+    inheritedColor: BLUE,
+    shiftX: 0,
+    shiftZ: 0,
+  });
+  const marks = new Uint8Array(RUN_PIECES).fill(GHOST_PART_PLAIN);
+  marks.fill(GHOST_PART_WARNED, RUN_PIECES - RUN_PIECES / 4);
+  return {
+    count: RUN_PIECES,
+    slots: Array.from({ length: RUN_PIECES }, () => SLOT),
+    outlines: Array.from({ length: RUN_PIECES }, () => outline),
+    affines: new Float32Array(RUN_PIECES * GLYPH_AFFINE_FLOATS),
+    marks,
+  };
+}
+
 const rows: string[] = [];
 for (const steps of STAIR_STEPS) {
   const held = new HeldGlyph();
   held.show(
-    null,
-    null,
-    heldOutline({ glyph: staircase(steps), inheritedColor: BLUE, shiftX: 0, shiftZ: 0 }),
+    oneMember(heldOutline({ glyph: staircase(steps), inheritedColor: BLUE, shiftX: 0, shiftZ: 0 })),
+    [],
   );
   held.place(0, 0, 0, 0);
   if (!held.drawn) throw new Error("the held outline isn't drawn");
@@ -82,6 +136,27 @@ for (const steps of STAIR_STEPS) {
     }),
   );
 }
+const run = trackRun();
+const drawn = new HeldGlyph();
+const segments = (RUN_PIECES * (run.outlines[0]?.length ?? 0)) / 4;
+rows.push(
+  await probe(
+    `a ${RUN_PIECES}-piece run of ${segments.toLocaleString("en-US")} outline segments, rebuilt as a drag moves`,
+    (index) => {
+      for (let p = 0; p < RUN_PIECES; p++) {
+        quarterTurnAffine(
+          (p + index) * CELL_LDU,
+          0,
+          (p + index) % QUARTER_TURNS,
+          run.affines,
+          p * GLYPH_AFFINE_FLOATS,
+        );
+      }
+      drawn.show(run, []);
+    },
+    REBUILD_WARMUP_CALLS,
+  ),
+);
 observer.disconnect();
 process.stdout.write(
   [

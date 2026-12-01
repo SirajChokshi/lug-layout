@@ -43,12 +43,17 @@ import {
 } from "../plan-scene.ts";
 import {
   COLOR_CHANNELS,
+  GHOST_PART_HIDDEN,
+  GHOST_PART_PLAIN,
+  INSTANCE_MATRIX_FLOATS,
   MARKER_COLORS,
+  type ChunkInstances,
   type EdgeMarker,
+  type GhostGlyphs,
   type GhostTone,
 } from "../scene-backend.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
-import { HeldGlyph, heldOutline } from "./held-glyph.ts";
+import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
   MATRIX4_FLOATS,
   STUD_COLOR_INDEX_SHIFT,
@@ -88,6 +93,13 @@ const CENTRELINE_COLOR = 0xd96c1f;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
+const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+const MATRIX_XX = 0;
+const MATRIX_XZ = 2;
+const MATRIX_TX = 3;
+const MATRIX_ZX = 8;
+const MATRIX_ZZ = 10;
+const MATRIX_TZ = 11;
 
 interface StudShape {
   readonly top: number;
@@ -306,9 +318,21 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private detail = NO_DETAIL;
   private readonly dotColor = new Color();
   private readonly heldOutlines: Array<Float32Array | undefined> = [];
+  private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
+  private readonly partOutlines: Array<Float32Array | undefined> = [];
+  private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
   private heldSprite: number | null = null;
+  private heldModel: ChunkInstances | null = null;
+  private heldGlyphs: GhostGlyphs | null = null;
   private heldStale = false;
+  private heldComplete = false;
+  private readonly memberSlots: AtlasSlot[] = [];
+  private readonly memberOutlines: Float32Array[] = [];
+  private memberAffines = new Float32Array(0);
+  private memberMarks = new Uint8Array(0);
+  private memberCount = 0;
+  private membersComplete = true;
 
   constructor(private readonly source: PlanSceneSource) {
     this.root.matrixAutoUpdate = false;
@@ -320,10 +344,23 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   hold(sprite: number | null): void {
-    this.held.unpose();
-    if (sprite === this.heldSprite) return;
     this.heldSprite = sprite;
+    this.heldModel = null;
+    this.heldGlyphs = null;
+    this.restartHeld();
+  }
+
+  holdGlyphs(model: ChunkInstances, glyphs: GhostGlyphs): void {
+    this.heldSprite = null;
+    this.heldModel = model;
+    this.heldGlyphs = glyphs;
+    this.restartHeld();
+  }
+
+  private restartHeld(): void {
+    this.held.unpose();
     this.heldStale = true;
+    this.heldComplete = false;
     this.held.clear();
     this.source.changed();
   }
@@ -338,7 +375,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   drawsHeld(): boolean {
-    return this.heldSprite !== null && this.held.drawn;
+    return this.heldComplete && this.held.drawn;
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
@@ -402,6 +439,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
+  setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void {
+    this.unpackedParts.push([partIndex, sprite, outline]);
+    if (this.heldGlyphs?.parts) this.heldStale = true;
+    this.source.changed();
+  }
+
   setStudPrimitives(primitives: ReadonlyArray<StudPrimitiveAsset>): void {
     this.studShapes = primitives.map(studShapeOf);
     for (const batch of this.batches.values()) this.markDirty(batch);
@@ -439,7 +482,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   prepare(studPitchPx: number, lduPerPx: number): void {
-    if (this.unpacked.length > 0) this.packSprites();
+    if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
     for (let i = 0; i < this.dirty.length; i++) {
       const batch = this.dirty[i];
       if (batch) this.rebuild(batch);
@@ -467,16 +510,86 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   private showHeld(): void {
-    const sprite = this.heldSprite;
-    if (sprite === null) {
-      this.heldStale = false;
+    this.heldStale = false;
+    const model = this.heldModel;
+    const sprites = this.heldGlyphs?.sprites ?? NO_GHOST_SPRITES;
+    const parts = model ? (this.heldGlyphs?.parts ?? null) : null;
+    this.reserveMembers(1 + sprites.length + (model && parts ? model.count : 0));
+    this.memberCount = 0;
+    this.membersComplete = true;
+    if (this.heldSprite !== null) this.addSpriteMember(this.heldSprite, 0, 0, 0);
+    for (let s = 0; s < sprites.length; s++) {
+      const ghost = sprites[s];
+      if (ghost) this.addSpriteMember(ghost.sprite, ghost.x, ghost.z, ghost.rot);
+    }
+    if (model && parts) this.addPartMembers(model, parts);
+    const count = this.memberCount;
+    this.heldComplete = this.membersComplete && count > 0;
+    if (!this.heldComplete) {
+      this.held.clear();
       return;
     }
+    this.held.show(
+      {
+        count,
+        slots: this.memberSlots,
+        outlines: this.memberOutlines,
+        affines: this.memberAffines,
+        marks: this.memberMarks,
+      },
+      this.atlas.pages,
+    );
+  }
+
+  private addSpriteMember(sprite: number, x: number, z: number, rot: number): void {
     const slot = this.slots[sprite];
-    if (slot === undefined) return;
-    this.heldStale = false;
-    const page = slot ? (this.atlas.pages[slot.page] ?? null) : null;
-    this.held.show(slot, page, this.heldOutlines[sprite] ?? new Float32Array(0));
+    const outline = this.heldOutlines[sprite];
+    if (!slot || !outline) {
+      this.membersComplete = false;
+      return;
+    }
+    const count = this.memberCount;
+    this.memberSlots[count] = slot;
+    this.memberOutlines[count] = outline;
+    quarterTurnAffine(x, z, rot, this.memberAffines, count * GLYPH_AFFINE_FLOATS);
+    this.memberMarks[count] = GHOST_PART_PLAIN;
+    this.memberCount = count + 1;
+  }
+
+  private addPartMembers(model: ChunkInstances, parts: Uint8Array): void {
+    const { matrices } = model;
+    const affines = this.memberAffines;
+    for (let i = 0; i < model.count; i++) {
+      const mark = parts[i] ?? GHOST_PART_HIDDEN;
+      if (mark === GHOST_PART_HIDDEN) continue;
+      const part = model.partIndex[i] ?? 0;
+      const slot = this.partSlots[part];
+      const outline = this.partOutlines[part];
+      if (!slot || !outline) {
+        this.membersComplete = false;
+        continue;
+      }
+      const count = this.memberCount;
+      this.memberSlots[count] = slot;
+      this.memberOutlines[count] = outline;
+      const m = i * INSTANCE_MATRIX_FLOATS;
+      const a = count * GLYPH_AFFINE_FLOATS;
+      affines[a] = matrices[m + MATRIX_XX] ?? 0;
+      affines[a + 1] = matrices[m + MATRIX_XZ] ?? 0;
+      affines[a + 2] = matrices[m + MATRIX_ZX] ?? 0;
+      affines[a + 3] = matrices[m + MATRIX_ZZ] ?? 0;
+      affines[a + 4] = matrices[m + MATRIX_TX] ?? 0;
+      affines[a + 5] = matrices[m + MATRIX_TZ] ?? 0;
+      this.memberMarks[count] = mark;
+      this.memberCount = count + 1;
+    }
+  }
+
+  private reserveMembers(count: number): void {
+    if (this.memberMarks.length >= count) return;
+    const capacity = Math.max(count, 2 * this.memberMarks.length);
+    this.memberAffines = new Float32Array(capacity * GLYPH_AFFINE_FLOATS);
+    this.memberMarks = new Uint8Array(capacity);
   }
 
   private packSprites(): void {
@@ -485,6 +598,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.heldOutlines[id] = heldOutline(sprite);
     }
     this.unpacked.length = 0;
+    for (const [part, sprite, outline] of this.unpackedParts) {
+      this.partSlots[part] = this.atlas.add(sprite, this.source.ldrawColor);
+      this.partOutlines[part] = outline.length > 0 ? outline : heldOutline(sprite);
+    }
+    this.unpackedParts.length = 0;
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) this.spriteMaterials.push(spriteMaterial(atlasPage));

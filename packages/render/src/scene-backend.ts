@@ -139,6 +139,23 @@ export interface EdgeMarker {
 
 export type GhostTone = "fits" | "mates" | "refused";
 
+export const GHOST_PART_HIDDEN = 0;
+export const GHOST_PART_PLAIN = 1;
+export const GHOST_PART_REFUSED = 2;
+export const GHOST_PART_WARNED = 3;
+
+export interface GhostSprite {
+  readonly sprite: number;
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+}
+
+export interface GhostGlyphs {
+  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly parts: Uint8Array | null;
+}
+
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
@@ -236,7 +253,11 @@ export interface ISceneBackend {
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
-  setGhost(model: ChunkInstances | null, planSprite?: number | null): void;
+  setGhost(
+    model: ChunkInstances | null,
+    planSprite?: number | null,
+    glyphs?: GhostGlyphs | null,
+  ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;

@@ -51,6 +51,7 @@ import {
   type ChunkTier,
   type FarModelPlacement,
   type GeometrySet,
+  type GhostGlyphs,
   type GhostTone,
   type GhostVerdict,
   type FrameStats,
@@ -1357,11 +1358,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.sceneBounds.invalidate();
   }
 
-  setGhost(model: ChunkInstances | null, planSprite?: number | null): void {
+  setGhost(
+    model: ChunkInstances | null,
+    planSprite?: number | null,
+    glyphs?: GhostGlyphs | null,
+  ): void {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
-    this.plan.hold(model === null ? null : (planSprite ?? null));
+    if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
+    else this.plan.hold(model === null ? null : (planSprite ?? null));
     this.showGhost(model ? this.pageFor(model) : null);
   }
 
