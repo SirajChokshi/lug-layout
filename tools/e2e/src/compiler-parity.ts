@@ -30,7 +30,11 @@ interface Manifest {
   readonly models: ReadonlyArray<ManifestFile & { readonly name: string }>;
   readonly partTable: ManifestFile;
   readonly studPrimitives: ReadonlyArray<ManifestFile & { readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly rgb: string; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly compiler: ManifestFile & {
     readonly unofficialAllowlist: ReadonlyArray<string>;
     readonly vehicles?: NonNullable<BakeRequest["vehicles"]>;

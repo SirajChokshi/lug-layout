@@ -29,7 +29,9 @@ async function zoomUntilReadable(editor: EditorPage, box: Box): Promise<void> {
     if (Math.abs(east.sx - west.sx) / (2 * PLATE_HALF_LDU) >= LEAST_PX_PER_LDU) return;
     await editor.zoomAt(onPlate(box, 0, 0), ZOOM_STEP);
   }
-  throw new Error(`${ZOOM_STEPS} wheel steps didn't bring the plate to ${LEAST_PX_PER_LDU} px an LDU`);
+  throw new Error(
+    `${ZOOM_STEPS} wheel steps didn't bring the plate to ${LEAST_PX_PER_LDU} px an LDU`,
+  );
 }
 
 async function colourAt(page: Page, point: ScreenPoint): Promise<ReadonlyArray<number>> {
@@ -41,7 +43,9 @@ async function colourAt(page: Page, point: ScreenPoint): Promise<ReadonlyArray<n
   };
   const png = await page.screenshot({ clip });
   return page.evaluate(async (bytes) => {
-    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+    const bitmap = await createImageBitmap(
+      new Blob([new Uint8Array(bytes)], { type: "image/png" }),
+    );
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext("2d");
     if (!context) throw new Error("no 2D canvas to read the screenshot back");

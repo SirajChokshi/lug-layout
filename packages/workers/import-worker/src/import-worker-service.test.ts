@@ -705,7 +705,11 @@ interface Manifest {
   readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
   readonly partTable: { readonly file: string };
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly rgb: string; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly compiler: {
     readonly file: string;
     readonly vehicles?: CompilerVehicles;
