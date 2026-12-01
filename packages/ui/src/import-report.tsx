@@ -283,8 +283,6 @@ export function ImportReportDetails({
   readonly studio: StudioReport | null;
   readonly children?: ReactNode;
 }) {
-  const bundled = report.parts.filter((p) => p.kind === "bundle");
-  const compiled = report.parts.filter((p) => p.kind === "compiled");
   const custom = report.parts.filter((p): p is CustomPart => p.kind === "custom");
   const notDrawn = report.parts.flatMap((part) => {
     const reason = notDrawnReason(part, report);
@@ -319,10 +317,19 @@ export function ImportReportDetails({
         <div>
           <dt>Unique parts</dt>
           <dd>
-            {report.parts.length}: {bundled.length} from the bundle, {compiled.length} compiled from
-            LDraw {commitOf(report)}, {custom.length} custom, {notDrawn.length} not drawn
+            {[
+              integer.format(report.parts.length),
+              ...(custom.length > 0 ? [`${integer.format(custom.length)} custom`] : []),
+              ...(notDrawn.length > 0 ? [`${integer.format(notDrawn.length)} not drawn`] : []),
+            ].join(", ")}
           </dd>
         </div>
+        {report.vehicleIssue !== null && (
+          <div data-kind="vehicleIssue">
+            <dt>Train</dt>
+            <dd>Won&apos;t run on the rails: {report.vehicleIssue}.</dd>
+          </div>
+        )}
         {report.refusedConnectorRecords.length > 0 && (
           <div data-kind="refusedConnectorRecords">
             <dt>Connector records refused or unreadable</dt>
@@ -350,15 +357,6 @@ export function ImportReportDetails({
             </dd>
           </div>
         )}
-        <div>
-          <dt>Import</dt>
-          <dd>
-            {integer.format(report.timings.totalMs)} ms ({report.compileRounds} compile rounds,{" "}
-            {report.bakeRounds} bake rounds, bake {integer.format(report.timings.bakeMs)} ms,{" "}
-            {report.fetched.found} LDraw files, {integer.format(report.fetched.bytes / KIBIBYTE)}{" "}
-            KiB fetched)
-          </dd>
-        </div>
       </dl>
       {custom.length > 0 && <CustomParts parts={custom} />}
       {report.track.length > 0 && <TrackParts parts={report.track} />}
@@ -391,6 +389,33 @@ export function ImportReportDetails({
           </ul>
         </>
       )}
+    </section>
+  );
+}
+
+export function ImportPipelineRows({ report }: { readonly report: ImportReport }) {
+  const bundled = report.parts.filter((p) => p.kind === "bundle").length;
+  const compiled = report.parts.filter((p) => p.kind === "compiled").length;
+  return (
+    <section className="stats-section" aria-label="Last import">
+      <h3>Last import: {report.fileName}</h3>
+      <dl>
+        <div>
+          <dt>Parts</dt>
+          <dd>
+            {bundled} from the bundle, {compiled} compiled from LDraw {commitOf(report)}
+          </dd>
+        </div>
+        <div>
+          <dt>Import</dt>
+          <dd>
+            {integer.format(report.timings.totalMs)} ms ({report.compileRounds} compile rounds,{" "}
+            {report.bakeRounds} bake rounds, bake {integer.format(report.timings.bakeMs)} ms,{" "}
+            {report.fetched.found} LDraw files, {integer.format(report.fetched.bytes / KIBIBYTE)}{" "}
+            KiB fetched)
+          </dd>
+        </div>
+      </dl>
     </section>
   );
 }
