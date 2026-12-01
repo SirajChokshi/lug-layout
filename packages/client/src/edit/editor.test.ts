@@ -7961,13 +7961,13 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends",
         placed: 2,
         moves: [none],
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends",
         placed: 2,
         moves: [none],
       },
