@@ -821,6 +821,7 @@ interface AxisMoves {
   readonly square: number;
   readonly onGrid: number;
   readonly lines: number;
+  readonly under: number;
   readonly apartStuds: number;
   readonly pitchStuds: number;
   readonly towardLow: number;
@@ -850,16 +851,22 @@ function linesApartStuds(lines: ReadonlyArray<number>, pitchStuds: number): numb
   return 0;
 }
 
-function crossedLines(
+function seamLinesUnder(
   edges: Float64Array,
   axis: number,
   body: ReadonlyArray<TrackOutline>,
+  withJoints: boolean,
 ): ReadonlyArray<number> {
   const lines: number[] = [];
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     const line = edges[seam + EDGE_LINE] ?? Number.NaN;
     if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
-    if (body.some((outline) => outlineCrossesSeam(edges, seam, outline))) lines.push(line);
+    const reaches = body.some(
+      (outline) =>
+        outlineCrossesSeam(edges, seam, outline) ||
+        (withJoints && outline.jointOnSeam(edges, seam)),
+    );
+    if (reaches) lines.push(line);
   }
   return lines.toSorted((a, b) => a - b);
 }
@@ -891,7 +898,8 @@ function axisMoves(
   axis: number,
   body: ReadonlyArray<TrackOutline>,
 ): AxisMoves {
-  const lines = crossedLines(edges, axis, body);
+  const lines = seamLinesUnder(edges, axis, body, false);
+  const under = seamLinesUnder(edges, axis, body, true).filter((line) => line % STUD_LDU === 0);
   let square = 0;
   const across: number[] = [];
   for (const outline of body) {
@@ -901,7 +909,7 @@ function axisMoves(
   }
   const gridLines = lines.filter((line) => line % STUD_LDU === 0);
   const pitchStuds = jointPitchStuds(across);
-  const apartStuds = linesApartStuds(gridLines, pitchStuds);
+  const apartStuds = linesApartStuds(under, pitchStuds);
   const candidates =
     apartStuds === 0 ? gridLines.flatMap((line) => across.map((at) => line - at)) : [];
   const [towardLow, towardHigh] = nearestMoves(edges, axis, body, candidates);
@@ -909,6 +917,7 @@ function axisMoves(
     square,
     onGrid: across.length,
     lines: lines.length,
+    under: under.length,
     apartStuds,
     pitchStuds,
     towardLow,
@@ -949,7 +958,7 @@ interface SeamMove {
 function movesText([nearest, other]: ReadonlyArray<SeamMove>, lines: number): string {
   if (nearest === undefined) {
     return lines > 1
-      ? "no single move puts a joint on every seam it crosses"
+      ? "no single move puts a joint on every seam the track crosses"
       : "no move puts a joint on the seam";
   }
   const first = `${studsText(nearest.studs)} toward "${nearest.table}"`;
@@ -958,9 +967,9 @@ function movesText([nearest, other]: ReadonlyArray<SeamMove>, lines: number): st
   return `move it ${first} or ${studs} toward "${other.table}" to put a joint on the seam`;
 }
 
-function apartText({ lines, apartStuds, pitchStuds }: AxisMoves): string {
-  const seams = lines === 2 ? "both seams it crosses: they are" : "every seam it crosses: two are";
-  return `no single move puts a joint on ${seams} ${apartStuds} studs apart, and its joints are ${studsText(pitchStuds)} apart`;
+function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
+  const seams = under === 2 ? "both seams: they are" : `all ${under} seams: two are`;
+  return `no single move puts a joint on ${seams} ${apartStuds} studs apart, and the track's joints are ${studsText(pitchStuds)} apart`;
 }
 
 function seamMoveClause(

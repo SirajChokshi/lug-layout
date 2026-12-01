@@ -257,12 +257,15 @@ describe("how far track across a seam must move to put a joint on it, from its e
     ]);
   });
 
-  it("one run across two seams 150 studs apart: no single move puts its 16-stud joints on both, so neither row offers a move", () => {
+  it("one run across two seams 150 studs apart, or across one with a joint already on the other: no single move puts its 16-stud joints on both, so no row offers a move", () => {
     const apart =
-      "No single move puts a joint on both seams it crosses: they are 150 studs apart, and its joints are 16 studs apart.";
-    expect(threeTablesFrom(3000, 141n)).toEqual([
-      acrossTables("Train Track 9V Straight #1", '"A" and "B"', apart),
-      acrossTables("Train Track 9V Straight #10", '"B" and "C"', apart),
+      "No single move puts a joint on both seams: they are 150 studs apart, and the track's joints are 16 studs apart.";
+    expect([threeTablesFrom(3000, 141n), threeTablesFrom(3000, 134n)]).toEqual([
+      [
+        acrossTables("Train Track 9V Straight #1", '"A" and "B"', apart),
+        acrossTables("Train Track 9V Straight #10", '"B" and "C"', apart),
+      ],
+      [acrossTables("Train Track 9V Straight #11", '"B" and "C"', apart)],
     ]);
   });
 
