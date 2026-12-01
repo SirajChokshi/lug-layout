@@ -1306,6 +1306,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return plates;
   }
 
+  endPose(end: number): Pose16 {
+    const pose = this.ends[end];
+    if (!pose) throw new RangeError(`there is no open end ${end}`);
+    return pose;
+  }
+
   get version(): number {
     return this.changes;
   }

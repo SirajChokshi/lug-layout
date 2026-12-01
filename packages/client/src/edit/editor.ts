@@ -80,6 +80,7 @@ import {
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  composePose16,
   isLatticePose,
   isRot90,
   pose16Equals,
@@ -179,6 +180,7 @@ import {
   heldPieces,
   heldRuns,
   latticeFrame,
+  latticeFrameJoining,
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
@@ -3371,6 +3373,8 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      trackJoin: (placeable, connected, cursor, yPlates, keptJoints) =>
+        this.trackJoinPose(placeable, connected, cursor, yPlates, keptJoints),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       neighbourhood: () => ({
@@ -4148,6 +4152,53 @@ export class Editor implements IEditor, IEditedWorld {
       kept.revision === this.search.revision() &&
       kept.placedRoads === this.placedRoads;
     return holds ? kept : null;
+  }
+
+  private trackJoinPose(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+    keptJoints: number,
+  ): LatticePose | null {
+    const drawing = this.trackWorld.drawing();
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const frame = latticeFrame(cursor.x, cursor.z, cursor.rot);
+    if (!drawing || !frame || ends.length === 0 || drawing.endCount === 0) return null;
+    let joining: LatticePose | null = null;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const end of ends) {
+      const at = zeta16ToStuds(composePose16(frame, end.pose).position);
+      const laid = drawing.endNear(at.x * STUD_LDU, at.z * STUD_LDU, null);
+      if (laid === null || drawing.endHeight(laid) !== yPlates + end.yPlates) continue;
+      const spot = latticeFrameJoining(end, drawing.endPose(laid), cursor.rot);
+      if (!spot) continue;
+      const distance = planeHypot(spot.xLdu - cursor.x, spot.zLdu - cursor.z);
+      if (distance >= nearest) continue;
+      const pose = { x: spot.xLdu, z: spot.zLdu, yPlates, rot: cursor.rot };
+      if (!this.trackJoinAccepted(placeable, connected, pose, keptJoints)) continue;
+      joining = pose;
+      nearest = distance;
+    }
+    return joining;
+  }
+
+  private trackJoinAccepted(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    keptJoints: number,
+  ): boolean {
+    const { model, volumes, boxes, technic, studs } = connected;
+    const choice = this.tileChoice;
+    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    if (!choice.accepted) return false;
+    const shapesWait = this.heldShapesWait;
+    const refused = this.heldPoseRefusal(placeable, pose) !== null;
+    this.heldShapesWait = shapesWait;
+    if (refused) return false;
+    this.search.evaluate(model, pose, this.snapMates);
+    return this.snapMates.jointCount >= keptJoints;
   }
 
   private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
