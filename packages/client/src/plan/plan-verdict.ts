@@ -48,9 +48,9 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: NOT_YET_ASSIGNED,
   },
   {
-    id: "aisles",
-    text: "Aisles: reach counts every free table edge as somewhere to stand",
-    owner: NOT_YET_ASSIGNED,
+    id: "aisleWidth",
+    text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",
+    owner: "§12 decision",
   },
 ];
 
