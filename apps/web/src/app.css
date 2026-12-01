@@ -236,9 +236,14 @@ footer {
   white-space: nowrap;
 }
 
-.tool-button:hover .tool-tip,
 .tool-button:focus-visible .tool-tip {
   display: block;
+}
+
+@media (hover: hover) {
+  .tool-button:hover .tool-tip {
+    display: block;
+  }
 }
 
 .editor[data-layout="compact"] .tool-label,
