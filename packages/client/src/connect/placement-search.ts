@@ -168,6 +168,7 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  partners(placement: number, out: Set<number>): void;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
 }
@@ -1204,7 +1205,7 @@ export class PlacementSearch implements IPlacementSearch {
   private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
     const partners = new Set<number>();
     for (const [, placed] of removed) {
-      this.solver.partneredMates(placed.model, placed.pose, this.report);
+      this.solver.partMates(placed.model, placed.pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
         partners.add(this.report.partner[k] ?? NO_PARTNER);
       }
@@ -1241,6 +1242,17 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  partners(placement: number, out: Set<number>): void {
+    const { model, pose } = this.placedAt(placement);
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    out.clear();
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? NO_PARTNER;
+      if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
+    }
   }
 
   overlapOf(placement: number): number {
@@ -1322,7 +1334,7 @@ export class PlacementSearch implements IPlacementSearch {
     technic: TechnicSet,
     pose: LatticePose,
   ): number {
-    this.solver.partneredMates(model, pose, this.report);
+    this.solver.partMates(model, pose, this.report);
     return this.zones.collect(this.report, boxes, technic, pose, this.placed);
   }
 }

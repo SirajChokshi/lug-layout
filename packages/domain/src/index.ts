@@ -309,6 +309,19 @@ export {
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
+export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export {
+  MEETING_AXIS,
+  MEETING_FLOATS,
+  MEETING_FROM,
+  MEETING_JOINED,
+  MEETING_LINE,
+  MEETING_TO,
+  NO_MEETINGS,
+  meetingStretches,
+  sameMeetings,
+  type SeamTally,
+} from "./plan/seam-meetings.ts";
 export {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,

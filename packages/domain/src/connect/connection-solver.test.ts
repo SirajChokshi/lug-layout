@@ -315,8 +315,8 @@ describe("ConnectionSolver with lattice studs", () => {
       ]);
     }
     expect(rows).toEqual([
-      [3, PLATE_RECEPTOR, GENDER_FEMALE, STUD, GENDER_MALE, NO_PARTNER],
-      [4, PLATE_RECEPTOR, GENDER_FEMALE, STUD, GENDER_MALE, NO_PARTNER],
+      [3, PLATE_RECEPTOR, GENDER_FEMALE, STUD, GENDER_MALE, 1],
+      [4, PLATE_RECEPTOR, GENDER_FEMALE, STUD, GENDER_MALE, 1],
     ]);
   });
 
@@ -331,6 +331,50 @@ describe("ConnectionSolver with lattice studs", () => {
     engine.remove(base, pose(0, 0, 0), 2);
     expect(matesAt(engine, plate, pose(0, 0, 0))).toBe(0);
     expect(() => engine.remove(base, pose(0, 0, 0), 2)).toThrow(RangeError);
+  });
+
+  it("names each placement whose stud a receptor takes, where placements share a tile, stack on one cell, leave, or come back", () => {
+    const engine = latticeOnly();
+    const pair = single(baseplate(2, 1));
+    const plate = single(block(4, 1, PLATE_LDU, PLATE_RECEPTOR));
+    const named = (): number[][] => {
+      const report = evaluated(engine, plate, pose(0, 0, 0));
+      const rows: number[][] = [];
+      for (let k = 0; k < report.count; k++) {
+        rows.push([report.connector[k] ?? 0, report.partner[k] ?? 0]);
+      }
+      return rows.toSorted((a, b) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0));
+    };
+    engine.insert(pair, pose(0, 0, 0), 1);
+    engine.insert(pair, pose(2 * STUD_LDU, 0, 0), 2);
+    engine.insert(pair, pose(0, 0, 0), 3);
+    expect(named()).toEqual([
+      [4, 1],
+      [4, 3],
+      [5, 1],
+      [5, 3],
+      [6, 2],
+      [7, 2],
+    ]);
+    engine.remove(pair, pose(0, 0, 0), 1);
+    expect(named()).toEqual([
+      [4, 3],
+      [5, 3],
+      [6, 2],
+      [7, 2],
+    ]);
+    engine.remove(pair, pose(0, 0, 0), 3);
+    expect(named()).toEqual([
+      [6, 2],
+      [7, 2],
+    ]);
+    engine.remove(pair, pose(2 * STUD_LDU, 0, 0), 2);
+    engine.insert(pair, pose(2 * STUD_LDU, 0, 0), 4);
+    expect(named()).toEqual([
+      [6, 4],
+      [7, 4],
+    ]);
+    expect(() => engine.remove(pair, pose(0, 0, 0), 4)).toThrow(RangeError);
   });
 
   it("mates a half-stud offset connector only at the offset that puts it on the lattice", () => {
@@ -2151,7 +2195,7 @@ function pinEngaged(z: number): number[] {
 }
 
 describe("ConnectionSolver mate partners", () => {
-  it("names the placement and part each sparse and track mate joins, with the sparse mate's engaged span, and no partner for an anonymous stud mate", () => {
+  it("names the placement and part each sparse and track mate joins, with the sparse mate's engaged span, and the placement alone for a stud mate", () => {
     const solver = new ConnectionSolver([
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
@@ -2182,7 +2226,7 @@ describe("ConnectionSolver mate partners", () => {
     );
     const unengaged = [NOT_ENGAGED, 0, 0, 0, 0, 0];
     expect(partners(evaluated(solver, pinned, pose(-NEIGHBOUR_WIDTH_LDU, 0, 0)))).toEqual([
-      [0, 5, NO_PARTNER, 1, NO_INSTANCE, ...unengaged],
+      [0, 5, 9, 1, NO_INSTANCE, ...unengaged],
       ...EDGE_ROWS.map((z, k) => [1, k, 7, 0, 0, ...pinEngaged(z)]),
       [2, 0, 11, 1, NO_INSTANCE, ...unengaged],
     ]);
@@ -3262,7 +3306,7 @@ function answer(
       solver.evaluate(piece, query.pose, report);
       return reportRows(report);
     case "partnered":
-      solver.partneredMates(piece, query.pose, report);
+      solver.partMates(piece, query.pose, report);
       return reportRows(report);
     case "propose":
       solver.proposeMates(piece, window(query.pose, 1, 1, 2), candidates);

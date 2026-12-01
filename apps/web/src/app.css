@@ -761,6 +761,11 @@ button.plan-issue:hover {
   color: var(--text-secondary);
 }
 
+.plan-seams {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .inspector p {
   margin: 0;
 }

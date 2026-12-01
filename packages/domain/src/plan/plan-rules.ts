@@ -49,6 +49,14 @@ import {
   type TableSeams,
 } from "./plan-table-edges.ts";
 import { PIECES_PER_CUT, RECT_STRIDE, growTo, subtractCut } from "./rect-cut.ts";
+import {
+  NO_MEETINGS,
+  SEAMS_BUTTED,
+  SEAMS_JOINED,
+  SEAM_TALLY_INTS,
+  tallySeamMeetings,
+  type SeamTally,
+} from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 export type PlanRuleId =
@@ -101,6 +109,7 @@ export interface PlanPlacement {
   readonly carried?: CarriedTrack | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
+  readonly meetings?: Float64Array;
 }
 
 export interface CarriedTrack {
@@ -136,7 +145,10 @@ export interface PlanCheck {
   readonly obstacles: ReadonlyArray<LduRect>;
   readonly inside: ReadonlyArray<PlacementKey>;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly seams: SeamTally;
 }
+
+const NO_SEAM_TALLY: SeamTally = { joined: 0, butted: 0 };
 
 interface OffTable {
   readonly overhangMm: number;
@@ -1467,6 +1479,10 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
   }
   bomMappingIssues(rebrickable, brickLink, issues);
   for (const placement of inside) placementIssues(ctx, placement, issues);
+  const seams = new Int32Array(SEAM_TALLY_INTS);
+  for (const placement of inside) {
+    tallySeamMeetings(ctx.seams.edges, placement.meetings ?? NO_MEETINGS, 1, seams);
+  }
   return {
     regionId: region.id,
     room: ctx.room,
@@ -1474,6 +1490,7 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
     obstacles: ctx.obstacles,
     inside: inside.map((placement) => placement.key),
     issues,
+    seams: { joined: seams[SEAMS_JOINED] ?? 0, butted: seams[SEAMS_BUTTED] ?? 0 },
   };
 }
 
@@ -1492,6 +1509,7 @@ export function uncheckedPlan(
     obstacles: region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect)),
     inside,
     issues: [issue("unchecked", inside, `Plan "${region.name}" could not be checked: ${reason}`)],
+    seams: NO_SEAM_TALLY,
   };
 }
 
