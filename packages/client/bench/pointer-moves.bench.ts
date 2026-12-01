@@ -22,7 +22,7 @@ import {
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
-import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
+import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
@@ -47,6 +47,16 @@ const DEGREES = 360;
 const SESSION_DRAGS = 100;
 const SESSION_MOVES_PER_DRAG = 200;
 const SESSION_REPORT_MOVES = 2_000;
+const TABLE_EDGE_Z = 6400;
+const TABLE_BACK_Z = 4480;
+const DEEP_TABLE_EDGE_LDU = 120;
+const SHALLOW_TABLE_EDGE_LDU = 40;
+const TABLE_SEAM_X = 3200;
+const TABLE_END_X = 6400;
+const OFF_PLAN_Z = -9600;
+const DOUBLE_OVAL = "track-blueprint:double-oval:ldraw:74746";
+const P95 = 0.95;
+const MICROSECONDS_PER_MS = 1000;
 const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const TYPED_ARRAYS = [
   Float64Array,
@@ -319,6 +329,22 @@ function dragFrom(x: number, z: number): void {
   editor.dragStart(0, 0);
 }
 
+function drawTablesAlongEdge(): void {
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({
+    minX: 0,
+    minZ: TABLE_BACK_Z,
+    maxX: TABLE_SEAM_X,
+    maxZ: TABLE_EDGE_Z + DEEP_TABLE_EDGE_LDU,
+  });
+  plans.drawTable({
+    minX: TABLE_SEAM_X,
+    minZ: TABLE_BACK_Z,
+    maxX: TABLE_END_X,
+    maxZ: TABLE_EDGE_Z + SHALLOW_TABLE_EDGE_LDU,
+  });
+}
+
 function moves(): (i: number) => void {
   switch (mode) {
     case "held": {
@@ -359,6 +385,27 @@ function moves(): (i: number) => void {
       return (i) => {
         aimAt(320 + (i % 23) * 97.3, 6400 + (i % 7) * 41.9);
         editor.dragMove(0, 0);
+      };
+    case "drag-table-edge":
+      drawTablesAlongEdge();
+      dragFrom(320, TABLE_EDGE_Z);
+      return (i) => {
+        aimAt(320 + (i % 61) * 97.3, TABLE_EDGE_Z + (i % 7) * 5.9);
+        editor.dragMove(0, 0);
+      };
+    case "drag-off-plan":
+      drawTablesAlongEdge();
+      dragFrom(320, OFF_PLAN_Z);
+      return (i) => {
+        aimAt(320 + (i % 23) * 97.3, OFF_PLAN_Z + (i % 7) * 41.9);
+        editor.dragMove(0, 0);
+      };
+    case "held-table-edge":
+      drawTablesAlongEdge();
+      editor.chooseItem(DOUBLE_OVAL);
+      return (i) => {
+        aimAt(1600 + (i % 61) * 67.3, TABLE_EDGE_Z - 1200 + (i % 7) * 41.9);
+        editor.pointerMove(0, 0);
       };
     case "drag-circle":
       dragFrom(320, 6400);
@@ -441,12 +488,39 @@ function countTypedArrayBytes(run: () => void): number {
   return bytes;
 }
 
+interface MoveTimes {
+  readonly medianUs: number;
+  readonly p95Us: number;
+  readonly meanUs: number;
+}
+
+function microseconds(ms: number): number {
+  return Math.round(ms * MICROSECONDS_PER_MS);
+}
+
+function timedMoves(move: (i: number) => void, first: number, count: number): MoveTimes {
+  const times = new Float64Array(count);
+  for (let m = 0; m < count; m++) {
+    const began = performance.now();
+    move(first + m);
+    times[m] = performance.now() - began;
+  }
+  times.sort();
+  return {
+    medianUs: microseconds(times[Math.floor(count / 2)] ?? 0),
+    p95Us: microseconds(times[Math.floor(count * P95)] ?? 0),
+    meanUs: microseconds(times.reduce((sum, ms) => sum + ms, 0) / count),
+  };
+}
+
 function measureWindows(move: (i: number) => void): void {
   for (let i = 0; i < warmupMoves; i++) move(i);
   const harness = windowBytes(() => undefined, 0);
   const windows = windowBytes(move, warmupMoves);
   const counted = windowMoves * windowCount;
   let i = warmupMoves + counted;
+  const times = timedMoves(move, i, counted);
+  i += counted;
   const typedArrayBytes = countTypedArrayBytes(() => {
     for (let m = 0; m < counted; m++) move(i++);
   });
@@ -463,6 +537,7 @@ function measureWindows(move: (i: number) => void): void {
     harnessBytesPerMove: median(harness.bytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
+    ...times,
     windows: perMove,
   });
 }

@@ -59,6 +59,7 @@ const CORNER_X: readonly number[] = [MIN_X, MAX_X, MAX_X, MIN_X];
 const CORNER_Z: readonly number[] = [MIN_Z, MIN_Z, MAX_Z, MAX_Z];
 
 const vertices = new Float64Array(2 * VERTEX_FLOATS);
+const approximated = new Float64Array(2);
 const coefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
 const queryUnits = new Float64Array(QUERY_VALUES);
 const queryErrors = new Float64Array(QUERY_VALUES);
@@ -329,6 +330,70 @@ function seamNormal(heading: number, alongX: boolean): boolean {
   return heading === across || heading === across + HALF_TURN_16;
 }
 
+interface PlacedEnds {
+  readonly heading: Int32Array;
+  readonly coordinates: Float64Array;
+  readonly errors: Float64Array;
+  readonly exact: Uint8Array;
+  readonly positions: ReadonlyArray<Zeta16>;
+}
+
+function placeEnd(placed: PlacedEnds, e: number, position: Zeta16): void {
+  const [c0, c1, c2, c3, c4, c5, c6, c7] = position;
+  const studs = BigInt(STUD_LDU);
+  const axes = [
+    [c0, c1 - c7, c2 - c6, c3 - c5],
+    [c4, c1 + c7, c2 + c6, c3 + c5],
+  ] as const;
+  axes.forEach(([rational, first, second, third], axis) => {
+    const at = 2 * e + axis;
+    const exact = first === 0n && second === 0n && third === 0n;
+    const weights =
+      axis === AT_X
+        ? [COS_EIGHTH, COS_QUARTER, COS_THREE_EIGHTHS]
+        : [COS_THREE_EIGHTHS, COS_QUARTER, COS_EIGHTH];
+    const irrational = [first, second, third].map((term) => Number(term * studs));
+    placed.coordinates[at] =
+      Number(rational * studs) +
+      irrational.reduce((total, term, k) => total + term * (weights[k] ?? Number.NaN), 0);
+    placed.exact[at] = exact && Number.isSafeInteger(Number(rational * studs)) ? 1 : 0;
+    placed.errors[at] =
+      placed.exact[at] === 1
+        ? 0
+        : ROUNDING *
+          (Math.abs(Number(rational * studs)) +
+            irrational.reduce((sum, t) => sum + Math.abs(t), 0));
+  });
+}
+
+function endSign(ends: PlacedEnds, e: number, axis: number, ldu: number): Sign {
+  const target = exactOfLdu(ldu);
+  const position = ends.positions[e];
+  if (!position) throw new RangeError(`track outline has no end ${e}`);
+  const end = scaledBy(
+    zeta16(position.map((coefficient) => coefficient * BigInt(STUD_LDU))),
+    target.shift,
+  );
+  const difference = subtractZeta16(
+    end,
+    axis === AT_X ? planValue(target.num, 0n) : planValue(0n, target.num),
+  );
+  return axis === AT_X ? zeta16RealSign(difference) : zeta16ImaginarySign(difference);
+}
+
+function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
+  const composed = ends.map((end) => composePose16(pose, end));
+  const placed: PlacedEnds = {
+    heading: Int32Array.from(composed, (end) => end.heading),
+    coordinates: new Float64Array(2 * ends.length),
+    errors: new Float64Array(2 * ends.length),
+    exact: new Uint8Array(2 * ends.length),
+    positions: composed.map((end) => end.position),
+  };
+  composed.forEach((end, e) => placeEnd(placed, e, end.position));
+  return placed;
+}
+
 export interface SquareEnds {
   readonly count: number;
   readonly offsets: ReadonlyArray<number>;
@@ -346,16 +411,12 @@ export class TrackOutline {
   private readonly xSign: number;
   private readonly zPower: number;
   private readonly zSign: number;
-  private readonly endHeading: Int32Array;
-  private readonly endCoordinates: Float64Array;
-  private readonly endErrors: Float64Array;
-  private readonly endExact: Uint8Array;
-  private readonly endPositions: ReadonlyArray<Zeta16>;
+  private placed: PlacedEnds | null = null;
 
   constructor(
     readonly edges: OutlineEdges,
-    pose: Pose16,
-    ends: ReadonlyArray<Pose16>,
+    private readonly pose: Pose16,
+    private readonly ends: ReadonlyArray<Pose16>,
   ) {
     const heading = normalizeHeading16(pose.heading);
     this.xPower = heading % HALF_ORDER;
@@ -376,7 +437,9 @@ export class TrackOutline {
     let maxX = Number.NEGATIVE_INFINITY;
     let maxZ = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < edges.x.length; i++) {
-      const [x, z] = this.approximateLdu(i);
+      this.approximateLdu(i);
+      const x = approximated[AT_X] ?? Number.NaN;
+      const z = approximated[AT_Z] ?? Number.NaN;
       minX = Math.min(minX, x);
       minZ = Math.min(minZ, z);
       maxX = Math.max(maxX, x);
@@ -386,13 +449,11 @@ export class TrackOutline {
     this.minZ = Math.floor(minZ) - 1;
     this.maxX = Math.ceil(maxX) + 1;
     this.maxZ = Math.ceil(maxZ) + 1;
-    const placedEnds = ends.map((end) => composePose16(pose, end));
-    this.endHeading = Int32Array.from(placedEnds, (end) => end.heading);
-    this.endPositions = placedEnds.map((end) => end.position);
-    this.endCoordinates = new Float64Array(2 * ends.length);
-    this.endErrors = new Float64Array(2 * ends.length);
-    this.endExact = new Uint8Array(2 * ends.length);
-    placedEnds.forEach((end, e) => this.placeEnd(e, end.position));
+  }
+
+  private placedEnds(): PlacedEnds {
+    this.placed ??= placedEnds(this.pose, this.ends);
+    return this.placed;
   }
 
   jointOnSeam(seams: Float64Array, seam: number): boolean {
@@ -400,11 +461,12 @@ export class TrackOutline {
     const line = seams[seam + EDGE_LINE] ?? Number.NaN;
     const across = alongX ? AT_Z : AT_X;
     const along = alongX ? AT_X : AT_Z;
-    for (let e = 0; e < this.endHeading.length; e++) {
-      if (!seamNormal(this.endHeading[e] ?? -1, alongX)) continue;
+    const ends = this.placedEnds();
+    for (let e = 0; e < ends.heading.length; e++) {
+      if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
       const at = 2 * e;
-      if (this.endExact[at + across] !== 1 || this.endCoordinates[at + across] !== line) continue;
-      if (this.endWithin(e, along, seams, seam)) return true;
+      if (ends.exact[at + across] !== 1 || ends.coordinates[at + across] !== line) continue;
+      if (this.endWithin(ends, e, along, seams, seam)) return true;
     }
     return false;
   }
@@ -413,70 +475,34 @@ export class TrackOutline {
     const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
     const line = seams[seam + EDGE_LINE] ?? Number.NaN;
     const across = alongX ? AT_Z : AT_X;
+    const ends = this.placedEnds();
     let count = 0;
     const offsets: number[] = [];
-    for (let e = 0; e < this.endHeading.length; e++) {
-      if (!seamNormal(this.endHeading[e] ?? -1, alongX)) continue;
+    for (let e = 0; e < ends.heading.length; e++) {
+      if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
       count++;
       const at = 2 * e + across;
-      if (this.endExact[at] === 1) offsets.push(line - (this.endCoordinates[at] ?? Number.NaN));
+      if (ends.exact[at] === 1) offsets.push(line - (ends.coordinates[at] ?? Number.NaN));
     }
     return { count, offsets };
   }
 
-  private placeEnd(e: number, position: Zeta16): void {
-    const [c0, c1, c2, c3, c4, c5, c6, c7] = position;
-    const studs = BigInt(STUD_LDU);
-    const axes = [
-      [c0, c1 - c7, c2 - c6, c3 - c5],
-      [c4, c1 + c7, c2 + c6, c3 + c5],
-    ] as const;
-    axes.forEach(([rational, first, second, third], axis) => {
-      const at = 2 * e + axis;
-      const exact = first === 0n && second === 0n && third === 0n;
-      const weights =
-        axis === AT_X
-          ? [COS_EIGHTH, COS_QUARTER, COS_THREE_EIGHTHS]
-          : [COS_THREE_EIGHTHS, COS_QUARTER, COS_EIGHTH];
-      const irrational = [first, second, third].map((term) => Number(term * studs));
-      this.endCoordinates[at] =
-        Number(rational * studs) +
-        irrational.reduce((total, term, k) => total + term * (weights[k] ?? Number.NaN), 0);
-      this.endExact[at] = exact && Number.isSafeInteger(Number(rational * studs)) ? 1 : 0;
-      this.endErrors[at] =
-        this.endExact[at] === 1
-          ? 0
-          : ROUNDING *
-            (Math.abs(Number(rational * studs)) +
-              irrational.reduce((sum, t) => sum + Math.abs(t), 0));
-    });
-  }
-
-  private endWithin(e: number, axis: number, seams: Float64Array, seam: number): boolean {
+  private endWithin(
+    ends: PlacedEnds,
+    e: number,
+    axis: number,
+    seams: Float64Array,
+    seam: number,
+  ): boolean {
     const from = seams[seam + EDGE_FROM] ?? Number.NaN;
     const to = seams[seam + EDGE_TO] ?? Number.NaN;
     const at = 2 * e + axis;
-    const value = this.endCoordinates[at] ?? Number.NaN;
-    if (this.endExact[at] === 1) return from <= value && value <= to;
-    const error = (this.endErrors[at] ?? Number.NaN) + ROUNDING * (Math.abs(from) + Math.abs(to));
+    const value = ends.coordinates[at] ?? Number.NaN;
+    if (ends.exact[at] === 1) return from <= value && value <= to;
+    const error = (ends.errors[at] ?? Number.NaN) + ROUNDING * (Math.abs(from) + Math.abs(to));
     if (value - error > from && value + error < to) return true;
     if (value + error < from || value - error > to) return false;
-    return this.endSign(e, axis, from) >= 0 && this.endSign(e, axis, to) <= 0;
-  }
-
-  private endSign(e: number, axis: number, ldu: number): Sign {
-    const target = exactOfLdu(ldu);
-    const position = this.endPositions[e];
-    if (!position) throw new RangeError(`track outline has no end ${e}`);
-    const end = scaledBy(
-      zeta16(position.map((coefficient) => coefficient * BigInt(STUD_LDU))),
-      target.shift,
-    );
-    const difference = subtractZeta16(
-      end,
-      axis === AT_X ? planValue(target.num, 0n) : planValue(0n, target.num),
-    );
-    return axis === AT_X ? zeta16RealSign(difference) : zeta16ImaginarySign(difference);
+    return endSign(ends, e, axis, from) >= 0 && endSign(ends, e, axis, to) <= 0;
   }
 
   meetsOpenRect(rects: Float64Array, at: number): boolean {
@@ -634,13 +660,16 @@ export class TrackOutline {
     vertices[at + AT_Z_EXACT] = zExact ? 1 : 0;
   }
 
-  private approximateLdu(i: number): readonly [number, number] {
+  private approximateLdu(i: number): void {
     this.place(i, FIRST);
-    const x = vertices[FIRST + AT_X] ?? Number.NaN;
-    const z = vertices[FIRST + AT_Z] ?? Number.NaN;
-    if (this.floats) return [x / UNIT, z / UNIT];
+    if (this.floats) {
+      approximated[AT_X] = (vertices[FIRST + AT_X] ?? Number.NaN) / UNIT;
+      approximated[AT_Z] = (vertices[FIRST + AT_Z] ?? Number.NaN) / UNIT;
+      return;
+    }
     const exact = this.exactVertex(i);
-    return [zeta16RealPart(exact) / UNIT, zeta16ImaginaryPart(exact) / UNIT];
+    approximated[AT_X] = zeta16RealPart(exact) / UNIT;
+    approximated[AT_Z] = zeta16ImaginaryPart(exact) / UNIT;
   }
 
   private coordinate(i: number, at: number, axis: number, slot: number): number {
