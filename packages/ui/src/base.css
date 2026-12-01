@@ -104,6 +104,16 @@ body {
   outline-offset: var(--focus-visible-offset);
 }
 
+:where(
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="color"],
+  input[type="file"]
+):focus-visible {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-offset);
+}
+
 :where(summary) {
   cursor: pointer;
 }
