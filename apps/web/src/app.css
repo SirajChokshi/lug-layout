@@ -148,6 +148,7 @@ footer {
 }
 
 .toolstrip {
+  position: relative;
   height: var(--toolstrip-height);
   justify-content: space-between;
   overflow-x: auto;
