@@ -169,6 +169,7 @@ const REGION: PlanRegion = {
 
 const SHEET: PlanSheet = {
   name: REGION.name,
+  event: null,
   originX: 0,
   originZ: 0,
   room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),

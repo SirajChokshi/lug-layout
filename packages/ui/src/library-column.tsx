@@ -2,6 +2,7 @@ import type { IPanelLayout } from "@brr/client";
 import type { ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
+import { LIBRARY_ID } from "./skip-links.tsx";
 
 const LIBRARY_BODY_ID = "library-body";
 
@@ -16,7 +17,14 @@ export function LibraryColumn({
 }) {
   const { library: open } = usePanelLayout(panels);
   return (
-    <aside className="library" data-open={open} hidden={hidden} aria-label="Library">
+    <aside
+      id={LIBRARY_ID}
+      className="library"
+      data-open={open}
+      hidden={hidden}
+      aria-label="Library"
+      tabIndex={-1}
+    >
       <header className="library-bar">
         <button
           type="button"
