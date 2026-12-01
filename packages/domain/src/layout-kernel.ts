@@ -15,7 +15,7 @@ const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
-const PLUGIN_ID = /^[a-z0-9-]{1,32}$/u;
+const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
 
@@ -124,7 +124,7 @@ export class LayoutKernel {
     const protocol = exports.brr_layout_protocol();
     if (protocol !== LAYOUT_PROTOCOL) {
       throw new Error(
-        `the layout module speaks protocol ${protocol}, and this app speaks ${LAYOUT_PROTOCOL}`,
+        `the layout module speaks protocol ${protocol}, but this app speaks protocol ${LAYOUT_PROTOCOL}`,
       );
     }
     this.plugins = this.listPlugins();
