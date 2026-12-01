@@ -333,7 +333,7 @@ function shiftedFrom(arrangement: TrackArrangement, first: number, shift: Pose16
 }
 
 function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
-  const graph = new TrackGraph(layout);
+  const graph = TrackGraph.of(layout);
   return [RIGHT, LEFT].map((hand) => {
     const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
     for (let through = 0; through < innerPieces; through++) {
