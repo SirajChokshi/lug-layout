@@ -334,7 +334,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       this.json(PartShape, `${lod}/${part.shape.file}`),
       this.glyph(lod, part.glyph),
     ]);
-    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
+    return {
+      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
+      ...glyph,
+      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+    };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -794,7 +798,6 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
     ...(cells ? { cells } : {}),
-    ...(shape.movedFrom ? { movedFrom: shape.movedFrom } : {}),
   };
 }
 

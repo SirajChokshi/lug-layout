@@ -873,7 +873,6 @@ export const PartShape = v.object({
   topSurface: v.optional(PartTopSurface),
   outline: v.optional(PlanOutline),
   cells: v.optional(ModelFileCells),
-  movedFrom: v.optional(v.array(v.string())),
 });
 export type PartShape = v.InferOutput<typeof PartShape>;
 
