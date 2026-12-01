@@ -293,14 +293,17 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - name: Build the shipped WASM compiler
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Build the shipped WASM compiler
         run: cargo build --release --target wasm32-wasip1 -p brick-compile-wasm
       - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes
         run: pnpm --filter @brr/e2e library-bake-parity
-      - name: Build the native wheelset rides command
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
-      - name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
       - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Build the native track geometry command
@@ -315,7 +318,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed both WASM parity steps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
