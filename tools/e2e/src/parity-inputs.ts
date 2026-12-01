@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { argv, stderr, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -26,8 +27,13 @@ const SWEPT_INPUTS = [
   ":(top,glob)tools/asset-pipeline/*.json",
   ":(top,glob)tools/asset-pipeline/shadow-patches/**",
   ":(top,glob)docs/verified-facts/**",
-  ":(top,glob)packages/import/test-data/**",
 ];
+const GLYPH_PARITY_SCRIPT = "glyph-parity";
+const MODEL_ARGUMENT = /--model\s+(\S+)/g;
+
+interface RootManifest {
+  readonly scripts?: Readonly<Record<string, string>>;
+}
 
 interface CruisedModule {
   readonly source: string;
@@ -112,6 +118,21 @@ function sweptCode(): ReadonlySet<string> {
   return new Set([...files, ...packageManifests(files)]);
 }
 
+function glyphParityModels(): ReadonlyArray<string> {
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as RootManifest;
+  const script = manifest.scripts?.[GLYPH_PARITY_SCRIPT];
+  if (script === undefined) {
+    throw new Error(`the root package.json has no ${GLYPH_PARITY_SCRIPT} script`);
+  }
+  const models = [...script.matchAll(MODEL_ARGUMENT)].flatMap((match) =>
+    match[1] === undefined ? [] : [`:(top)${match[1]}`],
+  );
+  if (models.length === 0) {
+    throw new Error(`the ${GLYPH_PARITY_SCRIPT} script names no --model`);
+  }
+  return models;
+}
+
 function changedFiles(base: string, head: string, pathspecs: ReadonlyArray<string>) {
   return lines(run("git", ["diff", "--name-only", "--no-renames", base, head, "--", ...pathspecs]));
 }
@@ -119,7 +140,7 @@ function changedFiles(base: string, head: string, pathspecs: ReadonlyArray<strin
 const [base, head = "HEAD"] = argv.slice(2);
 if (base === undefined) throw new Error("usage: parity-inputs.ts <base> [<head>]");
 const code = sweptCode();
-const inputs = new Set(changedFiles(base, head, SWEPT_INPUTS));
+const inputs = new Set(changedFiles(base, head, [...SWEPT_INPUTS, ...glyphParityModels()]));
 const touched = changedFiles(base, head, []).filter((file) => inputs.has(file) || code.has(file));
 stderr.write(
   touched.length === 0
