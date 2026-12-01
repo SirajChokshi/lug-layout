@@ -202,18 +202,24 @@ export async function verifyServedPublication<TPin>(
 
 export type PinCheck = "written" | "matches" | "differs";
 
+export function pinText(pin: unknown): string {
+  return `${JSON.stringify(pin, null, 2)}\n`;
+}
+
 export async function writeOrCheckPin<const TSchema extends v.GenericSchema>(
   path: string,
   schema: TSchema,
   rebuilt: v.InferOutput<TSchema>,
   check: boolean,
 ): Promise<PinCheck> {
+  const text = pinText(rebuilt);
   if (!check) {
-    await writeFile(path, `${JSON.stringify(rebuilt, null, 2)}\n`);
+    await writeFile(path, text);
     return "written";
   }
-  const committed = decodeJsonFile(schema, await readFile(path), path);
-  return isDeepStrictEqual(committed, rebuilt) ? "matches" : "differs";
+  const bytes = await readFile(path);
+  decodeJsonFile(schema, bytes, path);
+  return bytes.toString("utf8") === text ? "matches" : "differs";
 }
 
 export interface PublicationCommands<TPin> {
