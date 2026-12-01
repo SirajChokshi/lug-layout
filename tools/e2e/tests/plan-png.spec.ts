@@ -129,14 +129,14 @@ test("a plan of two tables holding a user's own model downloads as a PNG at the 
   await writeFile(test.info().outputPath(eight.name), eight.bytes);
   await writeFile(test.info().outputPath(fullSize.name), fullSize.bytes);
 
-  expect(eight.name).toBe("Plan-1.main-plan-8px-per-stud.png");
+  expect(eight.name).toBe("World-1.plan-1.main-plan-8px-per-stud.png");
   expect(pngSize(eight.bytes)).toEqual(pagePixels(eightSvg));
   const drawn = await decoded(page, eight.bytes);
   expect(drawn.size).toEqual(pngSize(eight.bytes));
   expect(drawn.tableTop).toBeGreaterThan(0);
   expect(drawn.placement).toBeGreaterThan(0);
 
-  expect(fullSize.name).toBe("Plan-1.main-plan-32px-per-stud.png.zip");
+  expect(fullSize.name).toBe("World-1.plan-1.main-plan-32px-per-stud.png.zip");
   const zip = await readZip(fullSize.bytes);
   const tiles = [...(zip.ok ? zip.value : [])].map(([name, bytes]) => {
     const [, column, row] = TILE_NAME.exec(name) ?? [];

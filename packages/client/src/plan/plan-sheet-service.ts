@@ -46,6 +46,7 @@ export interface PlanSheetShapes {
 
 export interface IPlanSheetSource extends IBomSource {
   planSheetShapes(): PlanSheetShapes;
+  worldName(): string;
 }
 
 export interface IPlanSheetService {
@@ -135,7 +136,12 @@ export class PlanSheetService implements IPlanSheetService {
   ): Promise<SheetFile> {
     const sheet = this.sheetOf(source, planId);
     const document = this.composer.compose(sheet, request.layout, request.selection);
-    const base = sheetFileBase(sheet.name, request.selection.name, request.layout);
+    const base = sheetFileBase(
+      source.worldName(),
+      sheet.name,
+      request.selection.name,
+      request.layout,
+    );
     return this.writer(request.format).write(document, base);
   }
 
@@ -155,7 +161,7 @@ export class PlanSheetService implements IPlanSheetService {
         })),
       ),
     };
-    return this.writer(format).write(document, sheetSetFileBase(sheet.name));
+    return this.writer(format).write(document, sheetSetFileBase(source.worldName(), sheet.name));
   }
 
   private writer(format: SheetFormat): ISheetWriter {

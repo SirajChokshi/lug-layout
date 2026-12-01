@@ -63,8 +63,31 @@ const PARTS: ReadonlyArray<Part> = [
   },
 ];
 
-function index(): LibraryPartIndex {
-  const categories = [...new Set(PARTS.map((part) => part.category))].toSorted();
+const SET_PARTS: ReadonlyArray<Part> = [
+  {
+    id: "10128p01",
+    title: "Bigfig Hulk Body with Dark Purple Trousers, Black Hair and Angry Face Pattern",
+    category: "Bigfig",
+    keywords: ["BrickLink 10121c02pb02", "Rebrickable 10128pr0002", "set 76018"],
+    colors: [2],
+  },
+  {
+    id: "3297p15",
+    title: "Slope Brick 33 3 x 4 with Train Railyard Switching Pattern",
+    category: "Slope",
+    keywords: ["BrickLink 3297px22", "Rebrickable 3297pr0001", "Set 10128"],
+    colors: [15],
+  },
+  {
+    id: "30010",
+    title: "Panel  1 x  2 x  1 with Square Corners",
+    category: "Panel",
+    colors: [15],
+  },
+];
+
+function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
+  const categories = [...new Set(parts.map((part) => part.category))].toSorted();
   return new LibraryPartIndex({
     colors: COLORS,
     file: {
@@ -72,13 +95,13 @@ function index(): LibraryPartIndex {
       sources: {},
       categories,
       parts: {
-        id: PARTS.map((part) => part.id),
-        title: PARTS.map((part) => part.title),
-        category: PARTS.map((part) => categories.indexOf(part.category)),
-        keywords: PARTS.map((part) => [...(part.keywords ?? [])]),
-        rebrickable: PARTS.map((part) => part.rebrickable ?? part.id),
-        colorCount: PARTS.map((part) => part.colors.length),
-        colors: PARTS.flatMap((part) => part.colors),
+        id: parts.map((part) => part.id),
+        title: parts.map((part) => part.title),
+        category: parts.map((part) => categories.indexOf(part.category)),
+        keywords: parts.map((part) => [...(part.keywords ?? [])]),
+        rebrickable: parts.map((part) => part.rebrickable ?? part.id),
+        colorCount: parts.map((part) => part.colors.length),
+        colors: parts.flatMap((part) => part.colors),
       },
     },
   });
@@ -86,8 +109,12 @@ function index(): LibraryPartIndex {
 
 const NOTHING: ReadonlySet<string> = new Set();
 
-function ids(query: string, excluded = NOTHING): ReadonlyArray<string> {
-  return index()
+function ids(
+  query: string,
+  excluded = NOTHING,
+  parts: ReadonlyArray<Part> = PARTS,
+): ReadonlyArray<string> {
+  return index(parts)
     .search(LibraryQuery.parse(query), 10, excluded)
     .hits.map((hit) => hit.part.id);
 }
@@ -117,6 +144,12 @@ describe("library part search", () => {
     expect(ids("6141")).toEqual(["4073"]);
     expect(ids("3020b")).toEqual(["3020"]);
     expect(ids("christmas")).toEqual(["3471"]);
+  });
+
+  it("ranks an exact number in any field above a number that only starts with it, and a longer number with more digits last", () => {
+    const parts = [...PARTS, ...SET_PARTS];
+    expect(ids("10128", NOTHING, parts)).toEqual(["3297p15", "10128p01"]);
+    expect(ids("3001", NOTHING, parts)).toEqual(["3001", "3001p11", "30010"]);
   });
 
   it("matches the start of words only, so a word inside another word finds nothing", () => {

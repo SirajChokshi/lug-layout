@@ -58,12 +58,23 @@ export class PlanDelta {
   readonly caught: unknown[] = [];
   trackIssuesWritten = false;
   readonly trackIssues = new TrackIssueRows();
+  trackRunsWritten = false;
+  trackRunCount = 0;
+  trackRuns = new Int32Array(INITIAL_ENTRIES);
 
   reset(): void {
     this.cleared = false;
     this.removalCount = 0;
     this.writeCount = 0;
     this.trackIssuesWritten = false;
+    this.trackRunsWritten = false;
+  }
+
+  writeTrackRuns(pieces: number): Int32Array {
+    this.trackRuns = roomInt32(this.trackRuns, pieces);
+    this.trackRunCount = pieces;
+    this.trackRunsWritten = true;
+    return this.trackRuns;
   }
 
   writeTrackIssues(): TrackIssueRows {

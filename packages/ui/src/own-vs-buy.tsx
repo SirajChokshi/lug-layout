@@ -4,9 +4,11 @@ import type {
   IOwnedParts,
   OwnedParts,
   OwnVsBuyReport,
+  TableNeeds,
   UnknownOwnedPart,
 } from "@brr/client";
 import { useEffect, useState } from "react";
+import { tablesToGetText } from "./bom-tables.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { useOwnedParts } from "./use-owned-parts.ts";
 
@@ -87,7 +89,15 @@ function OwnedSummary({
   );
 }
 
-function Report({ report, stem }: { readonly report: OwnVsBuyReport; readonly stem: string }) {
+function Report({
+  report,
+  tables,
+  stem,
+}: {
+  readonly report: OwnVsBuyReport;
+  readonly tables: TableNeeds | null;
+  readonly stem: string;
+}) {
   const needed = report.own + report.buy;
   return (
     <>
@@ -96,6 +106,7 @@ function Report({ report, stem }: { readonly report: OwnVsBuyReport; readonly st
         {integer.format(report.buy)}
         {report.unmatched > 0 && ` · ${integer.format(report.unmatched)} unmapped`}
         {report.custom > 0 && ` · ${integer.format(report.custom)} custom`}
+        {tables && tables.toGet > 0 && ` · ${tablesToGetText(tables)}`}
       </p>
       {report.unknown.length > 0 && (
         <details>
@@ -189,7 +200,7 @@ export function OwnVsBuy({
       {view.owned && <OwnedSummary owned={view.owned} ownedParts={ownedParts} />}
       {view.problem && <p className="error">{view.problem}</p>}
       {comparison?.error && <p className="error">{comparison.error}</p>}
-      {report && <Report report={report} stem={stem} />}
+      {report && <Report report={report} tables={bom?.tables ?? null} stem={stem} />}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import type {
 } from "@brr/client";
 import { useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
+import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
@@ -55,24 +56,6 @@ function regionOf(draft: RegionDraft): PlacementRegion | string {
     return "Region bounds must be integer LDU with min < max on both axes";
   }
   return { minX, minZ, maxX, maxZ };
-}
-
-function fileStem(bom: BillOfMaterials): string {
-  const { scope } = bom;
-  switch (scope.kind) {
-    case "world":
-    case "selection":
-    case "plan":
-      return bom.name;
-    case "region": {
-      const { minX, minZ, maxX, maxZ } = scope.region;
-      return `${bom.name}.region_${minX}_${minZ}_${maxX}_${maxZ}`;
-    }
-    default: {
-      const unhandled: never = scope;
-      throw new Error(`unhandled scope ${String(unhandled)}`);
-    }
-  }
 }
 
 function catalogText(catalog: CatalogBom): string {
@@ -249,7 +232,8 @@ export function BomPanel({
               <dd>{catalogText(bom.bricklink)}</dd>
             </div>
           </dl>
-          <PartsListDownloads title="Whole list" files={bom.files} stem={fileStem(bom)} />
+          {bom.tables && <BomTables needs={bom.tables} />}
+          <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
           {bom.rebrickable.custom.length > 0 && (
             <details data-kind="customParts" open>
               <summary>Custom parts ({integer.format(bom.rebrickable.custom.length)})</summary>
@@ -318,12 +302,7 @@ export function BomPanel({
           )}
         </>
       )}
-      <OwnVsBuy
-        service={service}
-        ownedParts={ownedParts}
-        bom={bom}
-        stem={bom ? fileStem(bom) : ""}
-      />
+      <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
     </section>
   );
 }

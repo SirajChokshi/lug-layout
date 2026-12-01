@@ -1736,7 +1736,17 @@ footer a {
   padding-left: var(--space-7);
 }
 
-.own-vs-buy h3 {
+.own-vs-buy h3,
+.bom-tables h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
+}
+
+.bom-tables {
+  margin-bottom: var(--space-4);
+}
+
+.bom-tables p {
   margin: 0 0 var(--space-2);
   font-size: var(--text-small);
 }

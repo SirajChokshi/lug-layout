@@ -39,10 +39,16 @@ import {
   NO_ROW,
   PlanRows,
   RowList,
+  TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
+import type { TrackOutline } from "./track-outline.ts";
+
+type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
 
 const BOM_SUMS = 2;
+const NO_RUN = -1;
+const NO_RUNS = new Int32Array(0);
 const NO_SOURCES: ReadonlySet<number> = new Set();
 
 interface UnsupportedSources {
@@ -131,12 +137,12 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(rows: PlanRows, track: TrackIssueRows): ReadonlyArray<PlanIssue> {
+  issueList(rows: PlanRows, track: TrackIssueRows, runOf: RunOf): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion) return this.cached;
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
-      placementIssues(this.ctx, placementOf(rows, row), issues);
+      placementIssues(this.ctx, placementOf(rows, row, runOf(row)), issues);
     }
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
@@ -177,7 +183,11 @@ function lowClearanceOf(rows: PlanRows, row: number): Pick<PlanPlacement, "lowCl
   return { lowClearance: { train: rows.clearanceTrain, needPlates, hasPlates } };
 }
 
-function placementOf(rows: PlanRows, row: number): PlanPlacement {
+function placementOf(
+  rows: PlanRows,
+  row: number,
+  run: ReadonlyArray<TrackOutline> | null,
+): PlanPlacement {
   const at = row * BOX_STRIDE;
   return {
     key: rows.keyOf(row),
@@ -188,6 +198,7 @@ function placementOf(rows: PlanRows, row: number): PlanPlacement {
     ...lowClearanceOf(rows, row),
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
+    run,
     carried: rows.carried[row] ?? null,
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
@@ -238,6 +249,10 @@ export class PlanEvaluation {
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
   private flaggedBefore = 0;
+  private trackRuns = new Int32Array(0);
+  private trackRunCount = 0;
+  private changedRuns = new Uint8Array(0);
+  private runOutlines: Map<number, TrackOutline[]> | null = null;
 
   constructor() {
     this.fit();
@@ -290,7 +305,33 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues);
+    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf);
+  }
+
+  private readonly runOf: RunOf = (row) => {
+    const rows = this.rows;
+    const outline = rows.outline[row] ?? null;
+    if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
+    const source = rows.source[row] ?? 0;
+    if (source >= this.trackRunCount) return [outline];
+    this.runOutlines ??= this.outlinesByRun();
+    return this.runOutlines.get(this.trackRuns[source] ?? source) ?? [outline];
+  };
+
+  private outlinesByRun(): Map<number, TrackOutline[]> {
+    const rows = this.rows;
+    const runs = new Map<number, TrackOutline[]>();
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      const outline = rows.outline[row] ?? null;
+      const source = rows.source[row] ?? 0;
+      if (rows.segment[row] !== TRACK_SEGMENT || outline === null) continue;
+      if (source >= this.trackRunCount) continue;
+      const run = this.trackRuns[source] ?? source;
+      const members = runs.get(run) ?? [];
+      members.push(outline);
+      runs.set(run, members);
+    }
+    return runs;
   }
 
   trackIssueInRegions(issue: number): boolean {
@@ -341,7 +382,46 @@ export class PlanEvaluation {
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
     else if (delta.cleared) this.replaceTrackIssues(NO_TRACK_ISSUES);
+    this.runOutlines = null;
+    if (delta.trackRunsWritten) this.replaceTrackRuns(delta, delta.trackRuns, delta.trackRunCount);
+    else if (delta.cleared) this.replaceTrackRuns(delta, NO_RUNS, 0);
     this.version++;
+  }
+
+  private replaceTrackRuns(delta: PlanDelta, next: Int32Array, nextCount: number): void {
+    const before = this.trackRuns;
+    const beforeCount = this.trackRunCount;
+    const size = Math.max(beforeCount, nextCount);
+    if (this.changedRuns.length < size) this.changedRuns = new Uint8Array(size * 2);
+    const changed = this.changedRuns;
+    changed.fill(0, 0, size);
+    for (let piece = 0; piece < size; piece++) {
+      const was = piece < beforeCount ? (before[piece] ?? NO_RUN) : NO_RUN;
+      const now = piece < nextCount ? (next[piece] ?? NO_RUN) : NO_RUN;
+      if (was === now) continue;
+      if (now !== NO_RUN) changed[now] = 1;
+      if (was !== NO_RUN) changed[was] = 1;
+    }
+    for (let e = 0; e < delta.writeCount; e++) {
+      const source = delta.writeSource[e] ?? 0;
+      if (delta.writeSegment[e] === TRACK_SEGMENT && source < nextCount) {
+        changed[next[source] ?? source] = 1;
+      }
+    }
+    if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
+    this.trackRuns.set(next.subarray(0, nextCount));
+    this.trackRunCount = nextCount;
+    const rows = this.rows;
+    for (let r = 0; r < this.regions.length; r++) {
+      const state = this.state(r);
+      for (let row = state.flagged.first(); row !== NO_ROW; row = state.flagged.after(rows, row)) {
+        const source = rows.source[row] ?? 0;
+        if (rows.segment[row] !== TRACK_SEGMENT || source >= nextCount) continue;
+        if (changed[this.trackRuns[source] ?? source] !== 1) continue;
+        state.issueVersion++;
+        break;
+      }
+    }
   }
 
   private recordBomSums(): void {

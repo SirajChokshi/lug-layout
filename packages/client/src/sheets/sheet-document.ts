@@ -1,5 +1,6 @@
 import { MM_PER_STUD } from "@brr/math";
 import { writeStoredZip } from "@brr/storage/zip";
+import { exportFileStem, fileNameQualifier } from "../edit/export-file-name.ts";
 import type { DrawItem } from "./draw-list.ts";
 import { TILED_SCALE_DENOMINATORS } from "./drawing-scale.ts";
 import type { OrientationChoice, PageSize, PaperId } from "./paper.ts";
@@ -144,27 +145,16 @@ export interface SheetRequest {
   readonly format: SheetFormat;
 }
 
-const FILE_NAME_UNSAFE = /[^A-Za-z0-9-]+/gu;
-
-function fileSafe(text: string): string {
-  return text
-    .trim()
-    .replaceAll(FILE_NAME_UNSAFE, "-")
-    .replaceAll(/^-+|-+$/gu, "");
-}
-
-export function sheetFileBase(planName: string, sheetName: string, layout: SheetLayout): string {
-  const plan = fileSafe(planName) || "plan";
-  const sheet = fileSafe(sheetName).toLowerCase() || "plan";
+function layoutWords(layout: SheetLayout): string {
   switch (layout.kind) {
     case "whole":
-      return `${plan}.${sheet}`;
+      return "";
     case "image":
-      return `${plan}.${sheet}-${layout.pixelsPerStud}px-per-stud`;
+      return `${layout.pixelsPerStud}px-per-stud`;
     case "fit":
-      return `${plan}.${sheet}-fit-${layout.paper}`;
+      return `fit-${layout.paper}`;
     case "tiled":
-      return `${plan}.${sheet}-tiled-${layout.paper}-1to${layout.denominator}`;
+      return `tiled-${layout.paper}-1to${layout.denominator}`;
     default: {
       const unhandled: never = layout;
       throw new Error(`unhandled sheet layout ${String(unhandled)}`);
@@ -172,10 +162,19 @@ export function sheetFileBase(planName: string, sheetName: string, layout: Sheet
   }
 }
 
-export function sheetSetFileBase(planName: string): string {
-  return `${fileSafe(planName) || "plan"}.sheets`;
+export function sheetFileBase(
+  worldName: string,
+  planName: string,
+  sheetName: string,
+  layout: SheetLayout,
+): string {
+  return exportFileStem(worldName, planName, `${sheetName}-${layoutWords(layout)}`);
+}
+
+export function sheetSetFileBase(worldName: string, planName: string): string {
+  return exportFileStem(worldName, planName, "sheets");
 }
 
 export function pageFilePrefix(sheetName: string): string {
-  return fileSafe(sheetName).toLowerCase() || "plan";
+  return fileNameQualifier(sheetName) || "plan";
 }
