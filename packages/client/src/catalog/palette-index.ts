@@ -1,6 +1,11 @@
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
-import { normalizedSearchText, searchWords, withSpellings } from "./search-text.ts";
+import {
+  continuesNumber,
+  normalizedSearchText,
+  searchWords,
+  withSpellings,
+} from "./search-text.ts";
 
 export type PaletteCategory = "track" | "baseplates" | "road" | "sets";
 export type PaletteFilter = PaletteCategory | "all";
@@ -59,6 +64,7 @@ const PREFIX = 80;
 const SUBSTRING = 50;
 const SUBSEQUENCE = 30;
 const TYPO = 25;
+const LONGER_NUMBER = 20;
 const MIN_SUBSTRING = 2;
 const MIN_SUBSEQUENCE = 3;
 const ONE_TYPO_FROM = 4;
@@ -212,9 +218,14 @@ function typoLimit(token: string): number {
 
 const HAS_DIGIT = /\d/u;
 
+function startScore(token: string, word: string): number {
+  if (!word.startsWith(token)) return 0;
+  return continuesNumber(token, word) ? LONGER_NUMBER : PREFIX;
+}
+
 function wordScore(token: string, word: string, exact: number): number {
   if (word === token) return exact;
-  if (word.startsWith(token)) return PREFIX;
+  if (word.startsWith(token)) return startScore(token, word);
   if (HAS_DIGIT.test(token)) return 0;
   if (token.length >= MIN_SUBSTRING && word.includes(token)) return SUBSTRING;
   if (token.length >= MIN_SUBSEQUENCE && isSubsequence(token, word)) return SUBSEQUENCE;
@@ -250,7 +261,7 @@ function bestScore(token: string, words: ReadonlyArray<string>, exact: number): 
 
 function bestNumberScore(token: string, numbers: ReadonlyArray<string>): number {
   if (numbers.includes(token)) return EXACT_NUMBER;
-  return numbers.some((number) => number.startsWith(token)) ? PREFIX : 0;
+  return Math.max(0, ...numbers.map((number) => startScore(token, number)));
 }
 
 function sizeWords(item: CatalogItemView): ReadonlyArray<string> {

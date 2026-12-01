@@ -8,6 +8,7 @@ import {
   spaced,
   textScore,
   withSpellings,
+  type MatchScores,
 } from "./search-text.ts";
 
 export interface LibraryPartView {
@@ -39,13 +40,11 @@ interface ColorText {
   readonly phrase: string;
 }
 
-const EXACT_NUMBER = 8;
-const PREFIX_NUMBER = 6;
-const EXACT_TITLE_WORD = 5;
-const EXACT_TAG = 4;
-const PREFIX_TITLE_WORD = 3;
-const PREFIX_TAG = 1;
-const PRODUCED_COLOR = EXACT_TITLE_WORD;
+const LONGER_NUMBER = 1;
+const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
+const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
+const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
+const PRODUCED_COLOR = TITLE_WORD.exact;
 const LEAD_WORD = 1;
 const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
 const SPACE = " ";
@@ -173,21 +172,16 @@ export class LibraryPartIndex {
     switch (term.kind) {
       case "word":
         return Math.max(
-          textScore(this.numberText[index] ?? "", term.word, EXACT_NUMBER, PREFIX_NUMBER),
-          textScore(this.titleText[index] ?? "", term.word, EXACT_TITLE_WORD, PREFIX_TITLE_WORD),
-          textScore(this.tagText[index] ?? "", term.word, EXACT_TAG, PREFIX_TAG),
+          textScore(this.numberText[index] ?? "", term.word, NUMBER),
+          textScore(this.titleText[index] ?? "", term.word, TITLE_WORD),
+          textScore(this.tagText[index] ?? "", term.word, TAG),
         );
       case "number":
-        return textScore(this.numberText[index] ?? "", term.number, EXACT_NUMBER, PREFIX_NUMBER);
+        return textScore(this.numberText[index] ?? "", term.number, NUMBER);
       case "phrase":
         return Math.max(
-          phraseScore(
-            this.titlePhrase[index] ?? "",
-            term.words,
-            EXACT_TITLE_WORD,
-            PREFIX_TITLE_WORD,
-          ),
-          phraseScore(this.tagPhrase[index] ?? "", term.words, EXACT_TAG, PREFIX_TAG),
+          phraseScore(this.titlePhrase[index] ?? "", term.words, TITLE_WORD),
+          phraseScore(this.tagPhrase[index] ?? "", term.words, TAG),
         );
       default: {
         const unhandled: never = term;
