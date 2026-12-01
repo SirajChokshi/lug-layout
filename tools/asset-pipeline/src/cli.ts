@@ -55,7 +55,7 @@ import {
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
 import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
-import { studSurface } from "./crossing/stud-surface.ts";
+import { studSurfaces } from "./crossing/stud-surface.ts";
 import {
   derivePartRoles,
   readPartRoles,
@@ -824,17 +824,29 @@ async function catalogPlanOutlines(): Promise<CatalogOutlines> {
     outlines.set(part, rings);
   }
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
-  const studSurfaces = new Map<string, TrackStudSurface>();
-  for (const part of new Set(catalog.pieces.map((piece) => piece.part))) {
-    const surface = studSurface(libraries.library(part), libraries.file(part), studs);
+  const surfaces = new Map<string, TrackStudSurface>();
+  const trackParts = [...new Set(catalog.pieces.map((piece) => piece.part))];
+  const byLibrary = Map.groupBy(trackParts, (part) => libraries.library(part));
+  const measured = new Map(
+    [...byLibrary].flatMap(([library, grouped]) => {
+      const found = studSurfaces(
+        library,
+        grouped.map((part) => libraries.file(part)),
+        studs,
+      );
+      return grouped.map((part) => [part, found.get(libraries.file(part)) ?? null] as const);
+    }),
+  );
+  for (const part of trackParts) {
+    const surface = measured.get(part) ?? null;
     process.stdout.write(
       surface
         ? `stud surface ${part}: y ${surface.yLdu} LDU, ${surface.above.rings.length} rings above, largest rounding ${surface.above.roundedLdu} LDU\n`
         : `stud surface ${part}: no upward stud\n`,
     );
-    if (surface) studSurfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
+    if (surface) surfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
   }
-  return { plan: outlines, studSurfaces };
+  return { plan: outlines, studSurfaces: surfaces };
 }
 
 const BYTES_PER_KB = 1024;
