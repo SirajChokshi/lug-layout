@@ -59,7 +59,8 @@
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
-        "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
+        "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts",
+        "$TURBO_ROOT$/packages/domain/src/track/track-power.ts"
       ],
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
