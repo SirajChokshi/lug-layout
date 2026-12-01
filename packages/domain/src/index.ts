@@ -289,6 +289,7 @@ export {
   type PlanIssue,
   type PlanPlacement,
   type CarriedTrack,
+  type ConnectionCheck,
   type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,
@@ -323,6 +324,7 @@ export {
   type SeamTally,
 } from "./plan/seam-meetings.ts";
 export {
+  FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

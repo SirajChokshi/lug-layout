@@ -107,6 +107,7 @@ export interface PlanPlacement {
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
   readonly carried?: CarriedTrack | null;
+  readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
   readonly meetings?: Float64Array;
@@ -116,6 +117,10 @@ export interface CarriedTrack {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly bodyBox: Float64Array | null;
 }
+
+export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
+
+export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
 export interface PlanIssue {
   readonly rule: PlanRuleId;
@@ -958,6 +963,12 @@ const moveScratch = new CoverageScratch();
 interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
+  readonly keepsConnections: KeepsConnections | null;
+}
+
+function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): boolean {
+  if (body.keepsConnections === null) return true;
+  return axis === ALONG_X ? body.keepsConnections(0, move) : body.keepsConnections(move, 0);
 }
 
 function clearedByMove(
@@ -1031,6 +1042,7 @@ interface AxisMoves {
   readonly towardLow: number;
   readonly towardHigh: number;
   readonly offTables: boolean;
+  readonly disconnects: boolean;
 }
 
 function gcd(a: number, b: number): number {
@@ -1080,6 +1092,7 @@ interface NearestMoves {
   readonly towardLow: number;
   readonly towardHigh: number;
   readonly offTables: boolean;
+  readonly disconnects: boolean;
 }
 
 function nearestMoves(
@@ -1092,6 +1105,7 @@ function nearestMoves(
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
+  let disconnects = false;
   let now: TablesNow | null = null;
   const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
   for (const move of ordered) {
@@ -1105,11 +1119,15 @@ function nearestMoves(
       offTables = true;
       continue;
     }
+    if (!keepsConnectionsMoved(body, axis, move)) {
+      disconnects = true;
+      continue;
+    }
     if (move < 0) towardLow = move;
     else towardHigh = move;
     if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
   }
-  return { towardLow, towardHigh, offTables };
+  return { towardLow, towardHigh, offTables, disconnects };
 }
 
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
@@ -1146,6 +1164,7 @@ const knownMoves = new WeakMap<
 >();
 
 function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
+  if (body.keepsConnections !== null) return axisMoves(ctx, axis, body);
   const edges = ctx.seams.edges;
   const bySeams = knownMoves.get(edges) ?? new WeakMap();
   knownMoves.set(edges, bySeams);
@@ -1167,7 +1186,11 @@ interface SeamMove {
   readonly table: string;
 }
 
-function noMoveText(lines: number, offTables: boolean): string {
+function noMoveText(lines: number, offTables: boolean, disconnects: boolean): string {
+  if (disconnects && offTables) {
+    return "no move of the model alone keeps its connections and track on the tables";
+  }
+  if (disconnects) return "no move of the model alone keeps its connections";
   if (offTables) return "no move keeps track on the tables";
   return lines > 1
     ? "no single move lands joints on every seam"
@@ -1176,10 +1199,9 @@ function noMoveText(lines: number, offTables: boolean): string {
 
 function movesText(
   [nearest, other]: ReadonlyArray<SeamMove>,
-  lines: number,
-  offTables: boolean,
+  { lines, offTables, disconnects }: AxisMoves,
 ): string {
-  if (nearest === undefined) return noMoveText(lines, offTables);
+  if (nearest === undefined) return noMoveText(lines, offTables, disconnects);
   const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
@@ -1216,8 +1238,7 @@ function seamMoveClause(
     ]
       .filter((move) => Number.isFinite(move.studs))
       .toSorted((a, b) => a.studs - b.studs),
-    moves.lines,
-    moves.offTables,
+    moves,
   );
 }
 
@@ -1387,6 +1408,7 @@ export function placementIssues(
     const crossing = outlineSeamIssue(ctx, key, label, [outline], {
       outlines: placement.run ?? [outline],
       footing: null,
+      keepsConnections: null,
     });
     if (crossing) out.push(crossing);
   } else {
@@ -1407,6 +1429,7 @@ export function placementIssues(
       const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
         outlines: carried.outlines,
         footing: carried.bodyBox,
+        keepsConnections: placement.keepsConnections ?? null,
       });
       if (crossing) out.push(crossing);
     }

@@ -278,6 +278,7 @@ function everyCellOfOneInstance(cells: number): InstanceFooting {
 }
 
 function partCells(part: PartShapeAsset, shift: Vec3): PlaceableCells {
+  if (part.cells) return modelCells(part.cells, shift, part.id);
   const cellX0 = wholeCells(part.boundsMin[0], `${part.id} min x`);
   const cellZ0 = wholeCells(part.boundsMin[2], `${part.id} min z`);
   const width = wholeCells(part.boundsMax[0], `${part.id} max x`) - cellX0;
