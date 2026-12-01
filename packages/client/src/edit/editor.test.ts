@@ -13603,6 +13603,54 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
   );
 }, 120_000);
 
+it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.chooseItem(null);
+  const laid = editor
+    .dump()
+    .laidTrack.map(({ ref, position, heading }) => ({ ref, position, heading }));
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const older = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.ref === "ldraw:3811" ? { ...placement, ref: "ldraw:262" } : placement,
+    ),
+    track: shard.track.map((record) =>
+      record.ref === "ldraw:74746" ? { ...record, ref: "ldraw:2865" } : record,
+    ),
+  }));
+
+  const reopened = await editor.importWorld(
+    repository.packArchive({ ...archive.value, shards: older }),
+  );
+
+  expect({
+    reopened,
+    placed: posesOf(editor),
+    laid: editor.dump().laidTrack.map(({ ref, position, heading }) => ({ ref, position, heading })),
+    note: editor.snapshot().loadNote,
+  }).toEqual({
+    reopened: true,
+    placed: [`${BASEPLATE} 0,0 y0`],
+    laid,
+    note: "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],

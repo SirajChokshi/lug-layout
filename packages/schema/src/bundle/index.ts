@@ -561,6 +561,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
@@ -865,6 +873,7 @@ export const PartShape = v.object({
   topSurface: v.optional(PartTopSurface),
   outline: v.optional(PlanOutline),
   cells: v.optional(ModelFileCells),
+  movedFrom: v.optional(v.array(v.string())),
 });
 export type PartShape = v.InferOutput<typeof PartShape>;
 

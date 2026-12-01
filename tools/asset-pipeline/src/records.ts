@@ -73,6 +73,7 @@ function partShape(
     ...(rolling ? { rolling } : {}),
     ...(topSurface ? { topSurface } : {}),
     ...(outline ? { outline } : {}),
+    ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
   };
 }
 

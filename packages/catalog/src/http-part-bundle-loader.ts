@@ -794,6 +794,7 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
     ...(cells ? { cells } : {}),
+    ...(shape.movedFrom ? { movedFrom: shape.movedFrom } : {}),
   };
 }
 

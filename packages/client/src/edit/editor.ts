@@ -627,6 +627,7 @@ export interface EditorSnapshot
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
+  readonly loadNote: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -942,6 +943,10 @@ function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
     }),
     first,
   );
+}
+
+function partNumber(ref: string): string {
+  return ref.slice(ref.indexOf(":") + 1);
 }
 
 function standsOnTable(model: PlacedModel): boolean {
@@ -1712,6 +1717,7 @@ export class Editor implements IEditor, IEditedWorld {
     unsavedEdits: false,
     catalogError: null,
     frameRefusal: null,
+    loadNote: null,
     coldStartMs: null,
     modelImport: null,
     studChecks: 0,
@@ -7519,6 +7525,7 @@ export class Editor implements IEditor, IEditedWorld {
       allowThirdParty,
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),
+      loadNote: this.movedNote(stored.shards),
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
@@ -7588,6 +7595,28 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (issues.length > 0) return { ok: false, issues };
     return { ok: true, value: { world, handles: handles.value, consists: poses } };
+  }
+
+  private movedNote(shards: StoredContents["shards"]): string | null {
+    const moved = new Map<string, string>();
+    const track = this.trackWorld.drawing();
+    for (const shard of shards) {
+      for (const { ref } of shard.placements) {
+        const to = this.catalog.movedRef(ref);
+        if (to !== null) moved.set(ref, to);
+      }
+      for (const { ref } of shard.track) {
+        const to = track?.movedPieceId(ref) ?? null;
+        if (to !== null) moved.set(ref, to);
+      }
+    }
+    if (moved.size === 0) return null;
+    return [...moved]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(
+        ([from, to]) => `${partNumber(from)} is now ${partNumber(to)} (moved in the LDraw library)`,
+      )
+      .join("; ");
   }
 
   private trainVehicle(
