@@ -13,6 +13,7 @@ import {
 } from "@brr/catalog";
 import {
   ConnectionSolver,
+  HoleBridges,
   LatticeStudFinder,
   SnapMating,
   SnapShapes,
@@ -85,6 +86,7 @@ import { TrainPlay } from "./play/train-play.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
+import { HolePins } from "./edit/hole-pins.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
@@ -97,6 +99,8 @@ import {
   COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
+  HOLE_BRIDGES,
+  HOLE_PINS,
   LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
   STUD_CLEARANCE,
@@ -224,6 +228,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(HOLE_PINS).to(HolePins).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -251,6 +256,9 @@ const clientModule = new ContainerModule(({ bind }) => {
           ),
         ),
     )
+    .inSingletonScope();
+  bind(HOLE_BRIDGES)
+    .toDynamicValue((context) => new HoleBridges(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(STUD_CLEARANCE).to(StudClearance).inSingletonScope();
   bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();

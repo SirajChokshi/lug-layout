@@ -7715,6 +7715,131 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
+const PIN_HOLE_MODULE = "pin-hole-module.ldr";
+const PIN_HOLE_MODULE_TEXT = [
+  "0 Module with empty Technic holes at two edges",
+  `0 Name: ${PIN_HOLE_MODULE}`,
+  "0 Author: Brick Railroad tests",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "",
+].join("\n");
+
+function pinHint(editor: IEditor, frame: () => Promise<void>) {
+  return vi.waitFor(
+    async () => {
+      await settledHover(editor, frame);
+      const hint = toolHints(editor.snapshot()).detail ?? "";
+      expect(hint).toContain(" to join ");
+      return hint;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
+
+it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
+  const { editor, backend, frame, container } = await startMilsEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  editor.setPlacementMode("precise");
+  backend.aim(640, 60);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const offTheHoles = toolHints(editor.snapshot()).detail;
+  editor.setPlacementMode("assist");
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await pinHint(editor, frame);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const placed = groupedPoses(editor);
+  const undoDepth = editor.snapshot().history.undoDepth;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  editor.undo(0);
+  const undone = groupedPoses(editor);
+  editor.redo(0);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  const firstDeleted = { poses: groupedPoses(editor), refusal: editor.snapshot().lastRefusal };
+  selectAt(editor, backend, 640, 0);
+  editor.deleteSelection(0);
+
+  const pin = placed.find((line) => !line.startsWith(module))?.split(" ")[0] ?? "";
+  expect({
+    offTheHoles,
+    hint,
+    pose,
+    placed,
+    undoDepth,
+    parts: shoppingLines(bom.shopping?.asParts),
+    undone,
+    firstDeleted,
+    allDeleted: groupedPoses(editor),
+  }).toEqual({
+    offTheHoles: "Precise · 0°",
+    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × Technic Pin with Friction and Slots to join ${PIN_HOLE_MODULE}`,
+    pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
+    placed: [
+      `${module} 0,0 in none`,
+      `${module} 640,0 in 0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
+    ].toSorted(),
+    undoDepth: 2,
+    parts: [
+      ["models", [[PIN_HOLE_MODULE, 2, 5]]],
+      ["parts", [["2780 Technic Pin with Friction and Slots, Black", 6, 1]]],
+    ],
+    undone: [`${module} 0,0 in none`],
+    firstDeleted: {
+      poses: [`${module} 640,0 in 0`, ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`)].toSorted(),
+      refusal: null,
+    },
+    allDeleted: [],
+  });
+}, 120_000);
+
+it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const before = editor.snapshot().placements;
+  await chosen(editor, module);
+  editor.rotate(0, 1);
+  editor.rotate(0, 1);
+  backend.aim(-680, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const pins = groupedPoses(editor)
+    .filter((line) => !line.startsWith(module))
+    .map((line) => line.split(" ").slice(1).join(" "));
+
+  expect({ hint, pose, added: editor.snapshot().placements - before, pins }).toEqual({
+    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds 6 × Technic Pin with Friction and Slots to join ${MY_MILS_STRAIGHT}`,
+    pose: { x: -640, z: 0, yPlates: 0, rot: 2 },
+    added: 7,
+    pins: PIN_COLUMNS.map((z) => `-320,${z} in 0`).toSorted(),
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);

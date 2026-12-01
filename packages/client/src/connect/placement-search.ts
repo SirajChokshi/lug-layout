@@ -15,11 +15,14 @@ import {
   axisDimension,
   firstOverlapFrom,
   ModelConnectors,
+  type BridgeShafts,
   type CellParts,
   type CellVolumes,
   type ConnectionSolver,
   type ConnectorTable,
   type FootprintGrid,
+  type HoleBridgeReport,
+  type HoleBridges,
   type LatticePose,
   type OverlapHit,
   type PartInstances,
@@ -31,7 +34,7 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
+import { CONNECTION_SOLVER, HOLE_BRIDGES, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { MateZones, copyBlocker, type OwnerOrder, type PlacedParts } from "./mate-zones.ts";
 import { placementBefore } from "./placement-order.ts";
@@ -152,6 +155,8 @@ export interface IPlacementSearch {
   advance(ticket: number, deadlineMs: number): SearchStep;
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
+  useShafts(shafts: BridgeShafts): void;
+  bridges(model: ModelConnectors, pose: LatticePose, out: HoleBridgeReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
@@ -502,6 +507,7 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
+    @inject(HOLE_BRIDGES) private readonly holeBridges: HoleBridges,
   ) {}
 
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
@@ -571,6 +577,7 @@ export class PlacementSearch implements IPlacementSearch {
     const row = this.volumes.add(placement, grid, bounds.cellX0, bounds.cellZ0, yLdu);
     this.edits++;
     this.solver.insert(model, at, placement);
+    this.holeBridges.insert(model, at, placement);
     this.studClearance.add(placement, studs, at);
     const vertical = this.verticalBox.measure(model, at);
     const placed: Placed = {
@@ -601,6 +608,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.grids.release(placed.volumes, placed.pose.rot, placed.grid);
     this.studClearance.remove(placement);
     this.solver.remove(placed.model, placed.pose, placement);
+    this.holeBridges.remove(placement);
     this.placed.delete(placement);
     this.records[placement] = undefined;
   }
@@ -609,6 +617,7 @@ export class PlacementSearch implements IPlacementSearch {
     if (this.placed.size > 0) {
       this.volumes.clear();
       this.solver.clear();
+      this.holeBridges.clear();
       this.studClearance.clear();
       this.placed.clear();
       this.grids.clear();
@@ -728,7 +737,7 @@ export class PlacementSearch implements IPlacementSearch {
     pose.z = window.z;
     pose.yPlates = window.yPlates;
     pose.rot = window.rot;
-    this.chooseAt(out, pose, this.solver.votes(model, pose));
+    this.chooseAt(out, pose, this.solver.votes(model, pose) + this.bridged(model, pose));
     out.walked++;
     out.accepted = false;
     if (pose.yPlates < tableYPlates) return;
@@ -912,7 +921,9 @@ export class PlacementSearch implements IPlacementSearch {
         counted.x = window.x + dx;
         counted.z = window.z + dz;
         const slot = memo.slot(counted.x, counted.z, yPlates, rot);
-        if (memo.dense[slot] === UNKNOWN) memo.dense[slot] = this.solver.denseVotes(model, counted);
+        if (memo.dense[slot] === UNKNOWN) {
+          memo.dense[slot] = this.solver.denseVotes(model, counted) + this.bridged(model, counted);
+        }
       }
     }
   }
@@ -963,6 +974,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       if (axis !== undefined && bearsAcrossItsAxis(axis)) carried = true;
     }
+    if (!carried && this.bridged(model, pose) > 0) carried = true;
     if (!carried) return HANGS;
     return pressesUp ? RESTS_PRESSING_UP : RESTS;
   }
@@ -1115,6 +1127,19 @@ export class PlacementSearch implements IPlacementSearch {
 
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.solver.evaluate(model, pose, out);
+  }
+
+  useShafts(shafts: BridgeShafts): void {
+    this.holeBridges.useShafts(shafts);
+    this.edits++;
+  }
+
+  bridges(model: ModelConnectors, pose: LatticePose, out: HoleBridgeReport): void {
+    this.holeBridges.report(model, pose, out, this.bystands);
+  }
+
+  private bridged(model: ModelConnectors, pose: LatticePose): number {
+    return this.holeBridges.count(model, pose, this.bystands);
   }
 
   revision(): number {

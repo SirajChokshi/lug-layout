@@ -1,8 +1,10 @@
 use super::{
-    FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    FaceSection, Gender, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
+    FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use crate::identify::SIXTEENTHS_PER_LDU;
+
+const DIMENSIONS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -21,6 +23,7 @@ struct Reading {
 struct SnapSection {
     span: f64,
     size: f64,
+    flare: bool,
     male: Reading,
     female: Reading,
 }
@@ -109,6 +112,7 @@ impl SnapShape {
             SnapSection {
                 span: section.length,
                 size: section.size,
+                flare,
                 male,
                 female,
             }
@@ -204,6 +208,69 @@ fn radii_agree(male: f64, female: f64) -> bool {
     male == FINGER_RADIUS_UNSTATED || female == FINGER_RADIUS_UNSTATED || male == female
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FacePose {
+    pub sixteenths: [i32; DIMENSIONS],
+    pub direction: u8,
+}
+
+impl FacePose {
+    fn dimension(self) -> Option<usize> {
+        let dimension = usize::from(self.direction >> 1);
+        (dimension < DIMENSIONS).then_some(dimension)
+    }
+
+    fn sign(self) -> i64 {
+        if self.direction & 1 == 0 {
+            1
+        } else {
+            -1
+        }
+    }
+}
+
+pub fn axial_offset(male: FacePose, female: FacePose) -> Option<i64> {
+    let dimension = male.dimension()?;
+    if female.direction != male.direction ^ 1 {
+        return None;
+    }
+    let coaxial = (0..DIMENSIONS)
+        .filter(|&k| k != dimension)
+        .all(|k| male.sixteenths[k] == female.sixteenths[k]);
+    coaxial.then(|| {
+        (i64::from(female.sixteenths[dimension]) - i64::from(male.sixteenths[dimension]))
+            * male.sign()
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedFace<'s> {
+    pub gender: Gender,
+    pub pose: FacePose,
+    pub shape: &'s SnapShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Engagement {
+    pub offset_sixteenths: i64,
+    pub squeezed: bool,
+}
+
+pub fn engagement(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<Engagement> {
+    let (male, female) = match (a.gender, b.gender) {
+        (Gender::Male, Gender::Female) => (a, b),
+        (Gender::Female, Gender::Male) => (b, a),
+        _ => return None,
+    };
+    let offset = axial_offset(male.pose, female.pose)?;
+    let mate = Mate::new(male.shape, female.shape);
+    let engaged = i32::try_from(offset).is_ok_and(|at| mate.offsets().contains(at));
+    engaged.then(|| Engagement {
+        offset_sixteenths: offset,
+        squeezed: mate.squeezes_at(offset),
+    })
+}
+
 pub struct Mate<'s> {
     male: &'s SnapShape,
     female: &'s SnapShape,
@@ -245,6 +312,39 @@ impl<'s> Mate<'s> {
             }
         }
         engaged
+    }
+
+    pub fn squeezes_at(&self, offset_sixteenths: i64) -> bool {
+        let offset = offset_sixteenths as f64 / f64::from(SIXTEENTHS_PER_LDU);
+        let female_end = offset + self.female.length;
+        let mut male_from = 0.0;
+        for male in &self.male.sections {
+            let male_to = male_from + male.span;
+            let within = male_to > offset && male_from < female_end;
+            if within && male.flare && self.squeezed(male, offset, male_to) {
+                return true;
+            }
+            male_from = male_to;
+        }
+        false
+    }
+
+    fn squeezed(&self, male: &SnapSection, offset: f64, reach: f64) -> bool {
+        let relaxed = Reading {
+            code: male.male.code,
+            size: male.size,
+        };
+        let mut female_from = offset;
+        for female in &self.female.sections {
+            if female_from >= reach {
+                break;
+            }
+            if containment(relaxed, female.female) == Fit::Misfit {
+                return true;
+            }
+            female_from += female.span;
+        }
+        false
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {

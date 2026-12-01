@@ -9,6 +9,7 @@ mod primitive;
 mod profile;
 mod records;
 mod shadow;
+mod shapes;
 mod solid;
 
 use std::collections::{HashMap, HashSet};
@@ -27,7 +28,10 @@ pub use faces::{
 pub use inferred::{
     EntranceClosure, Inference, InferredFeatures, Openness, SectionVocabulary, Uninferred,
 };
-pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
+pub use mating::{
+    axial_offset, engagement, EngagedOffsets, Engagement, FacePose, Mate, PosedFace, ShapeError,
+    SnapShape,
+};
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
 pub use records::{
@@ -35,6 +39,7 @@ pub use records::{
     PartRecords, PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
+pub use shapes::{ShapeId, ShapeSet};
 
 const UNIT_SCALE_TOLERANCE: f64 = 1e-3;
 const ROTATION_DUST: f64 = 1e-9;

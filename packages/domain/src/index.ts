@@ -541,6 +541,21 @@ export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
 export {
+  BridgeShafts,
+  HoleBridgeReport,
+  HoleBridges,
+  NO_BRIDGE_SHAFTS,
+  NO_SHAFT,
+  ROTATION_INTS,
+  isPinHole,
+  rotationTaking,
+  shaftOf,
+  type Shaft,
+  type ShaftPair,
+  type ShaftPart,
+  type SkipOwner,
+} from "./connect/hole-bridges.ts";
+export {
   NO_TECHNIC_ITEM,
   TECHNIC_BOX_FLOATS,
   TECHNIC_WAIVER_INTS,

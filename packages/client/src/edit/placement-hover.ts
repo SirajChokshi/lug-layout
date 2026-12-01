@@ -33,6 +33,12 @@ export interface HoverMateCount {
   readonly inferred: number;
 }
 
+export interface HoverBridgeCount {
+  readonly pin: string | null;
+  readonly holes: number;
+  readonly partners: ReadonlyArray<PlacedModelView>;
+}
+
 export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
@@ -66,6 +72,7 @@ export interface PlacementHover {
   readonly hit: HoverRefusalHit | null;
   readonly mates: ReadonlyArray<HoverMateCount>;
   readonly joints: number;
+  readonly bridges: ReadonlyArray<HoverBridgeCount>;
   readonly lifted: boolean;
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;
@@ -88,4 +95,10 @@ export function distinctJoints(
     for (const joint of mate.jointIds) seen.add(joint);
   }
   return seen.size;
+}
+
+export function fittedBridges(bridges: ReadonlyArray<HoverBridgeCount>): number {
+  let holes = 0;
+  for (const bridge of bridges) if (bridge.pin !== null) holes += bridge.holes;
+  return holes;
 }

@@ -5,6 +5,7 @@ members = [
   "crates/brick-compile-cli",
   "crates/brick-compile-wasm",
   "crates/brick-layout",
+  "crates/brick-pins",
 ]
 
 [workspace.package]
@@ -15,6 +16,7 @@ publish = false
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.133"
 brick-compile = { path = "crates/brick-compile" }
+brick-layout = { path = "crates/brick-layout" }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }

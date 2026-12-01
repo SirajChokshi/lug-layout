@@ -14,6 +14,7 @@ import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
 import type {
   AssistNeighbourhood,
+  HoverBridgeCount,
   HoverMateCount,
   HoverRefusalHit,
   MagnetOffset,
@@ -45,6 +46,7 @@ export interface LiftOffer {
 
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -393,6 +395,7 @@ export class AssistSession {
       hit: lifting ? null : hit,
       mates,
       joints,
+      bridges: this.host.bridgeCounts(connected, pose),
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
