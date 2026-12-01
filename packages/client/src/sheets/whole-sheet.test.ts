@@ -110,7 +110,7 @@ const SHEET: PlanSheet = {
   partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
   verdict: {
     buildable: false,
-    issues: 1,
+    issues: { errors: 1, warnings: 0 },
     unmeasured: 2,
     notChecked: ["Open and unjoined track ends (#47)"],
     unchecked: null,

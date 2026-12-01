@@ -28,6 +28,7 @@ import {
 } from "@brr/client";
 import type { KitLibrary } from "@brr/schema/world";
 import { downloadBlob } from "./download.ts";
+import { ImportPipelineRows } from "./import-report.tsx";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
@@ -563,12 +564,12 @@ function studs(ldu: number): string {
   return integer.format(ldu / STUD_LDU);
 }
 
-function itemsText(snapshot: EditorSnapshot, items: ReadonlyArray<string>): string {
+function itemsText(labels: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
-  for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
   const listed = [...counts]
     .toSorted(([, a], [, b]) => b - a)
-    .map(([item, count]) => `${count > 1 ? `${count} × ` : ""}${itemLabel(snapshot, item)}`);
+    .map(([label, count]) => `${count > 1 ? `${count} × ` : ""}${label}`);
   const more = listed.length - LISTED_ITEMS;
   return [...listed.slice(0, LISTED_ITEMS), ...(more > 0 ? [`${more} more`] : [])].join(", ");
 }
@@ -579,18 +580,12 @@ function lowestPlates(members: ReadonlyArray<SelectionItemView>): number {
   );
 }
 
-function TrainFacts({
-  snapshot,
-  train,
-}: {
-  readonly snapshot: EditorSnapshot;
-  readonly train: TrainSelectionView;
-}) {
+function TrainFacts({ train }: { readonly train: TrainSelectionView }) {
   return (
     <dl>
       <div>
         <dt>Train</dt>
-        <dd>{itemLabel(snapshot, train.item)}</dd>
+        <dd>{train.label}</dd>
       </div>
       <div>
         <dt>Stands</dt>
@@ -689,10 +684,7 @@ export function SelectionPanel({
     onClick: (event: { readonly timeStamp: number }) => onEditorAction(id, event.timeStamp),
   });
   const size = `${studs(box.maxX - box.minX)} × ${studs(box.maxZ - box.minZ)} studs`;
-  const items = itemsText(
-    snapshot,
-    members.map((member) => member.item),
-  );
+  const items = itemsText(members.map((member) => member.label));
   const owner = pivotStuds
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
     : primary.item;
@@ -701,7 +693,7 @@ export function SelectionPanel({
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
       {primary.kind === "train" ? (
-        <TrainFacts snapshot={snapshot} train={primary} />
+        <TrainFacts train={primary} />
       ) : (
         <>
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
@@ -1003,6 +995,7 @@ export function EditorHud({
         <h3>Go to a lattice point</h3>
         <GoTo editor={editor} />
       </section>
+      {snapshot.modelImport?.report && <ImportPipelineRows report={snapshot.modelImport.report} />}
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
       <RoadJoins snapshot={snapshot} />

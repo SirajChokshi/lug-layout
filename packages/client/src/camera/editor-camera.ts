@@ -1,5 +1,4 @@
 import { roomRect, type LduRect } from "@brr/domain";
-import { chunkOf } from "@brr/math";
 import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -52,7 +51,7 @@ export interface IEditorCamera {
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
-  targetChunk(): { readonly chunkX: number; readonly chunkZ: number };
+  target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
@@ -257,8 +256,8 @@ export class EditorCamera implements IEditorCamera {
     return this.view.planLduPerPx();
   }
 
-  targetChunk(): { readonly chunkX: number; readonly chunkZ: number } {
-    return { chunkX: chunkOf(this.view.targetX()), chunkZ: chunkOf(this.view.targetZ()) };
+  target(): { readonly x: number; readonly z: number } {
+    return { x: this.view.targetX(), z: this.view.targetZ() };
   }
 
   savedView(): SavedViewV1 {

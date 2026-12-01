@@ -116,7 +116,13 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     ramps: [],
     placements,
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
-    verdict: { buildable: true, issues: 0, unmeasured: 0, notChecked: [], unchecked: null },
+    verdict: {
+      buildable: true,
+      issues: { errors: 0, warnings: 0 },
+      unmeasured: 0,
+      notChecked: [],
+      unchecked: null,
+    },
     disclaimer: "Not affiliated with any brick maker.",
   };
 }
