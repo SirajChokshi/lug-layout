@@ -505,7 +505,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(WORLD_SESSION) private readonly worldSession: Pick<IWorldSession, "view">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingOn">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
-    @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tablesAt">,
+    @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tableRegions">,
   ) {}
 
   start(): ReadonlyArray<CatalogItemView> {
@@ -628,7 +628,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.showGhost(null);
       return null;
     }
-    this.aimTables(track, hitX, hitZ);
+    this.aimTables(track);
     const snap = this.snapHeld(track, held, hitX, hitZ, latticeX, latticeZ);
     const blocked = this.heldBlock(track, held, snap);
     if (snap !== held.snap || blocked !== held.blocked) {
@@ -654,7 +654,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (readOnly) extension.drop();
     const hovered = hovering ? track.endNear(hitX, hitZ, null) : null;
     extension.focusOn(readOnly ? null : hovered);
-    this.aimTables(track, hitX, hitZ);
+    this.aimTables(track);
     return this.paint(track);
   }
 
@@ -684,7 +684,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return this.view();
     track.moveDrag(hitX, hitZ);
-    this.aimTables(track, hitX, hitZ);
+    this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
     if (target !== this.dragEndsFor) {
@@ -1184,8 +1184,8 @@ export class TrackEditSession implements ITrackEditSession {
     return this.view();
   }
 
-  private aimTables(track: TrackDrawing, hitX: number, hitZ: number): void {
-    track.aimTables(this.plans.tablesAt(hitX, hitZ));
+  private aimTables(track: TrackDrawing): void {
+    track.aimTables(this.plans.tableRegions());
   }
 
   private showTrackGhost(track: TrackDrawing): void {

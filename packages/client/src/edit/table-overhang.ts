@@ -26,6 +26,7 @@ import type { WorldBox } from "@brr/render";
 
 export type OutlineAt = (catalogIndex: number, pose: Pose16) => TrackOutline;
 
+const NO_REGIONS: ReadonlyArray<PlanRegionContext> = [];
 const BOUND_MARGIN_LDU = 1;
 const LOCAL_MIN_X = 0;
 const LOCAL_MIN_Z = 1;
@@ -33,11 +34,12 @@ const LOCAL_MAX_X = 2;
 const LOCAL_MAX_Z = 3;
 
 export class TableOverhang {
-  private tables: PlanRegionContext | null = null;
+  private regions: ReadonlyArray<PlanRegionContext> = NO_REGIONS;
   private changes = 0;
   private readonly scratch = new CoverageScratch();
   private readonly box = new Float64Array(BOX_STRIDE);
   private readonly bound = new Float64Array(BOX_STRIDE);
+  private boundFor: Pose16 | null = null;
   private readonly localBounds = new Map<number, Float64Array>();
 
   constructor(private readonly outlineAt: OutlineAt) {}
@@ -46,16 +48,19 @@ export class TableOverhang {
     return this.changes;
   }
 
-  aim(tables: PlanRegionContext | null): boolean {
-    if (tables === this.tables) return false;
-    this.tables = tables;
+  get active(): boolean {
+    return this.regions.length > 0;
+  }
+
+  aim(regions: ReadonlyArray<PlanRegionContext>): boolean {
+    if (regions === this.regions) return false;
+    this.regions = regions;
     this.changes++;
     return true;
   }
 
   overhangs(box: WorldBox, catalogIndex: number, pose: Pose16): boolean {
-    const tables = this.tables;
-    if (tables === null) return false;
+    const { regions } = this;
     const at = this.box;
     at[BOX_MIN_X] = box.minX;
     at[BOX_MIN_Y] = box.minY;
@@ -63,20 +68,30 @@ export class TableOverhang {
     at[BOX_MAX_X] = box.maxX;
     at[BOX_MAX_Y] = box.maxY;
     at[BOX_MAX_Z] = box.maxZ;
-    if (!placementInside(tables, at, 0)) return false;
-    if (this.boundOnTables(tables, catalogIndex, pose)) return false;
-    return trackOffTables(tables, at, 0, this.outlineAt(catalogIndex, pose), this.scratch);
+    this.boundFor = null;
+    let outline: TrackOutline | null = null;
+    for (let r = 0; r < regions.length; r++) {
+      const region = regions[r];
+      if (region === undefined || !placementInside(region, at, 0)) continue;
+      if (this.boundOnTables(region, catalogIndex, pose)) continue;
+      outline ??= this.outlineAt(catalogIndex, pose);
+      if (trackOffTables(region, at, 0, outline, this.scratch)) return true;
+    }
+    return false;
   }
 
-  private boundOnTables(tables: PlanRegionContext, catalogIndex: number, pose: Pose16): boolean {
-    const local = this.localBound(catalogIndex, pose.heading);
-    const { x, z } = zeta16ToStuds(pose.position);
+  private boundOnTables(region: PlanRegionContext, catalogIndex: number, pose: Pose16): boolean {
     const bound = this.bound;
-    bound[BOX_MIN_X] = x * STUD_LDU + (local[LOCAL_MIN_X] ?? Number.NaN) - BOUND_MARGIN_LDU;
-    bound[BOX_MIN_Z] = z * STUD_LDU + (local[LOCAL_MIN_Z] ?? Number.NaN) - BOUND_MARGIN_LDU;
-    bound[BOX_MAX_X] = x * STUD_LDU + (local[LOCAL_MAX_X] ?? Number.NaN) + BOUND_MARGIN_LDU;
-    bound[BOX_MAX_Z] = z * STUD_LDU + (local[LOCAL_MAX_Z] ?? Number.NaN) + BOUND_MARGIN_LDU;
-    return uncoveredPieces(tables.coverage, bound, 0, this.scratch) === 0;
+    if (this.boundFor !== pose) {
+      const local = this.localBound(catalogIndex, pose.heading);
+      const { x, z } = zeta16ToStuds(pose.position);
+      bound[BOX_MIN_X] = x * STUD_LDU + (local[LOCAL_MIN_X] ?? Number.NaN) - BOUND_MARGIN_LDU;
+      bound[BOX_MIN_Z] = z * STUD_LDU + (local[LOCAL_MIN_Z] ?? Number.NaN) - BOUND_MARGIN_LDU;
+      bound[BOX_MAX_X] = x * STUD_LDU + (local[LOCAL_MAX_X] ?? Number.NaN) + BOUND_MARGIN_LDU;
+      bound[BOX_MAX_Z] = z * STUD_LDU + (local[LOCAL_MAX_Z] ?? Number.NaN) + BOUND_MARGIN_LDU;
+      this.boundFor = pose;
+    }
+    return uncoveredPieces(region.coverage, bound, 0, this.scratch) === 0;
   }
 
   private localBound(catalogIndex: number, heading: number): Float64Array {

@@ -2184,8 +2184,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.lastGhost;
   }
 
-  aimTables(tables: PlanRegionContext | null): boolean {
-    return this.overhang.aim(tables);
+  aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
+    return this.overhang.aim(regions);
   }
 
   get tablesVersion(): number {
@@ -2214,7 +2214,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let i = kept; i < count; i++) {
       const move = moves[i];
       const piece = placed[i];
-      if (!move || !piece) {
+      if (!move || !piece || !this.overhang.active) {
         verdicts[i] = 0;
         continue;
       }
@@ -2874,6 +2874,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const pose = composePose16(placement, local);
       const over =
         !refused &&
+        this.overhang.active &&
         this.overhang.overhangs(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose);
       if (over) overhangs++;
       colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;

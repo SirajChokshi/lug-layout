@@ -11082,8 +11082,9 @@ const STROKE_STRAIGHTS = 8;
 const TABLE_BACK_LDU = -1280;
 const DEEP_TABLE: LduRect = { minX: -640, minZ: TABLE_BACK_LDU, maxX: 1280, maxZ: 120 };
 const SHALLOW_TABLE: LduRect = { minX: 1280, minZ: TABLE_BACK_LDU, maxX: 4480, maxZ: 40 };
+const OUT_OF_THE_ROOM: PlanPoint = [3840, 960];
 
-it("warns while track is drawn on from a user's own track file, extended or held over a table edge that those pieces would overhang the tables, marks them in the ghost, still lays them, and the plan then lists exactly those pieces", async () => {
+it("warns while track is drawn on from a user's own track file, extended or held over a table edge that the pieces the plan would hold would overhang the tables, wherever the cursor ends, marks them in the ghost, still lays them, and the plan then lists exactly those pieces", async () => {
   const { editor, backend, catalog, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const file = await importUserFile(
@@ -11100,9 +11101,9 @@ it("warns while track is drawn on from a user's own track file, extended or held
     const colors = backend.ghostColors.map((index) => catalog.colors().codeAt(index));
     return { title, detail, marked: colors.filter((code) => code !== ownColor).length };
   };
-  const drawn = () => {
+  const drawn = (to: PlanPoint = [strokeEnd, 0]) => {
     let preview = shown();
-    trackDrawer(editor, backend)([runEnd, 0], [strokeEnd, 0], () => {
+    trackDrawer(editor, backend)([runEnd, 0], to, () => {
       preview = shown();
     });
     return { ...preview, laid: editor.dump().laidTrack.length };
@@ -11117,6 +11118,10 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.undo(0);
   const { planId } = plans.drawTable(DEEP_TABLE);
   plans.drawTable(SHALLOW_TABLE);
+  const roomFront = plans.regionView(planId).room.maxZ;
+  const leftTheRoom = drawn(OUT_OF_THE_ROOM);
+  const listedLeavingTheRoom = overhanging(planId);
+  editor.undo(0);
   const onPlan = drawn();
   const listedAfterDrag = overhanging(planId);
   const nextPiece = shown();
@@ -11142,6 +11147,11 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(marked).toBeLessThan(laid);
   expect(detail).toBe(`${marked} pieces would overhang the tables`);
   expect(listedAfterDrag).toHaveLength(marked);
+  expect(OUT_OF_THE_ROOM[1]).toBeGreaterThan(roomFront);
+  expect(leftTheRoom.marked).toBeGreaterThan(0);
+  expect(leftTheRoom.marked).toBeLessThan(leftTheRoom.laid);
+  expect(leftTheRoom.detail).toBe(`${leftTheRoom.marked} pieces would overhang the tables`);
+  expect(listedLeavingTheRoom).toHaveLength(leftTheRoom.marked);
   expect({ nextPiece, held }).toEqual({
     nextPiece: {
       title: "Next piece: straight",

@@ -53,6 +53,7 @@ const DEEP_TABLE_EDGE_LDU = 120;
 const SHALLOW_TABLE_EDGE_LDU = 40;
 const TABLE_SEAM_X = 3200;
 const TABLE_END_X = 6400;
+const OFF_PLAN_Z = -9600;
 const DOUBLE_OVAL = "track-blueprint:double-oval:ldraw:74746";
 const P95 = 0.95;
 const MICROSECONDS_PER_MS = 1000;
@@ -390,6 +391,13 @@ function moves(): (i: number) => void {
       dragFrom(320, TABLE_EDGE_Z);
       return (i) => {
         aimAt(320 + (i % 61) * 97.3, TABLE_EDGE_Z + (i % 7) * 5.9);
+        editor.dragMove(0, 0);
+      };
+    case "drag-off-plan":
+      drawTablesAlongEdge();
+      dragFrom(320, OFF_PLAN_Z);
+      return (i) => {
+        aimAt(320 + (i % 23) * 97.3, OFF_PLAN_Z + (i % 7) * 41.9);
         editor.dragMove(0, 0);
       };
     case "held-table-edge":

@@ -121,7 +121,7 @@ export interface IPlanService {
   activePlanId(): string | null;
   tableTopY(): number;
   regionView(planId: string): PlanView;
-  tablesAt(x: number, z: number): PlanRegionContext | null;
+  tableRegions(): ReadonlyArray<PlanRegionContext>;
   insideCount(planId: string): number;
   issueCount(planId: string): number;
   joinedRoadCells(planId: string): number;
@@ -325,6 +325,8 @@ export class PlanService implements IPlanService {
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
   private changes = 0;
+  private regionContexts: ReadonlyArray<PlanRegionContext> = [];
+  private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
 
   constructor(@inject(SCENE_BACKEND) private readonly backend: ISceneBackend) {
@@ -378,15 +380,20 @@ export class PlanService implements IPlanService {
     return this.evaluation.context(this.indexOf(planId));
   }
 
-  tablesAt(x: number, z: number): PlanRegionContext | null {
+  tableRegions(): ReadonlyArray<PlanRegionContext> {
     const evaluation = this.evaluation;
-    for (let index = 0; index < evaluation.regionCount; index++) {
-      const ctx = evaluation.context(index);
-      const { room } = ctx;
-      if (ctx.tables.length === 0) continue;
-      if (room.minX <= x && x <= room.maxX && room.minZ <= z && z <= room.maxZ) return ctx;
+    const count = evaluation.regionCount;
+    const known = this.regionContexts;
+    let same = known.length === count;
+    for (let index = 0; same && index < count; index++) {
+      same = known[index] === evaluation.context(index);
     }
-    return null;
+    if (same) return this.tabledRegions;
+    const contexts: PlanRegionContext[] = [];
+    for (let index = 0; index < count; index++) contexts.push(evaluation.context(index));
+    this.regionContexts = contexts;
+    this.tabledRegions = contexts.filter((ctx) => ctx.tables.length > 0);
+    return this.tabledRegions;
   }
 
   insideCount(planId: string): number {
