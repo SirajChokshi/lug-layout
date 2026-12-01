@@ -3,6 +3,7 @@ import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { latticeCentre, unionBox, type LatticePoint } from "./group-transform.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
+import type { Lever } from "./track-pieces.ts";
 
 export interface ModelSelectionView {
   readonly kind: "model";
@@ -22,6 +23,7 @@ export interface TrackSelectionView {
   readonly yPlates: number;
   readonly heading: number;
   readonly box: WorldBox;
+  readonly lever: Lever | null;
 }
 
 export interface TrainSelectionView {
