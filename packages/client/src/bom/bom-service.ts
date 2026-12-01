@@ -102,6 +102,11 @@ export interface BomFiles {
   readonly plainCsv: string;
 }
 
+export interface BomTotals {
+  readonly parts: number;
+  readonly lines: number;
+}
+
 export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
@@ -109,6 +114,7 @@ export interface BillOfMaterials {
   readonly placements: number;
   readonly parts: number;
   readonly ldraw: ReadonlyArray<BomLine>;
+  readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
@@ -133,6 +139,12 @@ export interface IBomService {
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
+
+function totalsOf(lines: ReadonlyArray<ResolvedLine>): BomTotals {
+  let parts = 0;
+  for (const line of lines) parts += line.quantity;
+  return { parts, lines: lines.length };
+}
 
 function catalogViews(
   resolved: ReadonlyArray<ResolvedLine>,
@@ -171,6 +183,7 @@ export class BomService implements IBomService {
     const input = source.bomInput(scope);
     const { crosswalk, disclaimer } = await this.crosswalkOf(input.lod);
     const ldraw = input.counter.lines();
+    const resolved = resolveLines(ldraw, crosswalk);
     return {
       name: input.name,
       scope,
@@ -178,10 +191,11 @@ export class BomService implements IBomService {
       placements: input.placements,
       parts: input.counter.total(),
       ldraw,
+      listed: totalsOf(resolved),
       uncounted: input.uncounted,
       shopping: input.shopping,
       tables: input.tables,
-      ...catalogViews(resolveLines(ldraw, crosswalk), input.uncounted, crosswalk, disclaimer),
+      ...catalogViews(resolved, input.uncounted, crosswalk, disclaimer),
     };
   }
 
