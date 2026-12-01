@@ -1,0 +1,7 @@
+0 Bricks in odd colours
+0 Name: odd-colours.ldr
+0 Author: lug-layout import pass (generated)
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 9876 40 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 0x2FF00FF 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat
