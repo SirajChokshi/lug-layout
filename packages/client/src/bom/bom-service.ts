@@ -242,7 +242,7 @@ function shoppingWithoutSegments(
           : { ...line, partsEach: line.partsEach - notCounted / line.quantity };
       }),
     }));
-  return { asSets: counted(shopping.asSets), asParts: counted(shopping.asParts) };
+  return { ...shopping, asSets: counted(shopping.asSets), asParts: counted(shopping.asParts) };
 }
 
 function lsynthUncounted(line: LsynthLine): UncountedItem {

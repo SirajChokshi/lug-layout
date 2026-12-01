@@ -23,6 +23,7 @@ const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", impo
 const STRAIGHT = "ldraw:74746";
 const CURVE = "ldraw:74747";
 const PLASTIC_STRAIGHT = "ldraw:53401";
+const RIGHT_SWITCH = "ldraw:75541-f1";
 const BRICK_HEIGHT_LDU = 24;
 const ROOM_MM = 8000;
 const SEAM_LDU = 2000;
@@ -332,9 +333,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
   });
 });
 
-function offTable(limitMm: number): string {
-  return `trackOffTable: Train Track 9V Straight #1 overhangs the tables: part of its outline is more than ${limitMm} mm past the edge of every table.`;
+function offTable(limitMm: number, label = "Train Track 9V Straight #1"): string {
+  return `trackOffTable: ${label} overhangs the tables: part of its outline is more than ${limitMm} mm past the edge of every table.`;
 }
+
+const EDGE_TABLE: LduTable = { name: "Table", minX: 0, minZ: 0, maxX: 4000, maxZ: 2000 };
+const EDGE_STUDS = BigInt(EDGE_TABLE.maxX / 20);
 
 describe("track off the table, from each laid piece's outline and the plan's overhang limit", () => {
   const z = 1000;
@@ -350,6 +354,18 @@ describe("track off the table, from each laid piece's outline and the plan's ove
       outlineRows(straight(twoMillimetresShort, 2)),
       outlineRows(straight(twoMillimetresShort, 1)),
     ]).toEqual([[], [offTable(0)], [], [offTable(1)]]);
+  });
+
+  it("a straight whose end sits exactly on the table's outer edge, facing off it, stands on it though its joiner tabs reach past; a stud further out it overhangs", () => {
+    const onEdge = laidIn([EDGE_TABLE], studPose(EDGE_STUDS - 16n, 50n, EAST), [STRAIGHT]);
+    const past = laidIn([EDGE_TABLE], studPose(EDGE_STUDS - 15n, 50n, EAST), [STRAIGHT]);
+    expect(onEdge.drawing.footprintAt(0).box.maxX).toBeGreaterThan(EDGE_TABLE.maxX);
+    expect([outlineRows(onEdge), outlineRows(past)]).toEqual([[], [offTable(0)]]);
+  });
+
+  it("a 9V switch whose straight end sits on the edge still overhangs: its diverging leg reaches past that end's face", () => {
+    const plan = laidIn([EDGE_TABLE], studPose(EDGE_STUDS - 32n, 50n, EAST), [RIGHT_SWITCH]);
+    expect(outlineRows(plan)).toEqual([offTable(0, "Train Track 9V Switch Right Straight #1")]);
   });
 
   it("a straight entirely beyond the table says so", () => {
@@ -441,6 +457,16 @@ function wallAt(minX: number): LduTable {
   return { name: "wall", minX, minZ: 980, maxX: minX + 20, maxZ: 1000 };
 }
 
+function userRunFrom(x: bigint): ReadonlyArray<string> {
+  return outlineRows(
+    carriedIn([EDGE_TABLE], {
+      label: "my-9v-run.ldr",
+      start: studPose(x, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+    }),
+  );
+}
+
 describe("a model's own track, judged by its exact outlines like laid track", () => {
   it.each([
     ["two 9V straights", [STRAIGHT, STRAIGHT]],
@@ -513,6 +539,15 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       outlineRows(carriedIn(ABUTTING, { ...run, body: astride, footing: astride })),
       outlineRows(besideTheJoiner),
     ]).toEqual([[`seam: my-run.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM}`], []]);
+  });
+
+  it("a user's run of two 9V straights, like my-9v-run.ldr, whose end sits on the table's outer edge stands on it; a stud further out it overhangs", () => {
+    expect([userRunFrom(EDGE_STUDS - 32n), userRunFrom(EDGE_STUDS - 31n)]).toEqual([
+      [],
+      [
+        "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      ],
+    ]);
   });
 
   it("the model's own track over a table edge overhangs by its outline, and the rest of the model by its own box", () => {
