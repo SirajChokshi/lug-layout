@@ -32,6 +32,8 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-layout",
+ "lug-engine",
  "serde_json",
 ]
 

@@ -1,0 +1,167 @@
+import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import * as v from "valibot";
+
+const HIGH_WORD = 2 ** 32;
+const PROPOSAL_HEADER_WORDS = 2;
+const COMPLETION_WORDS = 18;
+const UNMET_WORDS = 4;
+
+const { values } = parseArgs({
+  options: {
+    root: { type: "string", default: "../.." },
+    native: { type: "string", default: "../../target/release/pins-parity" },
+    wasm: { type: "string", default: "../../packages/layout-wasm/dist/brick-layout.wasm" },
+  },
+});
+
+const Word = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(HIGH_WORD - 1));
+const Whole = v.pipe(v.number(), v.integer());
+const Triple = v.tuple([Whole, Whole, Whole]);
+const ParityCase = v.object({
+  name: v.string(),
+  parts: v.array(v.object({ key: Whole, words: v.array(Word) })),
+  placements: v.array(
+    v.object({ placement: Word, part: Whole, x: Whole, z: Whole, yPlates: Whole, rot: Word }),
+  ),
+  near: v.object({ min: Triple, max: Triple }),
+  out: v.array(Word),
+});
+type ParityCase = v.InferOutput<typeof ParityCase>;
+
+type Call = (...args: number[]) => number;
+
+class RawLayout {
+  private constructor(
+    private readonly memory: WebAssembly.Memory,
+    private readonly calls: Map<string, Call>,
+  ) {}
+
+  static async open(path: string): Promise<RawLayout> {
+    const module = new WebAssembly.Module(await readFile(path));
+    const instance = await WebAssembly.instantiate(module, {});
+    const memory = instance.exports["memory"];
+    if (!(memory instanceof WebAssembly.Memory)) throw new Error("the layout module has no memory");
+    const calls = new Map<string, Call>();
+    for (const [name, value] of Object.entries(instance.exports)) {
+      if (typeof value === "function") calls.set(name, value as Call);
+    }
+    return new RawLayout(memory, calls);
+  }
+
+  call(name: string, ...args: number[]): number {
+    const call = this.calls.get(name);
+    if (!call) throw new Error(`the layout module has no ${name}`);
+    return call(...args);
+  }
+
+  stageWords(words: ReadonlyArray<number>): number {
+    const at = this.call("brr_layout_words", words.length) >>> 0;
+    new Uint32Array(this.memory.buffer, at, words.length).set(words);
+    return words.length;
+  }
+
+  stageText(text: string): number {
+    const at = this.call("brr_layout_text", text.length) >>> 0;
+    const bytes = new Uint8Array(this.memory.buffer, at, text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    return text.length;
+  }
+
+  plugins(): ReadonlyArray<{ id: string; format: number }> {
+    const count = this.call("brr_layout_plugins");
+    if (count < 0) throw new Error(`the layout module answered ${count} for its plugins`);
+    const plugins = [];
+    for (let index = 0; index < count; index++) {
+      const length = this.call("brr_layout_plugin_id", index);
+      const at = this.call("brr_layout_text", length) >>> 0;
+      const id = String.fromCharCode(...new Uint8Array(this.memory.buffer, at, length));
+      plugins.push({ id, format: this.call("brr_layout_plugin_format", index) });
+    }
+    return plugins;
+  }
+
+  out(): Uint32Array {
+    const at = this.call("brr_layout_out") >>> 0;
+    const [completions = 0, unmet = 0] = new Uint32Array(
+      this.memory.buffer,
+      at,
+      PROPOSAL_HEADER_WORDS,
+    );
+    const length = PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + unmet * UNMET_WORDS;
+    return Uint32Array.from(new Uint32Array(this.memory.buffer, at, length));
+  }
+}
+
+function halves(key: number): [number, number] {
+  return [key % HIGH_WORD, Math.floor(key / HIGH_WORD)];
+}
+
+async function throughWasm(entry: ParityCase): Promise<Uint32Array> {
+  const layout = await RawLayout.open(values.wasm);
+  const plugins = layout.plugins();
+  if (!plugins.some((plugin) => plugin.id === "pins")) {
+    throw new Error("the layout module doesn't register pins");
+  }
+  for (const part of entry.parts) {
+    const loaded = layout.call(
+      "brr_layout_part_load",
+      ...halves(part.key),
+      layout.stageWords(part.words),
+    );
+    if (loaded < 0) throw new Error(`${entry.name}: part ${part.key} answered ${loaded}`);
+    for (const plugin of plugins) {
+      const id = layout.stageText(plugin.id);
+      const words = layout.stageWords(part.words);
+      const status = layout.call(
+        "brr_layout_plugin_load",
+        id,
+        ...halves(part.key),
+        words,
+        plugin.format,
+      );
+      if (status !== 0)
+        throw new Error(`${entry.name}: ${plugin.id} answered ${status} for part ${part.key}`);
+    }
+  }
+  for (const placed of entry.placements) {
+    const status = layout.call(
+      "brr_layout_place",
+      placed.placement,
+      ...halves(placed.part),
+      placed.x,
+      placed.z,
+      placed.yPlates,
+      placed.rot,
+    );
+    if (status !== 0)
+      throw new Error(`${entry.name}: placement ${placed.placement} answered ${status}`);
+  }
+  const completions = layout.call("brr_layout_propose", ...entry.near.min, ...entry.near.max);
+  if (completions < 0) throw new Error(`${entry.name}: propose answered ${completions}`);
+  return layout.out();
+}
+
+function firstDifference(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return i;
+  return -1;
+}
+
+const run = spawnSync(values.native, ["--root", values.root], { maxBuffer: 1 << 28 });
+if (run.status !== 0) throw new Error(`pins-parity failed: ${run.stderr.toString()}`);
+const entries = v.parse(v.array(ParityCase), JSON.parse(run.stdout.toString()));
+let different = 0;
+let words = 0;
+for (const entry of entries) {
+  const fromWasm = await throughWasm(entry);
+  const at = firstDifference(entry.out, fromWasm);
+  words += entry.out.length;
+  if (at >= 0) different++;
+  process.stdout.write(
+    `${at < 0 ? "same" : `DIFFERENT at word ${at}`}  ${entry.name}: ${entry.out[0] ?? 0} completions, ${entry.out[1] ?? 0} unmet, ${entry.out.length} words\n`,
+  );
+}
+process.stdout.write(`${entries.length} cases, ${words} words, ${different} different\n`);
+if (different > 0) process.exitCode = 1;

@@ -38,9 +38,7 @@ test("a user's module with empty Technic holes held beside a placed copy snaps w
   await editor.choose(module);
   const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
   await page.mouse.move(aim.sx, aim.sy);
-  await expect
-    .poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS })
-    .toContain(ADDS_PINS);
+  await expect.poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS }).toContain(ADDS_PINS);
   const held = (await editor.hoverIn("assist")).placement;
   await page.mouse.click(aim.sx, aim.sy);
   await editor.escape();
