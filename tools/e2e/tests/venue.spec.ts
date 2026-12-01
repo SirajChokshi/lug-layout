@@ -110,7 +110,6 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
   await editor.escape();
   await editor.goTo(PLAN_CORNER);
   await editor.chooseMode("plan");
-  await page.locator(".plan-panel > summary").click();
   await page.locator('[data-action="new-plan"]').click();
   await editor.drawTable(...TABLE);
   await editor.placeAt(booth.item, BOOTH_ON_THE_FRONT_EDGE);
