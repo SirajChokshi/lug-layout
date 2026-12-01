@@ -6,13 +6,13 @@ use num_bigint::BigInt;
 use serde_json::{json, Value};
 
 use crate::flatten::{StudReference, Triangle};
-use crate::lattice::STUD_LDU;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Exact, ExactVec3};
 use brick_math::identify::{
-    identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_TEN_THOUSANDTHS, SIXTEENTHS_PER_LDU,
-    TEN_THOUSANDTHS_PER_LDU,
+    identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU,
 };
+use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::STUD_LDU;
 
 const CELL: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const HALF_CELL: i64 = CELL / 2;

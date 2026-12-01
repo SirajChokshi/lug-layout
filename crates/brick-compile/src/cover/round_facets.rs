@@ -1,10 +1,12 @@
 use rustc_hash::FxHashMap;
 
-use crate::lattice::STUD_LDU;
 use crate::round::{place, plan_axes, PlacedRound, RoundShape, UnitShape};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, IDENTIFY_LDU};
 use brick_math::trig::planar_length;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 const VERTICAL: usize = 1;
 const CELL_LDU: f64 = STUD_LDU;

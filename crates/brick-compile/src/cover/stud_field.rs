@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 
 use super::{corner_box, inverse, world_box, CoverInstance, PartSolid, StudShape};
 use crate::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
-use crate::lattice::STUD_LDU;
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::planar_length;
+use brick_math::units;
+
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reading {

@@ -8,8 +8,9 @@ use crate::rail_scan::{
     level_scans_from_top, scan_line_along, top_rail_pair, Interval, ScanLine, TopRailPair,
 };
 use brick_math::exact::{Decimal, Exact, ExactRational};
+use brick_math::units;
 
-const STUD_LDU: i64 = 20;
+const STUD_LDU: i64 = units::STUD_LDU as i64;
 const MM_PER_LDU: &str = "0.4";
 const HALF: &str = "0.5";
 

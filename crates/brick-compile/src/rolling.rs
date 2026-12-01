@@ -5,8 +5,9 @@ use serde_json::{json, Value};
 
 use crate::flatten::Triangle;
 use brick_math::affine::Vec3;
-use brick_math::identify::{self, identifies, SIXTEENTHS_PER_LDU};
+use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const AXES: [usize; 3] = [0, 1, 2];
 
