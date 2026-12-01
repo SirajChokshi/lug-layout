@@ -13,6 +13,7 @@ import { ProjectedTransparentOrder } from "./projected-transparent-order.ts";
 const VIEW_KEY_FLOATS = 3 * MATRIX4_FLOATS;
 const PROJECTION_KEY_OFFSET = MATRIX4_FLOATS;
 const PARENT_KEY_OFFSET = 2 * MATRIX4_FLOATS;
+const NO_ITEM = -1;
 
 export class TransparentInstanceOrder {
   private readonly projection = new ProjectedTransparentOrder();
@@ -21,9 +22,11 @@ export class TransparentInstanceOrder {
   private readonly partSpheres: readonly [Sphere] = [new Sphere()];
   private readonly drawn: Uint8Array;
   private readonly worlds: Float64Array;
+  private readonly slotItems: Int32Array;
   private readonly viewKey = new Float64Array(VIEW_KEY_FLOATS);
   private orderedGeometry: BufferGeometry | null = null;
   private orderedCount = -1;
+  private changed = false;
 
   constructor(
     private readonly sourceMatrices: Float32Array,
@@ -33,6 +36,7 @@ export class TransparentInstanceOrder {
   ) {
     const capacity = sourceMatrices.length / MATRIX4_FLOATS;
     this.drawn = new Uint8Array(capacity);
+    this.slotItems = new Int32Array(capacity).fill(NO_ITEM);
     this.worlds = new Float64Array(capacity * MATRIX4_FLOATS);
     this.projection.reserve(capacity);
   }
@@ -43,7 +47,9 @@ export class TransparentInstanceOrder {
     const geometry = mesh.geometry;
     const count = mesh.count;
     const viewChanged = this.viewChanged(camera, mesh);
-    if (!viewChanged && geometry === this.orderedGeometry && count === this.orderedCount) return;
+    const reshaped = geometry !== this.orderedGeometry || count !== this.orderedCount;
+    if (!viewChanged && !reshaped) return;
+    if (reshaped) this.slotItems.fill(NO_ITEM);
     this.orderedGeometry = geometry;
     this.orderedCount = count;
     const sphere = geometry.boundingSphere;
@@ -53,17 +59,26 @@ export class TransparentInstanceOrder {
     const visible = this.projection.project(camera, this.worlds, this.partSpheres, count);
     this.drawn.fill(0, 0, count);
     const order = this.projection.visibleItems;
+    this.changed = false;
     let slot = 0;
     for (; slot < visible; slot++) {
       const item = order[slot] ?? 0;
       this.drawn[item] = 1;
-      this.copyInstance(item, slot);
+      this.place(item, slot);
     }
     for (let item = 0; item < count; item++) {
-      if (this.drawn[item] === 0) this.copyInstance(item, slot++);
+      if (this.drawn[item] === 0) this.place(item, slot++);
     }
+    if (!this.changed) return;
     this.matrices.needsUpdate = true;
     if (this.colors) this.colors.needsUpdate = true;
+  }
+
+  private place(item: number, slot: number): void {
+    if (this.slotItems[slot] === item) return;
+    this.slotItems[slot] = item;
+    this.copyInstance(item, slot);
+    this.changed = true;
   }
 
   private viewChanged(camera: Camera, mesh: InstancedMesh): boolean {
