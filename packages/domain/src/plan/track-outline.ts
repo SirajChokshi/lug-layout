@@ -394,6 +394,11 @@ function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
   return placed;
 }
 
+export interface SquareEnds {
+  readonly count: number;
+  readonly offsets: ReadonlyArray<number>;
+}
+
 export class TrackOutline {
   readonly minX: number;
   readonly minZ: number;
@@ -464,6 +469,22 @@ export class TrackOutline {
       if (this.endWithin(ends, e, along, seams, seam)) return true;
     }
     return false;
+  }
+
+  squareEnds(seams: Float64Array, seam: number): SquareEnds {
+    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+    const line = seams[seam + EDGE_LINE] ?? Number.NaN;
+    const across = alongX ? AT_Z : AT_X;
+    const ends = this.placedEnds();
+    let count = 0;
+    const offsets: number[] = [];
+    for (let e = 0; e < ends.heading.length; e++) {
+      if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
+      count++;
+      const at = 2 * e + across;
+      if (ends.exact[at] === 1) offsets.push(line - (ends.coordinates[at] ?? Number.NaN));
+    }
+    return { count, offsets };
   }
 
   private endWithin(
