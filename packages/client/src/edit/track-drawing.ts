@@ -238,6 +238,7 @@ export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
+const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
 const BETWEEN_CANDIDATES = 3;
 const REACH_CANDIDATES = 32;
@@ -962,6 +963,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
   private bomList: ReadonlyArray<TrackBomLine> | null = null;
   private endStudFloats: Float64Array | null = null;
+  private openEndKeys: Map<string, number[]> | null = null;
   private lastSnap: PieceSnap | null = null;
   private snapArrangementOf: TrackArrangement | null = null;
   private snapConnector = 0;
@@ -1404,6 +1406,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...lines.values()].filter(
       (line) => line.count > 0 || this.kitParts().some((k) => k.piece.part === line.piece),
     );
+  }
+
+  private openEndsAt(key: string): ReadonlyArray<number> {
+    let keyed = this.openEndKeys;
+    if (!keyed) {
+      keyed = new Map();
+      for (let index = 0; index < this.ends.length; index++) {
+        const open = this.ends[index];
+        if (!open) continue;
+        const at = endKeyOf(open, this.endPlates[index] ?? GROUND_PLATES);
+        const list = keyed.get(at);
+        if (list) list.push(index);
+        else keyed.set(at, [index]);
+      }
+      this.openEndKeys = keyed;
+    }
+    return keyed.get(key) ?? NO_OPEN_ENDS;
   }
 
   private endStuds(): Float64Array {
@@ -2975,18 +2994,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private newOpenEndsOf(arrangement: TrackArrangement, insertion: TrackInsertion): number {
     if (insertion === this.newOpenEndsFor) return this.newOpenEndsCount;
     const { placement, yPlates, replaces, otherRuns } = insertion;
-    const studs = this.endStuds();
     let mated = 0;
     for (const local of arrangement.ends) {
       const end = composePose16(placement, local);
-      const at = zeta16ToStuds(end.position);
-      for (let slot = 0; slot + 1 < studs.length; slot += 2) {
-        if (!sameStuds(studs[slot] ?? 0, studs[slot + 1] ?? 0, at.x, at.z)) continue;
-        const index = slot >> 1;
+      for (const index of this.openEndsAt(endKeyOf(end, yPlates))) {
         const open = this.ends[index];
-        const owner = this.endOwners[index] ?? -1;
-        if (!open || this.endPlates[index] !== yPlates || replaces.has(owner)) continue;
-        if (!posesJoin16(open, end)) continue;
+        if (!open || replaces.has(this.endOwners[index] ?? -1) || !posesJoin16(open, end)) continue;
         mated++;
         break;
       }
@@ -3481,6 +3494,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.leverViews = null;
     this.bomList = null;
     this.endStudFloats = null;
+    this.openEndKeys = null;
     this.endsChanged();
   }
 
