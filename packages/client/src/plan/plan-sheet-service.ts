@@ -9,6 +9,7 @@ import {
   type OutlineRing,
   type PlanIssue,
 } from "@brr/domain";
+import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { BillOfMaterials, IBomService, IBomSource } from "../bom/bom-service.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
@@ -25,8 +26,10 @@ import {
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
+import type { IEventDetails } from "../event/event-details.ts";
 import {
   BOM_SERVICE,
+  EVENT_DETAILS,
   PDF_SHEET_WRITER,
   PLAN_SERVICE,
   PNG_SHEET_WRITER,
@@ -34,7 +37,13 @@ import {
   SVG_SHEET_WRITER,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import type { PlanSheet, SheetPartsList, SheetPlacement, SheetVerdict } from "./plan-sheet.ts";
+import type {
+  PlanSheet,
+  SheetEvent,
+  SheetPartsList,
+  SheetPlacement,
+  SheetVerdict,
+} from "./plan-sheet.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
 import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
@@ -84,6 +93,13 @@ function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineR
   ];
 }
 
+function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
+  if (event === null) return null;
+  const { title, startDate, endDate } = event;
+  if (title === undefined && startDate === undefined) return null;
+  return { title: title ?? null, startDate: startDate ?? null, endDate: endDate ?? null };
+}
+
 function sheetPartsList(planId: string, bom: BillOfMaterials): SheetPartsList {
   if (bom.scope.kind !== "plan" || bom.scope.planId !== planId) {
     throw new Error(`plan ${planId}'s sheet was given another scope's parts list`);
@@ -124,6 +140,7 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(PDF_SHEET_WRITER) private readonly pdf: ISheetWriter,
     @inject(PNG_SHEET_WRITER) private readonly png: ISheetWriter,
     @inject(BOM_SERVICE) private readonly boms: IBomService,
+    @inject(EVENT_DETAILS) private readonly events: IEventDetails,
   ) {}
 
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string {
@@ -222,6 +239,7 @@ export class PlanSheetService implements IPlanSheetService {
     }
     return {
       name: region.name,
+      event: sheetEvent(this.events.event()),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
       room: view.room,
