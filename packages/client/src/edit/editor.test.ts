@@ -59,6 +59,7 @@ import {
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type LduRect,
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
@@ -69,7 +70,7 @@ import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { CHUNK_LDU, ZETA16_ORDER } from "@brr/math";
+import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
@@ -439,11 +440,13 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   ghostInstances = 0;
   ghostPlanSprite: number | null = null;
+  ghostColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(model: ChunkInstances | null, planSprite?: number | null): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostPlanSprite = planSprite ?? null;
+    this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -3812,6 +3815,8 @@ it("road-snaps a user's road plate with a brick hanging off one edge to the pose
     "1 4 0 -24 320 0 0 1 0 1 0 -1 0 0 3001.dat",
   ]);
   const item = await importUserFile(editor, "my-awning-plate.ldr", plate);
+  await chosen(editor, item);
+  editor.rotate(0, 1);
 
   expect(await heldBesideRoad(editor, backend, frame, item, OFF_PLATE_GRID_X)).toEqual({
     snap: "snapped",
@@ -5266,6 +5271,7 @@ const MY_TECHNIC_POST = [
   "",
 ].join("\n");
 const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
+const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
@@ -5366,6 +5372,60 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
     offTheHole: null,
     backOverTheHole: warning,
     letGo: null,
+  });
+}, 180_000);
+
+it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const box = selectedBox(editor);
+  editor.pointerLeave();
+  const held = () => ({ item: editor.snapshot().activeItem, turn: editor.snapshot().ghostRot });
+  const pickedUp = async (item: string) => {
+    await chosen(editor, item);
+    return held();
+  };
+
+  const road = await pickedUp(ROAD_STRAIGHT);
+  editor.rotate(0, 1);
+  const pinAfterTheRoad = await pickedUp(pin);
+  for (
+    let press = 0;
+    press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
+    press++
+  ) {
+    editor.rotate(0, 1);
+  }
+  backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(pin), { timeout: 60_000 });
+  await settledChoice(editor);
+  const seatingCopy = held();
+  editor.pointerLeave();
+
+  expect({
+    road,
+    pinAfterTheRoad,
+    seatingCopy,
+    roadAgain: await pickedUp(ROAD_STRAIGHT),
+    baseplate: await pickedUp(BASEPLATE),
+    pinAgain: await pickedUp(pin),
+  }).toEqual({
+    road: { item: ROAD_STRAIGHT, turn: 0 },
+    pinAfterTheRoad: { item: pin, turn: 0 },
+    seatingCopy: { item: expect.stringMatching(/^import:/u), turn: HALF_TURN },
+    roadAgain: { item: ROAD_STRAIGHT, turn: 1 },
+    baseplate: { item: BASEPLATE, turn: 0 },
+    pinAgain: { item: pin, turn: HALF_TURN },
   });
 }, 180_000);
 
@@ -6929,6 +6989,116 @@ it("lays club tables whose size is off the 8-stud grid flush against the tables 
   expect(moved).toEqual([rect(0, 0), rect(width, 0), rect(0, depth), rect(2 * width, 0)]);
   expect(issues).toEqual(["seam"]);
 }, 240_000);
+
+const POINTER_OFFSETS_IN_REACH: ReadonlyArray<readonly [number, number]> = [
+  [0.3, 0.6],
+  [12.7, -3.1],
+  [-41.45, 27.9],
+  [66.15, 70.35],
+  [-0.05, -77.2],
+  [33.33, 5.55],
+  [-79.6, -18.4],
+  [7.125, 48.875],
+  [-23.9, -61.7],
+  [51.4, -35.85],
+  [-58.25, 79.1],
+  [74.9, 0.15],
+];
+
+const TABLE_BLOCK_CHUNKS: ReadonlyArray<readonly [number, number]> = [
+  [-20, -11],
+  [0, -2],
+  [40, 20],
+];
+
+it.each([
+  { name: "Club table", widthMm: 1280, depthMm: 768, turned: false },
+  { name: "Folding board", widthMm: 1100, depthMm: 650, turned: true },
+])(
+  "places and moves a user's $name (turned: $turned) flush into the corner between the tables behind and beside it, wherever they stand and from any pointer position, in whole millimetres and still of its type",
+  async ({ name, widthMm, depthMm, turned }) => {
+    const { editor, backend, container } = await startEditor([]);
+    const plans = container.get(PLAN_SERVICE);
+    const stamp = (x: number, z: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      editor.dragEnd(0, 0, 0);
+    };
+    const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(...to);
+      editor.dragMove(0, 0);
+      editor.dragEnd(0, 0, 0);
+    };
+    const tables = () =>
+      (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+        ({ rect, typeId }) => ({ ...rect, typeId }),
+      );
+    const added = plans.addTableType({
+      name,
+      widthMm,
+      depthMm,
+      heightMm: 900,
+      color: "#c8a165",
+      owned: 6,
+    });
+    if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+    const typeId = added.value;
+    const arm = (): void => {
+      editor.armTableType(typeId);
+      if (turned) editor.rotate(0);
+    };
+    const width = turned ? depthMm : widthMm;
+    const depth = turned ? widthMm : depthMm;
+    const across = lduFromMm(width);
+    const down = lduFromMm(depth);
+    const grab = [0.4, -0.7] as const;
+
+    const laidBlocks = TABLE_BLOCK_CHUNKS.map(([chunkX, chunkZ]) => {
+      const x0 = chunkX * CHUNK_LDU;
+      const z0 = chunkZ * CHUNK_LDU;
+      const pocketX = x0 + across + across / 2;
+      const pocketZ = z0 + down + down / 2;
+      plans.activatePlan(null);
+      arm();
+      stamp(x0 + across / 2, z0 + down / 2);
+      stamp(pocketX, z0 + down / 2);
+      stamp(x0 + across / 2, pocketZ);
+      const placed = POINTER_OFFSETS_IN_REACH.map(([dx, dz]) => {
+        arm();
+        stamp(pocketX + dx, pocketZ + dz);
+        const laid = tables();
+        editor.undo(0);
+        return laid;
+      });
+      const parkedX = x0 + 20 * CHUNK_LDU + across / 2;
+      arm();
+      stamp(parkedX, z0 + down / 2);
+      editor.cancelGesture();
+      const moved = POINTER_OFFSETS_IN_REACH.map(([dx, dz]) => {
+        drag(
+          [parkedX + grab[0], z0 + down / 2 + grab[1]],
+          [pocketX + dx + grab[0], pocketZ + dz + grab[1]],
+        );
+        const laid = tables();
+        editor.undo(0);
+        return laid;
+      });
+      return { placed, moved };
+    });
+
+    const table = (x: number, z: number) => ({ x, z, width, depth, typeId });
+    const cornered = [table(0, 0), table(width, 0), table(0, depth), table(width, depth)];
+    const everyPointer = POINTER_OFFSETS_IN_REACH.map(() => cornered);
+    expect(laidBlocks).toEqual(
+      TABLE_BLOCK_CHUNKS.map(() => ({ placed: everyPointer, moved: everyPointer })),
+    );
+  },
+  240_000,
+);
 
 it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway and without catalog ids, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
@@ -10324,7 +10494,7 @@ const ONE_STRAIGHT_LDU = 320;
 type PlanPoint = readonly [number, number];
 
 function trackDrawer(editor: IEditor, backend: AimedBackend) {
-  return (from: PlanPoint, to: PlanPoint) => {
+  return (from: PlanPoint, to: PlanPoint, beforeRelease: () => void = () => undefined) => {
     editor.chooseItem(TRACK_ITEM_ID);
     backend.aim(from[0], from[1]);
     editor.pointerMove(0, 0);
@@ -10337,6 +10507,7 @@ function trackDrawer(editor: IEditor, backend: AimedBackend) {
       );
       editor.dragMove(0, 0);
     }
+    beforeRelease();
     editor.dragEnd(0, 0, 0);
     const { track } = editor.snapshot();
     return {
@@ -11100,6 +11271,97 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
     undo: "lay 4 pieces in place of 4",
   });
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
+const STROKE_STRAIGHTS = 8;
+const TABLE_BACK_LDU = -1280;
+const DEEP_TABLE: LduRect = { minX: -640, minZ: TABLE_BACK_LDU, maxX: 1280, maxZ: 120 };
+const SHALLOW_TABLE: LduRect = { minX: 1280, minZ: TABLE_BACK_LDU, maxX: 4480, maxZ: 40 };
+const OUT_OF_THE_ROOM: PlanPoint = [3840, 960];
+
+it("warns while track is drawn on from a user's own track file, extended or held over a table edge that the pieces the plan would hold would overhang the tables, wherever the cursor ends, marks them in the ghost, still lays them, and the plan then lists exactly those pieces", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runEnd = ONE_STRAIGHT_LDU;
+  const strokeEnd = runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU;
+  const ownColor = trackColor(catalog);
+  const shown = () => {
+    const { title, detail } = toolHints(editor.snapshot());
+    const colors = backend.ghostColors.map((index) => catalog.colors().codeAt(index));
+    return { title, detail, marked: colors.filter((code) => code !== ownColor).length };
+  };
+  const drawn = (to: PlanPoint = [strokeEnd, 0]) => {
+    let preview = shown();
+    trackDrawer(editor, backend)([runEnd, 0], to, () => {
+      preview = shown();
+    });
+    return { ...preview, laid: editor.dump().laidTrack.length };
+  };
+  const overhanging = (planId: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackOffTable" && issue.message.startsWith("Train Track"))
+      .map((issue) => issue.message.split(" overhangs")[0]);
+
+  const offPlan = drawn();
+  editor.undo(0);
+  const { planId } = plans.drawTable(DEEP_TABLE);
+  plans.drawTable(SHALLOW_TABLE);
+  const roomFront = plans.regionView(planId).room.maxZ;
+  const leftTheRoom = drawn(OUT_OF_THE_ROOM);
+  const listedLeavingTheRoom = overhanging(planId);
+  editor.undo(0);
+  const onPlan = drawn();
+  const listedAfterDrag = overhanging(planId);
+  const nextPiece = shown();
+  editor.extendTrack(null, 0);
+  const extended = editor.dump().laidTrack.length;
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  const newEnd = runEnd + (STROKE_STRAIGHTS + 1) * ONE_STRAIGHT_LDU;
+  backend.aim(newEnd, 0);
+  editor.pointerMove(0, 0);
+  const held = shown();
+  editor.click(0, 0, 0);
+
+  expect(offPlan).toEqual({
+    title: `Laying ${STROKE_STRAIGHTS} pieces`,
+    detail: null,
+    marked: 0,
+    laid: STROKE_STRAIGHTS,
+  });
+  const { title, detail, marked, laid } = onPlan;
+  expect({ title, laid }).toEqual({ title: offPlan.title, laid: offPlan.laid });
+  expect(marked).toBeGreaterThan(0);
+  expect(marked).toBeLessThan(laid);
+  expect(detail).toBe(`${marked} pieces would overhang the tables`);
+  expect(listedAfterDrag).toHaveLength(marked);
+  expect(OUT_OF_THE_ROOM[1]).toBeGreaterThan(roomFront);
+  expect(leftTheRoom.marked).toBeGreaterThan(0);
+  expect(leftTheRoom.marked).toBeLessThan(leftTheRoom.laid);
+  expect(leftTheRoom.detail).toBe(`${leftTheRoom.marked} pieces would overhang the tables`);
+  expect(listedLeavingTheRoom).toHaveLength(leftTheRoom.marked);
+  expect({ nextPiece, held }).toEqual({
+    nextPiece: {
+      title: "Next piece: straight",
+      detail: "1 piece would overhang the tables",
+      marked: 1,
+    },
+    held: {
+      title: expect.stringMatching(/^Holding /u),
+      detail: "attaches exactly; 1 piece would overhang the tables",
+      marked: 1,
+    },
+  });
+  expect(extended).toBe(laid + 1);
+  expect(editor.dump().laidTrack).toHaveLength(laid + 2);
+  expect(overhanging(planId)).toHaveLength(marked + 2);
 }, 120_000);
 
 const TABLE_BASEPLATES_ACROSS = 9;

@@ -1611,6 +1611,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
+  private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
   private hoverX = 0;
   private hoverZ = 0;
@@ -1765,7 +1766,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
     built: (variant, held) => {
-      if (this.active?.id === held && this.hovering) this.chooseItem(variant);
+      if (this.active?.id === held && this.hovering) this.holdFrameVariant(variant);
     },
     refused: (_refusal, held) => {
       if (this.active?.id === held) this.rehover();
@@ -2865,6 +2866,7 @@ export class Editor implements IEditor, IEditedWorld {
     else this.backend.setGhost(null);
     if (placeable) this.select([]);
     this.keptRoadSnap = null;
+    if (placeable) this.takeHeldTurn(placeable.id);
     this.placeRot = this.ghostRot;
     this.placeGhost();
     const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -2882,6 +2884,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private choosePending(id: string, refId: number): void {
     this.active = null;
+    this.takeHeldTurn(id);
+    this.placeRot = this.ghostRot;
     this.backend.setGhost(null);
     this.select([]);
     this.update({
@@ -2913,6 +2917,21 @@ export class Editor implements IEditor, IEditedWorld {
           });
         },
       );
+  }
+
+  private takeHeldTurn(item: string): void {
+    this.ghostRot = this.heldTurns.get(item) ?? 0;
+    this.pendingTurns = HELD_TURN;
+  }
+
+  private setHeldTurn(rot: number): void {
+    this.ghostRot = rot;
+    if (this.active) this.heldTurns.set(this.active.id, rot);
+  }
+
+  private holdFrameVariant(variant: string): void {
+    this.heldTurns.set(variant, this.ghostRot);
+    this.chooseItem(variant);
   }
 
   private showHeldPiece(): void {
@@ -3141,7 +3160,7 @@ export class Editor implements IEditor, IEditedWorld {
     const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
     switch (lookup.kind) {
       case "variant":
-        if (this.catalog.itemRefId(lookup.item) !== null) this.chooseItem(lookup.item);
+        if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);
         return null;
       case "building":
         return null;
@@ -3652,7 +3671,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.aimRoadSnap(placeable, snapped);
     }
     if (turns !== HELD_TURN) {
-      this.ghostRot = snap.rot;
+      this.setHeldTurn(snap.rot);
       this.pendingTurns = HELD_TURN;
     }
     const view: RoadSnapView = {
@@ -5447,7 +5466,7 @@ export class Editor implements IEditor, IEditedWorld {
       const drafting = fill?.drafting === true && !fill.cancelled;
       const turnedFrom = drafting ? this.ghostRot : this.placeRot;
       const snapTurn = drafting || direction !== 1 || !this.hovering ? null : this.assist.snapTurn;
-      this.ghostRot = snapTurn ?? quarterTurned(turnedFrom, direction);
+      this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
       if (this.hovering) {
         this.hoverX = nearestStud(this.hitX);
         this.hoverZ = nearestStud(this.hitZ);
