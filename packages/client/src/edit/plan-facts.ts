@@ -1,4 +1,5 @@
 import { isCustomPartId } from "@brr/schema/bundle";
+import type { WorldBox } from "@brr/render";
 import {
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
@@ -110,6 +111,11 @@ export class PlanFacts {
       this.fresh.add(model);
       this.dirty.add(model);
     }
+  }
+
+  noteTouching(box: WorldBox): void {
+    this.placed.touching(box, this.near);
+    for (const other of this.near) this.dirty.add(other);
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {

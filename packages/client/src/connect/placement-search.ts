@@ -126,6 +126,8 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
+  insertFixed(owner: number, model: ModelConnectors): void;
+  removeFixed(owner: number): void;
   clear(): void;
   search(
     model: ModelConnectors,
@@ -455,10 +457,13 @@ function quarterTurnsBetween(a: number, b: number): number {
   return Math.min(turns, TURNS - turns);
 }
 
+const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
 @injectable()
 export class PlacementSearch implements IPlacementSearch {
   private readonly volumes = new VolumeIndex();
   private readonly placed = new Map<number, Placed>();
+  private readonly fixed = new Map<number, ModelConnectors>();
   private readonly records: Array<Placed | undefined> = [];
   private readonly report = new MateReport();
   private readonly tieReport = new MateReport();
@@ -593,6 +598,21 @@ export class PlacementSearch implements IPlacementSearch {
     this.records[placement] = placed;
   }
 
+  insertFixed(owner: number, model: ModelConnectors): void {
+    if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
+    this.solver.insert(model, FIXED_POSE, owner);
+    this.fixed.set(owner, model);
+    this.edits++;
+  }
+
+  removeFixed(owner: number): void {
+    const model = this.fixed.get(owner);
+    if (!model) throw new RangeError(`fixed connectors ${owner} aren't in`);
+    this.solver.remove(model, FIXED_POSE, owner);
+    this.fixed.delete(owner);
+    this.edits++;
+  }
+
   remove(placement: number): void {
     const placed = this.placed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
@@ -606,11 +626,12 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   clear(): void {
-    if (this.placed.size > 0) {
+    if (this.placed.size > 0 || this.fixed.size > 0) {
       this.volumes.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.placed.clear();
+      this.fixed.clear();
       this.grids.clear();
       this.edits++;
     }

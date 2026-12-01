@@ -102,6 +102,9 @@ import {
   type TrackPieceDef,
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
+  AXIS_POS_Y,
+  ConnectorTable,
+  GENDER_MALE,
   boxesOverlap,
   outlinesOverlap,
   rampRises,
@@ -354,6 +357,20 @@ interface FramedSurface {
   readonly raised: ReadonlyArray<Float64Array>;
   readonly raisedHull: Float64Array | null;
 }
+
+export interface LatticeStudSet {
+  readonly key: string;
+  readonly table: ConnectorTable;
+  readonly box: WorldBox;
+}
+
+interface CachedStudSet {
+  readonly support: TrackSupport;
+  readonly set: LatticeStudSet | null;
+}
+
+const NO_UNREADABLE: ReadonlyArray<string> = [];
+const ORIGIN_COORDINATES = 3;
 
 interface StudLayer {
   readonly bottomLdu: number;
@@ -1001,6 +1018,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private framedSurfaces: Array<FramedSurface | null> = [];
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
   private readonly exactExcept: number[] = [];
+  private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
   private readonly studLayerBands = new Map<string, ReadonlyArray<StudLayer>>();
   private studLayersVersion = -1;
   private studPoints = new Float64Array(0);
@@ -2235,6 +2253,82 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (rectMeetsRings(rects, r, this.exactRings(layer, placement))) return hit;
       except.push(hit);
     }
+  }
+
+  latticeStudSets(): ReadonlyArray<LatticeStudSet> {
+    const support = this.support;
+    const sets: LatticeStudSet[] = [];
+    if (!support) return sets;
+    for (let p = 0; p < this.pieceCount; p++) {
+      const entry = this.placements.at(p);
+      if (entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) continue;
+      const cached = this.studSetOf.get(entry);
+      const set = cached?.support === support ? cached.set : this.latticeStudSet(p, entry, support);
+      if (cached?.support !== support) this.studSetOf.set(entry, { support, set });
+      if (set) sets.push(set);
+    }
+    return sets;
+  }
+
+  private latticeStudSet(
+    p: number,
+    entry: TrackPlacement,
+    support: TrackSupport,
+  ): LatticeStudSet | null {
+    const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
+    const studs = support.surfaceStuds(entry.piece);
+    const piece = this.pieces[entry.piece];
+    const outline = this.framed[p];
+    const y16 = surfaceLdu * SIXTEENTHS_PER_LDU;
+    if (!studs || !piece || !outline || !Number.isInteger(y16)) return null;
+    const count = studs.shape.length;
+    const points = new Float64Array(count * PLACED_STUD_FLOATS);
+    placedStudsInto(piece.partFrame, entry.pose, entry.frame, studs.origins, points);
+    const kept: number[] = [];
+    for (let s = 0; s < count; s++) {
+      if (points[s * PLACED_STUD_FLOATS + 2] === 1) kept.push(s);
+    }
+    if (kept.length === 0) return null;
+    const origin = new Int32Array(kept.length * ORIGIN_COORDINATES);
+    const axisFree = new Float64Array(kept.length * ORIGIN_COORDINATES);
+    const originFree = new Float64Array(kept.length * ORIGIN_COORDINATES);
+    kept.forEach((s, k) => {
+      origin[k * ORIGIN_COORDINATES] = points[s * PLACED_STUD_FLOATS] ?? 0;
+      origin[k * ORIGIN_COORDINATES + 1] = y16;
+      origin[k * ORIGIN_COORDINATES + 2] = points[s * PLACED_STUD_FLOATS + 1] ?? 0;
+      for (let axis = 0; axis < ORIGIN_COORDINATES; axis++) {
+        axisFree[k * ORIGIN_COORDINATES + axis] =
+          studs.axisFree[s * ORIGIN_COORDINATES + axis] ?? 0;
+        originFree[k * ORIGIN_COORDINATES + axis] =
+          studs.originFree[s * ORIGIN_COORDINATES + axis] ?? 0;
+      }
+    });
+    const table = new ConnectorTable(
+      Uint16Array.from(kept, (s) => studs.shape[s] ?? 0),
+      new Uint8Array(kept.length).fill(GENDER_MALE),
+      Uint8Array.from(kept, (s) => studs.source[s] ?? 0),
+      Uint8Array.from(kept, (s) => studs.status[s] ?? 0),
+      origin,
+      new Int8Array(kept.length).fill(AXIS_POS_Y),
+      axisFree,
+      Uint16Array.from(kept, (s) => studs.piece[s] ?? 0),
+      originFree,
+      NO_UNREADABLE,
+    );
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    outlineBox(outline, box, 0);
+    return {
+      key: `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`,
+      table,
+      box: {
+        minX: box[0] ?? 0,
+        minY: this.spanBottom[p] ?? 0,
+        minZ: box[1] ?? 0,
+        maxX: box[2] ?? 0,
+        maxY: this.spanTop[p] ?? 0,
+        maxZ: box[3] ?? 0,
+      },
+    };
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {

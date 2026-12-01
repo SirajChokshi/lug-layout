@@ -72,6 +72,7 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  type PartInstances,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -1063,6 +1064,19 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_HELD_TRACK: ReadonlyArray<FramedTrackPiece> = [];
 
+const TRACK_STUD_OWNERS = 1 << 30;
+const NO_TRACK_ENDS: ReadonlyArray<never> = [];
+const ONE_PART: PartInstances = {
+  count: 1,
+  partIndex: [0],
+  matrices: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0),
+};
+
+interface HeldTrackStuds {
+  readonly owner: number;
+  readonly box: WorldBox;
+}
+
 interface SolidProbe {
   placeable: Placeable | null;
   x: number;
@@ -1882,6 +1896,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tileModels: PlacedModel[] = [];
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
+  private readonly trackStuds = new Map<string, HeldTrackStuds>();
+  private nextTrackStudOwner = TRACK_STUD_OWNERS;
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
@@ -2443,10 +2459,33 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private syncTrackStuds(): void {
+    const sets = this.trackWorld.drawing()?.latticeStudSets() ?? [];
+    const wanted = new Set(sets.map((set) => set.key));
+    let changed = false;
+    for (const [key, held] of this.trackStuds) {
+      if (wanted.has(key)) continue;
+      this.search.removeFixed(held.owner);
+      this.trackStuds.delete(key);
+      this.facts.noteTouching(held.box);
+      changed = true;
+    }
+    for (const set of sets) {
+      if (this.trackStuds.has(set.key)) continue;
+      const owner = this.nextTrackStudOwner++;
+      this.search.insertFixed(owner, this.search.model([set.table], ONE_PART, NO_TRACK_ENDS));
+      this.trackStuds.set(set.key, { owner, box: set.box });
+      this.facts.noteTouching(set.box);
+      changed = true;
+    }
+    if (changed) this.queueFactFlush();
+  }
+
   private layoutChanged(): void {
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
+    this.syncTrackStuds();
     this.trackWorld.measureSupport();
     this.pushUnsupported();
     this.reportClearance();
@@ -7629,6 +7668,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.adoptRestored();
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
+    this.trackStuds.clear();
     this.searchIds.clear();
     this.searchModels.clear();
     this.tracks.clearEnds();
@@ -7643,6 +7683,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
+    this.syncTrackStuds();
     if (this.trackWorld.drawing() !== null && this.state.mode === "track") {
       this.trackWorld.setObstacles();
     }

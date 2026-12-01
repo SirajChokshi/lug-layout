@@ -106,7 +106,7 @@ import {
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
-import { readZip } from "@brr/storage/zip";
+import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
@@ -12048,7 +12048,7 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   expect(onto.reason).toMatch(/69958 .* would cross the track laid there$/u);
 }, 120_000);
 
-it("stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece or the model dropped onto track, and lays a run that joins an open end", async () => {
+it("stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece dropped onto the brick, seats the brick dropped onto the track on its sleeper studs between the rails, and lays a run that joins an open end", async () => {
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     USER_BRICK,
   ]);
@@ -12076,7 +12076,8 @@ it("stops a run short at a user's brick model or track it doesn't join and names
     pieces: fromOpenEnd.pieces,
     reason: `Train Track 9V Straight would run into ${label}`,
   });
-  expect(brickOntoTrack.reason).toBe(`${label} would cross the track laid there`);
+  expect(brickOntoTrack).toMatchObject({ placements: 2, refusedClicks: 1 });
+  expect(posesOf(editor)).toContain(`${brick} 0,400 y1`);
 }, 120_000);
 
 function outwardFrom(
@@ -16803,3 +16804,94 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
     onTheSleepers: `${MY_POST} would cross the track laid there`,
   });
 }, 120_000);
+
+const PLATFORM_ON_THE_OUTER_STUDS: Ground = [80, 80];
+const UTF8 = new TextDecoder();
+
+async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Array> {
+  const files = await readZip(world);
+  if (!files.ok) throw new Error("the exported world isn't a readable archive");
+  const entries = [...files.value].map(([name, bytes]) => {
+    if (!name.endsWith(".json") || !name.includes("shard")) return { name, bytes };
+    const shard = JSON.parse(UTF8.decode(bytes)) as {
+      placements?: Array<{ ref: string; yPlates: number }>;
+    };
+    for (const placement of shard.placements ?? []) {
+      if (placement.ref === ref) placement.yPlates += 1;
+    }
+    return { name, bytes: new TextEncoder().encode(JSON.stringify(shard)) };
+  });
+  return writeStoredZip(entries);
+}
+
+it("offers and holds a user's platform seated one plate up on a laid 9V straight's outer sleeper studs, and flags the same platform one plate higher in a world the user saved as not held", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const unsupported = (planId: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  const table = { minX: -640, minZ: -640, maxX: 640, maxZ: 640 };
+  const seatedPlan = plans.drawTable(table).planId;
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0));
+  const seated = {
+    pose: hover?.placement?.pose,
+    accepted: hover?.placement?.accepted,
+    holding: hover?.placement?.mates.reduce((sum, mate) => sum + mate.connectors, 0),
+    placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+    unsupported: unsupported(seatedPlan),
+  };
+  const saved = await liftedOnePlate((await editor.exportWorld()).bytes, platform);
+  expect(await editor.importWorld(saved)).toBe(true);
+  await supportChecked(editor);
+  const liftedPlan = plans.drawTable(table).planId;
+  await vi.waitFor(() => expect(plans.unmeasuredCount(liftedPlan)).toBe(0));
+
+  expect({
+    seated,
+    lifted: {
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      unsupported: unsupported(liftedPlan),
+    },
+  }).toEqual({
+    seated: {
+      pose: { x: 80, z: 80, yPlates: 1, rot: 0 },
+      accepted: true,
+      holding: 2,
+      placed: [`${platform} 80,80 y1`],
+      unsupported: [],
+    },
+    lifted: {
+      placed: [`${platform} 80,80 y2`],
+      unsupported: [expect.stringMatching(/^my-platform\.ldr at stud 4, 4 isn't held/u)],
+    },
+  });
+}, 240_000);
