@@ -22,11 +22,13 @@ function holds(
 }
 
 export class ElementExistence {
+  private readonly file: ElementExistenceFile;
   private readonly index = new Map<string, number>();
   private readonly partStarts: Uint32Array;
   private readonly familyStarts: Uint32Array;
 
-  constructor(private readonly file: ElementExistenceFile) {
+  constructor(file: ElementExistenceFile) {
+    this.file = file;
     file.parts.rebrickable.forEach((part, i) => this.index.set(part, i));
     this.partStarts = prefixSums(file.parts.colorCount);
     this.familyStarts = prefixSums(file.families.colorCount);

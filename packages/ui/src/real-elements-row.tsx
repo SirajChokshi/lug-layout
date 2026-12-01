@@ -2,7 +2,7 @@ import type { RealElementsView } from "@brr/client";
 
 type CheckedView = Extract<RealElementsView, { kind: "checked" }>;
 type RealElements = CheckedView["result"];
-type NeverProduced = RealElements["neverProduced"][number];
+type Mapped = RealElements["neverProduced"][number];
 type Unverifiable = RealElements["unverifiable"][number];
 type UnverifiableReason = Unverifiable["reason"];
 
@@ -26,14 +26,16 @@ function colorText(code: number, names: CheckedView["colorNames"]): string {
   return name === undefined ? `colour ${code}` : `${name.replaceAll("_", " ")} (${code})`;
 }
 
-function assemblyText({ expandedFrom }: NeverProduced | Unverifiable): string {
+function assemblyText({ expandedFrom }: Mapped | Unverifiable): string {
   return expandedFrom === null ? "" : `, in assembly ${expandedFrom}`;
 }
 
 function summaryText({ result }: CheckedView): string {
-  const { level, checked, byRelative, neverProduced, unverifiable } = result;
+  const { level, checked, neverProduced, unverifiable } = result;
   const relative =
-    byRelative > 0 ? ` (${integer.format(byRelative)} only as a print or mould variant)` : "";
+    result.relative.length > 0
+      ? ` (${integer.format(result.relative.length)} only as a printed or mould variant)`
+      : "";
   switch (level) {
     case "real":
       return `Real: all ${pairs(checked)} were produced${relative}.`;
@@ -58,13 +60,13 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
       </div>
     );
   }
-  const { level, neverProduced, unverifiable } = view.result;
+  const { level, relative, neverProduced, unverifiable } = view.result;
   return (
     <div data-kind="realElements" data-level={level}>
       <dt>Real elements</dt>
       <dd>
         {summaryText(view)}
-        {(neverProduced.length > 0 || unverifiable.length > 0) && (
+        {(relative.length > 0 || neverProduced.length > 0 || unverifiable.length > 0) && (
           <ul className="real-elements">
             {neverProduced.map((element) => (
               <li
@@ -77,6 +79,19 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
                 {element.quantity}
                 {assemblyText(element)}: Rebrickable lists no {element.rebrickablePart} in colour{" "}
                 {element.rebrickableColor} in any set or element.
+              </li>
+            ))}
+            {relative.map((element) => (
+              <li
+                key={`relative-${element.part}-${element.ldrawColor}-${element.expandedFrom ?? ""}`}
+                data-kind="relative"
+                data-part={element.part}
+                data-color={element.ldrawColor}
+              >
+                <code>{element.part}</code> in {colorText(element.ldrawColor, view.colorNames)} ×
+                {element.quantity}
+                {assemblyText(element)}: produced only as a printed or mould variant of Rebrickable{" "}
+                {element.rebrickablePart}, so it counts as real.
               </li>
             ))}
             {unverifiable.map((element) => (

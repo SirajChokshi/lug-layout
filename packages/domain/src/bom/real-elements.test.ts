@@ -71,7 +71,22 @@ describe("badge L1, real elements", () => {
         crosswalk,
         existence,
       ),
-    ).toEqual({ level: "real", checked: 2, byRelative: 1, neverProduced: [], unverifiable: [] });
+    ).toEqual({
+      level: "real",
+      checked: 2,
+      relative: [
+        {
+          part: "ldraw:3070b",
+          ldrawColor: WHITE,
+          quantity: 1,
+          expandedFrom: null,
+          rebrickablePart: PLAIN_TILE,
+          rebrickableColor: WHITE,
+        },
+      ],
+      neverProduced: [],
+      unverifiable: [],
+    });
   });
 
   it("names each mapped pair that was never produced, with the Rebrickable pair it looked up", () => {
