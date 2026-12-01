@@ -1,3 +1,4 @@
+import type { PlanRegion } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -136,6 +137,7 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
 @injectable()
 export class SheetSets implements ISheetSets {
   private byPlan = new Map<string, ReadonlyArray<SheetSet>>();
+  private ofDroppedPlan = new WeakMap<PlanRegion, ReadonlyArray<SheetSet>>();
   private readonly listeners = new Set<() => void>();
   private serial = 0;
   private revision = 0;
@@ -144,13 +146,20 @@ export class SheetSets implements ISheetSets {
     plans.onRenamed((renames) => this.follow(renames));
   }
 
-  private follow({ renamed, dropped, opened }: PlanRenames): void {
+  private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
     if (opened) {
       this.byPlan.clear();
+      this.ofDroppedPlan = new WeakMap();
     } else {
       const moved = new Map<string, ReadonlyArray<SheetSet>>();
       for (const [planId, sets] of this.byPlan) {
-        if (!dropped.has(planId)) moved.set(renamed.get(planId) ?? planId, sets);
+        const left = dropped.get(planId);
+        if (left) this.ofDroppedPlan.set(left, sets);
+        else moved.set(renamed.get(planId) ?? planId, sets);
+      }
+      for (const [planId, region] of returned) {
+        const sets = this.ofDroppedPlan.get(region);
+        if (sets) moved.set(planId, sets);
       }
       this.byPlan = moved;
     }

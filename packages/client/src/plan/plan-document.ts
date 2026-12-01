@@ -12,6 +12,7 @@ import {
 
 export const PLAN_LAYER_NAME = "Tables";
 export const NO_PLANS: PlanState = { regions: [], activePlanId: null, tableTypes: [] };
+export const PLAN_NO_LONGER_OPEN: Issue = { path: "plan", message: "is no longer open" };
 
 const PLAN_ID_PREFIX = "plan";
 const PLAN_LAYERS_UNKEPT =

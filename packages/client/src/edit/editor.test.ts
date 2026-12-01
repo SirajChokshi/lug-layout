@@ -2995,6 +2995,35 @@ it("names every export after the world, filesystem-safe: the world file, the pla
   });
 }, 240_000);
 
+it("saves the plan file of the plan it was asked for when plans are deleted before its save starts, and none once that plan itself is deleted", async () => {
+  const { editor, container } = await startImportingEditor();
+  expect(await editor.newWorld("Hall")).toBe(true);
+  const plans = container.get(PLAN_SERVICE);
+  const room = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 0, originChunkZ: 0 };
+  const [yard, , harbour] = ["Yard", "Station", "Harbour"].map((name) =>
+    plans.createPlan({ name, ...room }),
+  );
+  const savingHarbour = editor.exportPlan(harbour ?? "");
+  plans.removePlan(yard ?? "");
+  const harbourFile = await savingHarbour;
+  const harbourArchive =
+    harbourFile && (await container.get(WORLD_REPOSITORY).readPlanArchive(harbourFile.bytes));
+  const stationId = plans.plans().find((plan) => plan.name === "Station")?.id ?? "";
+  const savingStation = editor.exportPlan(stationId);
+  plans.removePlan(stationId);
+  const stationFile = await savingStation;
+
+  expect({
+    harbour: harbourArchive?.ok && harbourArchive.value.manifest.plan.name,
+    station: stationFile,
+    error: editor.snapshot().fileError,
+  }).toEqual({
+    harbour: "Harbour",
+    station: null,
+    error: "saving the plan failed: plan: is no longer open",
+  });
+}, 240_000);
+
 function editedWorld(editor: IEditor) {
   return {
     poses: posesOf(editor),

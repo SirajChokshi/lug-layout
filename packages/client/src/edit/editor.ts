@@ -327,6 +327,7 @@ import {
   type NotePointer,
   type NoteToolKind,
 } from "../notes/note-tool.ts";
+import { PLAN_NO_LONGER_OPEN } from "../plan/plan-document.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import {
@@ -6921,7 +6922,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   planContents(planId: string): Decoded<PlanContents> {
     const region = this.plans.plans().find((plan) => plan.id === planId);
-    if (!region) return { ok: false, issues: [{ path: "plan", message: "is no longer open" }] };
+    if (!region) return { ok: false, issues: [PLAN_NO_LONGER_OPEN] };
     const unchecked = this.plans.issues(planId).find((issue) => issue.rule === "unchecked");
     if (unchecked)
       return { ok: false, issues: [{ path: region.name, message: unchecked.message }] };

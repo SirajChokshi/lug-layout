@@ -312,11 +312,23 @@ function withTurnedTable(plan: PlanRegion, tableId: string): PlanRegion {
 
 export interface PlanRenames {
   readonly renamed: ReadonlyMap<string, string>;
-  readonly dropped: ReadonlySet<string>;
+  readonly dropped: ReadonlyMap<string, PlanRegion>;
+  readonly returned: ReadonlyMap<string, PlanRegion>;
   readonly opened: boolean;
 }
 
-const OPENED: PlanRenames = { renamed: new Map(), dropped: new Set(), opened: true };
+export function followedPlanId(planId: string, renames: PlanRenames): string | null {
+  if (renames.opened || renames.dropped.has(planId)) return null;
+  return renames.renamed.get(planId) ?? planId;
+}
+
+const NO_REGIONS: ReadonlyMap<string, PlanRegion> = new Map();
+const OPENED: PlanRenames = {
+  renamed: new Map(),
+  dropped: NO_REGIONS,
+  returned: NO_REGIONS,
+  opened: true,
+};
 
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
@@ -694,16 +706,26 @@ export class PlanService implements IPlanService {
 
   private renamesTo(target: ReadonlyArray<PlanRegion>): PlanRenames {
     const renamed = new Map<string, string>();
-    const dropped = new Set<string>();
+    const dropped = new Map<string, PlanRegion>();
+    const kept = new Set<PlanRegion>();
     for (const region of this.regions) {
       const origin = this.shiftedFrom.get(region);
-      const kept = target.find(
-        (next) => next === region || next === origin || this.shiftedFrom.get(next) === region,
+      const next = target.find(
+        (candidate) =>
+          candidate === region ||
+          candidate === origin ||
+          this.shiftedFrom.get(candidate) === region,
       );
-      if (!kept) dropped.add(region.id);
-      else if (kept.id !== region.id) renamed.set(region.id, kept.id);
+      if (!next) {
+        dropped.set(region.id, region);
+        continue;
+      }
+      kept.add(next);
+      if (next.id !== region.id) renamed.set(region.id, next.id);
     }
-    return { renamed, dropped, opened: false };
+    const returned = new Map<string, PlanRegion>();
+    for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
+    return { renamed, dropped, returned, opened: false };
   }
 
   open(state: PlanState): void {
@@ -794,6 +816,7 @@ export class PlanService implements IPlanService {
 
   removePlan(planId: string): void {
     const index = this.indexOf(planId);
+    const removed = this.regions[index];
     const renamed = new Map<string, string>();
     this.edit(() => {
       this.evaluation.resetChanges();
@@ -815,7 +838,8 @@ export class PlanService implements IPlanService {
       this.uncheckedIssues.clear();
       this.afterChange(true);
     });
-    this.announce({ renamed, dropped: new Set([planId]), opened: false });
+    const dropped = new Map(removed ? [[planId, removed]] : []);
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
   }
 
   activatePlan(planId: string | null): void {
