@@ -375,11 +375,15 @@ export class EditHistory {
     });
   }
 
-  replaceConsist(consist: ConsistRef, pose: ConsistPose): AppliedEdit {
+  replaceConsist(
+    consist: ConsistRef,
+    pose: ConsistPose,
+    kind: "place" | "move" = "place",
+  ): AppliedEdit {
     const ref = this.ownConsist(consist);
     if (!ref.handle?.live) throw new Error("consist is not on the layout");
     return this.record({
-      kind: "place",
+      kind,
       changes: [],
       consists: [{ ref, before: ref.handle.pose, after: pose }],
       track: NO_TRACK_CHANGE,

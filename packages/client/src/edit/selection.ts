@@ -8,6 +8,7 @@ import type { Lever } from "./track-pieces.ts";
 export interface ModelSelectionView {
   readonly kind: "model";
   readonly item: string;
+  readonly label: string;
   readonly yPlates: number;
   readonly rot: number;
   readonly box: WorldBox;
@@ -16,6 +17,7 @@ export interface ModelSelectionView {
 export interface TrackSelectionView {
   readonly kind: "track";
   readonly item: string;
+  readonly label: string;
   readonly centreX: number;
   readonly centreZ: number;
   readonly yPlates: number;
@@ -27,6 +29,7 @@ export interface TrackSelectionView {
 export interface TrainSelectionView {
   readonly kind: "train";
   readonly item: string;
+  readonly label: string;
   readonly vehicles: number;
   readonly lengthLdu: number;
   readonly box: WorldBox;
@@ -70,6 +73,7 @@ function modelView(model: PlacedModel): ModelSelectionView {
   return {
     kind: "model",
     item: model.placeable.id,
+    label: model.placeable.label,
     yPlates: handle.yPlates,
     rot: handle.rot,
     box: model.box,
