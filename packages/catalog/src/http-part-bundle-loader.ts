@@ -735,7 +735,12 @@ function compiledPartAsset(
 ): { part: PartAsset; credits: ReadonlyArray<BundleCredit> } {
   const bytes = glb.slice().buffer;
   const { extras } = parseGlb(bytes, id).document;
-  const part = { id, title: id, role: COMPILED_PART_ROLE, bounds: extras.bounds } as const;
+  const part = {
+    id,
+    title: extras.ldraw.title,
+    role: COMPILED_PART_ROLE,
+    bounds: extras.bounds,
+  } as const;
   return {
     part: toPartAsset(part, bytes, studPrimitiveNames),
     credits: extras.sources.map((source) => ({
@@ -779,6 +784,7 @@ function studPrimitiveNamesOf(index: Pick<BundleIndex, "studPrimitives">): Reado
 }
 
 function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>): PartShapeRecord {
+  const cells = shape.cells ? modelCells(shape.cells, shape.id) : null;
   return {
     id: shape.id,
     title: shape.title,
@@ -793,6 +799,7 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     rolling: shape.rolling ?? null,
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
+    ...(cells ? { cells } : {}),
   };
 }
 
