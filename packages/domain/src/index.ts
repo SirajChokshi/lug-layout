@@ -443,7 +443,7 @@ export {
 export {
   realElementsOf,
   type CheckedElement,
-  type NeverProducedElement,
+  type MappedElement,
   type RealElements,
   type RealElementsLevel,
   type UnverifiableElement,

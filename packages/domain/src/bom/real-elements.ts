@@ -17,7 +17,7 @@ export interface CheckedElement {
   readonly expandedFrom: string | null;
 }
 
-export interface NeverProducedElement extends CheckedElement {
+export interface MappedElement extends CheckedElement {
   readonly rebrickablePart: string;
   readonly rebrickableColor: number;
 }
@@ -31,8 +31,8 @@ export type RealElementsLevel = "real" | "unverifiable" | "never-produced";
 export interface RealElements {
   readonly level: RealElementsLevel;
   readonly checked: number;
-  readonly byRelative: number;
-  readonly neverProduced: ReadonlyArray<NeverProducedElement>;
+  readonly relative: ReadonlyArray<MappedElement>;
+  readonly neverProduced: ReadonlyArray<MappedElement>;
   readonly unverifiable: ReadonlyArray<UnverifiableElement>;
 }
 
@@ -65,10 +65,10 @@ export function realElementsOf(
   crosswalk: Crosswalk,
   existence: ElementExistence,
 ): RealElements {
-  const neverProduced: NeverProducedElement[] = [];
+  const relative: MappedElement[] = [];
+  const neverProduced: MappedElement[] = [];
   const unverifiable: UnverifiableElement[] = [];
   let checked = 0;
-  let byRelative = 0;
   for (const line of resolveLines(lines, crosswalk)) {
     const element = checkedElement(line);
     if (isCustomPartId(line.part)) {
@@ -92,7 +92,7 @@ export function realElementsOf(
         break;
       case "relative":
         checked++;
-        byRelative++;
+        relative.push({ ...element, rebrickablePart, rebrickableColor });
         break;
       case "never":
         neverProduced.push({ ...element, rebrickablePart, rebrickableColor });
@@ -106,12 +106,13 @@ export function realElementsOf(
       }
     }
   }
+  relative.sort(byPartThenColorOf);
   neverProduced.sort(byPartThenColorOf);
   unverifiable.sort(byPartThenColorOf);
   return {
     level: levelOf(neverProduced.length, unverifiable.length),
     checked,
-    byRelative,
+    relative,
     neverProduced,
     unverifiable,
   };
