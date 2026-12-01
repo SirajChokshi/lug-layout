@@ -469,6 +469,8 @@ function evidenceLines(erratum: OmrErratum): ReadonlyArray<{ line: number; text:
       return [erratum.evidence.twin];
     case "wall-course":
       return erratum.evidence.course;
+    case "inventory-colour":
+      return [];
     default: {
       const unknown: never = erratum.evidence;
       throw new Error(`unknown erratum evidence ${String(unknown)}`);
@@ -547,7 +549,7 @@ export async function renderModelAttribution(
     "",
     "### Modified from OMR",
     "",
-    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256 and proved from the model's own geometry; `verify-ldraw` and the bake fail if a pin or a line no longer matches.",
+    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour erratum, from the set's pinned Rebrickable inventory, which lists the part in that colour where the file's colour was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other colour errata.",
     "",
     "| Model | Line | From | To | Evidence |",
     "|---|---|---|---|---|",
