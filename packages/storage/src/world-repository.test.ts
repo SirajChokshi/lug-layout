@@ -307,9 +307,11 @@ it("keeps the number each model file is listed under with its stored file, finds
     earlier: await imports.importedFile(earlier.sha256),
     numbers: await imports.importNumbers(name),
   };
-  await imports.putImportedFile({ ...edited, number: 2 });
-  await imports.putImportedFile({ ...other, name: "my-station.ldr", number: 1 });
-  await imports.putImportedFile({ ...earlier, number: 1 });
+  await imports.putImportedFiles([
+    { ...edited, number: 2 },
+    { ...other, name: "my-station.ldr", number: 1 },
+    { ...earlier, number: 1 },
+  ]);
 
   expect({
     before,

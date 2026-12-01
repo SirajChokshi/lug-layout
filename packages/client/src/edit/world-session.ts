@@ -875,7 +875,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of numbered) await this.repository.putImportedFile(file);
+      await this.repository.putImportedFiles(numbered);
     } catch (error) {
       this.update({
         fileError: `"${opened}" opened, but the names of its model files couldn't be stored on this device (${errorText(error)})`,
@@ -1133,7 +1133,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+      await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
     } catch (error) {
       this.update({
         fileError: `${opened}, but its model files couldn't be stored on this device (${errorText(error)}), so this world can't reopen with them after a reload. Export the world while this tab holds them.`,
@@ -1272,7 +1272,7 @@ export class WorldSession implements IWorldSession {
       const carried = new Map(imports.map((file) => [file.sha256, file]));
       await this.ensureImports(stored, async (sha256) => carried.get(sha256));
       if (this.state.storageError === null) {
-        for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
+        await this.repository.putImportedFiles(imports.map((file) => this.libraryImport(file)));
       }
       const issues = this.editedWorld().validate(stored);
       if (issues.length > 0) throw new Error(issueText(issues));
@@ -1316,7 +1316,7 @@ export class WorldSession implements IWorldSession {
           if (this.state.storageError === null && stored?.number === undefined) {
             void this.fileAction(
               "model import",
-              () => this.repository.putImportedFile(file),
+              () => this.repository.putImportedFiles([file]),
               true,
               false,
             );
