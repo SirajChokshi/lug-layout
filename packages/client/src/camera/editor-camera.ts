@@ -11,11 +11,11 @@ export { FOOTPRINT_FLOATS } from "./view-camera.ts";
 
 export type { GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
+export type ScrollChoice = "auto" | ScrollGesture;
 
 export interface CameraSnapshot {
   readonly mode: ViewMode;
-  readonly scroll: ScrollGesture;
-  readonly scrollDetected: boolean;
+  readonly scroll: ScrollChoice;
 }
 
 export interface WheelInput {
@@ -24,7 +24,6 @@ export interface WheelInput {
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
-  readonly shiftKey: boolean;
   readonly ndcX: number;
   readonly ndcY: number;
 }
@@ -44,7 +43,7 @@ export interface IEditorCamera {
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
-  setScroll(scroll: ScrollGesture): void;
+  setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
   fitAll(): void;
   lookAt(x: number, z: number, animate: boolean): void;
@@ -58,6 +57,7 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
 }
 
+const DOM_DELTA_PIXEL = 0;
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_PX = 16;
@@ -82,14 +82,15 @@ function wheelPixels(delta: number, deltaMode: number): number {
   return delta;
 }
 
-function looksLikeTrackpad(input: WheelInput): boolean {
-  return (
-    input.deltaMode === 0 &&
-    input.deltaX !== 0 &&
-    input.deltaY !== 0 &&
-    !input.shiftKey &&
-    !input.ctrlKey
-  );
+function isNotchSized(input: WheelInput): boolean {
+  if (input.deltaX !== 0 && input.deltaY !== 0) return false;
+  return Math.abs(input.deltaX) + Math.abs(input.deltaY) >= LINE_PX;
+}
+
+function scrollGesture(input: WheelInput, choice: ScrollChoice): ScrollGesture {
+  if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
+  if (choice !== "auto") return choice;
+  return isNotchSized(input) ? "zoom" : "pan";
 }
 
 function flatBox(rect: LduRect): WorldBox {
@@ -124,7 +125,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
-  private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
+  private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -183,16 +184,13 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private applyWheel(input: WheelInput): void {
-    if (!this.state.scrollDetected && looksLikeTrackpad(input)) {
-      this.update({ scroll: "pan", scrollDetected: true });
-    }
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
     if (input.ctrlKey) {
       this.view.zoomAt(input.ndcX, input.ndcY, dy * PINCH_ZOOM_PER_PX);
       return;
     }
-    if (this.state.scroll === "zoom" || input.deltaMode !== 0) {
+    if (scrollGesture(input, this.state.scroll) === "zoom") {
       this.view.glideZoomAt(input.ndcX, input.ndcY, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX);
       return;
     }
@@ -224,8 +222,8 @@ export class EditorCamera implements IEditorCamera {
     this.update({ mode });
   }
 
-  setScroll(scroll: ScrollGesture): void {
-    this.update({ scroll, scrollDetected: true });
+  setScroll(scroll: ScrollChoice): void {
+    this.update({ scroll });
   }
 
   focus(box: WorldBox): void {

@@ -195,7 +195,6 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
         deltaMode: event.deltaMode,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        shiftKey: event.shiftKey,
         ndcX: x,
         ndcY: y,
       });
