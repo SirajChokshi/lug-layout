@@ -225,6 +225,7 @@ import {
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
+  type MovedTrackPiece,
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -346,6 +347,7 @@ import type {
   VehicleFootprint,
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
+import { consistLabel } from "../catalog/model-label.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
@@ -364,12 +366,14 @@ import type {
   IEditedWorld,
   IWorldFiles,
   IWorldSession,
+  KitContents,
   MemberRecords,
+  ModelImportCredit,
+  WorldImportCredit,
   ModelFileInput,
   ModelFileOutcome,
   ModelImportNotice,
   PlanContents,
-  PlanImport,
   PlanOpening,
   StoredContents,
   StoredPlan,
@@ -420,6 +424,7 @@ export type GestureView =
       readonly dx: number;
       readonly dz: number;
       readonly refusal: string | null;
+      readonly opensJoins: number;
     } & SelectionTally)
   | ({
       readonly kind: "train";
@@ -746,6 +751,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
+  setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
   setShowGrid(show: boolean): void;
   setSnapRoads(snap: boolean): void;
@@ -926,8 +932,20 @@ function standsOnTable(model: PlacedModel): boolean {
   return model.handle.yPlates <= RESTS_ON_TABLE_Y_PLATES;
 }
 
+function uniquePlaceables(placeables: ReadonlyArray<Placeable>): Placeable[] {
+  return [...new Map(placeables.map((placeable) => [placeable.id, placeable])).values()];
+}
+
 function placeablesOf(models: ReadonlyArray<PlacedModel>): Placeable[] {
-  return [...new Map(models.map(({ placeable }) => [placeable.id, placeable])).values()];
+  return uniquePlaceables(models.map(({ placeable }) => placeable));
+}
+
+function issuesOf<T>(decoded: Decoded<T>): ReadonlyArray<Issue> {
+  return decoded.ok ? [] : decoded.issues;
+}
+
+function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
+  return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
 }
 
 function boxesTouch(a: WorldBox, b: WorldBox): boolean {
@@ -1702,6 +1720,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
   private activeTrain: PlayModel | null = null;
   private trainAim: RailAim | null = null;
+  private playView = false;
   private ghostOnRails = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private readonly tileRay = new Float64Array(RAY_FLOATS);
@@ -4987,9 +5006,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trainLabelOf(pose: ConsistPose): string {
-    return vehicleRefs(pose)
-      .map((ref) => this.placeableAt(ref).label)
-      .join(" + ");
+    return consistLabel(vehicleRefs(pose).map((ref) => this.placeableAt(ref).label));
   }
 
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
@@ -5075,9 +5092,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showMarkers(): void {
-    const joins: EdgeMarker[] = this.state.showJoins
-      ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
-      : [];
+    const joins: EdgeMarker[] =
+      this.state.showJoins && !this.playView
+        ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
+        : [];
     this.backend.setMarkers(joins);
   }
 
@@ -5504,6 +5522,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   }
 
+  setPlayView(on: boolean): void {
+    if (on === this.playView) return;
+    this.playView = on;
+    this.showMarkers();
+  }
+
   setAllowThirdParty(allow: boolean): void {
     if (this.state.readOnly || allow === this.state.allowThirdParty) return;
     const laid = allow ? 0 : (this.trackWorld.drawing()?.laidThirdParty() ?? 0);
@@ -5777,11 +5801,8 @@ export class Editor implements IEditor, IEditedWorld {
       }
       placements++;
     }
-    for (const handle of this.consists.consists()) {
-      const box = this.railYard.box(handle);
-      if (box && this.plans.containsBox(planId, box)) {
-        placements += this.countTrain(handle, counter, contents);
-      }
+    for (const handle of this.trainsInPlan(planId)) {
+      placements += this.countTrain(handle, counter, contents);
     }
     return {
       name: exportFileStem(this.worldName(), plan.name),
@@ -6366,7 +6387,32 @@ export class Editor implements IEditor, IEditedWorld {
       trains: 0,
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
+      opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
     };
+  }
+
+  private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
+    const track = this.trackWorld.drawing();
+    if (!track || placement.refusal !== null) return 0;
+    const moved: MovedTrackPiece[] = [];
+    held.pieces.forEach(({ index, piece, yPlates, rise }, member) => {
+      const pose = placement.piecePoses[member];
+      if (index !== null && pose) moved.push({ catalogIndex: piece, pose, yPlates, rise });
+    });
+    held.models.forEach(({ model, placeable }, member) => {
+      const target = placement.modelPoses[member];
+      const carried = model === null ? null : this.trackWorld.modelTrack(placeable);
+      const frame = target && carried ? latticeFrame(target.x, target.z, target.rot) : null;
+      if (!target || !carried || !frame) return;
+      for (const { catalogIndex, placement: pose, yPlates } of heldPieces(
+        carried,
+        frame,
+        target.yPlates,
+      )) {
+        moved.push({ catalogIndex, pose, yPlates, rise: 0 });
+      }
+    });
+    return track.opensJoins(held.trackSkip.moving, moved);
   }
 
   private moves(held: HeldGroup, placement: GroupPlacement): boolean {
@@ -6928,33 +6974,89 @@ export class Editor implements IEditor, IEditedWorld {
     const { models, pieces } = this.planMembers(planId);
     const unheld = this.unheldInPlan(region.name, models);
     if (unheld) return { ok: false, issues: [unheld] };
-    const imported: PlanImport[] = [];
+    const vehicles = uniquePlaceables(this.vehiclesOf(this.trainsInPlan(planId)));
+    const imported = this.importCredits(placeablesOf(models), "save the plan");
+    const trainImports = this.importCredits(vehicles, "save the plan");
+    if (!imported.ok || !trainImports.ok) {
+      return { ok: false, issues: [...issuesOf(imported), ...issuesOf(trainImports)] };
+    }
+    const records = this.memberRecords(models, pieces);
+    return {
+      ok: true,
+      value: {
+        region,
+        ...records,
+        placed: [...records.placed, ...creditsOf(vehicles)],
+        imported: imported.value,
+        trainImports: trainImports.value,
+      },
+    };
+  }
+
+  placedCredits(): ReadonlyArray<ModelCredit> {
+    return creditsOf(this.worldPlaceables());
+  }
+
+  importedCredits(): ReadonlyArray<WorldImportCredit> {
+    return this.worldPlaceables().flatMap((placeable) => {
+      const sha256 = importedSha256(placeable.id);
+      if (sha256 === null || placeable.credit === null) return [];
+      return [{ sha256, credit: placeable.credit, parts: this.catalog.importParts(placeable) }];
+    });
+  }
+
+  private worldPlaceables(): Placeable[] {
+    return uniquePlaceables([
+      ...this.placed.models().map(({ placeable }) => placeable),
+      ...this.vehiclesOf(this.consists.consists()),
+    ]);
+  }
+
+  private vehiclesOf(trains: ReadonlyArray<ConsistHandle>): Placeable[] {
+    return trains.flatMap((train) =>
+      vehicleRefs(train.pose).map((refId) => this.placeableAt(refId)),
+    );
+  }
+
+  private trainsInPlan(planId: string): ConsistHandle[] {
+    return this.consists.consists().filter((train) => {
+      const box = this.railYard.box(train);
+      return box !== null && this.plans.containsBox(planId, box);
+    });
+  }
+
+  private importCredits(
+    placeables: ReadonlyArray<Placeable>,
+    action: string,
+  ): Decoded<ReadonlyArray<ModelImportCredit>> {
+    const imported: ModelImportCredit[] = [];
     const issues: Issue[] = [];
-    for (const placeable of placeablesOf(models)) {
+    for (const placeable of placeables) {
       const sha256 = importedSha256(placeable.id);
       if (sha256 === null) continue;
-      const customParts = this.catalog.customParts(placeable);
-      if (customParts === null || placeable.credit === null) {
+      const parts = this.catalog.importParts(placeable);
+      if (parts === null || placeable.credit === null) {
         const message = this.studChecks.has(placeable)
-          ? "is still being checked; save the plan once its import finishes"
-          : "has no import report, so its custom parts can't be credited; import it again";
+          ? `is still being checked; ${action} once its import finishes`
+          : "has no import report, so its parts can't be credited; import it again";
         issues.push({ path: placeable.label, message });
         continue;
       }
-      imported.push({ sha256, credit: placeable.credit, customParts });
+      imported.push({ sha256, credit: placeable.credit, parts });
     }
-    if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { region, ...this.memberRecords(models, pieces), imported } };
+    return issues.length > 0 ? { ok: false, issues } : { ok: true, value: imported };
   }
 
-  selectionContents(): Decoded<MemberRecords> {
+  selectionContents(): Decoded<KitContents> {
     if (!this.selection.movable) {
       return { ok: false, issues: [{ path: "selection", message: KIT_SELECTION_REFUSED }] };
     }
     const { models, pieces } = this.selection;
     const unheld = this.unheldInKit(models);
     if (unheld) return { ok: false, issues: [unheld] };
-    return { ok: true, value: this.memberRecords(models, pieces) };
+    const imported = this.importCredits(placeablesOf(models), "save the kit");
+    if (!imported.ok) return imported;
+    return { ok: true, value: { ...this.memberRecords(models, pieces), imported: imported.value } };
   }
 
   private unheldInKit(models: ReadonlyArray<PlacedModel>): Issue | null {
@@ -6985,8 +7087,7 @@ export class Editor implements IEditor, IEditedWorld {
       const { ref, heading, position, yPlates, rise } = record;
       return { index, ref, heading, position, yPlates, ...(rise === undefined ? {} : { rise }) };
     });
-    const placed = placeablesOf(models).flatMap(({ credit }) => (credit ? [credit] : []));
-    return { placements, track, placed };
+    return { placements, track, placed: creditsOf(placeablesOf(models)) };
   }
 
   private unheldInPlan(planName: string, members: ReadonlyArray<PlacedModel>): Issue | null {
@@ -7186,12 +7287,6 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled consist piece ${String(unhandled)}`);
       }
     }
-  }
-
-  placedCredits(): ReadonlyArray<ModelCredit> {
-    return this.placed
-      .models()
-      .flatMap((model) => (model.placeable.credit ? [model.placeable.credit] : []));
   }
 
   private noteStudShapes(placeable: Placeable, model: ModelConnectors): void {

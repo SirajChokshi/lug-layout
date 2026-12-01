@@ -219,6 +219,7 @@ export function EditorApp({
     [editor],
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
+  useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -296,12 +297,7 @@ export function EditorApp({
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        hotbarShown={mode !== "play"}
-      />
+      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">

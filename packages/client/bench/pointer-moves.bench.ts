@@ -60,6 +60,11 @@ const ON_LINE_Z = 22400;
 const LINES_APART_LDU = 640;
 const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
+const SELECTION_Z = 25600;
+const SELECTION_RUN_START_X = -3840;
+const SELECTED_FROM_PIECE = 4;
+const SELECTED_PIECES = 4;
+const STRAIGHT_LDU = 320;
 const DOUBLE_OVAL = "track-blueprint:double-oval:ldraw:74746";
 const BASEPLATE = "ldraw:3811@2";
 const MODULAR = "omr:10185-1";
@@ -582,6 +587,31 @@ async function moves(): Promise<(i: number) => void> {
       return (i) => {
         aimAt(end.xLdu + ((i % 5) - 2) * 6.1, end.zLdu + ((i % 3) - 1) * 5.3);
         editor.dragMove(0, 0);
+      };
+    }
+    case "selection-held": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [SELECTION_RUN_START_X, SELECTION_Z],
+        [SELECTION_RUN_START_X / 2, SELECTION_Z],
+        [0, SELECTION_Z],
+      ]);
+      editor.dropTrackEnd();
+      editor.chooseItem(null);
+      const centre = (piece: number): number =>
+        SELECTION_RUN_START_X + (piece + 0.5) * STRAIGHT_LDU;
+      for (let k = 0; k < SELECTED_PIECES; k++) {
+        aimAt(centre(SELECTED_FROM_PIECE + k), SELECTION_Z);
+        editor.toggleSelected(0, 0);
+      }
+      const grab = centre(SELECTED_FROM_PIECE);
+      aimAt(grab, SELECTION_Z);
+      if (editor.selectDragStart(0, 0, false) !== "move") {
+        throw new Error("the selection was not held for a move");
+      }
+      return (i) => {
+        aimAt(grab + (i % 23) * 53.1, SELECTION_Z + 640 + (i % 7) * 41.9);
+        editor.selectDragMove(0, 0);
       };
     }
     default:
