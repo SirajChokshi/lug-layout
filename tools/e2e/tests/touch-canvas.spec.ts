@@ -1,0 +1,207 @@
+import { expect, test, type CDPSession, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, STUD } from "./editor-page.ts";
+
+test.use({ hasTouch: true });
+
+const CABIN_FILE = "my-signal-cabin.ldr";
+const BASEPLATE = "ldraw:3811@2";
+const STEPS = 12;
+const PINCH_SPREAD_PX = 120;
+const PAN_PX = { x: 120, y: 80 };
+
+const USER_CABIN = [
+  `0 ${CABIN_FILE}, a user's own signal cabin of official parts on a 6 x 8 plate`,
+  `0 Name: ${CABIN_FILE}`,
+  "0 Author: lug-layout e2e",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
+  "1 4 -20 -24 -40 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 -20 -24 40 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 -20 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "",
+].join("\n");
+
+type TouchPhase = "touchStart" | "touchMove" | "touchEnd";
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+interface CameraView {
+  readonly targetX: number;
+  readonly targetZ: number;
+  readonly distance: number;
+}
+
+class Fingers {
+  constructor(
+    private readonly page: Page,
+    private readonly cdp: CDPSession,
+  ) {}
+
+  static async of(page: Page): Promise<Fingers> {
+    return new Fingers(page, await page.context().newCDPSession(page));
+  }
+
+  private async send(type: TouchPhase, points: ReadonlyArray<Point>): Promise<void> {
+    await this.cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id })),
+    });
+  }
+
+  async tap(at: Point): Promise<void> {
+    await this.page.touchscreen.tap(at.x, at.y);
+  }
+
+  async drag(from: Point, to: Point): Promise<void> {
+    await this.slide([from], [to]);
+  }
+
+  async slide(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>): Promise<void> {
+    for (let down = 1; down <= from.length; down++) {
+      await this.send("touchStart", from.slice(0, down));
+    }
+    for (let step = 1; step <= STEPS; step++) {
+      const t = step / STEPS;
+      await this.send(
+        "touchMove",
+        from.map((start, i) => {
+          const end = to[i] ?? start;
+          return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
+        }),
+      );
+    }
+    await this.send("touchEnd", []);
+    await this.page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  }
+}
+
+interface LaidOut {
+  readonly editor: EditorPage;
+  readonly fingers: Fingers;
+  readonly cabin: string;
+}
+
+async function cabinOnBaseplate(page: Page): Promise<LaidOut> {
+  const file = test.info().outputPath(CABIN_FILE);
+  await writeFile(file, USER_CABIN);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const cabin = await editor.importModel(file);
+  expect(cabin.status, cabin.text).toBe("placeable");
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await editor.placeAt(cabin.item, { x: 0, z: 0 });
+  await editor.escape();
+  return { editor, fingers: await Fingers.of(page), cabin: cabin.item };
+}
+
+async function screenPoint(editor: EditorPage, x: number, z: number): Promise<Point> {
+  const point = await editor.screenOf({ x, z });
+  return { x: point.sx, y: point.sy };
+}
+
+async function centreOf(page: Page, selector: string): Promise<Point> {
+  const box = await page.locator(selector).boundingBox();
+  if (!box) throw new Error(`${selector} isn't laid out`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+async function cameraView(editor: EditorPage): Promise<CameraView> {
+  const view: CameraView = JSON.parse(await editor.cameraView());
+  return view;
+}
+
+async function pageScale(page: Page): Promise<number> {
+  return page.evaluate(() => window.visualViewport?.scale ?? 1);
+}
+
+function apart(centre: Point, spread: number): ReadonlyArray<Point> {
+  return [
+    { x: centre.x - spread / 2, y: centre.y },
+    { x: centre.x + spread / 2, y: centre.y },
+  ];
+}
+
+test.describe("on a touchscreen", () => {
+  test("one finger dragging a user's own model moves it, as a mouse drag does", async ({
+    page,
+  }) => {
+    const { editor, fingers, cabin } = await cabinOnBaseplate(page);
+    const cabinBox = async () =>
+      (await editor.footprints()).find((entry) => entry.ref === cabin)?.box;
+    const onCabin = await screenPoint(editor, -2 * STUD, 0);
+    const movedTo = await screenPoint(editor, 8 * STUD, 4 * STUD);
+    const before = await cabinBox();
+
+    await fingers.tap(onCabin);
+    await fingers.drag(onCabin, movedTo);
+
+    const after = await cabinBox();
+    expect(
+      before && after && { east: after.minX - before.minX, south: after.minZ - before.minZ },
+    ).toEqual({ east: 10 * STUD, south: 4 * STUD });
+  });
+
+  test("one finger dragging from empty ground box-selects", async ({ page }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+
+    await fingers.drag(
+      await screenPoint(editor, -24 * STUD, -24 * STUD),
+      await screenPoint(editor, 24 * STUD, 20 * STUD),
+    );
+
+    expect(await editor.selectionCount()).toBe(2);
+  });
+
+  test("one finger dragging with the track tool draws track", async ({ page }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const from = await screenPoint(editor, -24 * STUD, 28 * STUD);
+    const to = await screenPoint(editor, 24 * STUD, 28 * STUD);
+
+    await fingers.tap(await centreOf(page, '[data-action="draw-track"]'));
+    await expect(editor.root).toHaveAttribute("data-mode", "track");
+    await fingers.drag(from, to);
+
+    await expect(page.locator("section.track-panel")).toHaveAttribute("data-track-pieces", "3");
+  });
+
+  test("two fingers spreading zoom the view in, not the page, and select nothing", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const before = await cameraView(editor);
+
+    await fingers.slide(apart(centre, PINCH_SPREAD_PX), apart(centre, 3 * PINCH_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect({
+      zoomedIn: after.distance < before.distance / 2,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({ zoomedIn: true, pageScale: 1, selected: 0 });
+  });
+
+  test("two fingers sliding together pan the view at the same distance, and select nothing", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const moved = { x: centre.x + PAN_PX.x, y: centre.y + PAN_PX.y };
+    const before = await cameraView(editor);
+
+    await fingers.slide(apart(centre, PINCH_SPREAD_PX), apart(moved, PINCH_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect({
+      panned: Math.hypot(after.targetX - before.targetX, after.targetZ - before.targetZ) > STUD,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({ panned: true, pageScale: 1, selected: 0 });
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+});
