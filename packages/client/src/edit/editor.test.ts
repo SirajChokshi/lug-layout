@@ -3739,6 +3739,35 @@ it.each([
   120_000,
 );
 
+const MY_FLOWER_BED = [
+  "0 My flower bed",
+  "0 Name: my-flower-bed.ldr",
+  "0 Author: lug-layout test",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 4 -30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "1 4 -10 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "1 14 30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat",
+  "",
+].join("\n");
+
+it("lists each part and colour an assembly splits into once in the plain CSV, with its quantities summed, for a user's own flower bed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-flower-bed.ldr",
+    bytes: new TextEncoder().encode(MY_FLOWER_BED),
+  });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:3020,2,1,3020,2,3020,6,,",
+    "ldraw:3741a,2,3,3741,2,3741,6,ldraw:3741ac01,",
+    "ldraw:3742,4,6,3742,4,3742,5,ldraw:3741ac01,",
+    "ldraw:3742,14,3,3742,14,3742,3,ldraw:3741ac01,",
+  ]);
+}, 120_000);
+
 function shoppingLines(groups: ReadonlyArray<ShoppingGroup> | undefined) {
   return groups?.map(({ section, lines }) => [
     section,
@@ -3817,6 +3846,84 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     asParts: shoppedParts(bom.shopping?.asParts),
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 120_000);
+
+class MoreSetsLoader extends ModelSubsetLoader {
+  constructor(
+    private readonly palette: IPartBundleLoader,
+    private readonly served: string,
+    private readonly fileBytes: number,
+  ) {
+    super(palette, []);
+  }
+
+  override async loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    const [sets, index] = await Promise.all([super.loadOmrSets(lod), this.palette.loadIndex(lod)]);
+    const entry = index.models.find((model) => model.name === this.served);
+    if (!sets || !entry?.set?.theme) throw new Error(`the palette carries no set ${this.served}`);
+    const theme = sets.themes.length;
+    const set = sets.sets.number.length;
+    return {
+      ...sets,
+      themes: [...sets.themes, entry.set.theme],
+      sets: {
+        number: [...sets.sets.number, entry.name],
+        name: [...sets.sets.name, entry.set.name],
+        year: [...sets.sets.year, entry.set.year],
+        theme: [...sets.sets.theme, theme],
+        parts: [...sets.sets.parts, entry.instances],
+      },
+      models: {
+        file: [...sets.models.file, `${entry.name}.mpd`],
+        variant: [...sets.models.variant, ""],
+        sha256: [...sets.models.sha256, entry.sha256],
+        bytes: [...sets.models.bytes, this.fileBytes],
+        set: [...sets.models.set, set],
+      },
+    };
+  }
+}
+
+function moreSetsEditor(served: string, fileBytes: number) {
+  return startEditor([served], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = new MoreSetsLoader(bound.get(PART_BUNDLE_LOADER), served, fileBytes);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+  });
+}
+
+it("lists an official set whose file the More sets index pins, imported as that exact file, under Sets by its number and name and as its parts on request, and keeps a builder's edited copy under My models", async () => {
+  const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
+  const bytes = new TextEncoder().encode(official);
+  const { editor, backend, container } = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const set = await importUserFile(editor, `${PLACEABLE_SET}.mpd`, bytes);
+  const edited = await importUserFile(
+    editor,
+    "my-level-crossing.mpd",
+    new TextEncoder().encode(official.replace(/^1 4 /mu, "1 1 ")),
+  );
+  const place = placer(editor, backend);
+  await place(set, 0, 0);
+  await place(edited, 3_200, 0);
+  editor.chooseItem(null);
+  const partsOf = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.parts;
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  const mine = ["models", [["my-level-crossing.mpd", 1, partsOf(edited)]]];
+  expect(shoppingLines(bom.shopping?.asSets)).toEqual([
+    ["sets", [["7936-1 Level Crossing (2010)", 1, partsOf(set)]]],
+    mine,
+  ]);
+  expect(
+    shoppingLines(bom.shopping?.asParts)?.filter(
+      ([section]) => section === "sets" || section === "models",
+    ),
+  ).toEqual([mine]);
+  expect({
+    asSets: shoppedParts(bom.shopping?.asSets),
+    asParts: shoppedParts(bom.shopping?.asParts),
+  }).toEqual({ asSets: bom.parts, asParts: bom.parts });
+}, 180_000);
 
 it("offers every baseplate and road plate in exactly the produced colours the bundle lists, placed as the kind its derived role names", async () => {
   const { editor, manifest } = await startEditor();
@@ -13180,6 +13287,81 @@ function sheetPaths(svg: string, kind: string): string[] {
     .filter((match) => (match[1] ?? "").split(" ")[0] === kind)
     .map((match) => match[2] ?? "");
 }
+
+const OVAL_WITH_PASSING_SIDING = new URL(
+  "../../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",
+  import.meta.url,
+);
+const SIDING_STRAIGHT = / -320 1 0 0 0 1 0 0 0 1 74746\.dat$/u;
+
+async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
+  const scene = await readFile(OVAL_WITH_PASSING_SIDING, "utf8");
+  return new TextEncoder().encode(
+    scene
+      .split("\n")
+      .filter((line) => !SIDING_STRAIGHT.test(line))
+      .join("\n")
+      .replaceAll("Oval Passing Siding 9V", "My yard with dead-end sidings"),
+  );
+}
+
+it("counts a plan's errors and warnings on its sheet as the plan panel does, with a user's own yard whose sidings end in dead ends and a run drawn with open ends", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  await editor.importModelFile({
+    name: "my-yard-with-dead-end-sidings.ldr",
+    bytes: await myYardWithDeadEndSidings(),
+  });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  boxSelect(editor, backend, [-6400, -6400], [6400, 6400]);
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("the yard wasn't placed");
+  const middle = [nearestStud((box.minX + box.maxX) / 2), nearestStud((box.minZ + box.maxZ) / 2)];
+  trackDrawer(editor, backend)(
+    [(middle[0] ?? 0) - 320, middle[1] ?? 0],
+    [(middle[0] ?? 0) + 320, middle[1] ?? 0],
+  );
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: Math.floor(box.minX / STUD_LDU) * STUD_LDU,
+    minZ: Math.floor(box.minZ / STUD_LDU) * STUD_LDU,
+    maxX: Math.ceil(box.maxX / STUD_LDU) * STUD_LDU,
+    maxZ: Math.ceil(box.maxZ / STUD_LDU) * STUD_LDU,
+  });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const issues = plans.issues(planId);
+  const ends = issues
+    .filter((issue) => issue.rule === "trackOpenEnd")
+    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .toSorted();
+  const errors = issues.filter((issue) => issue.severity === "error").length;
+  const warnings = issues.filter((issue) => issue.severity === "warning").length;
+  const partsList = await container
+    .get(BOM_SERVICE)
+    .billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, partsList));
+
+  expect(ends).toEqual([
+    ["error", "Open end on Train Track 9V Straight #1"],
+    ["error", "Open end on Train Track 9V Straight #2"],
+    ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+    ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+  ]);
+  expect(errors).toBe(2);
+  expect(texts).toContain(
+    `2 errors, ${warnings} warnings · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+  );
+}, 120_000);
 
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(

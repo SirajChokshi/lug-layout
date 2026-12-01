@@ -22,6 +22,7 @@ const PLAY_SAFE_BUTTONS = [/^Select/u, /^Find/u, /^Shortcuts/u];
 const SELECTED: ModelSelectionView = {
   kind: "model",
   item: "ldraw:3811",
+  label: "3811 Baseplate 32 x 32",
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },

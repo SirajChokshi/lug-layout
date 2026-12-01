@@ -777,7 +777,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail: snapshot.selectionRefusal ?? "on the rails",
           hints: [
             gesture("Drag", "move"),
@@ -808,7 +808,7 @@ function view(snapshot: EditorSnapshot): HintView {
       if (primary) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
-          title: itemLabel(snapshot.catalog, primary.item),
+          title: primary.label,
           detail:
             snapshot.selectionRefusal ??
             (primary.kind === "track"

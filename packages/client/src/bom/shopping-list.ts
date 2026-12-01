@@ -103,6 +103,7 @@ export class ShoppingListBuilder {
   private readonly asParts = new LineTally();
   private splitsSets = false;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
+  private readonly officialSets: ReadonlySet<string>;
   private readonly colorName: (ldrawColor: number) => string;
 
   constructor(
@@ -112,6 +113,7 @@ export class ShoppingListBuilder {
     items: ReadonlyArray<CatalogItemView>,
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
+    this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
     this.colorName = colorNamer(bundleColors);
   }
 
@@ -153,7 +155,7 @@ export class ShoppingListBuilder {
       partsEach: parts.count,
       quantity,
     };
-    if (importedSha256(id) !== null) {
+    if (importedSha256(id) !== null && !this.officialSets.has(id)) {
       this.addToBoth([sections.imported, model]);
       return;
     }

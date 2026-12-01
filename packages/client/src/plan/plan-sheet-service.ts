@@ -36,7 +36,7 @@ import {
 } from "../tokens.ts";
 import type { PlanSheet, SheetPartsList, SheetPlacement, SheetVerdict } from "./plan-sheet.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
-import { blockingIssueCount, buildableAsPlanned, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
+import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
@@ -249,7 +249,7 @@ export class PlanSheetService implements IPlanSheetService {
     const plans = this.plans;
     return {
       buildable: buildableAsPlanned(plans, planId),
-      issues: blockingIssueCount(plans, planId),
+      issues: issueTally(plans.issues(planId)),
       unmeasured: plans.unmeasuredCount(planId),
       notChecked: UNCHECKED_PLAN_RULES.map((rule) => `${rule.text} (${rule.owner})`),
       unchecked,
