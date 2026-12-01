@@ -146,8 +146,8 @@ describe("library part index", () => {
     expect(derived.file.categories).toEqual(["Brick", "Fence", "Plant"]);
   });
 
-  it("orders produced colours by how many inventories list them, and drops colours that map to no single LDConfig colour", () => {
-    expect(listedPart("3001").colors).toEqual([4, 15, 1]);
+  it("orders produced colours by how many inventories list them, takes the lowest LDraw colour code, numerically, of a colour several codes claim, and drops colours no known code claims", () => {
+    expect(listedPart("3001").colors).toEqual([4, 15, 1, 71]);
   });
 
   it("reads quoted inventory cells", () => {

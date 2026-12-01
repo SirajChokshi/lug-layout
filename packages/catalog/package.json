@@ -8,6 +8,7 @@
     "./colors": "./src/colors.ts",
     "./connector-license": "./src/connector-license.ts",
     "./connector-records": "./src/connector-records.ts",
+    "./crosswalk": "./src/crosswalk.ts",
     "./glb": "./src/glb.ts",
     "./import-track-context": "./src/import-track-context.ts",
     "./link-progress": "./src/link-progress/index.ts",
