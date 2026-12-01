@@ -120,6 +120,7 @@ import {
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
+import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   notDrawnItems,
@@ -2074,7 +2075,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.catalog.placeables().filter((placeable) => placeable !== null);
   }
 
-  async addImportedModel(file: ImportedFile, notice: ModelImportNotice): Promise<ModelFileOutcome> {
+  async addImportedModel(
+    file: LibraryImport,
+    notice: ModelImportNotice,
+  ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
     if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
     const announced = notice === "announce";
@@ -2096,7 +2100,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async adoptImport(
-    file: ImportedFile,
+    file: LibraryImport,
     importing: ModelImportView,
     announced: boolean,
   ): Promise<ModelFileOutcome> {

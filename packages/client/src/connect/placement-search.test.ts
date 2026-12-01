@@ -78,6 +78,7 @@ import {
   type PlacementChoice,
   type PlacementWindow,
 } from "./placement-search.ts";
+import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -3613,7 +3614,12 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
 function importedFile(name: string, lines: ReadonlyArray<string>) {
   const text = [`0 ${name}`, `0 Name: ${name}`, "0 Author: Brick Railroad tests", ...lines, ""];
   const bytes = new TextEncoder().encode(text.join("\n"));
-  return { name, bytes, sha256: createHash(IMPORT_HASH).update(bytes).digest("hex") };
+  return {
+    name,
+    bytes,
+    sha256: createHash(IMPORT_HASH).update(bytes).digest("hex"),
+    number: PLAIN_NUMBER,
+  };
 }
 
 const TECHNIC_BRICK = ["1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat"];

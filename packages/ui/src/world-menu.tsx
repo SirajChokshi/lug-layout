@@ -1,6 +1,7 @@
 import {
   modelImportText,
   modelImportWarns,
+  newWorldName,
   numberedText,
   type EditorSnapshot,
   type IEditor,
@@ -262,7 +263,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
             type="text"
             value={newName}
             maxLength={editor.worldNameMaxLength}
-            placeholder={`World ${worlds.length + 1}`}
+            placeholder={newWorldName("", worlds)}
             aria-label="New world name"
             aria-invalid={nameIssue !== null}
             disabled={!stored}

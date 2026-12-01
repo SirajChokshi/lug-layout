@@ -36,11 +36,12 @@ import {
   type Vec3,
 } from "@brr/schema/bundle";
 import { importRef, type ImportedFile } from "@brr/schema/world";
+import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
-import { freeName, numberedText, type NumberedName } from "../edit/numbered-name.ts";
+import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
 import {
   IDENTITY_MATRIX,
@@ -171,7 +172,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
-  addImported(file: ImportedFile): Promise<ImportOutcome>;
+  addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   frameSource(file: ImportedFile): Promise<FrameSource>;
@@ -776,7 +777,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return prepared;
   }
 
-  async addImported(file: ImportedFile): Promise<ImportOutcome> {
+  async addImported(file: LibraryImport): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
     const label = this.importLabel(file);
@@ -819,7 +820,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private async completeImport(
-    file: ImportedFile,
+    file: LibraryImport,
     result: ImportResult,
     label: string,
   ): Promise<ImportOutcome> {
@@ -840,7 +841,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private addPlaceable(
-    file: ImportedFile,
+    file: LibraryImport,
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     label: string,
@@ -852,7 +853,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private adoptPlaceable(
-    file: ImportedFile,
+    file: LibraryImport,
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
@@ -868,7 +869,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const numbered = freeName(label, new Set(this.slots.map((slot) => slot.view.label)));
+    const numbered = file.number === PLAIN_NUMBER ? null : { name: label, number: file.number };
     const listed = numbered === null ? label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {

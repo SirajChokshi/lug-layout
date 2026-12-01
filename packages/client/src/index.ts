@@ -112,11 +112,12 @@ export type {
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export type { FillView } from "./edit/fill-tool.ts";
-export type {
-  ExportedWorld,
-  ModelFileInput,
-  SaveState,
-  WorldFileView,
+export {
+  newWorldName,
+  type ExportedWorld,
+  type ModelFileInput,
+  type SaveState,
+  type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
