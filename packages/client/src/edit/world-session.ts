@@ -78,7 +78,14 @@ import type {
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
 import type { IEventDetails } from "../event/event-details.ts";
-import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
+import {
+  NO_PLANS,
+  PLAN_NO_LONGER_OPEN,
+  planRecord,
+  planStateOf,
+  withPlanState,
+} from "../plan/plan-document.ts";
+import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -88,6 +95,7 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   LAYER_SERVICE,
+  PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
@@ -415,6 +423,7 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld">,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed">,
   ) {}
 
   view(): WorldSessionView {
@@ -1041,15 +1050,24 @@ export class WorldSession implements IWorldSession {
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
+    let followed: string | null = planId;
+    const unfollow = this.planService.onRenamed((renames) => {
+      if (followed !== null) followed = followedPlanId(followed, renames);
+    });
     let exported: ExportedWorld | null = null;
-    await this.fileAction(
-      "saving the plan",
-      async () => {
-        exported = await this.packPlan(planId);
-        this.update({ fileError: null });
-      },
-      true,
-    );
+    try {
+      await this.fileAction(
+        "saving the plan",
+        async () => {
+          if (followed === null) throw new Error(issueText([PLAN_NO_LONGER_OPEN]));
+          exported = await this.packPlan(followed);
+          this.update({ fileError: null });
+        },
+        true,
+      );
+    } finally {
+      unfollow();
+    }
     return exported;
   }
 
@@ -1068,6 +1086,10 @@ export class WorldSession implements IWorldSession {
   private async packPlan(planId: string): Promise<ExportedWorld> {
     const read = this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
+    const [loadedCredits, outputs] = await Promise.all([
+      this.loadCredits(),
+      this.planOutputs(planId),
+    ]);
     const { region, placements, track, placed, imported } = read.value;
     const files = bySha256(imported).map((model) => {
       const file = this.importedFiles.get(model.sha256);
@@ -1081,9 +1103,7 @@ export class WorldSession implements IWorldSession {
       licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
       customParts: byReference(model.customParts),
     }));
-    const credits = this.credits.exportText(
-      creditsForPlan(await this.loadCredits(), placed, credited),
-    );
+    const credits = this.credits.exportText(creditsForPlan(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const manifest = planManifest(
       {
@@ -1093,7 +1113,6 @@ export class WorldSession implements IWorldSession {
       },
       shards.map(shardEntry),
     );
-    const outputs = await this.planOutputs(planId);
     return {
       fileName: exportFileName(this.current?.name ?? "", [region.name], PLAN_ARCHIVE_EXTENSION),
       bytes: this.repository.packPlanArchive({

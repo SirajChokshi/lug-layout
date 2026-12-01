@@ -104,27 +104,44 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
   );
 });
 
-it("keeps each plan's sheets with it when an earlier plan is deleted and the delete undone, and opens a world's plans with fresh sheets", () => {
+it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
   const services = container();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const changes: Array<PlanChange> = [];
   plans.onEdit((change) => changes.push(change));
   const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  const station = sets.add(ids[1] ?? "").id;
   const harbour = sets.add(ids[2] ?? "").id;
-  const named = (planId: string) => sets.sets(planId).map((set) => set.id);
+  const shown = () =>
+    plans.plans().map((plan) => ({
+      name: plan.name,
+      id: plan.id,
+      own: sets
+        .sets(plan.id)
+        .map((set) => set.id)
+        .filter((id) => id === station || id === harbour),
+    }));
 
   plans.removePlan(ids[1] ?? "");
-  const afterDelete = { ids: plans.plans().map((plan) => plan.id), second: named(ids[1] ?? "") };
   const deleted = changes.at(-1);
+  const afterDelete = shown();
   if (deleted) plans.restore(deleted.before);
-  const afterUndo = named(ids[2] ?? "");
+  const afterUndo = shown();
+  if (deleted) plans.restore(deleted.after);
+  const afterRedo = shown();
   plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
 
+  const yard = { name: "Yard", id: "plan-0", own: [] };
   expect(ids).toEqual(["plan-0", "plan-1", "plan-2"]);
-  expect(afterDelete.ids).toEqual(["plan-0", "plan-1"]);
-  expect(afterDelete.second).toContain(harbour);
-  expect(afterUndo).toContain(harbour);
-  expect(named(ids[1] ?? "")).not.toContain(harbour);
-  expect(named(ids[2] ?? "")).not.toContain(harbour);
+  expect({ afterDelete, afterUndo, afterRedo }).toEqual({
+    afterDelete: [yard, { name: "Harbour", id: "plan-1", own: [harbour] }],
+    afterUndo: [
+      yard,
+      { name: "Station", id: "plan-1", own: [station] },
+      { name: "Harbour", id: "plan-2", own: [harbour] },
+    ],
+    afterRedo: [yard, { name: "Harbour", id: "plan-1", own: [harbour] }],
+  });
+  expect(shown().flatMap((plan) => plan.own)).toEqual([]);
 });
