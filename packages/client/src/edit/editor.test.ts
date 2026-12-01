@@ -5769,7 +5769,8 @@ const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
     `1 0 ${x + 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
   ]),
 ]);
-const THREE_BOGIES_REFUSED = "running gear with 3 bogies and 0 fixed axles is not supported";
+const THREE_BOGIES_REFUSED =
+  "a vehicle in it rides on 3 bogies and no fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies";
 
 it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
   const { editor, backend, frame } = await startConnectingEditor();
