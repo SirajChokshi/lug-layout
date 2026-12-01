@@ -109,6 +109,7 @@ export interface TrackView {
   readonly lastBlock: TrackBlockView | null;
   readonly lastWithheld: JoinWithheld | null;
   readonly lastUnsupported: TrackUnsupportedView | null;
+  readonly lastOverhangs: number;
   readonly unsupported: number | null;
   readonly crossings: ReadonlyArray<CrossingView>;
   readonly solve: TrackSolveStats | null;
@@ -457,6 +458,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastBlock: TrackBlockView | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastUnsupported: TrackUnsupportedView | null = null;
+  private lastOverhangs = 0;
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -479,6 +481,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackBlock: TrackBlockView | null = null;
   private trackWithheld: JoinWithheld | null = null;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
+  private trackLastOverhangs = 0;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
   private trackOverhangs = 0;
@@ -675,6 +678,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastUnsupported = null;
+    this.lastOverhangs = 0;
     this.lastLow = null;
     this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
@@ -752,6 +756,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!plan) return NOTHING;
     this.lastWithheld = null;
     this.lastUnsupported = null;
+    this.lastOverhangs = 0;
     this.lastLow = null;
     if (plan.run.choice.blocked !== null) {
       this.lastCommit = null;
@@ -834,6 +839,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastUnsupported = null;
+    this.lastOverhangs = 0;
     this.lastLow = null;
     return {
       change: plan.change,
@@ -851,6 +857,7 @@ export class TrackEditSession implements ITrackEditSession {
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
     this.lastUnsupported = null;
+    this.lastOverhangs = 0;
     this.lastLow = null;
     if (block) {
       const label = this.heldLabel(track, held);
@@ -942,6 +949,8 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
+    this.aimTables(track);
+    this.lastOverhangs = track.overhangingLaid(lay.change);
     switch (origin.kind) {
       case "drag":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
@@ -1432,6 +1441,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastBlock === this.trackBlock &&
       this.lastWithheld === this.trackWithheld &&
       this.lastUnsupported === this.trackLastUnsupported &&
+      this.lastOverhangs === this.trackLastOverhangs &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
       this.shownOverhangs === this.trackOverhangs &&
@@ -1468,6 +1478,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastBlock: this.lastBlock,
       lastWithheld: this.lastWithheld,
       lastUnsupported: this.lastUnsupported,
+      lastOverhangs: this.lastOverhangs,
       unsupported,
       crossings,
       placingPiers: this.placingPiers,
@@ -1493,6 +1504,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackBlock = this.lastBlock;
     this.trackWithheld = this.lastWithheld;
     this.trackLastUnsupported = this.lastUnsupported;
+    this.trackLastOverhangs = this.lastOverhangs;
     this.trackDrag = drag;
     this.trackExtend = extend;
     this.trackOverhangs = this.shownOverhangs;

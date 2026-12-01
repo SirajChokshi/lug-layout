@@ -2188,6 +2188,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.overhang.aim(regions);
   }
 
+  overhangingLaid({ lay }: TrackChange): number {
+    if (!this.overhang.active) return 0;
+    let overhangs = 0;
+    for (const { piece, pose, yPlates, rise } of lay) {
+      const box = partBox({ part: this.pieceByIndex(piece), placement: pose, yPlates, rise });
+      if (this.overhang.overhangs(box, piece, pose)) overhangs++;
+    }
+    return overhangs;
+  }
+
   get tablesVersion(): number {
     return this.overhang.version;
   }
