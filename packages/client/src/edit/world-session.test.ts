@@ -64,6 +64,7 @@ import type {
   WorldImportCredit,
   ModelFileOutcome,
   PlanContents,
+  PlanOpening,
   StoredContents,
   WorldContents,
 } from "./world-session.ts";
@@ -217,8 +218,8 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: false, issues: [{ path: "plan", message: "is not saved in this test" }] };
   }
 
-  async addPlan(): Promise<ReadonlyArray<Issue>> {
-    return [{ path: "plan", message: "is not opened in this test" }];
+  async addPlan(): Promise<PlanOpening> {
+    return { kind: "refused", issues: [{ path: "plan", message: "is not opened in this test" }] };
   }
 
   selectionContents(): Decoded<KitContents> {

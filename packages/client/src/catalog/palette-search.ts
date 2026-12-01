@@ -90,6 +90,7 @@ function tabsMatching(
   counts: ReadonlyMap<PaletteTab, number>,
   open: PaletteTab,
 ): ReadonlyArray<PaletteTab> {
+  if (open === "all") return [];
   return NARROWEST_TAB_FIRST.filter((option) => option !== open && (counts.get(option) ?? 0) > 0);
 }
 

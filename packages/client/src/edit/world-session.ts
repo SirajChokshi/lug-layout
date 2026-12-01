@@ -180,6 +180,11 @@ export interface StoredPlan {
   readonly shards: ReadonlyArray<WorldShardV2>;
 }
 
+export type PlanOpening =
+  | { readonly kind: "opened" }
+  | { readonly kind: "present" }
+  | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   placedCredits(): ReadonlyArray<ModelCredit>;
@@ -190,7 +195,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   prepareImportedModel(file: ImportedFile): void;
   frameSource(file: ImportedFile): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
-  addPlan(plan: StoredPlan): Promise<ReadonlyArray<Issue>>;
+  addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
 }
@@ -1116,8 +1121,26 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw new Error(issueText(archive.issues));
         const { manifest, imports } = archive.value;
         const shards = archive.value.shards.map(migrateShardV1);
-        await this.placeCarried(manifest.bundleVersion, shards, imports, "the plan opened", () =>
-          this.editedWorld().addPlan({ plan: manifest.plan, shards }),
+        await this.placeCarried(
+          manifest.bundleVersion,
+          shards,
+          imports,
+          "the plan opened",
+          async () => {
+            const opening = await this.editedWorld().addPlan({ plan: manifest.plan, shards });
+            switch (opening.kind) {
+              case "opened":
+                return [];
+              case "refused":
+                return opening.issues;
+              case "present":
+                throw new Error(`${manifest.plan.name} is already in this world`);
+              default: {
+                const unhandled: never = opening;
+                throw new Error(`unhandled plan opening ${String(unhandled)}`);
+              }
+            }
+          },
         );
       },
       true,

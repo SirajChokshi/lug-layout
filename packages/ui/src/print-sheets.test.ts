@@ -190,3 +190,58 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
   expect(sheetSets.sets(PLAN.id).map((set) => set.name)).toEqual(["Main plan", "Table plan"]);
   expect(field("sheet-name").value).toBe("Main plan");
 });
+
+it("keeps a sheet's paper and orientation through a change of layout to Image and back, and its pixels per stud through a change to Fit and back, for one sheet and for all", async () => {
+  const { single, all } = setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+
+  fireEvent.change(field("sheet-orientation"), { target: { value: "landscape" } });
+  fireEvent.change(field("sheet-layout"), { target: { value: "image" } });
+  fireEvent.change(field("sheet-pixels-per-stud"), { target: { value: "5" } });
+  fireEvent.change(field("sheet-layout"), { target: { value: "fit" } });
+  const backOnPaper = {
+    paper: field("sheet-paper").value,
+    orientation: field("sheet-orientation").value,
+  };
+  fireEvent.change(field("sheet-format"), { target: { value: "pdf" } });
+  fireEvent.click(download);
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+  fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  await screen.findByText(/^Saved 9 pages as all\.pdf/u);
+  fireEvent.change(field("sheet-layout"), { target: { value: "image" } });
+  const backToImage = field("sheet-pixels-per-stud").value;
+
+  expect({ backOnPaper, backToImage }).toEqual({
+    backOnPaper: { paper: "a3", orientation: "landscape" },
+    backToImage: "5",
+  });
+  expect(single.map(({ layout }) => layout)).toEqual([
+    { kind: "fit", paper: "a3", orientation: "landscape" },
+  ]);
+  expect(all.flatMap(({ requests }) => requests.map(({ layout }) => layout))).toEqual([
+    { kind: "fit", paper: "a3", orientation: "landscape" },
+    { kind: "fit", paper: "a3", orientation: "auto" },
+  ]);
+});
+
+it("asks for an image at the largest pixels per stud that fits one image until a count is typed, and again once the count is cleared", async () => {
+  const { single } = setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+
+  fireEvent.change(field("sheet-layout"), { target: { value: "image" } });
+  const untouched = field("sheet-pixels-per-stud").value;
+  fireEvent.click(download);
+  await screen.findByText(/^Saved 3 pages as Main plan\.png/u);
+  fireEvent.change(field("sheet-pixels-per-stud"), { target: { value: "8" } });
+  fireEvent.click(download);
+  fireEvent.change(field("sheet-pixels-per-stud"), { target: { value: "" } });
+  fireEvent.click(download);
+  await vi.waitFor(() => expect(single).toHaveLength(3));
+
+  expect(untouched).toBe("");
+  expect(single.map(({ layout }) => layout)).toEqual([
+    { kind: "image", pixelsPerStud: "auto" },
+    { kind: "image", pixelsPerStud: 8 },
+    { kind: "image", pixelsPerStud: "auto" },
+  ]);
+});
