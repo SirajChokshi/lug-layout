@@ -25,7 +25,7 @@ export interface LevelGeometryCounts {
 export interface MeshPage {
   readonly kind: Uint8Array;
   readonly shape: Uint16Array;
-  readonly alphaSlot: Uint8Array;
+  readonly lookSlot: Uint8Array;
   readonly geometryIndex: Uint16Array;
   readonly start: Uint32Array;
   readonly nearCount: Uint32Array;
@@ -61,7 +61,7 @@ function emptyMeshPage(rows: number): MeshPage {
   return {
     kind: new Uint8Array(rows),
     shape: new Uint16Array(rows),
-    alphaSlot: new Uint8Array(rows),
+    lookSlot: new Uint8Array(rows),
     geometryIndex: new Uint16Array(rows),
     start: new Uint32Array(rows),
     nearCount: new Uint32Array(rows),
@@ -92,7 +92,7 @@ class RowWriter {
   write(
     kind: number,
     shape: number,
-    alphaSlot: number,
+    lookSlot: number,
     geometryIndex: number,
     start: number,
     nearCount: number,
@@ -106,7 +106,7 @@ class RowWriter {
     if (!out) return;
     out.kind[row] = kind;
     out.shape[row] = shape;
-    out.alphaSlot[row] = alphaSlot;
+    out.lookSlot[row] = lookSlot;
     out.geometryIndex[row] = geometryIndex;
     out.start[row] = start;
     out.nearCount[row] = nearCount;
@@ -128,7 +128,7 @@ function writePartRows(
   while (first < runs.shape.length) {
     const next = groupRunEnd(runs, first);
     const part = runs.shape[first] ?? 0;
-    const alphaSlot = runs.alphaSlot[first] ?? 0;
+    const lookSlot = runs.lookSlot[first] ?? 0;
     const groupStart = runs.start[first] ?? 0;
     const groupSize = (runs.end[next - 1] ?? 0) - groupStart;
     const mirrored = isMirrored(runs.instanceClass[first] ?? 0);
@@ -153,7 +153,7 @@ function writePartRows(
         rows.write(
           MESH_KIND_BODY,
           part,
-          alphaSlot,
+          lookSlot,
           0,
           start,
           near,
@@ -169,7 +169,7 @@ function writePartRows(
         rows.write(
           MESH_KIND_FIXED,
           part,
-          alphaSlot,
+          lookSlot,
           f,
           start,
           near,
@@ -197,9 +197,9 @@ function writeStudRows(
     const start = studs.start[run] ?? 0;
     const size = (studs.end[run] ?? 0) - start;
     const shell = far && (far.studs[primitive] ?? 0) !== 0 ? size : 0;
-    const alphaSlot = studs.alphaSlot[run] ?? 0;
+    const lookSlot = studs.lookSlot[run] ?? 0;
     const mirrored = isMirrored(studs.instanceClass[run] ?? 0);
-    rows.write(MESH_KIND_STUD, primitive, alphaSlot, 0, start, size, shell, false, false, mirrored);
+    rows.write(MESH_KIND_STUD, primitive, lookSlot, 0, start, size, shell, false, false, mirrored);
   }
 }
 
