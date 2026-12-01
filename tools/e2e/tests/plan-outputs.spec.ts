@@ -131,16 +131,16 @@ test("in a hall of two plans, the parts list shows only the list built for the p
   ]);
 });
 
-test("the hall's Main plan sheet states, in one title line, the errors the plan panel shows and the checks its key lists as not made yet", async ({
+test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks its key lists as not made yet", async ({
   page,
 }) => {
-  const { editor, panel } = await hallOfTwoPlans(page);
+  const { panel } = await hallOfTwoPlans(page);
   await panel.locator("> select").selectOption({ index: 0 });
-  const errors = (await editor.planRows()).filter((row) => row.rule !== "bomMapping").length;
+  const tally = panel.locator("[data-plan-errors]");
+  const errors = Number(await tally.getAttribute("data-plan-errors"));
+  const shown = (await tally.textContent()) ?? "";
   const texts = await mainSheetTexts(page);
   const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
   expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
-  expect(texts).toContain(
-    `${counted(errors, "error", "errors")} · ${counted(notMadeYet, "check", "checks")} not made yet`,
-  );
+  expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
