@@ -106,6 +106,30 @@ fn the_registered_plugin_proposes_through_the_world_exactly_what_the_bridge_does
 }
 
 #[test]
+fn the_count_at_each_held_pose_is_the_number_of_joins_its_proposals_name() {
+    let (scene, held) = pair_scene(&fixture(CUSTOM), &[], upright(0, CUSTOM_DEPTH_LDU, 0));
+    let mut joined = 0;
+    for dx in -3..=3 {
+        for dz in -3..=3 {
+            let at = Held {
+                pose: upright(dx * STUD_LDU, CUSTOM_DEPTH_LDU + dz * STUD_LDU, 0),
+                ..held
+            };
+            let (out, _) = scene.hold(at);
+            let joins: BTreeSet<_> = out.completions.iter().map(|c| c.joins).collect();
+            assert_eq!(
+                scene.count_held(at) as usize,
+                joins.len(),
+                "at {:?}",
+                at.pose
+            );
+            joined += joins.len();
+        }
+    }
+    assert!(joined > 0);
+}
+
+#[test]
 fn a_held_module_gets_the_same_pins_as_the_same_module_placed_there() {
     let (mut scene, held) = pair_scene(&fixture(CUSTOM), &[], upright(0, CUSTOM_DEPTH_LDU, 0));
     let (shown, _) = scene.hold(held);

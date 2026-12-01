@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use brick_compile::connect::MatingFace;
 use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_words};
 use brick_layout::{
-    Held, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals, QuarterTurn, Region,
-    World,
+    Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
+    QuarterTurn, Region, World,
 };
 use serde_json::{json, Value};
 
@@ -18,6 +18,8 @@ const SIDEWAYS_UPPER: &str = "0 Upper\n1 4 0 -14 10 1 0 0 0 0 1 0 -1 0 3701.dat\
 const NEAR_MARGIN: i32 = 16;
 const PLACED: u32 = 1;
 const HELD: u32 = 2;
+const COUNT_REACH_STUDS: i32 = 3;
+const STUD_LDU: i32 = 20;
 
 struct Case {
     name: &'static str,
@@ -184,6 +186,20 @@ fn near(faces: &[MatingFace], pose: LatticePose) -> Region {
     Region { min, max }
 }
 
+fn union(a: Region, b: Region) -> Region {
+    Region {
+        min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])),
+        max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])),
+    }
+}
+
+fn joins_named(proposals: &Proposals) -> usize {
+    let mut joins: Vec<_> = proposals.completions.iter().map(|c| c.joins).collect();
+    joins.sort();
+    joins.dedup();
+    joins.len()
+}
+
 fn out_words(proposals: &Proposals) -> Vec<u32> {
     let mut out = vec![
         proposals.completions.len() as u32,
@@ -310,6 +326,64 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
             .map_err(|error| format!("{error:?}"))?,
         None => world.propose(&plugins, region, &mut proposals, &mut Probes::default()),
     }
+    let counts = match case.held {
+        None => Value::Null,
+        Some(_) => {
+            let mut poses = Vec::new();
+            let mut counted = region;
+            for dx in -COUNT_REACH_STUDS..=COUNT_REACH_STUDS {
+                for dz in -COUNT_REACH_STUDS..=COUNT_REACH_STUDS {
+                    let pose = LatticePose::new(
+                        held_pose.x + dx * STUD_LDU,
+                        held_pose.z + dz * STUD_LDU,
+                        held_pose.y_plates,
+                        held_pose.turn,
+                    );
+                    counted = union(counted, near(&faces[held_model], pose));
+                    poses.push(pose);
+                }
+            }
+            let part = HeldPart {
+                placement: PlacementId(held_placement),
+                part: PartKey(keys[held_model]),
+            };
+            let mut values = Vec::new();
+            world
+                .count_held_poses(
+                    &plugins,
+                    part,
+                    &poses,
+                    counted,
+                    &mut values,
+                    &mut Probes::default(),
+                )
+                .map_err(|error| format!("{error:?}"))?;
+            for (pose, &value) in poses.iter().zip(&values) {
+                let mut named = Proposals::default();
+                world
+                    .propose_held(
+                        &plugins,
+                        part.at(*pose),
+                        counted,
+                        &mut named,
+                        &mut Probes::default(),
+                    )
+                    .map_err(|error| format!("{error:?}"))?;
+                if value as usize != joins_named(&named) {
+                    return Err(format!(
+                        "{}: the count at {pose:?} is {value}, but propose names {} joins",
+                        case.name,
+                        joins_named(&named)
+                    ));
+                }
+            }
+            json!({
+                "poses": poses.iter().flat_map(|pose| [pose.x, pose.z, pose.y_plates, i32::from(pose.turn.index())]).collect::<Vec<_>>(),
+                "near": { "min": counted.min, "max": counted.max },
+                "values": values,
+            })
+        }
+    };
     Ok(json!({
         "name": case.name,
         "parts": loads.iter().map(|(key, words)| json!({ "key": key, "words": words })).collect::<Vec<_>>(),
@@ -317,6 +391,7 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
         "held": held,
         "near": { "min": region.min, "max": region.max },
         "out": out_words(&proposals),
+        "counts": counts,
     }))
 }
 

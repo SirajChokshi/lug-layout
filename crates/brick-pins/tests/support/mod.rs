@@ -162,6 +162,29 @@ impl Scene {
         (out, probes)
     }
 
+    pub fn count_held(&self, held: Held) -> u32 {
+        let view = WorldView {
+            connectors: self.world.connectors(),
+            shapes: self.world.shapes(),
+            held: Some(HeldView {
+                placement: held.placement,
+                part: held.part,
+                faces: self
+                    .world
+                    .faces(held.part)
+                    .expect("the held part is loaded"),
+                pose: held.pose,
+            }),
+            collide: &Unchecked,
+            support: &Unchecked,
+        };
+        self.pins.count(
+            &view,
+            self.near(held.part, held.pose),
+            &mut Probes::default(),
+        )
+    }
+
     pub fn propose_placed(&self, held: Held) -> Proposals {
         let mut out = Proposals::default();
         let view = WorldView {
