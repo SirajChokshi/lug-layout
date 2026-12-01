@@ -251,16 +251,17 @@ export function BomPanel({
           )}
           {bom.lsynth.length > 0 && (
             <details data-kind="lsynth" open>
-              <summary>Hoses and strings ({integer.format(bom.lsynth.length)})</summary>
+              <summary title="No real part to buy">
+                Hoses and strings ({integer.format(bom.lsynth.length)})
+              </summary>
               <ul>
                 {bom.lsynth.map((line) => (
                   <li
-                    key={`${line.source} ${line.label} ${line.ldrawColor}`}
+                    key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
                     data-lsynth={line.label}
                   >
-                    {line.quantity}× {line.label} colour {line.ldrawColor} in {line.source}: no real
-                    part to buy, so its {integer.format(line.segmentsNotCounted)} LSynth segments
-                    aren't counted
+                    {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                    {integer.format(line.segmentsNotCounted)} segments not counted
                   </li>
                 ))}
               </ul>

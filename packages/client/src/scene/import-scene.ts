@@ -20,6 +20,7 @@ import {
 } from "../bom/bom-service.ts";
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import { colorNamer } from "../catalog/palette-index.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
 import { withStuds } from "./stud-stream.ts";
 import {
@@ -269,7 +270,8 @@ export class ImportScene implements IImportScene {
       const module = this.modules[refId];
       if (!module) return [];
       const { fileName } = module.result.report;
-      return lsynthInputs({ id: fileName, label: fileName }, module.result.lsynth, count);
+      const model = { id: fileName, label: fileName, shortName: fileName };
+      return lsynthInputs(model, module.result.lsynth, count, colorNamer(this.base?.colors ?? []));
     });
     return {
       name: IMPORTED_WORLD_NAME,

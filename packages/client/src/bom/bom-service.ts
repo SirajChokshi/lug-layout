@@ -49,8 +49,10 @@ export function sceneRegion(scope: BomScope): PlacementRegion | null {
 export interface LsynthInput {
   readonly sourceId: string;
   readonly source: string;
+  readonly shortSource: string;
   readonly label: string;
   readonly ldrawColor: number;
+  readonly colorName: string;
   readonly quantity: number;
   readonly segments: ReadonlyArray<BomLine>;
 }
@@ -58,22 +60,33 @@ export interface LsynthInput {
 export interface LsynthLine {
   readonly sourceId: string;
   readonly source: string;
+  readonly shortSource: string;
   readonly label: string;
   readonly ldrawColor: number;
+  readonly colorName: string;
   readonly quantity: number;
   readonly segmentsNotCounted: number;
 }
 
+export interface LsynthModel {
+  readonly id: string;
+  readonly label: string;
+  readonly shortName: string;
+}
+
 export function lsynthInputs(
-  model: { readonly id: string; readonly label: string },
+  model: LsynthModel,
   lines: ReadonlyArray<LsynthElementLine>,
   placements: number,
+  colorName: (ldrawColor: number) => string,
 ): ReadonlyArray<LsynthInput> {
   return lines.map((line) => ({
     sourceId: model.id,
     source: model.label,
+    shortSource: model.shortName,
     label: line.label,
     ldrawColor: line.ldrawColor,
+    colorName: colorName(line.ldrawColor),
     quantity: line.count * placements,
     segments: line.segments.map((segment) => ({
       part: segment.partId,

@@ -132,6 +132,7 @@ import {
   type IBomSource,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
+import { colorNamer } from "../catalog/palette-index.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -5400,7 +5401,9 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       lsynth: [...placedCounts].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
-        return placeable ? lsynthInputs(placeable, this.catalog.lsynth(placeable), count) : [];
+        if (!placeable) return [];
+        const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
+        return lsynthInputs(model, this.catalog.lsynth(placeable), count, colorNamer(colors));
       }),
       shopping: this.shoppingList(colors, placedCounts, pieceCounts),
     };

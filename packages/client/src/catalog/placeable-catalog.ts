@@ -182,6 +182,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
+  shortName(placeable: Placeable): string;
   customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
@@ -215,6 +216,11 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+}
+
+interface ImportNames {
+  readonly label: string;
+  readonly shortName: string;
 }
 
 interface AddedPlaceable {
@@ -396,6 +402,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
+  private readonly shortNamesById = new Map<string, string>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
@@ -783,7 +790,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async addImported(file: LibraryImport): Promise<ImportOutcome> {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
-    const label = this.importLabel(file);
+    const names = this.importNames(file);
+    const label = names.then((named) => {
+      this.shortNamesById.set(importRef(file.sha256), named.shortName);
+      return named.label;
+    });
     this.importing.add(file.sha256);
     const settled = (): void => {
       this.importing.delete(file.sha256);
@@ -812,13 +823,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private importLabel(file: ImportedFile): Promise<string> {
+  private importNames(file: ImportedFile): Promise<ImportNames> {
+    const unpinned = { label: file.name, shortName: file.name };
     return this.loader.loadOmrSets(OMR_SETS_LOD).then(
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        return pinned === null ? file.name : omrModelLabel(pinned);
+        return pinned === null
+          ? unpinned
+          : { label: omrModelLabel(pinned), shortName: pinned.set.number };
       },
-      () => file.name,
+      () => unpinned,
     );
   }
 
@@ -998,6 +1012,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
     return this.lsynthById.get(placeable.id) ?? [];
+  }
+
+  shortName(placeable: Placeable): string {
+    return (
+      this.shortNamesById.get(placeable.id) ?? this.modelNames.get(placeable) ?? placeable.label
+    );
   }
 
   customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null {

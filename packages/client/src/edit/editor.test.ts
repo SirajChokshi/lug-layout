@@ -2732,31 +2732,30 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
 
   expect(editor.snapshot().placements).toBe(3);
   expect({
-    hosesAndStrings: bom.lsynth.map(({ label, ldrawColor, quantity, segmentsNotCounted }) => ({
-      label,
-      ldrawColor,
-      quantity,
-      segmentsNotCounted,
-    })),
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.colorName,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
     segmentsCounted,
     customParts: bom.rebrickable.custom.map((line) => line.part),
-    plainCsvRows: plainCsvRows.length,
+    plainCsvRows,
     myModels: (bom.shopping?.asSets ?? [])
       .flatMap((group) => group.lines)
       .map((line) => [line.label, line.partsEach, line.quantity]),
   }).toEqual({
     hosesAndStrings: [
-      {
-        label: "Short Straight String Segment",
-        ldrawColor: 0,
-        quantity: 1,
-        segmentsNotCounted: 89,
-      },
-      { label: "HOSE_FLEXIBLE_8.5L", ldrawColor: 0, quantity: 2, segmentsNotCounted: 100 },
+      [1, "Short Straight String Segment", "Black", "4557-1", 89],
+      [2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100],
     ],
     segmentsCounted: [],
     customParts: [],
-    plainCsvRows: 2,
+    plainCsvRows: [
+      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, no real part to buy: its 89 segments aren't counted"`,
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, no real part to buy: its 100 segments aren't counted"`,
+    ],
     myModels: [
       ["4557-1 Freight Loading Station (1999)", 233, 1],
       ["my-fuel-pump.ldr", 5, 2],
@@ -2782,16 +2781,20 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
         {
           sourceId: "import:my-chain-and-hose",
           source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
           label: "TECHNIC_CHAIN",
           ldrawColor: 0,
+          colorName: "Black",
           quantity: 1,
           segments: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
         },
         {
           sourceId: "import:my-chain-and-hose",
           source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
           label: "Hose middle piece",
           ldrawColor: 0,
+          colorName: "Black",
           quantity: 1,
           segments: [{ part: hoseSegment, ldrawColor: 0, quantity: 30 }],
         },
@@ -2810,8 +2813,10 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       {
         sourceId: "import:my-chain-and-hose",
         source: "my-chain-and-hose.ldr",
+        shortSource: "my-chain-and-hose.ldr",
         label: "Hose middle piece",
         ldrawColor: 0,
+        colorName: "Black",
         quantity: 1,
         segmentsNotCounted: 30,
       },
