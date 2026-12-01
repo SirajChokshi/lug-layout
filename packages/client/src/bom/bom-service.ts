@@ -15,6 +15,7 @@ import {
   type OwnedParts,
   type PlacementRegion,
   type ResolvedLine,
+  type TableNeeds,
   type UncountedItem,
   type UnknownOwnedPart,
 } from "@brr/domain";
@@ -51,6 +52,7 @@ export interface BomInput {
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly shopping: ShoppingList | null;
+  readonly tables: TableNeeds | null;
 }
 
 function countedColors(
@@ -112,6 +114,7 @@ export interface BillOfMaterials {
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
   readonly shopping: ShoppingList | null;
+  readonly tables: TableNeeds | null;
 }
 
 export interface OwnVsBuyReport {
@@ -177,6 +180,7 @@ export class BomService implements IBomService {
       ldraw,
       uncounted: input.uncounted,
       shopping: input.shopping,
+      tables: input.tables,
       ...catalogViews(resolveLines(ldraw, crosswalk), input.uncounted, crosswalk, disclaimer),
     };
   }

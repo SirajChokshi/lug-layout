@@ -24,6 +24,7 @@ import {
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
+import { studsText } from "./size-labels.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import {
   RAMP_RATES,
@@ -388,8 +389,19 @@ function linesApartStuds({ ends }: TrackArrangement): number {
   return Math.round(Math.max(...across) - Math.min(...across));
 }
 
-function straightsASide(straights: number): string {
-  return `${straights} ${straights === 1 ? "straight" : "straights"} a side`;
+function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string {
+  let minX = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (const { piece, placement } of pieces) {
+    const box = track.pieceBox(piece, placement);
+    minX = Math.min(minX, box.minX);
+    minZ = Math.min(minZ, box.minZ);
+    maxX = Math.max(maxX, box.maxX);
+    maxZ = Math.max(maxZ, box.maxZ);
+  }
+  return `${studsText(maxX - minX)} × ${studsText(maxZ - minZ)}`;
 }
 
 function heldBlueprintLabel(
@@ -400,11 +412,11 @@ function heldBlueprintLabel(
   const label = BLUEPRINT_LABELS[blueprint];
   switch (blueprint) {
     case "oval":
-      return `${label}, ${straightsASide(size)}`;
+      return `${label} · ${size} a side · ${extentStuds(track, arrangement)}`;
     case "double-oval": {
       const crossover = track.blueprint("crossover", 0, hand);
-      const apart = crossover ? `, tracks ${linesApartStuds(crossover)} studs apart` : "";
-      return `${label}, inner loop ${straightsASide(size)}${apart}`;
+      const apart = crossover ? ` · ${linesApartStuds(crossover)} apart` : "";
+      return `${label} · inner ${size} a side${apart} · ${extentStuds(track, arrangement)}`;
     }
     case "crossover":
       return `${label}, tracks ${linesApartStuds(arrangement)} studs apart`;

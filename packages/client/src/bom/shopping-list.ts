@@ -12,18 +12,31 @@ import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 
-export type ShoppingSection = PaletteCategory | "models" | "parts";
+export type ShoppingSection = PaletteCategory | "models" | "rollingStock" | "parts";
 
 const SHOPPING_SECTIONS: ReadonlyArray<ShoppingSection> = [
   ...PALETTE_CATEGORIES,
   "models",
+  "rollingStock",
   "parts",
 ];
 
 export const SHOPPING_SECTION_LABEL: Readonly<Record<ShoppingSection, string>> = {
   ...CATEGORY_LABEL,
   models: "My models",
+  rollingStock: "Rolling stock",
   parts: "Loose parts",
+};
+
+interface ModelSections {
+  readonly official: ShoppingSection;
+  readonly imported: ShoppingSection;
+}
+
+const PLACED_SECTIONS: ModelSections = { official: "sets", imported: "models" };
+const ROLLING_STOCK_SECTIONS: ModelSections = {
+  official: "rollingStock",
+  imported: "rollingStock",
 };
 
 const ROLE_SECTION: Readonly<Record<PartRole, ShoppingSection>> = {
@@ -53,6 +66,7 @@ export interface ShoppingGroup {
 export interface ShoppingList {
   readonly asSets: ReadonlyArray<ShoppingGroup>;
   readonly asParts: ReadonlyArray<ShoppingGroup>;
+  readonly splitsSets: boolean;
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
@@ -87,6 +101,7 @@ class LineTally {
 export class ShoppingListBuilder {
   private readonly asSets = new LineTally();
   private readonly asParts = new LineTally();
+  private splitsSets = false;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
   private readonly colorNames: ReadonlyMap<number, string>;
@@ -103,6 +118,30 @@ export class ShoppingListBuilder {
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
+    this.addModel(placeable, quantity, PLACED_SECTIONS);
+  }
+
+  addRollingStock(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
+    this.addModel(placeable, quantity, ROLLING_STOCK_SECTIONS);
+  }
+
+  addTrack(partIndex: number, colorIndex: number, piece: PieceElement, quantity: number): void {
+    this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
+  }
+
+  list(): ShoppingList {
+    return {
+      asSets: this.asSets.groups(),
+      asParts: this.asParts.groups(),
+      splitsSets: this.splitsSets,
+    };
+  }
+
+  private addModel(
+    placeable: Pick<Placeable, "id" | "label" | "parts">,
+    quantity: number,
+    sections: ModelSections,
+  ): void {
     const { id, label, parts } = placeable;
     if (parts.count === 1 && !isCustomPartId(this.part(parts.partIndex[0] ?? 0).id)) {
       this.addToBoth(this.partLine(parts.partIndex[0] ?? 0, parts.colorIndex[0] ?? 0, quantity));
@@ -117,21 +156,14 @@ export class ShoppingListBuilder {
       quantity,
     };
     if (importedSha256(id) !== null && !this.officialSets.has(id)) {
-      this.addToBoth(["models", model]);
+      this.addToBoth([sections.imported, model]);
       return;
     }
-    this.asSets.add(["sets", model]);
+    this.splitsSets = true;
+    this.asSets.add([sections.official, model]);
     for (let i = 0; i < parts.count; i++) {
       this.asParts.add(this.partLine(parts.partIndex[i] ?? 0, parts.colorIndex[i] ?? 0, quantity));
     }
-  }
-
-  addTrack(partIndex: number, colorIndex: number, piece: PieceElement, quantity: number): void {
-    this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
-  }
-
-  list(): ShoppingList {
-    return { asSets: this.asSets.groups(), asParts: this.asParts.groups() };
   }
 
   private addToBoth(entry: SectionLine): void {
