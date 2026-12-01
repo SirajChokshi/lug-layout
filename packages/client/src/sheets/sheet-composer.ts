@@ -428,7 +428,7 @@ export class SheetComposer implements ISheetComposer {
     const pages = this.withKey(job, page, cover);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(page, drawing, grid, column, row));
+        pages.push(this.tilePage(job, page, drawing, grid, column, row));
       }
     }
     return pages;
@@ -586,6 +586,7 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private tilePage(
+    job: SheetJob,
     page: PaperPage,
     drawing: SheetDrawing,
     grid: TileGrid,
@@ -613,7 +614,13 @@ export class SheetComposer implements ISheetComposer {
       })),
       ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
     ];
-    const content = [...drawing.layers.flatMap((layer) => layer.items), ...overlays];
+    const content = [
+      ...drawing.layers
+        .filter((layer) => layer.id !== "dimensions")
+        .flatMap((layer) => layer.items),
+      ...this.drawings.labelsIn(job.sheet, drawing.denominator, job.layers, window),
+      ...overlays,
+    ];
     return {
       name: grid.name(column, row),
       size: page.size,
