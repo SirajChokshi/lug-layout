@@ -1,0 +1,20 @@
+name: Parity inputs
+description: Says whether this run sweeps native-against-WASM parity. A pull request sweeps only when it changes a file the sweeps read, which tools/e2e/src/parity-inputs.ts works out from the sweep scripts' imports and the inputs it lists; pushes, schedules and dispatches always sweep. Needs a checkout with fetch-depth 2 and the workspace installed.
+outputs:
+  sweep:
+    description: true when this run sweeps parity
+    value: ${{ steps.decide.outputs.sweep }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        if [ "$EVENT_NAME" = pull_request ]; then
+          node tools/e2e/src/parity-inputs.ts HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+        else
+          echo "parity sweeps: every $EVENT_NAME run sweeps"
+          echo "sweep=true" >> "$GITHUB_OUTPUT"
+        fi

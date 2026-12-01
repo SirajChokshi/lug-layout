@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main, "siraj/queue-tail-*"]
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -258,6 +260,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -266,6 +270,8 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: ./.github/actions/pnpm-install
+      - id: parity
+        uses: ./.github/actions/parity-inputs
       - id: catalog-cache
         uses: actions/cache/restore@v4
         with:
@@ -279,17 +285,23 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - name: Build the shipped WASM compiler
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Build the shipped WASM compiler
         run: cargo build --release --target wasm32-wasip1 -p brick-compile-wasm
-      - name: Compile every pinned part in the shipped WASM compiler and compare bytes
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Compile every pinned part in the shipped WASM compiler and compare bytes
         run: pnpm --filter @brr/e2e library-bake-parity
-      - name: Build the native wheelset rides command
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
-      - name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
-      - name: Build the native track geometry command
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
-      - name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
       - id: bundle-cache
         uses: actions/cache/restore@v4
@@ -320,16 +332,24 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/pnpm-install
+      - id: parity
+        uses: ./.github/actions/parity-inputs
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
           targets: wasm32-wasip1
-      - uses: Swatinem/rust-cache@v2
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: ./.github/actions/pnpm-install
-      - uses: ./.github/actions/ldraw-inputs
-      - name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.parity.outputs.sweep == 'true' }}
+        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
         run: pnpm glyph-parity
 
   check:
