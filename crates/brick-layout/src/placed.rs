@@ -31,6 +31,20 @@ pub struct PlacedFace {
     pub shape: ShapeId,
 }
 
+impl PlacedFace {
+    pub fn posed(placement: PlacementId, pose: LatticePose, face: &Face) -> PlacedFace {
+        let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
+        PlacedFace {
+            placement,
+            connector: face.connector,
+            gender: face.gender,
+            axis: face.axis.turned(pose.turn),
+            origin: [x, y, z],
+            shape: face.shape,
+        }
+    }
+}
+
 fn cell_of(origin: [i32; 3]) -> [i32; 3] {
     [
         origin[0].div_euclid(CELL_PLAN),
@@ -52,17 +66,7 @@ impl PlacedConnectors {
     pub fn insert(&mut self, placement: PlacementId, pose: LatticePose, faces: &[Face]) {
         let mut slots = Vec::with_capacity(faces.len());
         for face in faces {
-            let placed = PlacedFace {
-                placement,
-                connector: face.connector,
-                gender: face.gender,
-                axis: face.axis.turned(pose.turn),
-                origin: {
-                    let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
-                    [x, y, z]
-                },
-                shape: face.shape,
-            };
+            let placed = PlacedFace::posed(placement, pose, face);
             let slot = match self.free.pop() {
                 Some(slot) => {
                     self.faces[slot as usize] = placed;

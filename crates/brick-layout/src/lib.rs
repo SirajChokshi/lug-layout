@@ -15,7 +15,8 @@ pub mod world;
 
 pub use axis::Axis;
 pub use bridge::{
-    Bridge, Collide, Completion, PartFrame, Proposals, Support, UnmetJoin, Verdict, WorldView,
+    Bridge, Collide, Completion, HeldView, PartFrame, Proposals, Support, UnmetJoin, Verdict,
+    WorldView,
 };
 pub use face::{Face, Gender};
 pub use ids::{ConnectorId, PartKey, PlacementId};
@@ -26,4 +27,4 @@ pub use pose::LatticePose;
 pub use probes::Probes;
 pub use shapes::{Section, Shape, ShapeId, ShapeSet};
 pub use turn::QuarterTurn;
-pub use world::{World, WorldError};
+pub use world::{Held, World, WorldError};
