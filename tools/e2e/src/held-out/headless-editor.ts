@@ -42,7 +42,6 @@ import {
   shardEntry,
   shardName,
   worldManifest,
-  type ImportedFile,
   type NoteShardV2,
   type WorldArchive,
   type KitIndexEntry,
@@ -54,6 +53,8 @@ import {
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type LibraryImport,
+  type StoredImport,
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
@@ -184,7 +185,7 @@ type WorldArchives = Pick<
 
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
-  private readonly files = new Map<string, ImportedFile>();
+  private readonly files = new Map<string, LibraryImport>();
   private nextId = 1;
 
   constructor(private readonly archives: WorldArchives) {}
@@ -267,12 +268,16 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: ImportedFile): Promise<void> {
+  async putImportedFile(file: LibraryImport): Promise<void> {
     this.files.set(file.sha256, file);
   }
 
-  async importedFile(sha256: string): Promise<ImportedFile | undefined> {
+  async importedFile(sha256: string): Promise<StoredImport | undefined> {
     return this.files.get(sha256);
+  }
+
+  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
+    return [...this.files.values()].flatMap((file) => (file.name === name ? [file.number] : []));
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {

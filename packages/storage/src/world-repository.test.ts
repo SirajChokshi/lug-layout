@@ -25,6 +25,7 @@ import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
 import {
+  IMPORT_DATABASE,
   WORLD_INDEX_DATABASE,
   contentSha256,
   IndexedDbWorldRepository,
@@ -275,6 +276,50 @@ it("opens a world an earlier version saved as schema v1, and keeps saving it as 
   expect(
     (await storedShardTexts(factory, "saved-by-v1")).map((text) => JSON.parse(text).schemaVersion),
   ).toEqual([1, 1, 2]);
+});
+
+async function seedUnnumberedImport(factory: IDBFactory, file: ImportedFile): Promise<void> {
+  const imports = await openDatabase(factory, IMPORT_DATABASE, [
+    { name: "files", keyPath: "sha256" },
+  ]);
+  const stored = imports.transaction("files", "readwrite");
+  stored.objectStore("files").put({ ...file });
+  await transactionDone(stored);
+  imports.close();
+}
+
+it("keeps the number each model file is listed under with its stored file, finds the numbers a name has, and reads a file an earlier version stored without one as not numbered yet", async () => {
+  const factory = new IDBFactory();
+  const name = "my-track-module.ldr";
+  const file = async (text: string): Promise<ImportedFile> => {
+    const bytes = utf8.encode(text);
+    return { sha256: await contentSha256(bytes), name, bytes };
+  };
+  const [earlier, edited, other] = await Promise.all([
+    file("0 stored by an earlier version"),
+    file("0 edited"),
+    file("0 named apart"),
+  ]);
+  await seedUnnumberedImport(factory, earlier);
+  const imports = repositoryOn(factory);
+
+  const before = {
+    earlier: await imports.importedFile(earlier.sha256),
+    numbers: await imports.importNumbers(name),
+  };
+  await imports.putImportedFile({ ...edited, number: 2 });
+  await imports.putImportedFile({ ...other, name: "my-station.ldr", number: 1 });
+  await imports.putImportedFile({ ...earlier, number: 1 });
+
+  expect({
+    before,
+    numbers: [...(await imports.importNumbers(name))].toSorted(),
+    edited: await imports.importedFile(edited.sha256),
+  }).toEqual({
+    before: { earlier, numbers: [] },
+    numbers: [1, 2],
+    edited: { ...edited, number: 2 },
+  });
 });
 
 const NOTES_HEADER: WorldHeader = {

@@ -20,7 +20,9 @@ export {
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
   type IWorldRepository,
+  type LibraryImport,
   type ShardFile,
+  type StoredImport,
   type StoredWorld,
   type WorldChange,
 } from "./world-repository.ts";

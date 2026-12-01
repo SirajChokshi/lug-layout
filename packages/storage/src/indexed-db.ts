@@ -23,20 +23,31 @@ export interface StoreSpec {
   readonly indexes?: ReadonlyArray<string>;
 }
 
+function upgradedStore(request: IDBOpenDBRequest, store: StoreSpec): IDBObjectStore {
+  const db = request.result;
+  if (db.objectStoreNames.contains(store.name)) {
+    const upgrade = request.transaction;
+    if (!upgrade) throw new Error(`no upgrade transaction while opening ${db.name}`);
+    return upgrade.objectStore(store.name);
+  }
+  return store.keyPath === undefined
+    ? db.createObjectStore(store.name)
+    : db.createObjectStore(store.name, { keyPath: store.keyPath });
+}
+
 export function openDatabase(
   factory: IDBFactory,
   name: string,
   stores: ReadonlyArray<StoreSpec>,
+  version = 1,
 ): Promise<IDBDatabase> {
-  const request = factory.open(name, 1);
+  const request = factory.open(name, version);
   request.addEventListener("upgradeneeded", () => {
     for (const store of stores) {
-      if (request.result.objectStoreNames.contains(store.name)) continue;
-      const created =
-        store.keyPath === undefined
-          ? request.result.createObjectStore(store.name)
-          : request.result.createObjectStore(store.name, { keyPath: store.keyPath });
-      for (const keyPath of store.indexes ?? []) created.createIndex(keyPath, keyPath);
+      const upgraded = upgradedStore(request, store);
+      for (const keyPath of store.indexes ?? []) {
+        if (!upgraded.indexNames.contains(keyPath)) upgraded.createIndex(keyPath, keyPath);
+      }
     }
   });
   return requestResult(request);

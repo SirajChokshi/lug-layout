@@ -4,5 +4,6 @@
     "lib": ["ES2024", "DOM"],
     "types": ["@webgpu/types"]
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }

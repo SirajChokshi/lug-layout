@@ -16,6 +16,7 @@ import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
   colorDisplayName,
+  itemCaption,
   type CatalogItemView,
   type EditorSnapshot,
   type IEditor,
@@ -38,6 +39,7 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import { LibraryPartResults } from "./library-part-results.tsx";
+import { NumberedCaption } from "./numbered-caption.tsx";
 import { OmrSetResults } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
@@ -757,7 +759,7 @@ function RecentStrip({
           {...paletteDragProps(drag, item)}
         >
           {item.color && <span className="palette-dot" style={{ background: item.color.rgb }} />}
-          {item.shortLabel}
+          <NumberedCaption {...itemCaption(item)} />
         </button>
       ))}
       <button type="button" className="palette-recents-clear" onClick={onForget}>

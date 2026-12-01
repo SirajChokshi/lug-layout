@@ -44,8 +44,10 @@ import { readZip, writeStoredZip } from "./zip.ts";
 export const WORLD_INDEX_DATABASE = "brr-worlds";
 export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
+const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
 const IMPORT_STORE = "files";
+const IMPORT_NAME_INDEX = "name";
 const KIT_STORE = "kits";
 const KIT_ARCHIVE_STORE = "archives";
 const WORLD_INDEX_STORE = "worlds";
@@ -66,6 +68,14 @@ export interface StoredWorld {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+}
+
+export interface LibraryImport extends ImportedFile {
+  readonly number: number;
+}
+
+export interface StoredImport extends ImportedFile {
+  readonly number?: number;
 }
 
 export interface WorldChange {
@@ -92,8 +102,9 @@ export interface IWorldRepository {
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
-  putImportedFile(file: ImportedFile): Promise<void>;
-  importedFile(sha256: string): Promise<ImportedFile | undefined>;
+  putImportedFile(file: LibraryImport): Promise<void>;
+  importedFile(sha256: string): Promise<StoredImport | undefined>;
+  importNumbers(name: string): Promise<ReadonlyArray<number>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
   kitArchive(id: string): Promise<Uint8Array | undefined>;
   putKit(kit: KitIndexEntry, archive: Uint8Array): Promise<void>;
@@ -121,6 +132,19 @@ function isImportedFile(value: unknown): value is ImportedFile {
     "bytes" in value &&
     value.bytes instanceof Uint8Array
   );
+}
+
+function storedNumber(value: object): number | null {
+  if (!("number" in value)) return null;
+  const { number } = value;
+  return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function storedImport(value: unknown): StoredImport | null {
+  if (!isImportedFile(value)) return null;
+  const { sha256, name, bytes } = value;
+  const number = storedNumber(value);
+  return number === null ? { sha256, name, bytes } : { sha256, name, bytes, number };
 }
 
 export function worldDatabaseName(id: string): string {
@@ -518,9 +542,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private async withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await openDatabase(this.factory, IMPORT_DATABASE, [
-      { name: IMPORT_STORE, keyPath: "sha256" },
-    ]);
+    const db = await openDatabase(
+      this.factory,
+      IMPORT_DATABASE,
+      [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
+      IMPORT_DATABASE_VERSION,
+    );
     try {
       return await use(db);
     } finally {
@@ -528,19 +555,37 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     }
   }
 
-  putImportedFile(file: ImportedFile): Promise<void> {
+  putImportedFile(file: LibraryImport): Promise<void> {
+    const { sha256, name, bytes, number } = file;
     return this.withImports(async (db) => {
       const transaction = db.transaction(IMPORT_STORE, "readwrite");
-      transaction.objectStore(IMPORT_STORE).put({ ...file });
+      transaction.objectStore(IMPORT_STORE).put({ sha256, name, bytes, number });
       await transactionDone(transaction);
     });
   }
 
-  async importedFile(sha256: string): Promise<ImportedFile | undefined> {
+  async importedFile(sha256: string): Promise<StoredImport | undefined> {
     const value: unknown = await this.withImports((db) =>
       requestResult(db.transaction(IMPORT_STORE).objectStore(IMPORT_STORE).get(sha256)),
     );
-    return isImportedFile(value) && value.sha256 === sha256 ? value : undefined;
+    const stored = storedImport(value);
+    return stored?.sha256 === sha256 ? stored : undefined;
+  }
+
+  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
+    const values: ReadonlyArray<unknown> = await this.withImports((db) =>
+      requestResult(
+        db
+          .transaction(IMPORT_STORE)
+          .objectStore(IMPORT_STORE)
+          .index(IMPORT_NAME_INDEX)
+          .getAll(name),
+      ),
+    );
+    return values.flatMap((value) => {
+      const number = storedImport(value)?.number;
+      return number === undefined ? [] : [number];
+    });
   }
 
   private async withKits<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
