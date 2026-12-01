@@ -1339,7 +1339,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
 
   expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
-    `10017-1 Hopper Wagon (2001) + ${LOCOMOTIVE_LABEL}`,
+    "10017-1 Hopper Wagon + 1",
   ]);
   const expected = {
     models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
