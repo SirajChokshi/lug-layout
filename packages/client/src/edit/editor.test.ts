@@ -236,6 +236,29 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
+class CatalogWithoutColor extends BundleDirectoryFetcher {
+  constructor(
+    private readonly shapeFile: string,
+    private readonly ldraw: number,
+  ) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${this.shapeFile}`)) return text;
+    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } =
+      JSON.parse(text);
+    return JSON.stringify({
+      ...shape,
+      producedColors: {
+        ...shape.producedColors,
+        colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
+      },
+    });
+  }
+}
+
 class InFlightFetcher implements IAssetFetcher {
   inFlight = 0;
   maxInFlight = 0;
@@ -13717,13 +13740,88 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     reopened: true,
     opened: {
       placed: [`${BASEPLATE} 0,0 y0`],
-      note: "2 placements couldn't be loaded, because this app's catalog doesn't have them: 3811 in Yellow, 3811m in Green. They aren't drawn or counted in plans or parts lists, and saving keeps them in the world file unchanged.",
+      note: "2 placements couldn't be loaded: 3811 in Yellow, 3811m in Green. They're kept in the world file but not drawn or counted.",
     },
     saved: kept,
     exported: kept,
     placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
   });
 }, 120_000);
+
+it("opens a world whose kept placement resolves once the catalog gains its colour, though a newer placement now stands on the same spot, dropping and moving nothing and reporting the overlap", async () => {
+  const storage = new IDBFactory();
+  const open = (fetcher: IAssetFetcher) =>
+    startEditor([], fetcher, [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(storage);
+    });
+  const red = "ldraw:3811@4";
+  const building = await open(new BundleDirectoryFetcher());
+  await placer(building.editor, building.backend)(BASEPLATE, 0, 0);
+  await placer(building.editor, building.backend)(red, 640, 0);
+  const file = (await building.editor.exportWorld()).bytes;
+
+  const index = await building.container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  const baseplateShape = index.catalogParts.find((part) => part.id === "ldraw:3811")?.shape.file;
+  if (!baseplateShape) throw new Error("the bundle has no 3811 shape file");
+  const lacking = await open(new CatalogWithoutColor(baseplateShape, 4));
+  const imported = await lacking.editor.importWorld(file);
+  const kept = {
+    placed: posesOf(lacking.editor),
+    note: lacking.editor.snapshot().unloadedNote,
+  };
+  await placer(lacking.editor, lacking.backend)(BASEPLATE, 640, 0);
+  const id = lacking.editor.snapshot().world?.id ?? "";
+  const repository = lacking.container.get(WORLD_REPOSITORY);
+  const storedRefs = async () => {
+    const stored = await repository.read(id);
+    return stored.ok
+      ? stored.value.shards
+          .flatMap((shard) => shard.placements)
+          .map((placement) => `${placement.ref}@${placement.color} ${placement.x},${placement.z}`)
+          .toSorted()
+      : [];
+  };
+  await vi.waitFor(async () => expect(await storedRefs()).toHaveLength(3));
+  const stored = await storedRefs();
+
+  const gained = await open(new BundleDirectoryFetcher());
+  const reopened = await gained.editor.openWorld(id);
+  const plans = gained.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    imported,
+    kept,
+    stored,
+    reopened,
+    error: gained.editor.snapshot().fileError,
+    placed: posesOf(gained.editor),
+    note: gained.editor.snapshot().unloadedNote,
+    overlaps: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "overlap")
+      .map((issue) => issue.message),
+  }).toEqual({
+    imported: true,
+    kept: {
+      placed: [`${BASEPLATE} 0,0 y0`],
+      note: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
+    },
+    stored: ["ldraw:3811@2 0,0", "ldraw:3811@2 640,0", "ldraw:3811@4 640,0"],
+    reopened: true,
+    error: null,
+    placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 640,0 y0`, `${red} 640,0 y0`],
+    note: null,
+    overlaps: [
+      "3811 Baseplate 32 x 32, Green at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Red at stud 32, 0.",
+      "3811 Baseplate 32 x 32, Red at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Green at stud 32, 0.",
+    ],
+  });
+}, 180_000);
 
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(

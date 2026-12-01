@@ -523,7 +523,7 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     world: "Loop and brick",
     stored: ["Loop and brick", "World 1"],
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
-    note: "1 placement couldn't be loaded, because this app's catalog doesn't have it: 99999 in Green. It isn't drawn or counted in plans or parts lists, and saving keeps it in the world file unchanged.",
+    note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
 }, 120_000);
 

@@ -7620,14 +7620,9 @@ export class Editor implements IEditor, IEditedWorld {
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([what, count]) => (count === 1 ? what : `${what} ×${count}`))
       .join(", ");
-    const one = unresolved.length === 1;
-    const lead = one
-      ? "1 placement couldn't be loaded"
-      : `${unresolved.length} placements couldn't be loaded`;
-    const kept = one
-      ? "It isn't drawn or counted in plans or parts lists, and saving keeps it in the world file unchanged."
-      : "They aren't drawn or counted in plans or parts lists, and saving keeps them in the world file unchanged.";
-    return `${lead}, because this app's catalog doesn't have ${one ? "it" : "them"}: ${listed}. ${kept}`;
+    return unresolved.length === 1
+      ? `1 placement couldn't be loaded: ${listed}. It's kept in the world file but not drawn or counted.`
+      : `${unresolved.length} placements couldn't be loaded: ${listed}. They're kept in the world file but not drawn or counted.`;
   }
 
   private colorName(code: number): string {
