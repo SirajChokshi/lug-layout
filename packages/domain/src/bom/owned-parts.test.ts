@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveLines, type Crosswalk } from "./catalog-ids.ts";
+import { catalogOf, resolveLines, type Crosswalk } from "./catalog-ids.ts";
+import { rebrickableCsv } from "./export-formats.ts";
 import { ownVsBuy, readOwnedPartsCsv, type OwnedParts } from "./owned-parts.ts";
 
 const CUSTOM_BRICK = "custom:0f3a9c/my-brick.dat";
@@ -150,5 +151,45 @@ describe("ownVsBuy", () => {
       { part: "ldraw:973c01", ldrawColor: 14, quantity: 1, expandedFrom: null },
       { part: "ldraw:hose-end", ldrawColor: 0, quantity: 1, expandedFrom: "ldraw:hose" },
     ]);
+  });
+
+  it("takes a sticker sheet as owned or bought whole, once per distinct sheet, so the shortfall asks for the sheet only when it isn't owned", () => {
+    const sheet = { rebrickable: "43822", bricklink: "10020stk01", stickerSheet: true };
+    const stickers: Crosswalk = {
+      ...crosswalk,
+      parts: new Map([...crosswalk.parts, ["ldraw:4174735a", sheet], ["ldraw:4174735b", sheet]]),
+    };
+    const lines = resolveLines(
+      [
+        { part: "ldraw:4174735a", ldrawColor: 0, quantity: 3 },
+        { part: "ldraw:4174735b", ldrawColor: 0, quantity: 1 },
+        { part: "ldraw:3001", ldrawColor: 4, quantity: 5 },
+      ],
+      stickers,
+    );
+    const compared = (csv: string) => {
+      const result = ownVsBuy(lines, stickers, owning(csv));
+      return {
+        lines: result.lines.map((line) => [line.part, line.own, line.buy]),
+        shortfall: rebrickableCsv(catalogOf(result.shortfall, stickers, "rebrickable").lines),
+      };
+    };
+
+    expect(compared("Part,Color,Quantity\n43822,0,1\n3001,4,5")).toEqual({
+      lines: [
+        ["ldraw:4174735a", 3, 0],
+        ["ldraw:4174735b", 1, 0],
+        ["ldraw:3001", 5, 0],
+      ],
+      shortfall: "Part,Color,Quantity\r\n",
+    });
+    expect(compared("Part,Color,Quantity\n3001,4,5")).toEqual({
+      lines: [
+        ["ldraw:4174735a", 0, 3],
+        ["ldraw:4174735b", 0, 1],
+        ["ldraw:3001", 5, 0],
+      ],
+      shortfall: "Part,Color,Quantity\r\n43822,0,1\r\n",
+    });
   });
 });

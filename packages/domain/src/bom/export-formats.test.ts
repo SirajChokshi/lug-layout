@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { BomCounter } from "./bom-counter.ts";
 import { resolveLines, toCatalog, type Crosswalk } from "./catalog-ids.ts";
-import { brickLinkWantedListXml, plainBomCsv } from "./export-formats.ts";
+import { brickLinkWantedListXml, plainBomCsv, rebrickableCsv } from "./export-formats.ts";
 
 const DISCLAIMER = "LEGO® is a trademark of the LEGO Group, which does not endorse this project.";
 
@@ -57,7 +57,7 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
 });
 
-it("asks BrickLink for one sticker sheet however many of its stickers the parts use, and remarks every lot whose id came from an LDraw keyword only", () => {
+it("asks BrickLink and Rebrickable for one sticker sheet however many of its stickers the parts use, and remarks every BrickLink lot whose id came from an LDraw keyword only", () => {
   const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
   const stickers: Crosswalk = {
     parts: new Map([
@@ -87,6 +87,7 @@ it("asks BrickLink for one sticker sheet however many of its stickers the parts 
     toCatalog(counter.lines(), stickers, "bricklink").lines,
     DISCLAIMER,
   );
+  const csv = rebrickableCsv(toCatalog(counter.lines(), stickers, "rebrickable").lines);
 
   expect(xml.split("\n").slice(3, -2)).toEqual([
     "  <ITEM>",
@@ -110,4 +111,5 @@ it("asks BrickLink for one sticker sheet however many of its stickers the parts 
     "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
     "  </ITEM>",
   ]);
+  expect(csv).toBe("Part,Color,Quantity\r\n3001,4,5\r\n43822,0,1\r\n973pb0278,4,2\r\n");
 });

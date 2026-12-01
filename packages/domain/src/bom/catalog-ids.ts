@@ -17,7 +17,7 @@ export interface PartCrosswalkEntry {
 }
 
 export const INHERITED_COLOR = 16;
-const ONE_SHEET = 1;
+export const ONE_SHEET = 1;
 const MAX_COMPONENT_DEPTH = 8;
 
 export interface ColorCrosswalkEntry {
@@ -139,8 +139,7 @@ export function catalogOf(
     const key = `${part}\u0000${color}`;
     const existing = merged.get(key);
     const fromKeywordOnly = system === "bricklink" && entry?.bricklinkFromKeywordOnly === true;
-    const stickerSheet =
-      (existing?.stickerSheet ?? false) || (system === "bricklink" && entry?.stickerSheet === true);
+    const stickerSheet = (existing?.stickerSheet ?? false) || entry?.stickerSheet === true;
     merged.set(key, {
       part,
       color,
