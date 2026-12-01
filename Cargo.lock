@@ -52,6 +52,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-layout-wasm"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+]
+
+[[package]]
 name = "brick-pins"
 version = "0.1.0"
 dependencies = [

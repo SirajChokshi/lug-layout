@@ -46,6 +46,7 @@ import type { IModelImporter } from "./import/worker-model-importer.ts";
 import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
 import type { IAnnotationService } from "./notes/annotation-service.ts";
 import type { ILayerService } from "./layers/layer-service.ts";
+import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -136,6 +137,12 @@ export const LIBRARY_CONNECTORS_BASE_URL: ServiceIdentifier<string | null> = Sym
 );
 export const SHADOW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.ShadowLibraryBaseUrl",
+);
+export const LAYOUT_MODULE_URL: ServiceIdentifier<string | null> = Symbol.for(
+  "brr.client.LayoutModuleUrl",
+);
+export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symbol.for(
+  "brr.client.LayoutKernelLoader",
 );
 export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.LdrawLibraryBaseUrl",

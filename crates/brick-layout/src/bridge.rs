@@ -4,18 +4,13 @@ use std::collections::HashMap;
 use brick_compile::connect::{FacePose, Gender, ShapeId, ShapeSet};
 
 use crate::axis::Axis;
+use crate::ids::{PartKey, PlacementId};
 use crate::orientation::Orientation;
 use crate::pose::LatticePose;
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
 
 pub type Point = (i32, i32, i32);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PartKey(pub [u8; 32]);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PlacementId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConnectorId(pub u32);
@@ -353,7 +348,7 @@ mod tests {
             origin: (0, 0, 0),
         };
         let completion = |rank: [i32; 4], key: u8, origin: Point| Completion {
-            part: PartKey([key; 32]),
+            part: PartKey(u64::from(key)),
             pose: PartPose { origin, ..pose },
             joins,
             rank,
@@ -365,7 +360,7 @@ mod tests {
             completion([0, 5, 0, 0], 3, (0, 0, 0)),
         ];
         found.sort();
-        let order: Vec<(u8, i32)> = found.iter().map(|c| (c.part.0[0], c.pose.origin.0)).collect();
+        let order: Vec<(u64, i32)> = found.iter().map(|c| (c.part.0, c.pose.origin.0)).collect();
         assert_eq!(order, vec![(3, 0), (3, 1), (9, 0), (0, 0)]);
     }
 }
