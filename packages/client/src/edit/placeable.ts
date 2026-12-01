@@ -66,6 +66,7 @@ export interface Placeable {
   readonly partTransforms: PartInstances;
   readonly studs: StudInstances;
   readonly studLattice: StudLattice;
+  readonly studTops: LatticeSeats;
   readonly studsPending: boolean;
   readonly bakedCoveredStuds: number | null;
   readonly cells: PlaceableCells;
@@ -194,6 +195,17 @@ function studLattice(
     baseLdu,
     seats: new LatticeSeats(onLattice, cellX, cellZ, baseLdu),
   };
+}
+
+function everyStudSeats(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+): LatticeSeats {
+  let count = 0;
+  for (let i = 0; i < transforms.count; i++) {
+    count += parts[transforms.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
+  }
+  return studLattice(transforms, parts, undefined, count).seats;
 }
 
 function noStudsOffered(count: number): StudLattice {
@@ -455,6 +467,7 @@ export function modelPlaceable(
     cover === undefined
       ? noStudsOffered(studs.count)
       : studLattice(partTransforms, parts, cover, studs.count);
+  const studTops = cover === undefined ? offeredStuds.seats : everyStudSeats(partTransforms, parts);
   const placedCells = modelCells(cells, shift, name);
   const { road, flatTopSixteenths } = roadCells(partTransforms, partBoxes, placedCells, parts);
   return {
@@ -468,12 +481,13 @@ export function modelPlaceable(
     partTransforms,
     studs,
     studLattice: offeredStuds,
+    studTops,
     studsPending: cover === undefined,
     bakedCoveredStuds: cover?.covered ?? null,
     cells: placedCells,
     box,
     partBoxes,
-    seatedTops: offeredStuds.seats.seatedTops(partBoxes),
+    seatedTops: studTops.seatedTops(partBoxes),
     frameShift: shift,
     farModel,
     credit,
@@ -561,6 +575,7 @@ export function partPlaceable(
     partTransforms,
     studs,
     studLattice: offeredStuds,
+    studTops: offeredStuds.seats,
     studsPending: false,
     bakedCoveredStuds: 0,
     cells: placedCells,

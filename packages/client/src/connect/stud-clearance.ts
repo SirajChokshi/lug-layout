@@ -12,8 +12,10 @@ import {
   type LatticePose,
   type ModelConnectors,
   type OverlapHit,
+  type OwnerFilter,
   type PairExcuse,
   type SnapMating,
+  type VolumeHit,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
@@ -22,7 +24,7 @@ import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
-import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
+import { SOLID_FLOATS, type StudCells, type StudSolids } from "./stud-solids.ts";
 
 export interface PlacedStuds {
   readonly studs: StudSolids;
@@ -45,12 +47,20 @@ export interface IStudClearance {
     ahead: OwnerOrder,
     out: OverlapHit,
   ): boolean;
+  restsOnTops(underside: CellVolumes, pose: LatticePose, ignore: OwnerFilter): boolean;
 }
 
 interface ReachRow {
   readonly row: number;
   readonly grid: FootprintGrid;
   readonly studs: StudSolids;
+  readonly rot: number;
+}
+
+interface TopsRow {
+  readonly row: number;
+  readonly grid: FootprintGrid;
+  readonly tops: StudCells;
   readonly rot: number;
 }
 
@@ -117,6 +127,9 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private readonly reach = new VolumeIndex();
   private readonly rows = new Map<number, ReachRow>();
   private readonly grids = new TurnedGrids<StudSolids>();
+  private readonly latticeTops = new VolumeIndex();
+  private readonly topsRows = new Map<number, TopsRow>();
+  private readonly topsGrids = new TurnedGrids<StudCells>();
   private readonly cells = new PosedCells(0);
   private readonly bounds = new CellBounds();
   private readonly solid = new Float64Array(SOLID_FLOATS);
@@ -140,13 +153,23 @@ export class StudClearance implements IStudClearance, PairExcuse {
     candidateTopLdu: 0,
   };
 
+  private readonly contact: VolumeHit = {
+    owner: 0,
+    instance: NO_PART_INSTANCE,
+    bottomLdu: 0,
+    topLdu: 0,
+  };
+
   private readonly notAheadOfLeader = (owner: number): boolean =>
     this.bystander(owner) || !this.ahead(owner, this.leader);
 
   constructor(@inject(SNAP_MATING) private readonly mating: SnapMating) {}
 
   add(placement: number, studs: StudSolids, pose: LatticePose): void {
-    if (this.rows.has(placement)) throw new RangeError(`placement ${placement} already has studs`);
+    if (this.rows.has(placement) || this.topsRows.has(placement)) {
+      throw new RangeError(`placement ${placement} already has studs`);
+    }
+    this.addTops(placement, studs.latticeTops, pose);
     if (studs.cells.count === 0) return;
     const world = this.cells.place(studs.cells, pose);
     const bounds = this.bounds.measure(world);
@@ -156,7 +179,23 @@ export class StudClearance implements IStudClearance, PairExcuse {
     this.rows.set(placement, { row, grid, studs, rot: pose.rot });
   }
 
+  private addTops(placement: number, tops: StudCells, pose: LatticePose): void {
+    if (tops.count === 0) return;
+    const world = this.cells.place(tops, pose);
+    const bounds = this.bounds.measure(world);
+    const yLdu = pose.yPlates * PLATE_LDU;
+    const grid = this.topsGrids.take(tops, pose.rot, world, bounds, yLdu);
+    const row = this.latticeTops.add(placement, grid, bounds.cellX0, bounds.cellZ0, yLdu);
+    this.topsRows.set(placement, { row, grid, tops, rot: pose.rot });
+  }
+
   remove(placement: number): void {
+    const tops = this.topsRows.get(placement);
+    if (tops) {
+      this.latticeTops.remove(tops.row);
+      this.topsGrids.release(tops.tops, tops.rot, tops.grid);
+      this.topsRows.delete(placement);
+    }
     const placed = this.rows.get(placement);
     if (!placed) return;
     this.reach.remove(placed.row);
@@ -168,6 +207,9 @@ export class StudClearance implements IStudClearance, PairExcuse {
     this.reach.clear();
     this.rows.clear();
     this.grids.clear();
+    this.latticeTops.clear();
+    this.topsRows.clear();
+    this.topsGrids.clear();
   }
 
   pushesIn(
@@ -197,6 +239,22 @@ export class StudClearance implements IStudClearance, PairExcuse {
       this.bystander = NO_BYSTANDER;
       this.ahead = NEVER_AHEAD;
     }
+  }
+
+  restsOnTops(underside: CellVolumes, pose: LatticePose, ignore: OwnerFilter): boolean {
+    if (underside.count === 0) return false;
+    const world = this.cells.place(underside, pose);
+    for (let c = 0; c < world.count; c++) {
+      const cellX = world.cellX[c] ?? 0;
+      const cellZ = world.cellZ[c] ?? 0;
+      if (
+        this.latticeTops.firstContactBelow(cellX, cellZ, world, c, ignore, this.contact) ||
+        this.reach.firstContactBelow(cellX, cellZ, world, c, ignore, this.contact)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   excuses(

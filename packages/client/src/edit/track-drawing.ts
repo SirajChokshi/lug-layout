@@ -822,6 +822,22 @@ function framedOutlineInto(
   return placed;
 }
 
+function studUnderOutline(outline: Float64Array, box: Float64Array, studTops: StudSeats): boolean {
+  const cellX0 = Math.floor((box[0] ?? 0) / STUD_LDU);
+  const cellZ0 = Math.floor((box[1] ?? 0) / STUD_LDU);
+  const cellX1 = Math.floor((box[2] ?? 0) / STUD_LDU);
+  const cellZ1 = Math.floor((box[3] ?? 0) / STUD_LDU);
+  for (let cellX = cellX0; cellX <= cellX1; cellX++) {
+    for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
+      if (!studTops.has(cellKey(cellX, cellZ))) continue;
+      const centreX = cellX * STUD_LDU + STUD_LDU / 2;
+      const centreZ = cellZ * STUD_LDU + STUD_LDU / 2;
+      if (outlineContains(outline, centreX, centreZ)) return true;
+    }
+  }
+  return false;
+}
+
 export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
@@ -1603,7 +1619,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const { studlessTops } = band.field.support;
     const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
     if (
-      (top === NO_OBSTACLE && onTable) ||
+      (top === NO_OBSTACLE &&
+        (onTable || studUnderOutline(placed, box, band.obstacles.studTops))) ||
       support.supported(
         entry.piece,
         piece.partFrame,

@@ -6892,15 +6892,15 @@ async function heldOverA3811(model: string, userModels: ReadonlyArray<string>) {
   return { editor, held, place };
 }
 
-it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, lies in the baseplate layer: refused across a 3811 and taken flush beside it", async () => {
+it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, rests on a 3811's stud tops one plate up when held across it, and is taken flush beside it in the baseplate layer", async () => {
   const { editor, held, place } = await heldOverA3811("baseplate-row", ["baseplate-row"]);
   const across = await place(held, 0, 0);
   const beside = await place(held, 640, 0);
 
   expect({ across, placements: beside.placements, poses: posesOf(editor) }).toEqual({
-    across: OVERLAP_REFUSED.outcome,
-    placements: 2,
-    poses: [`${BASEPLATE} 0,0 y0`, `${held} 640,0 y0`],
+    across: { placements: 2, refusedClicks: 0, reason: null },
+    placements: 3,
+    poses: [`${BASEPLATE} 0,0 y0`, `${held} 0,0 y1`, `${held} 640,0 y0`],
   });
 }, 120_000);
 
@@ -11088,6 +11088,105 @@ function trackDrawer(editor: IEditor, backend: AimedBackend) {
     };
   };
 }
+
+const MY_MILS_CORNER = new URL("../../../import/test-data/my-mils-corner.ldr", import.meta.url);
+const MY_MILS_PLAIN = new URL("../../../import/test-data/my-mils-plain.ldr", import.meta.url);
+const MY_SINGLE_BASEPLATE = new URL(
+  "../../../import/test-data/my-single-baseplate.ldr",
+  import.meta.url,
+);
+
+it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 16 plates' studs as a laid curve lies on a baseplate's, and rests a user's single-3811 file and a Green Grocer on a user's module's stud tops, offered and placed at 5 plates, while the Green Grocer held over that single 3811 on the table still lifts it", async () => {
+  const { editor, backend, container, catalog, frame } = await startEditor(
+    [GREEN_GROCER.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1920, maxZ: 640 });
+  const corner = await importUserFile(editor, "my-mils-corner.ldr", await readFile(MY_MILS_CORNER));
+  const plain = await importUserFile(editor, "my-mils-plain.ldr", await readFile(MY_MILS_PLAIN));
+  const single = await importUserFile(
+    editor,
+    "my-single-baseplate.ldr",
+    await readFile(MY_SINGLE_BASEPLATE),
+  );
+  await loadCatalogItem(catalog, GREEN_GROCER);
+  const place = placer(editor, backend);
+  await place(corner, 0, 0);
+  await place(plain, 1600, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const notHeld = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  };
+  const restOnModule = async (item: string) => {
+    await chosen(editor, item);
+    backend.aim(1600, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    const before = posesOf(editor).length;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const outcome = {
+      offered: { accepted: placement?.accepted, yPlates: placement?.pose.yPlates },
+      placed: posesOf(editor).filter((pose) => pose.startsWith(item)),
+      notHeld: await notHeld(),
+    };
+    if (posesOf(editor).length > before) editor.undo(0);
+    return outcome;
+  };
+
+  const modules = await notHeld();
+  const baseplate = await restOnModule(single);
+  const grocer = await restOnModule(GREEN_GROCER);
+  await place(single, -1600, 0);
+  await chosen(editor, GREEN_GROCER);
+  backend.aim(-1600, 0);
+  editor.pointerMove(0, 0);
+  const overPlate = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const lift = {
+    offered: {
+      accepted: overPlate?.accepted,
+      yPlates: overPlate?.pose.yPlates,
+      lifts: overPlate?.lifts.length,
+    },
+    placed: posesOf(editor).filter((pose) => pose.includes(" -1600,0 ")),
+  };
+
+  expect({ modules, baseplate, grocer, lift }).toEqual({
+    modules: [],
+    baseplate: {
+      offered: { accepted: true, yPlates: 5 },
+      placed: [`${single} 1600,0 y5`],
+      notHeld: [],
+    },
+    grocer: {
+      offered: { accepted: true, yPlates: 5 },
+      placed: ["omr:10185-1 1600,0 y5"],
+      notHeld: [],
+    },
+    lift: {
+      offered: { accepted: true, yPlates: 0, lifts: 1 },
+      placed: ["omr:10185-1 -1600,0 y0"],
+    },
+  });
+}, 240_000);
 
 async function supportChecked(editor: IEditor): Promise<void> {
   await vi.waitFor(() => {

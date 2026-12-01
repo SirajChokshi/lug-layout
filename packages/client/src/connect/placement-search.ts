@@ -49,6 +49,7 @@ const Y = 1;
 const Z = 2;
 const HANGS = 0;
 const RESTS = 1;
+const ONE_PLATE_UP = 1;
 const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
@@ -129,7 +130,7 @@ export interface IPlacementSearch {
   clear(): void;
   search(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -140,7 +141,7 @@ export interface IPlacementSearch {
   ): void;
   begin(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -157,7 +158,7 @@ export interface IPlacementSearch {
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   check(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -170,6 +171,16 @@ export interface IPlacementSearch {
   holdingMates(placement: number): number;
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
+  restsOnStudTops(placement: number): boolean;
+  restOnStudTops(
+    model: ModelConnectors,
+    volumes: FrozenVolumes,
+    boxes: PartBoxes,
+    technic: TechnicSet,
+    studs: StudSolids,
+    window: LatticePose,
+    out: PlacementChoice,
+  ): boolean;
 }
 
 interface Placed extends PlacedParts {
@@ -402,7 +413,7 @@ class Flight implements PlacementWindow {
   radiusLdu = 0;
   firstTurn = 0;
   model: ModelConnectors | null = null;
-  volumes: CellVolumes | null = null;
+  volumes: FrozenVolumes | null = null;
   boxes: PartBoxes | null = null;
   technic: TechnicSet | null = null;
   studs: StudSolids | null = null;
@@ -479,6 +490,8 @@ export class PlacementSearch implements IPlacementSearch {
   private nextHint = 0;
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
+  private readonly liftedPose = new Pose();
+  private readonly notMoving = (owner: number): boolean => owner === this.moving;
   private readonly hit = placementChoice().overlap;
   private readonly contact: VolumeHit = {
     owner: NO_PLACEMENT,
@@ -617,7 +630,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   search(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -642,7 +655,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   begin(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -713,7 +726,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   private atCursor(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,
@@ -734,7 +747,33 @@ export class PlacementSearch implements IPlacementSearch {
       copyHit(this.hit, out.overlap);
       return;
     }
-    out.accepted = out.votes > 0 || pose.yPlates === tableYPlates;
+    out.accepted =
+      out.votes > 0 || pose.yPlates === tableYPlates || this.restsOnTops(volumes, pose);
+  }
+
+  restOnStudTops(
+    model: ModelConnectors,
+    volumes: FrozenVolumes,
+    boxes: PartBoxes,
+    technic: TechnicSet,
+    studs: StudSolids,
+    window: LatticePose,
+    out: PlacementChoice,
+  ): boolean {
+    const lifted = this.liftedPose;
+    lifted.x = window.x;
+    lifted.z = window.z;
+    lifted.yPlates = window.yPlates + ONE_PLATE_UP;
+    lifted.rot = window.rot;
+    out.accepted =
+      this.restsOnTops(volumes, lifted) &&
+      !this.blocked(model, volumes, boxes, technic, studs, lifted, false, false);
+    this.chooseAt(out, lifted, out.accepted ? this.solver.votes(model, lifted) : 0);
+    return out.accepted;
+  }
+
+  private restsOnTops(volumes: FrozenVolumes, pose: LatticePose): boolean {
+    return this.studClearance.restsOnTops(volumes.underside, pose, this.notMoving);
   }
 
   private prepareMemo(model: ModelConnectors, count: number): void {
@@ -1286,6 +1325,15 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
+  restsOnStudTops(placement: number): boolean {
+    const placed = this.placedAt(placement);
+    return this.studClearance.restsOnTops(
+      placed.volumes.underside,
+      placed.pose,
+      (owner) => owner === placement,
+    );
+  }
+
   private placedAt(placement: number): Placed {
     const placed = this.records[placement];
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
@@ -1294,7 +1342,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   check(
     model: ModelConnectors,
-    volumes: CellVolumes,
+    volumes: FrozenVolumes,
     boxes: PartBoxes,
     technic: TechnicSet,
     studs: StudSolids,

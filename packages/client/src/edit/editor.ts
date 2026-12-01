@@ -1207,9 +1207,11 @@ const TRACK_KEPT: SupportAfter = { kind: "kept" };
 type LiftUnder =
   | { readonly kind: "lifts"; readonly lifted: ReadonlyMap<number, PlacedModel> }
   | { readonly kind: "withheld"; readonly reason: string }
+  | { readonly kind: "refused" }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
+const LIFT_REFUSED: LiftUnder = { kind: "refused" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -3389,11 +3391,14 @@ export class Editor implements IEditor, IEditedWorld {
           pose,
           lifts: [...lift.lifted.keys()].flatMap((owner) => this.placedViewOf(owner) ?? []),
           withheld: null,
+          applies: true,
         };
       case "withheld":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: lift.reason };
+        return { pose, lifts: NO_PLACED_VIEWS, withheld: lift.reason, applies: true };
+      case "refused":
+        return { pose, lifts: NO_PLACED_VIEWS, withheld: null, applies: true };
       case "none":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: null };
+        return { pose, lifts: NO_PLACED_VIEWS, withheld: null, applies: false };
       default: {
         const exhaustive: never = lift;
         throw new Error(`unhandled lift ${String(exhaustive)}`);
@@ -3508,13 +3513,13 @@ export class Editor implements IEditor, IEditedWorld {
       ![...models].some((lift) => this.layers.isLocked(lift.handle.layer)) &&
       ![...lifted].some(([owner, blocker]) => this.bearsLoad(owner, blocker, models)) &&
       this.heldPoseRefusal(placeable, pose, models) === null;
-    if (!free) return NO_LIFT;
+    if (!free) return LIFT_REFUSED;
     const track = this.trackAfterLift(placeable, pose, models);
     switch (track.kind) {
       case "kept":
         return { kind: "lifts", lifted };
       case "pending":
-        return NO_LIFT;
+        return LIFT_REFUSED;
       case "lost": {
         const piece = this.trackWorld.drawing()?.footprintAt(track.piece).label ?? "";
         return { kind: "withheld", reason: liftWithheldText(piece) };

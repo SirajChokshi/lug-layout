@@ -247,7 +247,11 @@ export class PlanFacts {
   }
 
   private held(id: number): boolean {
-    return this.search.standsOnTable(id, this.tableYPlates) || this.search.holdingMates(id) > 0;
+    return (
+      this.search.standsOnTable(id, this.tableYPlates) ||
+      this.search.holdingMates(id) > 0 ||
+      this.search.restsOnStudTops(id)
+    );
   }
 
   private measurableIdOf(model: PlacedModel): number {

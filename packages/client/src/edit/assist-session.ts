@@ -41,6 +41,7 @@ export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly withheld: string | null;
+  readonly applies: boolean;
 }
 
 export interface AssistHost {
@@ -160,6 +161,7 @@ export class AssistSession {
   private readonly pick = new CursorPick();
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
+  private readonly restChoice = placementChoice();
   private readonly mates = new MateReport();
   private readonly cell = new HoverCell();
   private sliceSinceFrame = false;
@@ -378,19 +380,31 @@ export class AssistSession {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const pose = offer && lifting ? offer.pose : chosen;
+    const resting =
+      !choice.accepted &&
+      stage !== "provisional" &&
+      !(offer?.applies ?? false) &&
+      this.restsOnStudTops(connected);
+    const rest = this.restChoice;
+    const pose =
+      offer && lifting
+        ? offer.pose
+        : resting
+          ? { x: rest.x, z: rest.z, yPlates: rest.yPlates, rot: rest.rot }
+          : chosen;
     const magnet = magnetOffset(this.pick, pose);
     this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
+    const accepted = choice.accepted || resting;
+    const blocked = accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shown = {
       pose,
-      accepted: lifting || (choice.accepted && blocked === null),
-      hit: lifting ? null : hit,
+      accepted: lifting || (accepted && blocked === null),
+      hit: lifting || resting ? null : hit,
       mates,
       joints,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
@@ -407,17 +421,22 @@ export class AssistSession {
     };
     this.shownRefusal = lifting
       ? null
-      : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
+      : accepted
+        ? blocked
+        : refusalText(placeable.label, hit, offer?.withheld ?? null);
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
 
-  private refusalOf(
-    placeable: Placeable,
-    blocked: string | null,
-    hit: HoverRefusalHit | null,
-    liftWithheld: string | null,
-  ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+  private restsOnStudTops({ model, volumes, boxes, technic, studs }: Connected): boolean {
+    return this.search.restOnStudTops(
+      model,
+      volumes,
+      boxes,
+      technic,
+      studs,
+      this.pick,
+      this.restChoice,
+    );
   }
 }

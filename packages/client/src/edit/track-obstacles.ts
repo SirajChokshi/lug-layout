@@ -1,6 +1,12 @@
 import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import { BOX_FLOATS } from "./local-box.ts";
-import { posedBox, posedPartBoxes, posedSeatsStudAt, type PlacedModel } from "./placed-chunks.ts";
+import {
+  posedBox,
+  posedPartBoxes,
+  posedSeatsStudAt,
+  posedStudTopAt,
+  type PlacedModel,
+} from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
 
 const CELL_KEY_STRIDE = 2 ** 26;
@@ -12,7 +18,7 @@ export const OBSTACLE_RECT_FLOATS = 4;
 
 export type SupportModel = Pick<
   PlacedModel,
-  "placeable" | "box" | "seatsStudAt" | "worldPartBoxes"
+  "placeable" | "box" | "seatsStudAt" | "studTopAt" | "worldPartBoxes"
 >;
 
 export function supportModelAt(
@@ -27,6 +33,8 @@ export function supportModelAt(
     box: posedBox(placeable.box, x, z, yLdu, rot),
     seatsStudAt: (cellX, cellZ, baseLdu) =>
       posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
+    studTopAt: (cellX, cellZ, baseLdu) =>
+      posedStudTopAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
     worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
   };
 }
@@ -45,6 +53,7 @@ export interface TrackObstacles {
   readonly outlineOwners: Int32Array;
   readonly labels: ReadonlyArray<string>;
   readonly seats: StudSeats;
+  readonly studTops: StudSeats;
 }
 
 export const NO_TRACK_OBSTACLES: TrackObstacles = {
@@ -55,6 +64,7 @@ export const NO_TRACK_OBSTACLES: TrackObstacles = {
   outlineOwners: new Int32Array(0),
   labels: [],
   seats: new Set(),
+  studTops: new Set(),
 };
 
 export interface SolidOutline {
@@ -102,7 +112,8 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
     sameNumbers(a.outlineOwners, b.outlineOwners) &&
     sameOutlineList(a.outlines, b.outlines) &&
     sameLabels(a.labels, b.labels) &&
-    sameSeats(a.seats, b.seats)
+    sameSeats(a.seats, b.seats) &&
+    sameSeats(a.studTops, b.studTops)
   );
 }
 
@@ -124,6 +135,14 @@ export function cellKey(cellX: number, cellZ: number): number {
   return (cellX + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_OFFSET);
 }
 
+type StudLookup = (model: SupportModel, cellX: number, cellZ: number, baseLdu: number) => boolean;
+
+const SEATS_STUD: StudLookup = (model, cellX, cellZ, baseLdu) =>
+  model.seatsStudAt(cellX, cellZ, baseLdu);
+
+const STUD_TOP: StudLookup = (model, cellX, cellZ, baseLdu) =>
+  model.studTopAt(cellX, cellZ, baseLdu);
+
 class LayoutSeats implements StudSeats {
   private readonly byChunk = new Map<number, SupportModel[]>();
   private readonly models: SupportModel[] = [];
@@ -131,6 +150,7 @@ class LayoutSeats implements StudSeats {
   constructor(
     models: ReadonlyArray<SupportModel>,
     private readonly baseLdu: number,
+    private readonly lookup: StudLookup,
   ) {
     for (const model of models) {
       const { box } = model;
@@ -155,13 +175,19 @@ class LayoutSeats implements StudSeats {
       chunkOf(cellZ * STUD_LDU + HALF_STUD_LDU),
     );
     for (const model of this.byChunk.get(chunk) ?? NO_MODELS) {
-      if (model.seatsStudAt(cellX, cellZ, this.baseLdu)) return true;
+      if (this.lookup(model, cellX, cellZ, this.baseLdu)) return true;
     }
     return false;
   }
 
   sameAs(other: LayoutSeats): boolean {
-    if (other.baseLdu !== this.baseLdu || other.models.length !== this.models.length) return false;
+    if (
+      other.baseLdu !== this.baseLdu ||
+      other.lookup !== this.lookup ||
+      other.models.length !== this.models.length
+    ) {
+      return false;
+    }
     for (let i = 0; i < this.models.length; i++) {
       if (other.models[i] !== this.models[i]) return false;
     }
@@ -170,7 +196,11 @@ class LayoutSeats implements StudSeats {
 }
 
 export function studSeats(models: ReadonlyArray<SupportModel>, baseLdu: number): StudSeats {
-  return new LayoutSeats(models, baseLdu);
+  return new LayoutSeats(models, baseLdu, SEATS_STUD);
+}
+
+export function studTopSeats(models: ReadonlyArray<SupportModel>, baseLdu: number): StudSeats {
+  return new LayoutSeats(models, baseLdu, STUD_TOP);
 }
 
 export function sameSeats(a: StudSeats, b: StudSeats): boolean {
@@ -193,7 +223,7 @@ class ObstacleList {
     this.owners[kind].push(owner);
   }
 
-  obstacles(labels: ReadonlyArray<string>, seats: StudSeats): TrackObstacles {
+  obstacles(labels: ReadonlyArray<string>, seats: StudSeats, studTops: StudSeats): TrackObstacles {
     const { solid, unseated } = this.owners;
     return {
       rects: Float64Array.from([...this.rects.solid, ...this.rects.unseated]),
@@ -203,6 +233,7 @@ class ObstacleList {
       outlineOwners: new Int32Array(0),
       labels,
       seats,
+      studTops,
     };
   }
 
@@ -283,10 +314,9 @@ export function obstaclesOver<M extends SupportModel>(
   reaching: Uint8Array,
 ): TrackObstacles {
   const [bottom, top] = trackRange;
-  const seats = studSeats(
-    models.filter((_, owner) => reaching[owner] === REACHES),
-    bottom,
-  );
+  const reachingModels = models.filter((_, owner) => reaching[owner] === REACHES);
+  const seats = studSeats(reachingModels, bottom);
+  const studTops = studTopSeats(reachingModels, bottom);
   const list = new ObstacleList();
   models.forEach((model, owner) => {
     if (reaching[owner] !== REACHES) return;
@@ -304,13 +334,14 @@ export function obstaclesOver<M extends SupportModel>(
       const maxZ = boxes[b + 5] ?? 0;
       if (minY < top && maxY > bottom) list.push(owner, "solid", minX, minZ, maxX, maxZ);
       else if (maxY === bottom && seatedTops[part] !== SEATED_TOP) {
-        list.pushUnseated(owner, seats, minX, minZ, maxX, maxZ);
+        list.pushUnseated(owner, studTops, minX, minZ, maxX, maxZ);
       }
     }
   });
   return list.obstacles(
     models.map((model) => model.placeable.label),
     seats,
+    studTops,
   );
 }
 
@@ -327,7 +358,7 @@ export function withVacated(
       if ((boxes[b + 4] ?? 0) !== bottom) continue;
       list.pushUnseated(
         base + k,
-        obstacles.seats,
+        obstacles.studTops,
         boxes[b] ?? 0,
         boxes[b + 2] ?? 0,
         boxes[b + 3] ?? 0,
@@ -335,7 +366,7 @@ export function withVacated(
       );
     }
   });
-  const added = list.obstacles([], obstacles.seats);
+  const added = list.obstacles([], obstacles.seats, obstacles.studTops);
   if (added.rects.length === 0) return obstacles;
   return {
     ...obstacles,
