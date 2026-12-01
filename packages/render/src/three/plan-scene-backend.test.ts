@@ -150,7 +150,7 @@ describe("the plan scene", () => {
       shiftZ: 0,
     });
     backend.setPalette(palette());
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
     const page = backend.plan["atlas"].pages[0];
     const slot = backend.plan["slots"][0];
     if (!page || !slot) throw new Error("the glyph has no atlas slot");
@@ -182,12 +182,12 @@ describe("the plan scene", () => {
       backend.plan.setPlacements(chunk, placements(chunk * CHUNK_LDU, 7 * CHUNK_LDU, 0));
     }
     backend.plan.setPlacements(8, placements(BATCH_LDU, 0, 0));
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
     const drawn = meshesOf(backend).map(
       (mesh) => (mesh.geometry as InstancedBufferGeometry).instanceCount,
     );
     for (let chunk = 0; chunk <= 8; chunk++) backend.plan.deletePlacements(chunk);
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
 
     expect({ drawn, afterDelete: meshesOf(backend).length }).toEqual({
       drawn: [8, 1],
@@ -202,9 +202,9 @@ describe("the plan scene", () => {
     upright[7] = 8;
     upright[11] = 50;
     backend.setChunk(3, chunkWithStuds(CHUNK_LDU, [...upright, ...ON_ITS_SIDE]));
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
     const hiddenWhileSmall = meshesOf(backend).map((mesh) => mesh.visible);
-    backend.plan.prepare(ZOOMED_IN_PX);
+    backend.plan.prepare(ZOOMED_IN_PX, 1);
     const [dots] = meshesOf(backend);
     const geometry = dots?.geometry as InstancedBufferGeometry | undefined;
 
@@ -229,9 +229,9 @@ describe("the plan scene", () => {
       { box: markerBox(40), kind: "mismatch" },
     ]);
     const [markers] = backend.plan.root.children;
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
     const hiddenWhileSmall = markers?.visible;
-    backend.plan.prepare(ZOOMED_IN_PX);
+    backend.plan.prepare(ZOOMED_IN_PX, 1);
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
     const colors = Array.from(geometry.getAttribute("markerColor").array);
@@ -264,7 +264,7 @@ describe("the plan scene", () => {
     });
     const quarterTurn = [0, 0, 1, 100, 0, 1, 0, 0, -1, 0, 0, 200];
     backend.setChunk(5, { ...chunkWithStuds(0, []), matrices: Float32Array.from(quarterTurn) });
-    backend.plan.prepare(1);
+    backend.plan.prepare(1, 1);
     const [outline] = meshesOf(backend);
 
     expect(Array.from(outline?.geometry.getAttribute("position").array ?? [])).toEqual([

@@ -236,7 +236,7 @@ export interface ISceneBackend {
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
-  setGhost(model: ChunkInstances | null): void;
+  setGhost(model: ChunkInstances | null, planSprite?: number | null): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;

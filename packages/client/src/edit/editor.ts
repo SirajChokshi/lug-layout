@@ -2207,6 +2207,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
     this.refreshTrains();
+    if (this.active === pending) this.holdChecked(checked);
     this.placeGhost();
     const delta = this.planDelta;
     delta.reset();
@@ -2860,7 +2861,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.activeTrain = placeable ? this.catalog.playModel(placeable) : null;
     this.trainAim = null;
     this.ghostOnRails = false;
-    this.backend.setGhost(placeable ? { ...placeable.parts, studs: placeable.studs } : null);
+    if (placeable) this.showHeldGhost(placeable);
+    else this.backend.setGhost(null);
     if (placeable) this.select([]);
     this.keptRoadSnap = null;
     this.placeRot = this.ghostRot;
@@ -3483,7 +3485,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!aim || aim.kind === "off") {
       if (this.ghostOnRails) {
         this.ghostOnRails = false;
-        this.backend.setGhost({ ...placeable.parts, studs: placeable.studs });
+        this.showHeldGhost(placeable);
       }
       return false;
     }
@@ -3499,10 +3501,22 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.ghostOnRails) {
       this.ghostOnRails = false;
-      this.backend.setGhost({ ...placeable.parts, studs: placeable.studs });
+      this.showHeldGhost(placeable);
     }
     this.backend.placeGhost(this.hoverX, REFUSED_SEAT_LIFT_LDU, this.hoverZ, this.placeRot);
     return true;
+  }
+
+  private holdChecked(checked: Placeable): void {
+    this.active = checked;
+    if (!this.ghostOnRails && !this.fillTool?.previewing) this.showHeldGhost(checked);
+  }
+
+  private showHeldGhost(placeable: Placeable): void {
+    this.backend.setGhost(
+      { ...placeable.parts, studs: placeable.studs },
+      this.placed.planSprite(placeable),
+    );
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {
@@ -4884,7 +4898,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.click(ndcX, ndcY, eventTimeMs);
       return;
     }
-    this.backend.setGhost({ ...placeable.parts, studs: placeable.studs });
+    this.showHeldGhost(placeable);
     this.commitFill(fill, placeable, eventTimeMs);
     this.showGuides();
     if (this.hovering) this.resettleAtCursor();
@@ -4944,7 +4958,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.fillTool?.drafting || this.fillTool.cancelled) return;
     this.fillTool.cancel();
     const active = this.active;
-    if (active) this.backend.setGhost({ ...active.parts, studs: active.studs });
+    if (active) this.showHeldGhost(active);
     this.showGuides();
     this.update({ fillDraft: null });
     if (active && this.hovering) this.resettleAtCursor();

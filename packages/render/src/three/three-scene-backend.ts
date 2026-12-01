@@ -745,6 +745,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   );
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
+  private ghostBodyShown = true;
   private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
   private readonly trackEndArrows = new TrackEndArrows((marker) => this.trackEndScale(marker));
@@ -1356,10 +1357,11 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.sceneBounds.invalidate();
   }
 
-  setGhost(model: ChunkInstances | null): void {
+  setGhost(model: ChunkInstances | null, planSprite?: number | null): void {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
+    this.plan.hold(model === null ? null : (planSprite ?? null));
     this.showGhost(model ? this.pageFor(model) : null);
   }
 
@@ -1385,6 +1387,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     ghost.visible = false;
     const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
+    this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);
     this.ghost = ghost;
     this.ghostGroup.add(ghost);
@@ -1408,6 +1411,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
     const ghost = this.ghost;
     const pose = this.ghostPose;
+    if (ghost) this.plan.placeHeld(x, yLdu, z, rot);
     if (
       ghost &&
       ghost.visible &&
@@ -1440,6 +1444,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.changed = true;
     const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
+    this.plan.setHeldTone(verdict?.tone ?? null);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
     const box = verdict?.hit ?? null;
@@ -1477,6 +1482,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private showGhostHit(): void {
     this.ghostHit.visible = this.ghostHitShown && this.ghostPosed;
+  }
+
+  private showGhostBody(shown: boolean): void {
+    const ghost = this.ghost;
+    if (!ghost || shown === this.ghostBodyShown) return;
+    this.ghostBodyShown = shown;
+    const { children } = ghost;
+    for (let c = 0; c < children.length; c++) {
+      const child = children[c];
+      if (child && child !== this.ghostOutline) child.visible = shown;
+    }
   }
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
@@ -2456,6 +2472,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.rebuildKeys.length = 0;
   }
 
+  private orthoLduPerPx(): number {
+    return (2 * this.orthoHalfHeight) / this.viewHeightPx;
+  }
+
   private orthoStudPitchPx(): number {
     return (
       (STUD_PITCH_LDU * this.focalLengthPx * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360)) /
@@ -2518,7 +2538,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
-    if (flat) this.plan.prepare(this.orthoStudPitchPx());
+    if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
+    this.showGhostBody(!flat || !this.plan.drawsHeld());
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
     this.noteShapes.showFills(lookPipeline === undefined);
