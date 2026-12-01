@@ -1,8 +1,8 @@
 import {
   AXIS_NEG_Y,
+  ConnectorTable,
   GENDER_FEMALE,
   WORLD_TRACK_FRAME,
-  type ConnectorTable,
   type PlacementFrame,
   type TrackClearance,
 } from "@brr/domain";
@@ -29,16 +29,28 @@ const HALF_STEP_RADIANS = Math.PI / HALF_STEPS_PER_QUARTER_TURN / 2;
 const ORIGIN_FLOATS = 3;
 const ROW_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
-export function antiStudsOf(table: ConnectorTable, undersideLdu: number): Int32Array {
+export interface TrackUnderside {
+  readonly table: ConnectorTable;
+  readonly antiStuds: Int32Array;
+  readonly origins: Int32Array;
+}
+
+const NO_UNREADABLE: ReadonlyArray<string> = [];
+
+export function undersideOf(table: ConnectorTable, undersideLdu: number): TrackUnderside {
   const underside = undersideLdu * SIXTEENTHS_PER_LDU;
-  const origins: number[] = [];
+  const antiStuds: number[] = [];
   for (let c = 0; c < table.count; c++) {
     if (table.gender[c] !== GENDER_FEMALE || table.axis[c] !== AXIS_NEG_Y) continue;
-    const at = c * ORIGIN_FLOATS;
-    if (table.origin[at + 1] !== underside) continue;
-    origins.push(table.origin[at] ?? 0, table.origin[at + 2] ?? 0);
+    if (table.origin[c * ORIGIN_FLOATS + 1] === underside) antiStuds.push(c);
   }
-  return Int32Array.from(origins);
+  const origins = Int32Array.from(
+    antiStuds.flatMap((c) => [
+      table.origin[c * ORIGIN_FLOATS] ?? 0,
+      table.origin[c * ORIGIN_FLOATS + 2] ?? 0,
+    ]),
+  );
+  return { table, antiStuds: Int32Array.from(antiStuds), origins };
 }
 
 interface PartPose {
@@ -140,10 +152,53 @@ function nearestAlong(origins: Int32Array, part: PartPose, end: TrackEndAt): num
 }
 
 export class TrackSupport {
-  constructor(private readonly antiStuds: ReadonlyMap<number, Int32Array>) {}
+  constructor(private readonly undersides: ReadonlyMap<number, TrackUnderside>) {}
+
+  seatTable(
+    catalogIndex: number,
+    frame: TrackPartFrame,
+    placement: Pose16,
+    undersideLdu: number,
+  ): ConnectorTable | null {
+    const underside = this.undersides.get(catalogIndex);
+    const part = exactPartPose(frame, placement);
+    const y16 = undersideLdu * SIXTEENTHS_PER_LDU;
+    if (!underside || !part || !Number.isInteger(y16) || underside.antiStuds.length === 0) {
+      return null;
+    }
+    const { table, antiStuds } = underside;
+    const count = antiStuds.length;
+    const origin = new Int32Array(count * ORIGIN_FLOATS);
+    const axisFree = new Float64Array(count * ORIGIN_FLOATS);
+    const originFree = new Float64Array(count * ORIGIN_FLOATS);
+    for (let k = 0; k < count; k++) {
+      const c = antiStuds[k] ?? 0;
+      const ox = table.origin[c * ORIGIN_FLOATS] ?? 0;
+      const oz = table.origin[c * ORIGIN_FLOATS + 2] ?? 0;
+      origin[k * ORIGIN_FLOATS] = part.x + part.cos * ox - part.sin * oz;
+      origin[k * ORIGIN_FLOATS + 1] = y16;
+      origin[k * ORIGIN_FLOATS + 2] = part.z + part.sin * ox + part.cos * oz;
+      for (let axis = 0; axis < ORIGIN_FLOATS; axis++) {
+        axisFree[k * ORIGIN_FLOATS + axis] = table.axisFree[c * ORIGIN_FLOATS + axis] ?? 0;
+        originFree[k * ORIGIN_FLOATS + axis] = table.originFree[c * ORIGIN_FLOATS + axis] ?? 0;
+      }
+    }
+    return new ConnectorTable(
+      Uint16Array.from(antiStuds, (c) => table.shape[c] ?? 0),
+      Uint8Array.from(antiStuds, (c) => table.gender[c] ?? 0),
+      Uint8Array.from(antiStuds, (c) => table.source[c] ?? 0),
+      Uint8Array.from(antiStuds, (c) => table.status[c] ?? 0),
+      origin,
+      Int8Array.from(antiStuds, (c) => table.axis[c] ?? 0),
+      axisFree,
+      Uint16Array.from(antiStuds, (c) => table.piece[c] ?? 0),
+      originFree,
+      NO_UNREADABLE,
+    );
+  }
 
   antiStudCells(catalogIndex: number, frame: TrackPartFrame, placement: Pose16): Int32Array {
-    const origins = this.antiStuds.get(catalogIndex);
+    const origins = this.undersides.get(catalogIndex)?.origins;
     const part = exactPartPose(frame, placement);
     if (!origins || !part) return NO_CELLS;
     const cells: number[] = [];
@@ -163,7 +218,7 @@ export class TrackSupport {
     placement: Pose16,
     runFrame: PlacementFrame,
   ): Float64Array {
-    const origins = this.antiStuds.get(catalogIndex);
+    const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return NO_POINTS;
     const part = framedPartPose(frame, placement, runFrame);
     const points = new Float64Array(origins.length);
@@ -182,7 +237,7 @@ export class TrackSupport {
     placement: Pose16,
     end: TrackEndAt,
   ): Int32Array {
-    const origins = this.antiStuds.get(catalogIndex);
+    const origins = this.undersides.get(catalogIndex)?.origins;
     const part = exactPartPose(frame, placement);
     if (!origins || !part) return NO_CELLS;
     const nearest = nearestAlong(origins, part, end);
@@ -210,7 +265,7 @@ export class TrackSupport {
     studlessTops: TrackClearance,
     onTable: boolean,
   ): boolean {
-    const origins = this.antiStuds.get(catalogIndex);
+    const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return false;
     const part = framedPartPose(frame, placement, runFrame);
     const nearest = nearestAlong(origins, part, end);
@@ -241,7 +296,7 @@ export class TrackSupport {
     runFrame: PlacementFrame = WORLD_TRACK_FRAME,
     onTable = true,
   ): boolean {
-    const origins = this.antiStuds.get(catalogIndex);
+    const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return false;
     const part = framedPartPose(frame, placement, runFrame);
     for (let i = 0; i < origins.length; i += 2) {

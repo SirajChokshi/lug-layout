@@ -6766,6 +6766,109 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   );
 }, 120_000);
 
+const TILED_EDGE_COLUMNS_X = [-280, -200, 200, 280] as const;
+const PLATED_MIDDLE_COLUMNS_X = [-120, -40, 40, 120] as const;
+const TRACK_BED_ROWS_Z = [-60, -20, 20, 60] as const;
+const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...TRACK_BED_ROWS_Z.flatMap((z) => [
+    ...PLATED_MIDDLE_COLUMNS_X.map((x) => `1 7 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 3020.dat`),
+    ...TILED_EDGE_COLUMNS_X.map((x) => `1 72 ${x} -8 ${z} 1 0 0 0 1 0 0 0 1 87079.dat`),
+  ]),
+]);
+
+it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, and counts them butted again on undo", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
+  const planId = plans.createPlan({
+    name: "Two rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 512].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  const [pinlessRow, tiledRow] = SEAM_ROW_Z;
+  const lay = async (plates: number, from: number, to: number, z: number) => {
+    const before = editor.dump().laidTrack.length;
+    drawnAt(editor, plates);
+    dragTrack(editor, backend, [from, z], [to, z]);
+    await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBeGreaterThan(before));
+    editor.dropTrackEnd();
+    await supportChecked(editor);
+  };
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .toSorted(),
+      pieces: editor.dump().laidTrack.length,
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+    };
+  };
+
+  await place(pinless, 320, pinlessRow);
+  await place(pinless, 960, pinlessRow);
+  await place(tiled, 320, tiledRow);
+  await place(tiled, 960, tiledRow);
+  const butted = await settled();
+  await lay(0, 480, 800, pinlessRow);
+  const oneAcross = await settled();
+  editor.undo(0);
+  const undone = await settled();
+  await lay(0, 320, 960, pinlessRow);
+  const twoJoinedAtTheSeam = await settled();
+  await lay(1, 160, 1120, tiledRow);
+  const runOverTiles = await settled();
+
+  expect({ butted, oneAcross, undone, twoJoinedAtTheSeam, runOverTiles }).toEqual({
+    butted: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    oneAcross: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    undone: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
+    twoJoinedAtTheSeam: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd"],
+      pieces: 2,
+      ends: [`320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+    runOverTiles: {
+      seams: { joined: 1, butted: 1 },
+      issues: [
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackOpenEnd",
+        "trackSeam",
+        "unsupported",
+      ],
+      pieces: 5,
+      ends: [`1120,${tiledRow}`, `160,${tiledRow}`, `320,${pinlessRow}`, `960,${pinlessRow}`],
+    },
+  });
+}, 120_000);
+
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [

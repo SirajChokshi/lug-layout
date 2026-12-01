@@ -98,6 +98,7 @@ import {
   type TrackPieceDef,
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
+  type ConnectorTable,
   boxesOverlap,
   outlinesOverlap,
   rampRises,
@@ -313,6 +314,25 @@ export interface PlacedTrackPiece {
   readonly bedLdu: number;
   readonly system: string;
 }
+
+interface Seated {
+  readonly key: string;
+  readonly box: WorldBox;
+  readonly table: ConnectorTable;
+}
+
+export interface SeatPiece extends Seated {
+  readonly joints: ReadonlyArray<number>;
+}
+
+interface CachedSeat {
+  readonly support: TrackSupport;
+  readonly seat: Seated | null;
+}
+
+export const NO_SEAT_PIECES: ReadonlyArray<SeatPiece> = [];
+const NO_JOINTS: ReadonlyArray<number> = [];
+const NOT_SEATED = -1;
 
 const NO_JOINS: ReadonlyArray<number> = [];
 const NO_POSES: ReadonlyArray<Pose16> = [];
@@ -914,6 +934,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private openList: TrackEnd[] = [];
   private endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
+  private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
   private boundary: MovingBoundary | null = null;
@@ -1251,6 +1272,56 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
       halfWidthLdu: Math.min((box[2] ?? 0) - (box[0] ?? 0), (box[3] ?? 0) - (box[1] ?? 0)) / 2,
+    };
+  }
+
+  seatPieces(): ReadonlyArray<SeatPiece> {
+    const support = this.support;
+    if (!support) return NO_SEAT_PIECES;
+    const seatOfPiece = new Int32Array(this.pieceCount).fill(NOT_SEATED);
+    const seated: Seated[] = [];
+    for (let p = 0; p < this.pieceCount; p++) {
+      const entry = this.placements.at(p);
+      const cached = this.seatOf.get(entry);
+      const seat = cached?.support === support ? cached.seat : this.seatedPiece(p, entry, support);
+      if (cached?.support !== support) this.seatOf.set(entry, { support, seat });
+      if (!seat) continue;
+      seatOfPiece[p] = seated.length;
+      seated.push(seat);
+    }
+    const joints = seated.map((): number[] => []);
+    const graph = this.graph;
+    for (let end = 0; end < graph.endPartner.length; end++) {
+      const partner = graph.endPartner[end] ?? NO_END;
+      if (partner === NO_END) continue;
+      const from = seatOfPiece[graph.endPlacement[end] ?? 0] ?? NOT_SEATED;
+      const to = seatOfPiece[graph.endPlacement[partner] ?? 0] ?? NOT_SEATED;
+      if (from !== NOT_SEATED && to !== NOT_SEATED) joints[from]?.push(to);
+    }
+    return seated.map((seat, s) => ({ ...seat, joints: joints[s] ?? NO_JOINTS }));
+  }
+
+  private seatedPiece(p: number, entry: TrackPlacement, support: TrackSupport): Seated | null {
+    if (entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) return null;
+    const piece = this.pieces[entry.piece];
+    const outline = this.framed[p];
+    const bottomLdu = this.spanBottom[p] ?? Number.NaN;
+    if (!piece || !outline) return null;
+    const table = support.seatTable(entry.piece, piece.partFrame, entry.pose, bottomLdu);
+    if (!table) return null;
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    outlineBox(outline, box, 0);
+    return {
+      key: `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`,
+      table,
+      box: {
+        minX: box[0] ?? 0,
+        minY: bottomLdu,
+        minZ: box[1] ?? 0,
+        maxX: box[2] ?? 0,
+        maxY: this.spanTop[p] ?? 0,
+        maxZ: box[3] ?? 0,
+      },
     };
   }
 

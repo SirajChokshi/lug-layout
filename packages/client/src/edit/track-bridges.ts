@@ -1,0 +1,97 @@
+import type { ConnectorTable, ModelConnectors, PartInstances } from "@brr/domain";
+import { chunkKey, chunkOf } from "@brr/math";
+import type { WorldBox } from "@brr/render";
+import type { IPlacementSearch } from "../connect/placement-search.ts";
+import { boxesTouch } from "./plan-facts.ts";
+import type { SeatPiece } from "./track-drawing.ts";
+
+const ONE_PART: PartInstances = {
+  count: 1,
+  partIndex: [0],
+  matrices: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0),
+};
+const NO_TRACK_ENDS: ReadonlyArray<never> = [];
+const NO_PIECES: ReadonlyArray<number> = [];
+
+export class TrackBridges {
+  private pieces: ReadonlyArray<SeatPiece> = [];
+  private readonly byChunk = new Map<number, number[]>();
+  private readonly seats = new Map<number, ReadonlySet<number>>();
+  private readonly models = new WeakMap<ConnectorTable, ModelConnectors>();
+  private seenIn = new Uint32Array(0);
+  private epoch = 0;
+  private readonly near: number[] = [];
+
+  constructor(private readonly search: IPlacementSearch) {}
+
+  layWith(pieces: ReadonlyArray<SeatPiece>): void {
+    this.pieces = pieces;
+    this.byChunk.clear();
+    this.seats.clear();
+    this.seenIn = new Uint32Array(pieces.length);
+    this.epoch = 0;
+    pieces.forEach(({ box }, p) => {
+      for (let cz = chunkOf(box.minZ); cz <= chunkOf(box.maxZ); cz++) {
+        for (let cx = chunkOf(box.minX); cx <= chunkOf(box.maxX); cx++) {
+          const key = chunkKey(cx, cz);
+          const listed = this.byChunk.get(key);
+          if (listed) listed.push(p);
+          else this.byChunk.set(key, [p]);
+        }
+      }
+    });
+  }
+
+  forget(): void {
+    this.seats.clear();
+  }
+
+  bridge(a: number, aBox: WorldBox, b: number, bBox: WorldBox): boolean {
+    if (this.pieces.length === 0) return false;
+    for (const p of this.touching(aBox)) {
+      const seats = this.seatsOf(p);
+      if (!seats.has(a)) continue;
+      if (seats.has(b)) return true;
+      for (const q of this.pieces[p]?.joints ?? NO_PIECES) {
+        const joined = this.pieces[q];
+        if (joined && boxesTouch(joined.box, bBox) && this.seatsOf(q).has(b)) return true;
+      }
+    }
+    return false;
+  }
+
+  private touching(box: WorldBox): ReadonlyArray<number> {
+    const near = this.near;
+    near.length = 0;
+    const epoch = ++this.epoch;
+    for (let cz = chunkOf(box.minZ); cz <= chunkOf(box.maxZ); cz++) {
+      for (let cx = chunkOf(box.minX); cx <= chunkOf(box.maxX); cx++) {
+        for (const p of this.byChunk.get(chunkKey(cx, cz)) ?? NO_PIECES) {
+          if (this.seenIn[p] === epoch) continue;
+          this.seenIn[p] = epoch;
+          const piece = this.pieces[p];
+          if (piece && boxesTouch(piece.box, box)) near.push(p);
+        }
+      }
+    }
+    return near;
+  }
+
+  private seatsOf(p: number): ReadonlySet<number> {
+    const known = this.seats.get(p);
+    if (known) return known;
+    const seats = new Set<number>();
+    const piece = this.pieces[p];
+    if (piece) this.search.partnersOfConnectors(this.modelOf(piece.table), seats);
+    this.seats.set(p, seats);
+    return seats;
+  }
+
+  private modelOf(table: ConnectorTable): ModelConnectors {
+    const known = this.models.get(table);
+    if (known) return known;
+    const model = this.search.model([table], ONE_PART, NO_TRACK_ENDS);
+    this.models.set(table, model);
+    return model;
+  }
+}

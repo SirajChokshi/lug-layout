@@ -45,6 +45,7 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
+import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
 
@@ -58,7 +59,7 @@ interface UnmappedParts {
   readonly bricklink: number;
 }
 
-function boxesTouch(a: WorldBox, b: WorldBox): boolean {
+export function boxesTouch(a: WorldBox, b: WorldBox): boolean {
   return (
     a.minX <= b.maxX &&
     b.minX <= a.maxX &&
@@ -119,6 +120,7 @@ export class PlanFacts {
     private readonly searched: SearchedModels,
     private readonly catalog: IPlaceableCatalog,
     private readonly tableYPlates: number,
+    private readonly trackBridges: TrackBridges,
   ) {}
 
   get unsupported(): ReadonlySet<number> {
@@ -161,6 +163,11 @@ export class PlanFacts {
     }
   }
 
+  noteTouching(box: WorldBox): void {
+    this.placed.touching(box, this.near);
+    for (const other of this.near) this.dirty.add(other);
+  }
+
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
       this.unsupportedIds.delete(model.id);
@@ -201,6 +208,7 @@ export class PlanFacts {
     out.length = 0;
     this.standing.clear();
     this.matedPairs.clear();
+    this.trackBridges.forget();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -308,7 +316,7 @@ export class PlanFacts {
         return true;
       }
     }
-    return false;
+    return this.trackBridges.bridge(id, model.box, otherId, other.box);
   }
 
   private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {

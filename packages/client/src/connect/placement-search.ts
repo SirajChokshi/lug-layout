@@ -169,6 +169,7 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number): number;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
+  partnersOfConnectors(model: ModelConnectors, out: Set<number>): void;
   connectorCount(placement: number): number;
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
@@ -460,6 +461,8 @@ function quarterTurnsBetween(a: number, b: number): number {
   const turns = (((a - b) % TURNS) + TURNS) % TURNS;
   return Math.min(turns, TURNS - turns);
 }
+
+const IDENTITY_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
 @injectable()
 export class PlacementSearch implements IPlacementSearch {
@@ -1274,6 +1277,16 @@ export class PlacementSearch implements IPlacementSearch {
     for (let k = 0; k < report.count; k++) {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
+    }
+  }
+
+  partnersOfConnectors(model: ModelConnectors, out: Set<number>): void {
+    out.clear();
+    const report = this.report;
+    this.solver.evaluate(model, IDENTITY_POSE, report);
+    for (let k = 0; k < report.count; k++) {
+      const partner = report.partner[k] ?? NO_PARTNER;
+      if (partner !== NO_PARTNER) out.add(partner);
     }
   }
 
