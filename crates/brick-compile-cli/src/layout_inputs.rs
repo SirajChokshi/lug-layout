@@ -2,15 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use brick_compile::connect::{
-    published_faces, ConnectorExtractor, Gender as SnapGender, InferredFeatures, MatingFace,
-    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
+    published_faces, ConnectorExtractor, InferredFeatures, MatingFace, PrimitiveConnectors,
+    PrimitiveTable, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::identify::SIXTEENTHS_PER_LDU;
 use brick_compile::model::bake_model;
-use brick_layout::connector_words::encode;
-use brick_layout::face::RecordFace;
-use brick_layout::{Axis, ConnectorId, Gender, Section, Shape};
+use brick_layout::Axis;
 
+use crate::connector_words::face_words;
 use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
@@ -143,37 +142,58 @@ pub fn model_faces(
 }
 
 pub fn record_words(faces: &[MatingFace]) -> Vec<u32> {
-    let record: Vec<RecordFace> = faces
-        .iter()
-        .filter_map(|face| {
-            let origin = face.sixteenths?;
-            let axis = face.direction.and_then(Axis::from_code)?;
-            Some((face, origin, axis))
-        })
-        .enumerate()
-        .map(|(index, (face, origin, axis))| RecordFace {
-            connector: ConnectorId(index as u32),
-            gender: match face.gender {
-                SnapGender::Male => Gender::Male,
-                SnapGender::Female => Gender::Female,
-            },
-            axis,
-            origin,
-            shape: Shape {
-                caps: face.caps,
-                slide: face.slide,
-                group: face.group.as_deref().map(Into::into),
-                sections: face
-                    .sections
-                    .iter()
-                    .map(|section| Section {
-                        code: section.code,
-                        size: section.size,
-                        length: section.length,
-                    })
-                    .collect(),
-            },
-        })
-        .collect();
-    encode(&record)
+    face_words(faces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brick_compile::connect::{FaceSection, Gender as SnapGender, Source, Status};
+    use brick_layout::connector_words::decode;
+
+    const UP: u8 = 2;
+
+    fn face(sixteenths: Option<[i32; 3]>, direction: Option<u8>) -> MatingFace {
+        MatingFace {
+            source: Source::Shadow,
+            status: Status::Verified,
+            group: None,
+            gender: SnapGender::Female,
+            origin: [0.0, 0.0, 0.0],
+            axis: [0.0, -1.0, 0.0],
+            sixteenths,
+            direction,
+            sections: vec![FaceSection {
+                code: 0,
+                size: 6.0,
+                length: 4.0,
+            }],
+            caps: 0,
+            slide: false,
+            piece: 0,
+        }
+    }
+
+    fn connectors(words: &[u32]) -> Vec<u32> {
+        decode(words)
+            .unwrap()
+            .iter()
+            .map(|face| face.connector.0)
+            .collect()
+    }
+
+    #[test]
+    fn names_each_connector_by_its_row_in_the_record_past_a_free_face() {
+        let faces = [face(None, None), face(Some([0, 128, 0]), Some(UP))];
+        assert_eq!(connectors(&record_words(&faces)), [1]);
+    }
+
+    #[test]
+    fn names_each_connector_by_its_row_in_the_record_past_a_face_with_no_axis() {
+        let faces = [
+            face(Some([0, 0, 0]), None),
+            face(Some([0, 128, 0]), Some(UP)),
+        ];
+        assert_eq!(connectors(&record_words(&faces)), [1]);
+    }
 }
