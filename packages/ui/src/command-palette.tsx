@@ -14,6 +14,7 @@ import {
   type ITrainPlay,
   type PaletteResult,
   type ShellCommandId,
+  YOUR_MODELS,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
@@ -60,6 +61,10 @@ function displayName(text: string): string {
   return text.replaceAll("_", " ");
 }
 
+function kindLabel(item: CatalogItemView): string {
+  return item.shelf?.id === YOUR_MODELS.id ? YOUR_MODELS.label : KIND_LABELS[item.kind];
+}
+
 function resultKey(result: PaletteResult): string {
   return result.kind === "item" ? `item:${result.item.id}` : `command:${result.spec.id}`;
 }
@@ -78,7 +83,7 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
         <span className="cmdk-result-meta">
-          {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
+          {kindLabel(item)} · {item.studsWide}×{item.studsDeep} studs · {parts}
         </span>
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
