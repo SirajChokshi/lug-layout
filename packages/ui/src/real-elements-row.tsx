@@ -9,7 +9,7 @@ type UnverifiableReason = Unverifiable["reason"];
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 const UNVERIFIABLE_TEXT: Readonly<Record<UnverifiableReason, string>> = {
-  custom: "a custom part, so no real element can match it",
+  custom: "a custom part, which no real element can match",
   "third-party": "a third-party part, not a LEGO element",
   part: "no Rebrickable part matches this LDraw part",
   color: "no single Rebrickable colour matches this LDraw colour",
@@ -30,24 +30,47 @@ function assemblyText({ expandedFrom }: Mapped | Unverifiable): string {
   return expandedFrom === null ? "" : `, in assembly ${expandedFrom}`;
 }
 
+function producedText(count: number): string {
+  return `${integer.format(count)} ${count === 1 ? "was" : "were"} produced`;
+}
+
 function summaryText({ result }: CheckedView): string {
-  const { level, checked, neverProduced, unverifiable } = result;
-  const relative =
-    result.relative.length > 0
-      ? ` (${integer.format(result.relative.length)} only as a printed or mould variant)`
+  const { level, checked, relative, neverProduced, unverifiable } = result;
+  const variants =
+    relative.length > 0
+      ? `, ${integer.format(relative.length)} only as a printed or mould variant`
       : "";
   switch (level) {
     case "real":
-      return `Real: all ${pairs(checked)} were produced${relative}.`;
+      return `Real: all ${pairs(checked)} produced${variants}.`;
     case "unverifiable":
-      return `Can't verify ${pairs(unverifiable.length)}; the other ${pairs(checked)} were produced${relative}.`;
+      return `Can't verify ${pairs(unverifiable.length)}; of the rest, ${producedText(checked)}${variants}.`;
     case "never-produced":
-      return `Never produced: ${pairs(neverProduced.length)}${unverifiable.length > 0 ? `, ${integer.format(unverifiable.length)} more can't be verified` : ""}; ${pairs(checked)} were produced${relative}.`;
+      return `Never produced: ${pairs(neverProduced.length)}${unverifiable.length > 0 ? `, and ${integer.format(unverifiable.length)} can't be verified` : ""}; of the rest, ${producedText(checked)}${variants}.`;
     default: {
       const unhandled: never = level;
       throw new Error(`unhandled real-elements level ${String(unhandled)}`);
     }
   }
+}
+
+function pairKey(kind: string, element: Mapped | Unverifiable): string {
+  return `${kind}-${element.part}-${element.ldrawColor}-${element.expandedFrom ?? ""}`;
+}
+
+function PairText({
+  element,
+  names,
+}: {
+  readonly element: Mapped | Unverifiable;
+  readonly names: CheckedView["colorNames"];
+}) {
+  return (
+    <>
+      <code>{element.part}</code> in {colorText(element.ldrawColor, names)} ×{element.quantity}
+      {assemblyText(element)}
+    </>
+  );
 }
 
 export function RealElementsRow({ view }: { readonly view: RealElementsView | undefined }) {
@@ -66,49 +89,40 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
       <dt>Real elements</dt>
       <dd>
         {summaryText(view)}
-        {(relative.length > 0 || neverProduced.length > 0 || unverifiable.length > 0) && (
-          <ul className="real-elements">
-            {neverProduced.map((element) => (
-              <li
-                key={`never-${element.part}-${element.ldrawColor}-${element.expandedFrom ?? ""}`}
-                data-kind="neverProduced"
-                data-part={element.part}
-                data-color={element.ldrawColor}
-              >
-                <code>{element.part}</code> in {colorText(element.ldrawColor, view.colorNames)} ×
-                {element.quantity}
-                {assemblyText(element)}: Rebrickable lists no {element.rebrickablePart} in colour{" "}
-                {element.rebrickableColor} in any set or element.
-              </li>
-            ))}
-            {relative.map((element) => (
-              <li
-                key={`relative-${element.part}-${element.ldrawColor}-${element.expandedFrom ?? ""}`}
-                data-kind="relative"
-                data-part={element.part}
-                data-color={element.ldrawColor}
-              >
-                <code>{element.part}</code> in {colorText(element.ldrawColor, view.colorNames)} ×
-                {element.quantity}
-                {assemblyText(element)}: produced only as a printed or mould variant of Rebrickable{" "}
-                {element.rebrickablePart}, so it counts as real.
-              </li>
-            ))}
-            {unverifiable.map((element) => (
-              <li
-                key={`unverifiable-${element.part}-${element.ldrawColor}-${element.expandedFrom ?? ""}`}
-                data-kind="unverifiable"
-                data-part={element.part}
-                data-color={element.ldrawColor}
-                data-reason={element.reason}
-              >
-                <code>{element.part}</code> in {colorText(element.ldrawColor, view.colorNames)} ×
-                {element.quantity}
-                {assemblyText(element)}: {UNVERIFIABLE_TEXT[element.reason]}.
-              </li>
-            ))}
-          </ul>
-        )}
+        {neverProduced.map((element) => (
+          <div
+            key={pairKey("never", element)}
+            data-kind="neverProduced"
+            data-part={element.part}
+            data-color={element.ldrawColor}
+          >
+            <PairText element={element} names={view.colorNames} />: never produced (Rebrickable{" "}
+            {element.rebrickablePart} in colour {element.rebrickableColor})
+          </div>
+        ))}
+        {relative.map((element) => (
+          <div
+            key={pairKey("relative", element)}
+            data-kind="relative"
+            data-part={element.part}
+            data-color={element.ldrawColor}
+          >
+            <PairText element={element} names={view.colorNames} />: produced only as a printed or
+            mould variant
+          </div>
+        ))}
+        {unverifiable.map((element) => (
+          <div
+            key={pairKey("unverifiable", element)}
+            data-kind="unverifiable"
+            data-part={element.part}
+            data-color={element.ldrawColor}
+            data-reason={element.reason}
+          >
+            <PairText element={element} names={view.colorNames} />:{" "}
+            {UNVERIFIABLE_TEXT[element.reason]}
+          </div>
+        ))}
       </dd>
     </div>
   );
