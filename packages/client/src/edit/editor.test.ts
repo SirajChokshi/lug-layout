@@ -7110,24 +7110,17 @@ function posesOf(editor: IEditor) {
     .toSorted();
 }
 
-const OVERLAP_REFUSED = {
-  outcome: {
-    placements: 1,
-    refusedClicks: 1,
-    reason: expect.stringContaining(`${OVERLAP} Baseplate 32 x 32 in 3811 Baseplate 32 x 32`),
-  },
-  ghostRefusal: expect.stringContaining(OVERLAP),
-  ghostTone: "refused",
-  hint: {
-    tone: "warn",
-    detail: expect.stringContaining("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32"),
-  },
-};
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
   hint: { tone: "place", detail: "Magnetic · 0° · Click lifts 1 plate" },
+};
+const LANDS_ON_THE_3811_STUD_TOPS = {
+  outcome: { placements: 2, refusedClicks: 0, reason: null },
+  ghostRefusal: null,
+  ghostTone: "fits",
+  hint: { tone: "place", detail: "Magnetic · 0° · Lands 1 plate up" },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
@@ -7149,13 +7142,13 @@ it.each([
     name: "a second 3811 five studs over the first",
     held: BASEPLATE,
     at: [100, 0],
-    expected: OVERLAP_REFUSED,
+    expected: LANDS_ON_THE_3811_STUD_TOPS,
   },
   {
     name: "a road plate across a 3811",
     held: "ldraw:44336p04@72",
     at: [320, 0],
-    expected: OVERLAP_REFUSED,
+    expected: LANDS_ON_THE_3811_STUD_TOPS,
   },
   {
     name: "a custom terrain module over a 3811",
