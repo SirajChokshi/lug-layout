@@ -44,11 +44,18 @@ import {
   crosswalkSources,
   inventoryPartsPath,
   readCrosswalkInputs,
+  extractTopLevelParts,
   readElementsAndRelationships,
   readInventoryTables,
   readSetCatalog,
 } from "./catalog/inputs.ts";
-import { inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import {
+  correctedModels,
+  modelPartUses,
+  rewrittenLines,
+  type ErrataInputs,
+} from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import {
   deriveLibraryParts,
@@ -87,7 +94,6 @@ import {
   verifyConnectivity,
   verifyModels,
   verifyOmrErrata,
-  withErrata,
   type CatalogLock,
   type ConnectivityLock,
   type InputLock,
@@ -181,6 +187,7 @@ const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
+const omrErrataScratch = join(repoRoot, ".cache", "omr-errata");
 const auditRoot = join(repoRoot, ".cache", "ldraw-audit");
 const connectivityRoot = join(repoRoot, ".cache", "ldcad-shadow");
 const bundleConnectivityRoot = join(repoRoot, ".cache", "ldcad-shadow-bundle");
@@ -256,12 +263,17 @@ async function fetchCommand(): Promise<void> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
-  const { errata } = await readOmrErrata(omrErrataPath);
+  const corrected = await correctedModels(
+    errataInputs(omrErrataPath, join(omrErrataScratch, "applied")),
+  );
+  const paletteModels = new Set(palette.models);
   const modelSources = await Promise.all(
-    models.map(async (model) =>
-      withErrata(
-        await readFile(modelPath(model, modelRoots), "utf8"),
-        errata.filter((erratum) => model.origin === "omr" && erratum.model === model.name),
+    models.map((model) =>
+      readFile(
+        paletteModels.has(model)
+          ? correctedPath(corrected, model.name)
+          : modelPath(model, modelRoots),
+        "utf8",
       ),
     ),
   );
@@ -414,6 +426,16 @@ function erratumKey({ model, line }: OmrErratum): string {
   return `${model}\u0000${line}`;
 }
 
+function errataInputs(omrErrata: string, out: string): ErrataInputs {
+  return { palette: palettePath, omrErrata, omr: omrRoot, fixtures: fixturesRoot, out };
+}
+
+function correctedPath(corrected: ReadonlyMap<string, string>, name: string): string {
+  const path = corrected.get(name);
+  if (path === undefined) throw new Error(`omr-errata wrote no text for palette model ${name}`);
+  return path;
+}
+
 async function inventoryErrataCommand(check: boolean): Promise<void> {
   await restoreCommand();
   const lock = await readLock();
@@ -426,23 +448,39 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
   );
-  const models = await Promise.all(
-    palette.models.flatMap((model) => {
-      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
-      if (set === null) return [];
-      return [
-        readFile(modelPath(model, modelRoots)).then((bytes) => ({
-          name: model.name,
-          file: model.file,
-          sha256: model.sha256,
-          set,
-          text: new TextDecoder("latin1").decode(bytes),
-        })),
-      ];
-    }),
+  const committedText = await readFile(omrErrataPath, "utf8");
+  const committed = await readOmrErrata(omrErrataPath);
+  const kept = committed.errata.filter((erratum) => !isInventoryErratum(erratum));
+  const withSets = palette.models.flatMap((model) => {
+    const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+    return set === null ? [] : [{ model, set }];
+  });
+  const geometryErrata = join(omrErrataScratch, "geometry-errata.json");
+  await mkdir(omrErrataScratch, { recursive: true });
+  await writeFile(geometryErrata, `${JSON.stringify({ errata: kept }, null, 2)}\n`);
+  const corrected = await correctedModels(
+    errataInputs(geometryErrata, join(omrErrataScratch, "geometry-applied")),
   );
+  const native = modelPartUses(
+    withSets.map(({ model }) => ({ name: model.name, path: correctedPath(corrected, model.name) })),
+    await extractTopLevelParts(
+      catalog,
+      catalogRoot,
+      lock.source,
+      join(omrErrataScratch, "library"),
+    ),
+  );
+  const usesOf = new Map(native.models.map(({ name, uses }) => [name, uses]));
+  const models = withSets.map(({ model, set }) => ({
+    name: model.name,
+    file: model.file,
+    sha256: model.sha256,
+    set,
+    uses: usesOf.get(model.name) ?? [],
+  }));
   const generated = inventoryErrata({
     models,
+    sameComponents: native.sameComponents,
     crosswalk,
     ldrawParts: crosswalkInputs.ldrawParts,
     relationships: elementsAndRelationships.relationships,
@@ -453,12 +491,17 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
       models.map((model) => model.set),
     )),
   });
-  const committedText = await readFile(omrErrataPath, "utf8");
-  const committed = await readOmrErrata(omrErrataPath);
-  const kept = committed.errata.filter((erratum) => !isInventoryErratum(erratum));
+  const replacements = rewrittenLines(
+    generated.drafts.map((draft) => ({ text: draft.from, ...draft.edit })),
+  );
+  const errata = generated.drafts.map((draft, index) => {
+    const to = replacements[index];
+    if (to === undefined) throw new Error(`${draft.model} line ${draft.line} was not rewritten`);
+    return erratumOf(draft, to);
+  });
   const taken = new Set(kept.map(erratumKey));
-  const clashing = generated.errata.filter((erratum) => taken.has(erratumKey(erratum)));
-  const added = generated.errata.filter((erratum) => !taken.has(erratumKey(erratum)));
+  const clashing = errata.filter((erratum) => taken.has(erratumKey(erratum)));
+  const added = errata.filter((erratum) => !taken.has(erratumKey(erratum)));
   const text = `${JSON.stringify({ errata: [...kept, ...added] }, null, 2)}\n`;
   for (const erratum of clashing) {
     process.stdout.write(

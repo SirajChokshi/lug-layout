@@ -1,15 +1,10 @@
 import type { CrosswalkFile, ElementExistence, OmrErratum } from "@brr/schema/bundle";
-import { normalizeReference, officialReference } from "../ldraw/parse.ts";
 import type { CsvRecord } from "./csv.ts";
 import { LDRAW_NAMESPACE, type LdrawPartFacts } from "./crosswalk.ts";
 import { SetInventories, type InventoryCount, type SetInventory } from "./set-inventory.ts";
+import type { LineEdit, NativePartUse } from "./native-omr-errata.ts";
 
 const INHERITED_COLOR = 16;
-const FILE_META = /^0\s+FILE\s+(.+)$/u;
-const LDRAW_ORG_META = /^0\s+!LDRAW_ORG\s+(\S+)/u;
-const SUBFILE_LINE = /^(\s*1\s+)(\S+)((?:\s+\S+){12}\s+)(.+?)\s*$/u;
-const DAT_SUFFIX = /\.dat$/u;
-const MODEL_ORG = "model";
 const MAX_DEPTH = 64;
 
 export interface InventoryErrataModel {
@@ -17,11 +12,12 @@ export interface InventoryErrataModel {
   readonly file: string;
   readonly sha256: string;
   readonly set: string;
-  readonly text: string;
+  readonly uses: ReadonlyArray<NativePartUse>;
 }
 
 export interface InventoryErrataInputs {
   readonly models: ReadonlyArray<InventoryErrataModel>;
+  readonly sameComponents: ReadonlyArray<ReadonlyArray<string>>;
   readonly crosswalk: CrosswalkFile;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly relationships: ReadonlyArray<CsvRecord>;
@@ -40,104 +36,19 @@ export interface SkippedPair {
   readonly reason: string;
 }
 
-export interface InventoryErrata {
-  readonly errata: ReadonlyArray<OmrErratum>;
-  readonly skipped: ReadonlyArray<SkippedPair>;
-}
-
-interface SubfileLine {
+export interface ErratumDraft {
+  readonly model: string;
+  readonly file: string;
+  readonly sha256: string;
   readonly line: number;
-  readonly text: string;
-  readonly color: number | null;
-  readonly reference: string;
+  readonly from: string;
+  readonly edit: LineEdit;
+  readonly evidence: OmrErratum["evidence"];
 }
 
-interface Section {
-  readonly isPart: boolean;
-  readonly subfiles: SubfileLine[];
-}
-
-interface PartUse {
-  readonly part: string;
-  readonly ldrawColor: number;
-  quantity: number;
-  readonly lines: Set<number>;
-  inherited: boolean;
-}
-
-function colorOf(token: string): number | null {
-  const color = Number(token);
-  return Number.isInteger(color) ? color : null;
-}
-
-function sections(text: string): Map<string, Section> {
-  const found = new Map<string, Section>();
-  let current: Section = { isPart: false, subfiles: [] };
-  let currentName = "";
-  let org = "";
-  const close = (): void => {
-    current = { ...current, isPart: org !== "" && org.toLowerCase() !== MODEL_ORG };
-    if (!found.has(currentName)) found.set(currentName, current);
-  };
-  text.split("\n").forEach((raw, index) => {
-    const content = raw.replace(/\r$/u, "");
-    const file = FILE_META.exec(content.trim());
-    if (file?.[1]) {
-      if (currentName !== "" || current.subfiles.length > 0) close();
-      currentName = normalizeReference(file[1]);
-      current = { isPart: false, subfiles: [] };
-      org = "";
-      return;
-    }
-    const ldrawOrg = LDRAW_ORG_META.exec(content.trim());
-    if (ldrawOrg?.[1]) org = ldrawOrg[1];
-    const subfile = SUBFILE_LINE.exec(content);
-    if (!subfile) return;
-    current.subfiles.push({
-      line: index + 1,
-      text: content,
-      color: colorOf(subfile[2] ?? ""),
-      reference: normalizeReference(subfile[4] ?? ""),
-    });
-  });
-  close();
-  return found;
-}
-
-function partUses(text: string): ReadonlyArray<PartUse> {
-  const all = sections(text);
-  const [root] = all.keys();
-  const uses = new Map<string, PartUse>();
-  const walk = (name: string, parentColor: number | null, depth: number): void => {
-    const section = all.get(name);
-    if (!section || depth > MAX_DEPTH) return;
-    for (const subfile of section.subfiles) {
-      const inherited = subfile.color === INHERITED_COLOR;
-      const color = inherited ? parentColor : subfile.color;
-      const target = all.get(subfile.reference);
-      if (target && !target.isPart) {
-        walk(subfile.reference, color, depth + 1);
-        continue;
-      }
-      if (color === null) continue;
-      const reference = target ? officialReference(subfile.reference) : subfile.reference;
-      const part = LDRAW_NAMESPACE + reference.replace(DAT_SUFFIX, "");
-      const key = `${part}\u0000${color}`;
-      const use = uses.get(key) ?? {
-        part,
-        ldrawColor: color,
-        quantity: 0,
-        lines: new Set<number>(),
-        inherited: false,
-      };
-      use.quantity++;
-      if (inherited) use.inherited = true;
-      else use.lines.add(subfile.line);
-      uses.set(key, use);
-    }
-  };
-  if (root !== undefined) walk(root, null, 0);
-  return [...uses.values()];
+export interface InventoryErrata {
+  readonly drafts: ReadonlyArray<ErratumDraft>;
+  readonly skipped: ReadonlyArray<SkippedPair>;
 }
 
 function ldrawColorOf(crosswalk: CrosswalkFile, rebrickable: number): number | null {
@@ -152,23 +63,15 @@ function colorName(crosswalk: CrosswalkFile, code: number): string {
   return crosswalk.colors[String(code)]?.name.replaceAll("_", " ") ?? `colour ${code}`;
 }
 
-function recolored(text: string, color: number): string {
-  return text.replace(
-    SUBFILE_LINE,
-    (_match, lead: string, _color: string, rest: string, file: string) =>
-      `${lead}${color}${rest}${file}`,
-  );
-}
-
 function fileQuantities(
-  uses: ReadonlyArray<PartUse>,
+  uses: ReadonlyArray<NativePartUse>,
   crosswalk: CrosswalkFile,
   rebrickablePart: string,
 ): Map<number, number> {
   const quantities = new Map<number, number>();
   for (const use of uses) {
     if (crosswalk.parts[use.part]?.rebrickable !== rebrickablePart) continue;
-    const color = crosswalk.colors[String(use.ldrawColor)]?.rebrickable;
+    const color = crosswalk.colors[String(use.color)]?.rebrickable;
     if (color === null || color === undefined) continue;
     quantities.set(color, (quantities.get(color) ?? 0) + use.quantity);
   }
@@ -176,7 +79,7 @@ function fileQuantities(
 }
 
 function neverProducedComponents(
-  use: PartUse,
+  use: NativePartUse,
   crosswalk: CrosswalkFile,
   existence: ElementExistence,
 ): ReadonlyArray<{ readonly part: string; readonly ldrawColor: number }> {
@@ -198,7 +101,7 @@ function neverProducedComponents(
       expand(component.part, color, depth + 1);
     }
   };
-  expand(use.part, use.ldrawColor, 0);
+  expand(use.part, use.color, 0);
   return found;
 }
 
@@ -228,13 +131,15 @@ type Found<T> =
 
 class Relations {
   private readonly alternates = new Set<string>();
-  private readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  private readonly componentGroup = new Map<string, number>();
 
   constructor(
     relationships: ReadonlyArray<CsvRecord>,
-    ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
+    sameComponents: ReadonlyArray<ReadonlyArray<string>>,
   ) {
-    this.ldrawParts = ldrawParts;
+    sameComponents.forEach((group, index) => {
+      for (const part of group) this.componentGroup.set(part, index);
+    });
     for (const row of relationships) {
       if (row["rel_type"] !== "A") continue;
       this.alternates.add(`${row["child_part_num"]}\u0000${row["parent_part_num"]}`);
@@ -258,17 +163,12 @@ class Relations {
     const fromBase = ASSEMBLY_VARIANT.exec(fromId)?.[1];
     if (fromBase !== undefined && fromBase === ASSEMBLY_VARIANT.exec(toId)?.[1])
       return "sibling-variant";
-    return this.sameComponents(fromId, toId) ? "same-components" : null;
+    return this.sameComponents(fromLdraw, toLdraw) ? "same-components" : null;
   }
 
-  private sameComponents(fromId: string, toId: string): boolean {
-    const parts = (id: string): string =>
-      (this.ldrawParts.get(id)?.components ?? [])
-        .map((component) => `${component.id} ${component.placement ?? ""}`)
-        .toSorted()
-        .join("\u0000");
-    const from = parts(fromId);
-    return from !== "" && from === parts(toId);
+  private sameComponents(fromLdraw: string, toLdraw: string): boolean {
+    const group = this.componentGroup.get(fromLdraw);
+    return group !== undefined && group === this.componentGroup.get(toLdraw);
   }
 }
 
@@ -288,20 +188,12 @@ export function ldrawPartOf(
   return ids.length === 1 && only !== undefined ? only : null;
 }
 
-function rereferenced(text: string, ldrawPart: string): string {
-  return text.replace(
-    SUBFILE_LINE,
-    (_match, lead: string, color: string, rest: string) =>
-      `${lead}${color}${rest}${ldrawPart.slice(LDRAW_NAMESPACE.length)}.dat`,
-  );
-}
-
 interface PairContext {
-  readonly use: PartUse;
+  readonly use: NativePartUse;
   readonly rebrickablePart: string;
   readonly rebrickableColor: number;
   readonly inventory: SetInventory;
-  readonly uses: ReadonlyArray<PartUse>;
+  readonly uses: ReadonlyArray<NativePartUse>;
 }
 
 function colourTarget(context: PairContext, crosswalk: CrosswalkFile): Found<ColourTarget> {
@@ -363,10 +255,6 @@ function partTarget(
   return { kind: "found", target: only };
 }
 
-function lineText(model: InventoryErrataModel, line: number): string {
-  return model.text.split("\n")[line - 1]?.replace(/\r$/u, "") ?? "";
-}
-
 function rowsText(count: InventoryCount): string {
   return `inventory_parts row${count.rows.length === 1 ? "" : "s"} ${count.rows.join("; ")}`;
 }
@@ -375,15 +263,20 @@ export function isInventoryErratum({ evidence }: OmrErratum): boolean {
   return evidence.kind === "inventory-colour" || evidence.kind === "inventory-part";
 }
 
+export function erratumOf(draft: ErratumDraft, to: string): OmrErratum {
+  const { model, file, sha256, line, from, evidence } = draft;
+  return { model, file, sha256, line, from, to, evidence };
+}
+
 export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata {
   const inventoryRows = new SetInventories(inputs);
-  const relations = new Relations(inputs.relationships, inputs.ldrawParts);
+  const relations = new Relations(inputs.relationships, inputs.sameComponents);
   const { crosswalk, existence } = inputs;
-  const errata: OmrErratum[] = [];
+  const drafts: ErratumDraft[] = [];
   const skipped: SkippedPair[] = [];
   for (const model of inputs.models) {
     const inventory = inventoryRows.setInventory(model.set);
-    const uses = partUses(model.text);
+    const { uses } = model;
     for (const use of uses) {
       for (const component of neverProducedComponents(use, crosswalk, existence)) {
         skipped.push({
@@ -395,14 +288,14 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
         });
       }
       const rebrickablePart = crosswalk.parts[use.part]?.rebrickable ?? null;
-      const rebrickableColor = crosswalk.colors[String(use.ldrawColor)]?.rebrickable ?? null;
+      const rebrickableColor = crosswalk.colors[String(use.color)]?.rebrickable ?? null;
       if (rebrickablePart === null || rebrickableColor === null) continue;
       if (existence.status(rebrickablePart, rebrickableColor) !== "never") continue;
       const skip = (reason: string): void => {
         skipped.push({
           model: model.name,
           part: use.part,
-          ldrawColor: use.ldrawColor,
+          ldrawColor: use.color,
           quantity: use.quantity,
           reason,
         });
@@ -417,8 +310,7 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
       }
       const context = { use, rebrickablePart, rebrickableColor, inventory, uses };
       const prefix = `Set ${model.set}'s Rebrickable inventory ${inventory.id} (version ${inventory.version})`;
-      const neverText = `The file has ${use.part} in ${colorName(crosswalk, use.ldrawColor)} (LDraw ${use.ldrawColor}, Rebrickable ${rebrickableColor}) ×${use.quantity}, which Rebrickable lists in no set or element`;
-      const lines = [...use.lines].toSorted((a, b) => a - b);
+      const neverText = `The file has ${use.part} in ${colorName(crosswalk, use.color)} (LDraw ${use.color}, Rebrickable ${rebrickableColor}) ×${use.quantity}, which Rebrickable lists in no set or element`;
       const colour = colourTarget(context, crosswalk);
       if (colour.kind === "found") {
         const { rebrickable, ldraw, count, onlyColourFileLacks } = colour.target;
@@ -426,15 +318,14 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
           ? `lists ${rebrickablePart} ×${count.quantity} in ${colorName(crosswalk, ldraw)}, the one other colour it lists it in that the file has none in`
           : `lists ${rebrickablePart} ${use.quantity} times in ${colorName(crosswalk, ldraw)} beyond what the file already has, and in no other colour`;
         const summary = `${prefix} ${basis}, in ${rowsText(count)}. ${neverText}, so this line takes LDraw ${ldraw}.`;
-        for (const line of lines) {
-          const from = lineText(model, line);
-          errata.push({
+        for (const { line, text } of use.lines) {
+          drafts.push({
             model: model.name,
             file: model.file,
             sha256: model.sha256,
             line,
-            from,
-            to: recolored(from, ldraw),
+            from: text,
+            edit: { color: ldraw },
             evidence: {
               kind: "inventory-colour",
               set: model.set,
@@ -456,16 +347,15 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
         continue;
       }
       const { rebrickable, ldraw, relation, count } = part.target;
-      const summary = `${prefix} lists ${rebrickable} ${use.quantity} times in ${colorName(crosswalk, use.ldrawColor)} beyond what the file already has, in ${rowsText(count)}, and no other part a file part of this colour could stand for. ${neverText}. ${ldraw} is its ${RELATION_TEXT[relation]}, so this line places ${ldraw}.`;
-      for (const line of lines) {
-        const from = lineText(model, line);
-        errata.push({
+      const summary = `${prefix} lists ${rebrickable} ${use.quantity} times in ${colorName(crosswalk, use.color)} beyond what the file already has, in ${rowsText(count)}, and no other part a file part of this colour could stand for. ${neverText}. ${ldraw} is its ${RELATION_TEXT[relation]}, so this line places ${ldraw}.`;
+      for (const { line, text } of use.lines) {
+        drafts.push({
           model: model.name,
           file: model.file,
           sha256: model.sha256,
           line,
-          from,
-          to: rereferenced(from, ldraw),
+          from: text,
+          edit: { part: ldraw },
           evidence: {
             kind: "inventory-part",
             set: model.set,
@@ -482,7 +372,7 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
       }
     }
   }
-  return { errata, skipped };
+  return { drafts, skipped };
 }
 
 const RELATION_TEXT: Readonly<Record<Relation, string>> = {
