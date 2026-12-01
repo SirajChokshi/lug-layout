@@ -691,6 +691,14 @@ footer {
   font: inherit;
 }
 
+.plan-name {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--space-2);
+  font: inherit;
+  font-weight: 600;
+}
+
 .table-type-new {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

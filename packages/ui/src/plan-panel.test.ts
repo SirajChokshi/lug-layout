@@ -200,3 +200,39 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
     holding: { disabled: false, tooltip: "" },
   });
 });
+
+it("renames the plan in place on Enter or blur, and keeps its name on Escape or a blank", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  const named = () => ({
+    plan: plans.plans()[0]?.name,
+    field: field("Plan name").value,
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[0],
+  });
+  const steps = [named()];
+
+  fireEvent.change(field("Plan name"), { target: { value: "Winter show" } });
+  fireEvent.keyDown(field("Plan name"), { key: "Escape" });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: "   " } });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: "Winter show" } });
+  fireEvent.keyDown(field("Plan name"), { key: "Enter" });
+  steps.push(named());
+  fireEvent.change(field("Plan name"), { target: { value: " Winter show hall " } });
+  fireEvent.blur(field("Plan name"));
+  steps.push(named());
+
+  const kept = { plan: "Plan 1", field: "Plan 1", glance: "Plan 1" };
+  expect(steps).toEqual([
+    kept,
+    kept,
+    kept,
+    { plan: "Winter show", field: "Winter show", glance: "Winter show" },
+    { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
+  ]);
+});
