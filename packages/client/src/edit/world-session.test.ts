@@ -550,9 +550,9 @@ class PlanOpeningWorld extends BaseplateWorld {
     return { kind: "added", item: "imported" };
   }
 
-  override async addPlan(): Promise<ReadonlyArray<Issue>> {
+  override async addPlan(): Promise<PlanOpening> {
     this.importOpensWhenPlaced = this.importOpens();
-    return [];
+    return { kind: "opened" };
   }
 }
 
