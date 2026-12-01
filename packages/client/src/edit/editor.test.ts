@@ -3809,6 +3809,8 @@ it("road-snaps a user's road plate with a brick hanging off one edge to the pose
     "1 4 0 -24 320 0 0 1 0 1 0 -1 0 0 3001.dat",
   ]);
   const item = await importUserFile(editor, "my-awning-plate.ldr", plate);
+  await chosen(editor, item);
+  editor.rotate(0, 1);
 
   expect(await heldBesideRoad(editor, backend, frame, item, OFF_PLATE_GRID_X)).toEqual({
     snap: "snapped",
@@ -5263,6 +5265,7 @@ const MY_TECHNIC_POST = [
   "",
 ].join("\n");
 const MY_PIN = "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat\n";
+const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
@@ -5363,6 +5366,60 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
     offTheHole: null,
     backOverTheHole: warning,
     letGo: null,
+  });
+}, 180_000);
+
+it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const box = selectedBox(editor);
+  editor.pointerLeave();
+  const held = () => ({ item: editor.snapshot().activeItem, turn: editor.snapshot().ghostRot });
+  const pickedUp = async (item: string) => {
+    await chosen(editor, item);
+    return held();
+  };
+
+  const road = await pickedUp(ROAD_STRAIGHT);
+  editor.rotate(0, 1);
+  const pinAfterTheRoad = await pickedUp(pin);
+  for (
+    let press = 0;
+    press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
+    press++
+  ) {
+    editor.rotate(0, 1);
+  }
+  backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(pin), { timeout: 60_000 });
+  await settledChoice(editor);
+  const seatingCopy = held();
+  editor.pointerLeave();
+
+  expect({
+    road,
+    pinAfterTheRoad,
+    seatingCopy,
+    roadAgain: await pickedUp(ROAD_STRAIGHT),
+    baseplate: await pickedUp(BASEPLATE),
+    pinAgain: await pickedUp(pin),
+  }).toEqual({
+    road: { item: ROAD_STRAIGHT, turn: 0 },
+    pinAfterTheRoad: { item: pin, turn: 0 },
+    seatingCopy: { item: expect.stringMatching(/^import:/u), turn: HALF_TURN },
+    roadAgain: { item: ROAD_STRAIGHT, turn: 1 },
+    baseplate: { item: BASEPLATE, turn: 0 },
+    pinAgain: { item: pin, turn: HALF_TURN },
   });
 }, 180_000);
 
