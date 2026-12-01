@@ -5,9 +5,10 @@ import type {
   UnverifiableElement,
   UnverifiableReason,
 } from "@brr/domain";
-import type { RealSetMatch } from "@brr/schema/bundle";
+import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
 
 const LDRAW_PREFIX = "ldraw:";
+const CUSTOM_PART_NAME_SEPARATOR = "/";
 
 const UNVERIFIABLE_REASON_TEXT: Readonly<Record<UnverifiableReason, string>> = {
   custom: "a custom part",
@@ -21,6 +22,7 @@ const UNVERIFIABLE_REASON_TEXT: Readonly<Record<UnverifiableReason, string>> = {
 export type ColorName = (ldrawColor: number) => string | null;
 
 function partText(part: string): string {
+  if (isCustomPartId(part)) return part.slice(part.lastIndexOf(CUSTOM_PART_NAME_SEPARATOR) + 1);
   return part.startsWith(LDRAW_PREFIX) ? part.slice(LDRAW_PREFIX.length) : part;
 }
 
