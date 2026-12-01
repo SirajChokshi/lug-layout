@@ -102,15 +102,18 @@ function within(intervals: ReadonlyArray<Interval>, keep: ReadonlyArray<Interval
 }
 
 export interface OpenFloor {
-  readonly floor: ReadonlyArray<LduRect>;
+  readonly walls: ReadonlyArray<LduRect> | null;
   readonly closed: ReadonlyArray<LduRect>;
 }
 
 function onOpenFloor(intervals: Interval[], edge: TableEdge, open: OpenFloor): Interval[] {
-  const beyond = open.floor
-    .filter((rect) => coversOutward(rect, edge))
-    .map((rect) => along(rect, edge.axis));
-  let kept = within(intervals, beyond);
+  let kept = intervals;
+  if (open.walls !== null) {
+    const beyond = open.walls
+      .filter((rect) => coversOutward(rect, edge))
+      .map((rect) => along(rect, edge.axis));
+    kept = within(kept, beyond);
+  }
   for (const rect of open.closed) {
     if (coversOutward(rect, edge)) kept = subtract(kept, along(rect, edge.axis));
   }

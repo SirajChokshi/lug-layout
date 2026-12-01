@@ -447,8 +447,8 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
-  const open =
-    crewAisles.length > 0 ? null : { floor: floorRects(region), closed: publicAisleRects(region) };
+  const walls = region.footprint.rooms.length > 0 ? floorRects(region) : null;
+  const open = crewAisles.length > 0 ? null : { walls, closed: publicAisleRects(region) };
   const limitLdu = lduFromMm(region.maxReachMm);
   const reachable = measurable && reachLimitValid(region);
   return {

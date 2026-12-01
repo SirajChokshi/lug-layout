@@ -85,6 +85,8 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
   };
 }
 
+const HALL = { id: "hall", name: "Hall", rect: { x: 0, z: 0, width: 4000, depth: 4000 } };
+
 function rulesOf(issues: ReadonlyArray<PlanIssue>): Array<[string, ReadonlyArray<number>]> {
   return issues.map((issue) => [issue.rule, issue.placements.map((key) => key.slot)]);
 }
@@ -173,10 +175,13 @@ describe("reach from table edges with open floor beyond them", () => {
   const nearBack = placed(0, 1500, 300);
   const nearFront = placed(1, 1500, 700);
 
-  it("gives no reach from a table edge flush on the room's wall", () => {
-    expect(rulesOf(checkPlan(region(againstWall), [nearBack, nearFront]).issues)).toEqual([
-      ["reach", [0]],
-    ]);
+  it("gives no reach from a table edge flush on a room rectangle's wall", () => {
+    const walled = region(againstWall, {}, { rooms: [HALL] });
+    expect(rulesOf(checkPlan(walled, [nearBack, nearFront]).issues)).toEqual([["reach", [0]]]);
+  });
+
+  it("takes no walls from a plan with no room rectangles, whose bounds only grow to its tables' far edges", () => {
+    expect(checkPlan(region(againstWall), [nearBack, nearFront]).issues).toEqual([]);
   });
 
   it("counts the line between two room rectangles as open floor, since the next room continues past it", () => {
@@ -205,11 +210,11 @@ describe("a hand-laid venue with no crew aisle", () => {
   const byTheEnd = placed(0, 2300, 500);
 
   it("names the pillar that takes away the one open edge within reach of a placement, between a wall and a public aisle", () => {
-    const open = region(tables, {}, { aisles: [{ ...front, side: "public" }] });
+    const open = region(tables, {}, { rooms: [HALL], aisles: [{ ...front, side: "public" }] });
     const blocked = region(
       tables,
       {},
-      { aisles: [{ ...front, side: "public" }], obstacles: [pillar] },
+      { rooms: [HALL], aisles: [{ ...front, side: "public" }], obstacles: [pillar] },
     );
     expect(checkPlan(open, [byTheEnd]).issues).toEqual([]);
     expect(checkPlan(blocked, [byTheEnd]).issues.map((i) => i.message)).toEqual([
