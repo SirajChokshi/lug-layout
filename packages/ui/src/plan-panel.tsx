@@ -1198,6 +1198,7 @@ export function PlanPanel({
       </summary>
       {regions.length > 1 && (
         <select
+          aria-label="Active plan"
           value={activePlanId ?? ""}
           onChange={(event) => plans.activatePlan(event.target.value)}
         >

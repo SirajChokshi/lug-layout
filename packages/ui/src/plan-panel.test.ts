@@ -6,6 +6,7 @@ import {
   mainThreadModules,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  roomOriginCentredOn,
   SHEET_SETS,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
@@ -266,4 +267,28 @@ it("names each table, table type, obstacle and aisle's group after its own headi
     clubTableOwned: true,
     openPlanFile: true,
   });
+});
+
+it("names the plan picker that appears once there are two plans", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  for (const [name, x] of [
+    ["Hall", 0],
+    ["Annex", 100_000],
+  ] as const) {
+    plans.createPlan({
+      name,
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      ...roomOriginCentredOn(x, 0, 4000, 3000),
+    });
+  }
+  renderPanel(container);
+
+  expect(
+    Array.from(
+      screen.getByRole("combobox", { name: "Active plan" }).querySelectorAll("option"),
+      (option) => option.textContent,
+    ),
+  ).toEqual(plans.plans().map((plan) => plan.name));
 });
