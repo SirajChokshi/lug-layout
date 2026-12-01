@@ -27,6 +27,7 @@ import {
   placementIssueCount,
   placementIssues,
   regionContext,
+  type ConnectionCheck,
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
@@ -90,6 +91,7 @@ interface IssueInputs {
   readonly track: TrackIssueRows;
   readonly runOf: RunOf;
   readonly rowWrites: Uint32Array;
+  readonly connections: ConnectionCheck | null;
 }
 
 class RegionState {
@@ -163,7 +165,11 @@ class RegionState {
     const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       if (dependsOnOtherRows(rows, row)) {
-        placementIssues(this.ctx, placementOf(rows, row, inputs.runOf(row)), issues);
+        placementIssues(
+          this.ctx,
+          placementOf(rows, row, inputs.runOf(row), inputs.connections),
+          issues,
+        );
         continue;
       }
       const entry = this.issuesOfRow(inputs, row);
@@ -184,7 +190,7 @@ class RegionState {
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(inputs.rows, row, null), issues);
+    placementIssues(this.ctx, placementOf(inputs.rows, row, null, inputs.connections), issues);
     return { issues, written };
   }
 }
@@ -192,6 +198,7 @@ class RegionState {
 function dependsOnOtherRows(rows: PlanRows, row: number): boolean {
   return (
     rows.segment[row] === TRACK_SEGMENT ||
+    (rows.carried[row] ?? null) !== null ||
     (rows.facts[row * FACT_STRIDE + FACT_OVERLAP_SEGMENT] ?? -1) >= 0
   );
 }
@@ -230,10 +237,13 @@ function placementOf(
   rows: PlanRows,
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
+  connections: ConnectionCheck | null,
 ): PlanPlacement {
   const at = row * BOX_STRIDE;
+  const key = rows.keyOf(row);
+  const carried = rows.carried[row] ?? null;
   return {
-    key: rows.keyOf(row),
+    key,
     ref: rows.refOf(row),
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
@@ -242,7 +252,11 @@ function placementOf(
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
     run,
-    carried: rows.carried[row] ?? null,
+    carried,
+    keepsConnections:
+      connections === null || carried === null
+        ? null
+        : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
     box: {
@@ -297,9 +311,16 @@ export class PlanEvaluation {
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, TrackOutline[]> | null = null;
   private rowWrites = new Uint32Array(0);
+  private connections: ConnectionCheck | null = null;
 
   constructor() {
     this.fit();
+  }
+
+  checkConnectionsWith(connections: ConnectionCheck | null): void {
+    this.connections = connections;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   get regionCount(): number {
@@ -354,6 +375,7 @@ export class PlanEvaluation {
       track: this.trackIssues,
       runOf: this.runOf,
       rowWrites: this.rowWrites,
+      connections: this.connections,
     });
   }
 

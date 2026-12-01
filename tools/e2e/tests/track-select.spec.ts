@@ -3,6 +3,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, TRACK_ITEM, type LatticePoint, type TrackEnd } from "./editor-page.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
+const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
+const SWITCH_NAME = "75541 Train Track 9V Switch Right";
+const SWITCH_AT: LatticePoint = { x: 0, z: -800 };
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const LAYOUT_NAME = "custom-siding-plate.ldr";
 const LAYOUT_AT: LatticePoint = { x: 0, z: 800 };
@@ -139,4 +142,43 @@ test("double-clicking a laid piece selects its run up to the switch in a user's 
     model: { count: 1, primary: imported.item, cameraMoved: false },
   });
   await expect.poll(selected).toEqual({ count: 1, primary: imported.item, cameraMoved: true });
+});
+
+test("a selection is named, never shown by its raw id: a switch thrown to its branch in the HUD and the selection panel, and a user's own file in the parts list's Selection scope", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(LAYOUT_NAME);
+  await writeFile(file, customLayout());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.zoom(700);
+  await editor.placeAt(imported.item, LAYOUT_AT);
+  await editor.placeAt(RIGHT_SWITCH, SWITCH_AT);
+  await editor.escape();
+  await editor.escape();
+  const ends = await editor.trackEnds();
+  const points = ends.find((end) => end.heading === WEST && end.zLdu === SWITCH_AT.z);
+  const straight = ends.find((end) => end.heading === EAST && end.zLdu === SWITCH_AT.z);
+  if (!points || !straight)
+    throw new Error(`the switch has a points and a straight end: ${JSON.stringify(ends)}`);
+  await editor.clickAt({
+    x: Math.round((points.xLdu + straight.xLdu) / 2 / 20) * 20,
+    z: SWITCH_AT.z,
+  });
+  await editor.throwSelectedSwitch();
+  const thrown = await page.locator(".editor").getAttribute("data-selection");
+  const hud = await editor.toolHint();
+  const panelName = await page.locator("section.selection-panel .selection-name").innerText();
+  await editor.clickAt(LAYOUT_AT);
+  await editor.chooseMode("plan");
+  const scope = page.locator("section.bom .bom-controls label").filter({ hasText: "Selection" });
+
+  expect(thrown).toBe("track-piece:ldraw:75541-f2");
+  expect({ hud: hud.includes(SWITCH_NAME) && !hud.includes("track-piece:"), panelName }).toEqual({
+    hud: true,
+    panelName: SWITCH_NAME,
+  });
+  await expect(scope).toHaveText(`Selection (${LAYOUT_NAME})`);
 });

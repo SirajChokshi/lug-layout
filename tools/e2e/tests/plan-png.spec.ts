@@ -22,6 +22,7 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const IHDR_WIDTH_OFFSET = 16;
 const IHDR_HEIGHT_OFFSET = 20;
 const TILE_NAME = /^\d+-sheet-([A-Z]+)(\d+)\.png$/u;
+const LARGEST_NAME = /^World-1\.plan-1\.main-plan-(\d+)px-per-stud\.png$/u;
 const SVG_SIZE = /<svg [^>]*width="([\d.]+)mm" height="([\d.]+)mm"/u;
 
 function customModel(): string {
@@ -91,7 +92,7 @@ async function decoded(page: Page, png: Uint8Array) {
   );
 }
 
-test("a plan of two tables holding a user's own model downloads as a PNG at the pixels per stud chosen, 4 px for every millimetre of its sheet, and past 4096 px as tiles named by column and row that cover the sheet", async ({
+test("a plan of two tables holding a user's own model downloads as one PNG at the largest pixels per stud that keeps it within 4096 px until a count is chosen, 4 px for every millimetre of its sheet, and at a chosen count past 4096 px as tiles named by column and row that cover the sheet", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -112,10 +113,10 @@ test("a plan of two tables holding a user's own model downloads as a PNG at the 
   const download = sheets.getByRole("button", { name: "Download sheet" });
   await sheets.locator('select[name="sheet-layout"]').selectOption("image");
   await expect(sheets.locator('select[name="sheet-format"]')).toHaveValue("png");
-  await expect(sheets.locator('input[name="sheet-pixels-per-stud"]')).toHaveValue("8");
-  const eight = await downloaded(page, download);
+  await expect(sheets.locator('input[name="sheet-pixels-per-stud"]')).toHaveValue("");
+  const largest = await downloaded(page, download);
   await sheets.locator('select[name="sheet-format"]').selectOption("svg");
-  const eightSvg = await downloaded(page, download);
+  const largestSvg = await downloaded(page, download);
   await sheets.locator('input[name="sheet-pixels-per-stud"]').fill("32");
   const fullSizeSvg = await downloaded(page, download);
   await sheets.locator('select[name="sheet-format"]').selectOption("png");
@@ -126,13 +127,15 @@ test("a plan of two tables holding a user's own model downloads as a PNG at the 
     ),
   ).toBeVisible();
   await sheets.screenshot({ path: test.info().outputPath("print-sheets.png") });
-  await writeFile(test.info().outputPath(eight.name), eight.bytes);
+  await writeFile(test.info().outputPath(largest.name), largest.bytes);
   await writeFile(test.info().outputPath(fullSize.name), fullSize.bytes);
 
-  expect(eight.name).toBe("World-1.plan-1.main-plan-8px-per-stud.png");
-  expect(pngSize(eight.bytes)).toEqual(pagePixels(eightSvg));
-  const drawn = await decoded(page, eight.bytes);
-  expect(drawn.size).toEqual(pngSize(eight.bytes));
+  const [, largestCount] = LARGEST_NAME.exec(largest.name) ?? [];
+  expect(largestSvg.name).toBe(`World-1.plan-1.main-plan-${largestCount}px-per-stud.svg`);
+  expect(pngSize(largest.bytes)).toEqual(pagePixels(largestSvg));
+  expect(Math.max(...pngSize(largest.bytes))).toBeLessThanOrEqual(MAX_TILE_PX);
+  const drawn = await decoded(page, largest.bytes);
+  expect(drawn.size).toEqual(pngSize(largest.bytes));
   expect(drawn.tableTop).toBeGreaterThan(0);
   expect(drawn.placement).toBeGreaterThan(0);
 
