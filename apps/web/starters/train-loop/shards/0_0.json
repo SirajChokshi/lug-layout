@@ -1,52 +1,77 @@
 {
   "format": "brr.shard",
   "placements": [
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 320, "yPlates": 0, "z": 0 },
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 320, "yPlates": 0, "z": 640 },
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 960, "yPlates": 0, "z": 0 },
-    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 960, "yPlates": 0, "z": 640 }
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 0, "yPlates": 0, "z": 0 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 0, "yPlates": 0, "z": 640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 640, "yPlates": 0, "z": 0 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 640, "yPlates": 0, "z": 640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 1280, "yPlates": 0, "z": 0 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 1280, "yPlates": 0, "z": 640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 1920, "yPlates": 0, "z": 0 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 1920, "yPlates": 0, "z": 640 }
   ],
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "superChunk": [0, 0],
   "track": [
     {
       "heading": 4,
-      "index": 6,
-      "position": ["56", "0", "0", "0", "0", "0", "0", "0"],
+      "index": 12,
+      "position": ["104", "0", "0", "0", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 5,
-      "index": 7,
-      "position": ["16", "40", "0", "0", "0", "0", "0", "0"],
+      "index": 13,
+      "position": ["64", "40", "0", "0", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 6,
-      "index": 8,
-      "position": ["16", "0", "40", "0", "0", "0", "0", "0"],
+      "index": 14,
+      "position": ["64", "0", "40", "0", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 7,
-      "index": 9,
-      "position": ["16", "0", "0", "40", "0", "0", "0", "0"],
+      "index": 15,
+      "position": ["64", "0", "0", "40", "0", "0", "0", "0"],
       "ref": "ldraw:74747",
       "yPlates": 0
     },
     {
       "heading": 8,
-      "index": 10,
+      "index": 16,
+      "position": ["64", "0", "0", "0", "40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 8,
+      "index": 17,
+      "position": ["48", "0", "0", "0", "40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 8,
+      "index": 18,
+      "position": ["32", "0", "0", "0", "40", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 8,
+      "index": 19,
       "position": ["16", "0", "0", "0", "40", "0", "0", "0"],
       "ref": "ldraw:74746",
       "yPlates": 0
     },
     {
       "heading": 8,
-      "index": 11,
+      "index": 20,
       "position": ["0", "0", "0", "0", "40", "0", "0", "0"],
       "ref": "ldraw:74746",
       "yPlates": 0

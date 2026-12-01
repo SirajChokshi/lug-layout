@@ -3,10 +3,12 @@ import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { latticeCentre, unionBox, type LatticePoint } from "./group-transform.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
+import type { Lever } from "./track-pieces.ts";
 
 export interface ModelSelectionView {
   readonly kind: "model";
   readonly item: string;
+  readonly label: string;
   readonly yPlates: number;
   readonly rot: number;
   readonly box: WorldBox;
@@ -15,16 +17,19 @@ export interface ModelSelectionView {
 export interface TrackSelectionView {
   readonly kind: "track";
   readonly item: string;
+  readonly label: string;
   readonly centreX: number;
   readonly centreZ: number;
   readonly yPlates: number;
   readonly heading: number;
   readonly box: WorldBox;
+  readonly lever: Lever | null;
 }
 
 export interface TrainSelectionView {
   readonly kind: "train";
   readonly item: string;
+  readonly label: string;
   readonly vehicles: number;
   readonly lengthLdu: number;
   readonly box: WorldBox;
@@ -68,6 +73,7 @@ function modelView(model: PlacedModel): ModelSelectionView {
   return {
     kind: "model",
     item: model.placeable.id,
+    label: model.placeable.label,
     yPlates: handle.yPlates,
     rot: handle.rot,
     box: model.box,

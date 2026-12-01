@@ -54,6 +54,27 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   },
 ];
 
+export interface IssueTally {
+  readonly errors: number;
+  readonly warnings: number;
+}
+
+export function issueTally(issues: ReadonlyArray<PlanIssue>): IssueTally {
+  let warnings = 0;
+  for (const issue of issues) if (issue.severity === "warning") warnings++;
+  return { errors: issues.length - warnings, warnings };
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function issueTallyText({ errors, warnings }: IssueTally): string {
+  if (warnings === 0) return errors === 0 ? "ok" : counted(errors, "error", "errors");
+  const warned = counted(warnings, "warning", "warnings");
+  return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
+}
+
 function blocksBuilding(issue: PlanIssue): boolean {
   return issue.rule !== "bomMapping";
 }
