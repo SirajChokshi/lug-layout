@@ -24,7 +24,10 @@ function studsPerSecond(lduPerS: number): string {
 
 function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
-  if (snapshot.speedLduPerS === 0) return snapshot.targetLduPerS === 0 ? "stopped" : "starting";
+  if (snapshot.speedLduPerS === 0) {
+    if (snapshot.targetLduPerS === 0) return "stopped";
+    return snapshot.heldBy === null ? "starting" : `held by ${snapshot.heldBy}`;
+  }
   return `studs/s ${snapshot.direction < 0 ? "backward" : "forward"}`;
 }
 

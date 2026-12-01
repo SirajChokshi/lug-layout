@@ -370,6 +370,7 @@ import type {
   ModelImportNotice,
   PlanContents,
   PlanImport,
+  PlanOpening,
   StoredContents,
   StoredPlan,
   WorldContents,
@@ -418,6 +419,11 @@ export type GestureView =
       readonly kind: "move" | "paste";
       readonly dx: number;
       readonly dz: number;
+      readonly refusal: string | null;
+    } & SelectionTally)
+  | ({
+      readonly kind: "train";
+      readonly onRails: boolean;
       readonly refusal: string | null;
     } & SelectionTally);
 
@@ -1106,6 +1112,15 @@ interface HeldGroup extends GroupEdit {
   readonly kitName: string | null;
 }
 
+interface HeldTrain {
+  readonly kind: "train";
+  readonly train: ConsistHandle;
+  readonly reversed: boolean;
+  readonly ndcX: number;
+  readonly ndcY: number;
+  readonly aim: RailAim;
+}
+
 interface Copied {
   readonly models: ReadonlyArray<ModelMember>;
   readonly pieces: ReadonlyArray<PieceMember>;
@@ -1219,6 +1234,14 @@ type LiftUnder =
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
+
+type SeatsAfter =
+  | { readonly kind: "kept" }
+  | { readonly kind: "lost"; readonly part: string }
+  | { readonly kind: "pending" };
+
+const SEATS_KEPT: SeatsAfter = { kind: "kept" };
+const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -1260,6 +1283,22 @@ function partTopsLdu(boxes: Float32Array): readonly [number, number] {
     highest = Math.max(highest, top);
   }
   return [lowest, highest];
+}
+
+function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): boolean {
+  const bottom = parts[b + 1] ?? 0;
+  for (let u = 0; u < under.length; u += BOX_FLOATS) {
+    if ((under[u + 4] ?? 0) !== bottom) continue;
+    if (
+      (parts[b] ?? 0) < (under[u + 3] ?? 0) &&
+      (under[u] ?? 0) < (parts[b + 3] ?? 0) &&
+      (parts[b + 2] ?? 0) < (under[u + 5] ?? 0) &&
+      (under[u + 2] ?? 0) < (parts[b + 5] ?? 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function lowestPartBottomLdu(boxes: Float32Array): number {
@@ -1372,6 +1411,14 @@ function remedy(action: GroupAction, other: string): string {
     : `Select ${other} too to take it along.`;
 }
 
+function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): string {
+  return [refId, colorId, x, z, yPlates, rot].join(" ");
+}
+
+function laidPieceKey({ ref, heading, position, yPlates, rise }: TrackRecordV2): string {
+  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0]);
+}
+
 function samePose(a: PlacementPose, b: PlacementPose): boolean {
   return a.x === b.x && a.z === b.z && a.yPlates === b.yPlates && a.rot === b.rot;
 }
@@ -1380,10 +1427,18 @@ function byIndex(a: TrackPieceAt, b: TrackPieceAt): number {
   return a.index - b.index;
 }
 
+function moveRefusedText(members: number): string {
+  return members === 1 ? "Can't move it there." : "Can't move them there.";
+}
+
 function moveRefused(edit: GroupEdit): string {
-  return edit.models.length + edit.pieces.length === 1
-    ? "Can't move it there."
-    : "Can't move them there.";
+  return moveRefusedText(edit.models.length + edit.pieces.length);
+}
+
+const OFF_THE_RAILS: RailAim = { kind: "off" };
+
+function railSeatOf(aim: RailAim): RailSeat | null {
+  return aim.kind === "off" ? null : aim.seat;
 }
 
 function restoredMembers(
@@ -1684,7 +1739,7 @@ export class Editor implements IEditor, IEditedWorld {
     train: (train) => this.trainView(train),
     grouping: (members) => this.grouping.summary(members),
   };
-  private gesture: BoxDrag | HeldGroup | null = null;
+  private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
@@ -1708,6 +1763,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly memberRanking = new MemberRanking();
   private readonly liftChoice = placementChoice();
   private readonly liftNeighbours: PlacedModel[] = [];
+  private readonly liftSupports: PlacedModel[] = [];
+  private liftPlateBoxes = new Float64Array(0);
+  private liftPartBoxes = new Float64Array(0);
   private readonly liftCover = new LiftCover();
   private readonly liftNearby: PlacedModel[] = [];
   private liftSteps = new Float64Array(0);
@@ -2283,8 +2341,7 @@ export class Editor implements IEditor, IEditedWorld {
     const view = this.placed.replacePlaceable(pending, checked);
     const gesture = this.gesture;
     if (
-      gesture &&
-      gesture.kind !== "box" &&
+      (gesture?.kind === "move" || gesture?.kind === "paste") &&
       (gesture.pieces.length > 0 || view.removed.some((model) => gesture.exempt.has(model)))
     ) {
       this.cancelGesture();
@@ -3526,15 +3583,20 @@ export class Editor implements IEditor, IEditedWorld {
       lifted.set(choice.overlap.owner, blocker);
     }
     const models = new Set(lifted.values());
-    const free =
-      choice.accepted &&
-      models.size > 0 &&
-      this.groupBlock([...models], NO_PIECES, "delete") === null &&
-      ![...models].some((lift) => this.layers.isLocked(lift.handle.layer)) &&
-      ![...lifted].some(([owner, blocker]) => this.bearsLoad(owner, blocker, models)) &&
-      this.heldPoseRefusal(placeable, pose, models) === null;
-    if (!free) return NO_LIFT;
-    const track = this.trackAfterLift(placeable, pose, models);
+    if (
+      !choice.accepted ||
+      models.size === 0 ||
+      [...models].some((lift) => this.layers.isLocked(lift.handle.layer)) ||
+      this.heldPoseRefusal(placeable, pose, models) !== null
+    ) {
+      return NO_LIFT;
+    }
+    const held = supportModelAt(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
+    const seats = this.seatsAfterLift(held, models);
+    if (seats.kind === "pending") return NO_LIFT;
+    if (seats.kind === "lost") return { kind: "withheld", reason: liftWithheldText(seats.part) };
+    if (this.groupBlock([...models], NO_PIECES, "delete") !== null) return NO_LIFT;
+    const track = this.trackAfterLift(held, models);
     switch (track.kind) {
       case "kept":
         return { kind: "lifts", lifted };
@@ -3551,26 +3613,76 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private bearsLoad(owner: number, model: PlacedModel, lifted: ReadonlySet<PlacedModel>): boolean {
-    this.placed.touching(model.box, this.liftNeighbours);
-    return this.liftNeighbours.some(
-      (other) =>
-        !lifted.has(other) &&
-        this.search
-          .restingOn(
-            this.volumesOf(other.placeable),
-            poseOf(other),
-            this.searchIds.get(other.id) ?? null,
-          )
-          .includes(owner),
-    );
+  private seatsAfterLift(held: SupportModel, lifted: ReadonlySet<PlacedModel>): SeatsAfter {
+    for (const plate of lifted) {
+      const plateBoxes = this.posedPartBoxesOf(plate, "plate");
+      this.placed.touching(plate.box, this.liftNeighbours);
+      for (const model of this.liftNeighbours) {
+        if (lifted.has(model)) continue;
+        const parts = this.posedPartBoxesOf(model, "part");
+        for (let b = 0; b < parts.length; b += BOX_FLOATS) {
+          if (!restsOnTopOf(parts, b, plateBoxes)) continue;
+          const seat = this.seatAfter(parts, b, held, lifted);
+          if (seat === "pending") return SEATS_UNKNOWN;
+          if (seat === "lost")
+            return { kind: "lost", part: this.partInModel(model, b / BOX_FLOATS) };
+        }
+      }
+    }
+    return SEATS_KEPT;
   }
 
-  private trackAfterLift(
-    placeable: Placeable,
-    pose: LatticePose,
+  private seatAfter(
+    parts: Float64Array,
+    b: number,
+    held: SupportModel,
     lifted: ReadonlySet<PlacedModel>,
-  ): SupportAfter {
+  ): "kept" | "lost" | "pending" {
+    const x0 = parts[b] ?? 0;
+    const bottom = parts[b + 1] ?? 0;
+    const z0 = parts[b + 2] ?? 0;
+    const x1 = parts[b + 3] ?? 0;
+    const z1 = parts[b + 5] ?? 0;
+    this.placed.touching(
+      { minX: x0, minY: bottom, minZ: z0, maxX: x1, maxY: parts[b + 4] ?? bottom, maxZ: z1 },
+      this.liftSupports,
+    );
+    const supports: SupportModel[] = this.liftSupports.filter((model) => !lifted.has(model));
+    supports.push(held);
+    if (supports.some((model) => model.placeable.studsPending)) return "pending";
+    const cellX0 = Math.floor((x0 - HALF_STUD_LDU) / STUD_LDU) + 1;
+    const cellX1 = Math.ceil((x1 - HALF_STUD_LDU) / STUD_LDU) - 1;
+    const cellZ0 = Math.floor((z0 - HALF_STUD_LDU) / STUD_LDU) + 1;
+    const cellZ1 = Math.ceil((z1 - HALF_STUD_LDU) / STUD_LDU) - 1;
+    for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
+      for (let cellX = cellX0; cellX <= cellX1; cellX++) {
+        for (const model of supports) if (model.seatsStudAt(cellX, cellZ, bottom)) return "kept";
+      }
+    }
+    return "lost";
+  }
+
+  private posedPartBoxesOf(model: PlacedModel, scratch: "plate" | "part"): Float64Array {
+    const local = model.placeable.partBoxes;
+    const { x, z, yPlates, rot } = model.handle;
+    if (scratch === "plate") {
+      if (this.liftPlateBoxes.length !== local.length) {
+        this.liftPlateBoxes = new Float64Array(local.length);
+      }
+      return writePosedPartBoxes(local, x, z, yPlates * PLATE_LDU, rot, this.liftPlateBoxes);
+    }
+    if (this.liftPartBoxes.length !== local.length)
+      this.liftPartBoxes = new Float64Array(local.length);
+    return writePosedPartBoxes(local, x, z, yPlates * PLATE_LDU, rot, this.liftPartBoxes);
+  }
+
+  private partInModel(model: PlacedModel, instance: number): string {
+    const partIndex = model.placeable.partTransforms.partIndex[instance];
+    const part = this.catalog.parts()[partIndex ?? -1];
+    return `${part?.title ?? part?.id ?? "a part"} in ${model.placeable.label}`;
+  }
+
+  private trackAfterLift(held: SupportModel, lifted: ReadonlySet<PlacedModel>): SupportAfter {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
     const pieces: number[] = [];
@@ -3579,7 +3691,6 @@ export class Editor implements IEditor, IEditedWorld {
       for (const piece of this.liftTrack) if (!pieces.includes(piece)) pieces.push(piece);
     }
     if (pieces.length === 0) return TRACK_KEPT;
-    const held = supportModelAt(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
     const staying = this.placed.models().filter((model) => !lifted.has(model));
     const vacated = [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
@@ -3669,19 +3780,22 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
-    const aim = this.railYard.aim(train, ray, reversed);
+    return this.clearedRailAim(this.railYard.aim(train, ray, reversed), train.label);
+  }
+
+  private clearedRailAim(aim: RailAim, label: string): RailAim {
     if (aim.kind !== "seat" && aim.kind !== "couple") return aim;
     const track = this.trackWorld.drawing();
     const meetsTrack =
       track !== null &&
       track.raisedCount() > 0 &&
       this.railYard
-        .seatFootprints(aim.seat, train.label)
+        .seatFootprints(aim.seat, label)
         .some(({ outline, railTopLdu, topLdu }) =>
           track.raisedTrackOverlaps(outline, railTopLdu, topLdu, aim.seat.pieces),
         );
     if (meetsTrack) {
-      const reason = `${train.label} would run into raised track there. Put it where it fits under every bridge.`;
+      const reason = `${label} would run into raised track there. Put it where it fits under every bridge.`;
       return { kind: "refused", reason, seat: aim.seat };
     }
     const model = this.modelMeetingSeat(aim.seat);
@@ -3693,14 +3807,14 @@ export class Editor implements IEditor, IEditedWorld {
       case "clear":
         return aim;
       case "clash": {
-        const reason = `${train.label} would run into ${modelLabel}`;
+        const reason = `${label} would run into ${modelLabel}`;
         return { kind: "refused", reason, seat };
       }
       case "waiting":
         this.solidsAwaited = true;
-        return { kind: "waiting", reason: shapesWaitText(train.label, modelLabel), seat };
+        return { kind: "waiting", reason: shapesWaitText(label, modelLabel), seat };
       case "missing": {
-        const reason = `${train.label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`;
+        const reason = `${label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`;
         return { kind: "refused", reason, seat };
       }
       default: {
@@ -5822,6 +5936,10 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const gesture = this.gesture;
+    if (gesture?.kind === "train") {
+      this.aimHeldTrain({ ...gesture, reversed: !gesture.reversed });
+      return;
+    }
     if (gesture && gesture.kind !== "box") {
       this.turnHeld(gesture, direction);
       return;
@@ -6037,9 +6155,75 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return "move";
     }
+    if (grabbed?.kind === "train" && this.selection.has(grabbed) && !this.state.readOnly) {
+      this.holdTrain(grabbed.train, ndcX, ndcY);
+      return "move";
+    }
     this.gesture = { kind: "box", startNdcX: ndcX, startNdcY: ndcY, additive };
     this.update({ gesture: { kind: "box", ...tallyOf([]) }, selectionRefusal: null });
     return "box";
+  }
+
+  private holdTrain(train: ConsistHandle, ndcX: number, ndcY: number): void {
+    this.backend.rayThrough(ndcX, ndcY, this.ray);
+    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
+    const standing = this.railYard.seatOf(train);
+    const turned =
+      grabbed !== null &&
+      standing !== null &&
+      this.railYard.runsSameWay(grabbed, standing) === false;
+    this.update({ selectionRefusal: null });
+    this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
+  }
+
+  private aimHeldTrain(held: HeldTrain): RailAim {
+    this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
+    const label = this.trainLabelOf(held.train.pose);
+    const aim = this.clearedRailAim(
+      this.railYard.aimStanding(held.train, this.ray, held.reversed),
+      label,
+    );
+    this.gesture = { ...held, aim };
+    const seat = railSeatOf(aim);
+    if (seat) {
+      const ghost = this.railYard.ghost(seat);
+      this.backend.setGhost(ghost.instances);
+      this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
+    } else {
+      this.backend.setGhost(null);
+    }
+    this.update({
+      gesture: {
+        kind: "train",
+        onRails: seat !== null,
+        refusal: aim.kind === "refused" || aim.kind === "waiting" ? aim.reason : null,
+        ...tallyOf([{ kind: "train", train: held.train }]),
+      },
+    });
+    return aim;
+  }
+
+  private dropTrain(held: HeldTrain, eventTimeMs: number): void {
+    const aim = this.aimHeldTrain(held);
+    this.endGesture();
+    if (this.state.readOnly || aim.kind === "off") return;
+    if (aim.kind === "refused" || aim.kind === "waiting") {
+      this.update({ selectionRefusal: `${moveRefusedText(1)} ${aim.reason}` });
+      return;
+    }
+    const standing = this.railYard.seatOf(held.train);
+    const { head } = aim.seat;
+    if (standing?.head.edge === head.edge && standing.head.offsetLdu === head.offsetLdu) return;
+    const ref = this.consistRefs.get(held.train);
+    if (!ref) throw new Error("the train being moved is not in the edit history");
+    const edit = this.history.replaceConsist(
+      ref,
+      { ...held.train.pose, anchor: aim.seat.anchor },
+      "move",
+    );
+    this.show(edit, eventTimeMs);
+    const moved = edit.consists.at(-1)?.added;
+    if (moved) this.select([{ kind: "train", train: moved }]);
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {
@@ -6052,6 +6236,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ gesture: { kind: "box", ...tallyOf(inside) } });
       return;
     }
+    if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
     if (gesture.kind === "move" && this.groundHit(ndcX, ndcY)) this.aimHeld(gesture);
   }
 
@@ -6063,6 +6248,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.endGesture();
       this.select(this.boxSelection(gesture, inside));
       this.reportLeftOut(this.lockedInBox, inside);
+      return;
+    }
+    if (gesture.kind === "train") {
+      this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
       return;
     }
     const placement = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
@@ -6937,14 +7126,17 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards }: StoredPlan): Promise<ReadonlyArray<Issue>> {
+  async addPlan({ plan, shards }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
-    if (!stored.ok) return stored.issues;
+    if (!stored.ok) return { kind: "refused", issues: stored.issues };
     const { models, pieces } = stored.value;
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };
     const refusal = this.groupRefusal(this.pasteEdit(models, pieces), targets);
-    if (refusal) return [{ path: plan.name, message: refusal.reason }];
+    if (refusal) {
+      if (this.holdsExactly(modelPoses, worldTrack(shards))) return { kind: "present" };
+      return { kind: "refused", issues: [{ path: plan.name, message: refusal.reason }] };
+    }
     const change = this.plans.addition(plan);
     const requests = modelPoses.map((to) => ({ placement: null, to: this.asNewPlacement(to) }));
     const opened = this.history.commit(
@@ -6955,7 +7147,20 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.show(opened, performance.now());
     if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
-    return [];
+    return { kind: "opened" };
+  }
+
+  private holdsExactly(
+    poses: ReadonlyArray<PlacementPose>,
+    track: ReadonlyArray<TrackRecordV2>,
+  ): boolean {
+    if (poses.length + track.length === 0) return false;
+    const placed = new Set(this.placed.models().map((model) => placementKey(poseOf(model))));
+    const laid = new Set(this.trackWorld.records().map(laidPieceKey));
+    return (
+      poses.every((pose) => placed.has(placementKey(pose))) &&
+      track.every((record) => laid.has(laidPieceKey(record)))
+    );
   }
 
   contents(): WorldContents {
