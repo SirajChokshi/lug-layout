@@ -36,15 +36,10 @@ import { deriveCrosswalk, LDRAW_NAMESPACE, type LdrawPartFacts } from "./catalog
 import {
   catalogSources,
   crosswalkSources,
-  inventoryPartsPath,
   readCrosswalkInputs,
   readSetCatalog,
 } from "./catalog/inputs.ts";
-import {
-  deriveLibraryParts,
-  readInventoryColorCounts,
-  type DerivedLibraryParts,
-} from "./catalog/library-parts.ts";
+import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import {
   attachPartCategories,
@@ -1044,7 +1039,7 @@ async function bundleCommand(): Promise<void> {
       ldrawParts,
       categories,
       crosswalk,
-      inventoryColors: await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot)),
+      inventoryColors: crosswalkInputs.inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),

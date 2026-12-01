@@ -1212,6 +1212,12 @@ export const CrosswalkColor = v.object({
 });
 export type CrosswalkColor = v.InferOutput<typeof CrosswalkColor>;
 
+export const CrosswalkSheetColor = v.object({
+  rebrickable: Integer,
+  bricklink: v.nullable(Integer),
+});
+export type CrosswalkSheetColor = v.InferOutput<typeof CrosswalkSheetColor>;
+
 export const CrosswalkSourcePin = v.object({
   repo: v.string(),
   commit: v.string(),
@@ -1228,6 +1234,7 @@ export const CrosswalkFile = v.object({
   bricklinkParts: v.record(v.string(), v.array(v.string())),
   bricklinkPartVariants: v.record(v.string(), v.array(v.string())),
   bricklinkColors: v.record(IntegerString, v.array(Integer)),
+  stickerSheetColor: v.optional(CrosswalkSheetColor),
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 

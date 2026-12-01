@@ -30,7 +30,13 @@ const inputs: CrosswalkInputs = {
     { r: "7065", b: ["7065"], l: ["n/a"] },
     { r: "37364c04pr0001", b: ["970cm00pb018"], l: ["37364p01"] },
   ],
-  apiColors: [],
+  apiColors: [
+    {
+      id: 9999,
+      name: "[No Color/Any Color]",
+      external_ids: { BrickLink: { ext_ids: [0] } },
+    },
+  ],
   rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001", "43822"]),
   ldrawParts: new Map([
     ["3001", facts("Brick  2 x  4")],
@@ -80,6 +86,16 @@ const inputs: CrosswalkInputs = {
     ],
   ]),
   stickers: new Set(["4174735a", "4125165i"]),
+  inventoryColors: new Map([
+    [
+      "43822",
+      new Map([
+        [9999, 3],
+        [15, 1],
+      ]),
+    ],
+    ["3001", new Map([[4, 9]])],
+  ]),
   ldrawColors: [],
 };
 
@@ -109,6 +125,10 @@ describe("crosswalk derivation", () => {
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
     expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+  });
+
+  it("records the colour Rebrickable's inventories list the marked sheets in, and BrickLink's id for that colour, as the sheets' own colour", () => {
+    expect(crosswalk.stickerSheetColor).toEqual({ rebrickable: 9999, bricklink: 0 });
   });
 
   it("expands an unmapped shortcut into the parts its own file names", () => {

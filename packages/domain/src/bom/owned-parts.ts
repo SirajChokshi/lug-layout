@@ -1,6 +1,7 @@
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
   ONE_SHEET,
+  catalogColor,
   type Crosswalk,
   type MissingMapping,
   type ResolvedLine,
@@ -163,8 +164,8 @@ function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart
   for (const entry of crosswalk.parts.values()) {
     if (entry.rebrickable !== null) knownParts.add(entry.rebrickable);
   }
-  for (const entry of crosswalk.colors.values()) {
-    if (entry.rebrickable !== null) knownColors.add(entry.rebrickable);
+  for (const entry of [...crosswalk.colors.values(), crosswalk.stickerSheetColor]) {
+    if (entry?.rebrickable != null) knownColors.add(entry.rebrickable);
   }
   return owned.parts.flatMap((owning): UnknownOwnedPart[] => {
     const partKnown = knownParts.has(owning.part);
@@ -215,7 +216,7 @@ export function ownVsBuy(
     }
     const entry = crosswalk.parts.get(line.part);
     const part = entry?.rebrickable ?? null;
-    const color = crosswalk.colors.get(line.ldrawColor)?.rebrickable ?? null;
+    const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
     if (part === null || color === null) {
       unmatched += line.quantity;
       lines.push({ ...line, rebrickable: null, own: 0, buy: line.quantity });

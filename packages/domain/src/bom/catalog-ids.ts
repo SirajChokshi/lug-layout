@@ -29,6 +29,17 @@ export interface Crosswalk {
   readonly parts: ReadonlyMap<string, PartCrosswalkEntry>;
   readonly colors: ReadonlyMap<number, ColorCrosswalkEntry>;
   readonly thirdParty?: ReadonlyMap<string, string>;
+  readonly stickerSheetColor?: ColorCrosswalkEntry;
+}
+
+export function catalogColor(
+  crosswalk: Crosswalk,
+  part: PartCrosswalkEntry | undefined,
+  ldrawColor: number,
+  system: CatalogSystem,
+): number | null {
+  const sheet = part?.stickerSheet === true ? crosswalk.stickerSheetColor?.[system] : undefined;
+  return sheet ?? crosswalk.colors.get(ldrawColor)?.[system] ?? null;
 }
 
 export interface CatalogLine {
@@ -127,7 +138,7 @@ export function catalogOf(
     }
     const entry = crosswalk.parts.get(line.part);
     const part = entry?.[system] ?? null;
-    const color = crosswalk.colors.get(line.ldrawColor)?.[system] ?? null;
+    const color = catalogColor(crosswalk, entry, line.ldrawColor, system);
     if (color === null) {
       unmapped.push({ ...line, missing: missingMapping(part) });
       continue;

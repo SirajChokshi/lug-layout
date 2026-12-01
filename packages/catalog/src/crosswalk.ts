@@ -31,5 +31,6 @@ export function crosswalkMaps(
         { rebrickable: ids.rebrickable, bricklink: ids.bricklink },
       ]),
     ),
+    ...(file.stickerSheetColor ? { stickerSheetColor: file.stickerSheetColor } : {}),
   };
 }

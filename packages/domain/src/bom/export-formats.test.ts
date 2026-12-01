@@ -57,7 +57,7 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
 });
 
-it("asks BrickLink and Rebrickable for one sticker sheet however many of its stickers the parts use, and remarks every BrickLink lot whose id came from an LDraw keyword only", () => {
+it("asks BrickLink and Rebrickable for one sticker sheet, at each catalog's sheet colour, however many of its stickers the parts use in whatever colours, and remarks every BrickLink lot whose id came from an LDraw keyword only", () => {
   const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
   const stickers: Crosswalk = {
     parts: new Map([
@@ -72,13 +72,16 @@ it("asks BrickLink and Rebrickable for one sticker sheet however many of its sti
     colors: new Map([
       [0, { rebrickable: 0, bricklink: 11 }],
       [4, { rebrickable: 4, bricklink: 5 }],
+      [32, { rebrickable: 32, bricklink: null }],
     ]),
+    stickerSheetColor: { rebrickable: 9999, bricklink: 0 },
   };
   const counter = new BomCounter(
     ["ldraw:4174735a", "ldraw:4174735b", "ldraw:973p8o", "ldraw:3001"],
-    [0, 4],
+    [0, 4, 32],
   );
   counter.add(0, 0, 3);
+  counter.add(0, 32, 4);
   counter.add(1, 0, 1);
   counter.add(2, 4, 2);
   counter.add(3, 4, 5);
@@ -93,7 +96,7 @@ it("asks BrickLink and Rebrickable for one sticker sheet however many of its sti
     "  <ITEM>",
     "    <ITEMTYPE>P</ITEMTYPE>",
     "    <ITEMID>10020stk01</ITEMID>",
-    "    <COLOR>11</COLOR>",
+    "    <COLOR>0</COLOR>",
     "    <MINQTY>1</MINQTY>",
     "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
     "  </ITEM>",
@@ -111,5 +114,5 @@ it("asks BrickLink and Rebrickable for one sticker sheet however many of its sti
     "    <REMARKS>BrickLink id from an LDraw keyword only</REMARKS>",
     "  </ITEM>",
   ]);
-  expect(csv).toBe("Part,Color,Quantity\r\n3001,4,5\r\n43822,0,1\r\n973pb0278,4,2\r\n");
+  expect(csv).toBe("Part,Color,Quantity\r\n3001,4,5\r\n43822,9999,1\r\n973pb0278,4,2\r\n");
 });

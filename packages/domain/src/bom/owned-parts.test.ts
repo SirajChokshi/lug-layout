@@ -153,15 +153,18 @@ describe("ownVsBuy", () => {
     ]);
   });
 
-  it("takes a sticker sheet as owned or bought whole, once per distinct sheet, so the shortfall asks for the sheet only when it isn't owned", () => {
+  it("takes a sticker sheet as owned or bought whole at the sheet colour, once per distinct sheet across its stickers' colours, so the shortfall asks for the sheet only when it isn't owned", () => {
     const sheet = { rebrickable: "43822", bricklink: "10020stk01", stickerSheet: true };
     const stickers: Crosswalk = {
       ...crosswalk,
+      colors: new Map([...crosswalk.colors, [32, { rebrickable: 32, bricklink: null }]]),
+      stickerSheetColor: { rebrickable: 9999, bricklink: 0 },
       parts: new Map([...crosswalk.parts, ["ldraw:4174735a", sheet], ["ldraw:4174735b", sheet]]),
     };
     const lines = resolveLines(
       [
         { part: "ldraw:4174735a", ldrawColor: 0, quantity: 3 },
+        { part: "ldraw:4174735a", ldrawColor: 32, quantity: 4 },
         { part: "ldraw:4174735b", ldrawColor: 0, quantity: 1 },
         { part: "ldraw:3001", ldrawColor: 4, quantity: 5 },
       ],
@@ -171,25 +174,30 @@ describe("ownVsBuy", () => {
       const result = ownVsBuy(lines, stickers, owning(csv));
       return {
         lines: result.lines.map((line) => [line.part, line.own, line.buy]),
+        unknown: result.unknown,
         shortfall: rebrickableCsv(catalogOf(result.shortfall, stickers, "rebrickable").lines),
       };
     };
 
-    expect(compared("Part,Color,Quantity\n43822,0,1\n3001,4,5")).toEqual({
+    expect(compared("Part,Color,Quantity\n43822,9999,1\n3001,4,5")).toEqual({
       lines: [
         ["ldraw:4174735a", 3, 0],
+        ["ldraw:4174735a", 4, 0],
         ["ldraw:4174735b", 1, 0],
         ["ldraw:3001", 5, 0],
       ],
+      unknown: [],
       shortfall: "Part,Color,Quantity\r\n",
     });
     expect(compared("Part,Color,Quantity\n3001,4,5")).toEqual({
       lines: [
         ["ldraw:4174735a", 0, 3],
+        ["ldraw:4174735a", 0, 4],
         ["ldraw:4174735b", 0, 1],
         ["ldraw:3001", 5, 0],
       ],
-      shortfall: "Part,Color,Quantity\r\n43822,0,1\r\n",
+      unknown: [],
+      shortfall: "Part,Color,Quantity\r\n43822,9999,1\r\n",
     });
   });
 });

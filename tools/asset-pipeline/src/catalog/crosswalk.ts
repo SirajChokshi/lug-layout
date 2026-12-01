@@ -3,6 +3,7 @@ import {
   type CrosswalkColor,
   type CrosswalkFile,
   type CrosswalkPart,
+  type CrosswalkSheetColor,
   type CrosswalkSourcePin,
   type RebrickableVia,
   type RejectedAssemblyIds,
@@ -49,6 +50,7 @@ export interface CrosswalkInputs {
   readonly rebrickableParts: ReadonlySet<string>;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly stickers: ReadonlySet<string>;
+  readonly inventoryColors: ReadonlyMap<string, ReadonlyMap<number, number>>;
   readonly ldrawColors: ReadonlyArray<{ readonly code: number; readonly name: string }>;
 }
 
@@ -427,6 +429,29 @@ function reverseBrickLinkColors(colors: Record<string, CrosswalkColor>): Record<
   );
 }
 
+function sheetColor(
+  parts: ReadonlyArray<CrosswalkPart>,
+  inputs: CrosswalkInputs,
+): CrosswalkSheetColor | null {
+  const sheets = new Set(
+    parts.flatMap((part) =>
+      part.stickerSheet === true && part.rebrickable !== null ? [part.rebrickable] : [],
+    ),
+  );
+  const lines = new Map<number, number>();
+  for (const sheet of sheets) {
+    for (const [color, count] of inputs.inventoryColors.get(sheet) ?? []) {
+      lines.set(color, (lines.get(color) ?? 0) + count);
+    }
+  }
+  const [mostListed] = [...lines].toSorted(([a, many], [b, more]) => more - many || a - b);
+  if (mostListed === undefined) return null;
+  const [rebrickable] = mostListed;
+  const color = inputs.apiColors.find((candidate) => candidate.id === rebrickable);
+  const bricklink = color ? sortedUnique(colorIds(color, BRICKLINK_KEYWORD)) : [];
+  return { rebrickable, bricklink: bricklink.length === 1 ? (bricklink[0] ?? null) : null };
+}
+
 export function deriveCrosswalk(
   inputs: CrosswalkInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
@@ -451,6 +476,7 @@ export function deriveCrosswalk(
   );
   const colors = deriveColors(inputs);
   const reverse = reverseBrickLinkParts(inputs, assemblyIds);
+  const stickerSheetColor = sheetColor(Object.values(parts), inputs);
   return {
     format: CROSSWALK_FORMAT,
     sources,
@@ -459,5 +485,6 @@ export function deriveCrosswalk(
     bricklinkParts: reverse.candidates,
     bricklinkPartVariants: reverse.variants,
     bricklinkColors: reverseBrickLinkColors(colors),
+    ...(stickerSheetColor ? { stickerSheetColor } : {}),
   };
 }

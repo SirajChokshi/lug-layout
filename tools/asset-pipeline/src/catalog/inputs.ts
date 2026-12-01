@@ -5,6 +5,7 @@ import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
 import { readGzipCsv } from "./csv.ts";
 import { readTarGz } from "./tar.ts";
+import { readInventoryColorCounts } from "./library-parts.ts";
 import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
 import { ALPHA_OPAQUE, type CatalogSourceUse, type CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
@@ -55,7 +56,7 @@ export function catalogSources(
 }
 
 export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSourcePin> {
-  return catalogSources(lock, ["crosswalk", "categories"]);
+  return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
 export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
@@ -203,6 +204,7 @@ export async function readCrosswalkInputs(
         .filter(([, facts]) => ldrawCategoryOf(facts, categories) === LDRAW_STICKER_CATEGORY)
         .map(([id]) => id),
     ),
+    inventoryColors: await readInventoryColorCounts(inventoryPartsPath(lock, catalogRoot)),
     ldrawColors: ldconfigColors(await readFile(join(ldrawDirectory, LDCONFIG), "utf8")),
   };
 }
