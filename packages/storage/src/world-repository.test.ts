@@ -29,6 +29,7 @@ import {
   WORLD_INDEX_DATABASE,
   contentSha256,
   IndexedDbWorldRepository,
+  WORLD_DATABASE_VERSION,
   worldDatabaseName,
 } from "./world-repository.ts";
 import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
@@ -242,10 +243,12 @@ async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
 }
 
 async function storedShardTexts(factory: IDBFactory, id: string): Promise<string[]> {
-  const world = await openDatabase(factory, worldDatabaseName(id), [
-    { name: "manifest" },
-    { name: "shards" },
-  ]);
+  const world = await openDatabase(
+    factory,
+    worldDatabaseName(id),
+    [{ name: "manifest" }, { name: "shards" }],
+    WORLD_DATABASE_VERSION,
+  );
   const texts = await requestResult(world.transaction("shards").objectStore("shards").getAll());
   world.close();
   return texts.map(String);
@@ -422,4 +425,21 @@ it("keeps each kit's archive apart from its index entry, lists kits by name, ref
     kits: [station],
     archive: undefined,
   });
+});
+
+it("keeps a world's sheet sets beside it, deletes them with the world, and writes none for a world it doesn't list", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const sets = { version: 1, plans: { "plan-0": [{ name: "Yard sheet" }] } };
+  const { id } = await worlds.create(HEADER, [], []);
+  await worlds.putSheetSets(id, sets);
+  const kept = await worlds.sheetSets(id);
+  await worlds.remove(id);
+  const afterRemove = await worlds.sheetSets(id);
+  await worlds.putSheetSets(id, sets);
+  const databases = (await factory.databases()).map((database) => database.name);
+
+  expect(kept).toEqual(sets);
+  expect(afterRemove).toBeUndefined();
+  expect(databases).not.toContain(worldDatabaseName(id));
 });

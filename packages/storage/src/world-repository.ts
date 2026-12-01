@@ -54,6 +54,9 @@ const WORLD_INDEX_STORE = "worlds";
 const MANIFEST_STORE = "manifest";
 const SHARD_STORE = "shards";
 const MANIFEST_KEY = "manifest";
+const SHEET_SET_STORE = "sheet-sets";
+const SHEET_SET_KEY = "plans";
+export const WORLD_DATABASE_VERSION = 2;
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 
 export interface ShardFile {
@@ -102,6 +105,8 @@ export interface IWorldRepository {
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
   packPlanArchive(archive: PlanArchive): Uint8Array;
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
+  sheetSets(id: string): Promise<unknown>;
+  putSheetSets(id: string, sets: unknown): Promise<void>;
   putImportedFile(file: LibraryImport): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(name: string): Promise<ReadonlyArray<number>>;
@@ -248,10 +253,30 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private openWorld(id: string): Promise<IDBDatabase> {
-    return openDatabase(this.factory, worldDatabaseName(id), [
-      { name: MANIFEST_STORE },
-      { name: SHARD_STORE },
-    ]);
+    return openDatabase(
+      this.factory,
+      worldDatabaseName(id),
+      [{ name: MANIFEST_STORE }, { name: SHARD_STORE }, { name: SHEET_SET_STORE }],
+      WORLD_DATABASE_VERSION,
+    );
+  }
+
+  async sheetSets(id: string): Promise<unknown> {
+    if (!(await this.listed(id))) return undefined;
+    return this.withWorld(id, (db) =>
+      requestResult(
+        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
+      ),
+    );
+  }
+
+  async putSheetSets(id: string, sets: unknown): Promise<void> {
+    if (!(await this.listed(id))) return;
+    await this.withWorld(id, async (db) => {
+      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
+      transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
+      await transactionDone(transaction);
+    });
   }
 
   private async withIndex<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {

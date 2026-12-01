@@ -89,8 +89,10 @@ import {
   EVENT_DETAILS,
   LAYER_SERVICE,
   PLAN_SHEET_SERVICE,
+  SHEET_SETS,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
+import type { ISheetSets, SheetSetStore } from "../sheets/sheet-sets.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
@@ -412,6 +414,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld">,
   ) {}
 
   view(): WorldSessionView {
@@ -762,6 +765,7 @@ export class WorldSession implements IWorldSession {
     this.events.restore(event);
     this.current = current;
     this.plans = plans;
+    this.sheetSets.showWorld(current.id === null ? null : this.sheetSetStore(current.id));
     this.dirty.clear();
     this.savedNotes.reset(notes);
     this.cameraDirty = false;
@@ -773,6 +777,16 @@ export class WorldSession implements IWorldSession {
     this.lastSaveError = null;
     this.update({ fileError: null });
     this.syncUnsaved();
+  }
+
+  private sheetSetStore(id: string): SheetSetStore {
+    return {
+      load: () => this.repository.sheetSets(id),
+      save: (record) => {
+        if (this.state.readOnly || this.current?.id !== id) return;
+        this.repository.putSheetSets(id, record).catch(() => undefined);
+      },
+    };
   }
 
   private async createWorld(name: string): Promise<void> {
