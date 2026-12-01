@@ -195,6 +195,10 @@ function paintedStates(pdf: string, inGrey: boolean): ReadonlyArray<PaintedState
   return states;
 }
 
+function same(a: PaintedState | undefined, b: PaintedState | undefined): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function texts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
     (match[1] ?? "")
@@ -301,8 +305,6 @@ describe("the whole plan sheet", () => {
     ]);
     const colour = [paintedStates(modelFlagged, false), paintedStates(trackFlagged, false)];
     const grey = [paintedStates(modelFlagged, true), paintedStates(trackFlagged, true)];
-    const same = (a: PaintedState | undefined, b: PaintedState | undefined) =>
-      JSON.stringify(a) === JSON.stringify(b);
     const toldApart = (colour[0] ?? []).flatMap((state, i) =>
       same(state, colour[1]?.[i]) ? [] : [i],
     );
