@@ -12,6 +12,7 @@ const PIN = { file: "library-bake.json", sha256: "0".repeat(64) };
 const ASSET_BYTES = 16;
 const BUDGET = 4 * ASSET_BYTES;
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
+const APP_COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
 
 interface Asset {
   readonly name: string;
@@ -47,7 +48,7 @@ const offline: FetchFunction = async () => {
 it("keeps the worker's library-bake records and the main thread's bundle files under one budget, evicting the least recently used across both", async () => {
   const indexedDb = new IDBFactory();
   const mainThread = cacheOf([storageModule], indexedDb);
-  const workerCache = cacheOf(importWorkerModules(idlePort), indexedDb);
+  const workerCache = cacheOf(importWorkerModules(idlePort, APP_COMPILER_URL), indexedDb);
   const records = [1, 2, 3, 4].map((fill) => asset(`record-${fill}`, fill));
   const files = [5, 6, 7, 8].map((fill) => asset(`standard/part-${fill}`, fill));
   const worker = new LibraryBakeStore(RECORDS_URL, PIN, served(records), workerCache);
@@ -78,7 +79,7 @@ it("keeps the worker's library-bake records and the main thread's bundle files u
   expect(afterReads).toHaveLength(BUDGET / ASSET_BYTES);
   expect(afterReads).toEqual(expect.arrayContaining([readAgain, newFile.name, newRecord.name]));
 
-  const laterWorkerCache = cacheOf(importWorkerModules(idlePort), indexedDb);
+  const laterWorkerCache = cacheOf(importWorkerModules(idlePort, APP_COMPILER_URL), indexedDb);
   const offlineWorker = new LibraryBakeStore(RECORDS_URL, PIN, offline, laterWorkerCache);
   expect(await offlineWorker.bytes(newRecord.name)).toEqual(newRecord.bytes);
   expect(offlineWorker.stats()).toEqual({ fetched: 0, cached: 1, bytes: 0 });

@@ -18,6 +18,7 @@ import type { IImportWorkerService } from "./import-worker-service.ts";
 import {
   BAKE_HELPER_REGISTRY,
   COMPILER_LOADER,
+  COMPILER_URL,
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
 } from "./tokens.ts";
@@ -43,6 +44,7 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
+    @inject(COMPILER_URL) private readonly compilerUrl: string,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -71,7 +73,7 @@ export class ImportWorkerHost {
           return;
         case "layoutParts":
           this.compilers
-            .load(message.compilerUrl)
+            .load(this.compilerUrl)
             .then((compiler) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
@@ -87,7 +89,7 @@ export class ImportWorkerHost {
           );
           return;
         case "warmCompiler":
-          this.compilers.load(message.compilerUrl).catch(() => undefined);
+          this.compilers.load(this.compilerUrl).catch(() => undefined);
           return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);

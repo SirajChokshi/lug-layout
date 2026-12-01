@@ -34,6 +34,7 @@ import type { ICompilerLoader } from "./compiler-loader.ts";
 import {
   BAKE_HELPER_REGISTRY,
   COMPILER_LOADER,
+  COMPILER_URL,
   IMPORT_FETCH,
   LDRAW_MIRROR_FACTORY,
   MODEL_IMPORT_ENGINE_FACTORY,
@@ -66,6 +67,7 @@ export class ImportWorkerService implements IImportWorkerService {
 
   constructor(
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
+    @inject(COMPILER_URL) private readonly compilerUrl: string,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(LDRAW_MIRROR_FACTORY) private readonly createMirror: LdrawMirrorFactory,
     @inject(MODEL_IMPORT_ENGINE_FACTORY) private readonly createEngine: ModelImportEngineFactory,
@@ -139,7 +141,7 @@ export class ImportWorkerService implements IImportWorkerService {
   }
 
   async studioSource(request: StudioSourceRequest): Promise<StudioSource> {
-    const compiler = await this.compilers.load(request.compilerUrl);
+    const compiler = await this.compilers.load(this.compilerUrl);
     const mirror = this.createMirror(request.input.job.source, request.ldrawLibraryUrl);
     return studioSource(compiler, mirror, request.input);
   }
@@ -148,14 +150,14 @@ export class ImportWorkerService implements IImportWorkerService {
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
   ): Promise<ImportResult> {
-    const compiler = await this.compilers.load(request.compilerUrl);
-    const helpers = this.bakeHelpers.helpers(request.compilerUrl);
+    const compiler = await this.compilers.load(this.compilerUrl);
+    const helpers = this.bakeHelpers.helpers(this.compilerUrl);
     const connectors = this.partConnectors(request);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
     const mirror = this.createMirror(input.job.source, request.ldrawLibraryUrl);
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const glyphs = new PlanGlyphCache(request.compilerUrl, this.assetCache);
+    const glyphs = new PlanGlyphCache(this.compilerUrl, this.assetCache);
     const engine = this.createEngine(
       compiler,
       mirror,

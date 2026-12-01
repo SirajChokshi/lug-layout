@@ -88,7 +88,7 @@ function poolOfFakes() {
   return { pool: container.get(IMPORT_WORKER_POOL), started, primary, serving };
 }
 
-const run = { compilerUrl: "unused", input: { kind: "ldraw" } } as unknown as ImportRun;
+const run = { input: { kind: "ldraw" } } as unknown as ImportRun;
 
 function imported(bakeHelpersFailed: number): ImportWorkerResponse {
   return { kind: "imported", model: { report: { bakeHelpersFailed } } as unknown as ImportResult };

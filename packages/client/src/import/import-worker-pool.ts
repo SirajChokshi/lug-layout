@@ -33,7 +33,7 @@ export interface IImportWorkerPool {
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
-  warmCompiler(compilerUrl: string): void;
+  warmCompiler(): void;
 }
 
 interface Primary {
@@ -195,9 +195,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
     }
   }
 
-  warmCompiler(compilerUrl: string): void {
+  warmCompiler(): void {
     const primary = this.primary ?? this.startPrimary();
-    primary.endpoint.post({ kind: "warmCompiler", compilerUrl }, []);
+    primary.endpoint.post({ kind: "warmCompiler" }, []);
   }
 
   private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {

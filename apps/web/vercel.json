@@ -4,5 +4,11 @@
   "ignoreCommand": "git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- :/ ':/!*.md' ':/!*.test.ts*' ':/!*.bench.ts' ':/!.cursor' ':/!.github' ':/!infra' ':/!apps/catalog-api' ':/!docs/research' || exit 1",
   "installCommand": "pnpm install --frozen-lockfile --filter @brr/web...",
   "buildCommand": "sh vercel-build.sh",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
 }

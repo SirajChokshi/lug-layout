@@ -64,14 +64,24 @@
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
+    "@brr/compile-wasm#build": {
+      "inputs": [
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["dist/**"],
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build", "@brr/compile-wasm#build"]
     },
     "@brr/web#build": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "dependsOn": ["^build", "@brr/asset-pipeline#build", "@brr/compile-wasm#build"],
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {

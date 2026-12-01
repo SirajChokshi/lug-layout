@@ -5,10 +5,11 @@ import { expect, it, vi } from "vitest";
 import { importWorkerModules } from "./import-worker.module.ts";
 
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
+const APP_COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
 
 function workerContainer(): Container {
   const container = new Container();
-  container.load(...importWorkerModules(idlePort));
+  container.load(...importWorkerModules(idlePort, APP_COMPILER_URL));
   return container;
 }
 
