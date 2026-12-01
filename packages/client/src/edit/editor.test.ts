@@ -7651,6 +7651,68 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
   });
 }, 120_000);
 
+it("names the pillar that keeps a user's own track module at a table's outer edge out of reach of the crew aisle, but not when the module is out of reach anyway", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 3200,
+    roomDepthMm: 3200,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Club table",
+    rect: { x: 0, z: 400, width: 1800, depth: 750 },
+    heightMm: 750,
+  });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 1150, width: 1800, depth: 1000 },
+    side: "crew",
+  });
+  plans.updatePlan(planId, { maxReachMm: 750 });
+  const module = await importUserFile(
+    editor,
+    MY_FIXED_TRACK_MODULE_FILE,
+    new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
+  );
+  await placer(editor, backend)(module, 2240, 1320);
+  editor.chooseItem(null);
+  const reach = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "reach")
+      .map((issue) => issue.message);
+  };
+
+  const flushAtTheEdge = await reach();
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar B",
+    rect: { x: 700, z: 1150, width: 400, depth: 400 },
+    kind: "pillar",
+  });
+  const behindThePillar = await reach();
+  plans.updatePlan(planId, { maxReachMm: 700 });
+  const pastTheLimit = await reach();
+
+  const at = "my-track-module-fixed.ldr at stud 112, 66 is out of reach";
+  expect({ flushAtTheEdge, behindThePillar, pastTheLimit }).toEqual({
+    flushAtTheEdge: [],
+    behindThePillar: [`${at}: Pillar B is in the way.`],
+    pastTheLimit: [`${at}: part of it is more than 700 mm from every crew aisle.`],
+  });
+}, 120_000);
+
 function placedHeights(backend: HeadlessBackend, partId: string) {
   const heights = new Set<number>();
   let instances = 0;
