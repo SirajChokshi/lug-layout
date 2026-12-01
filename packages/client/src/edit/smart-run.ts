@@ -62,6 +62,35 @@ export interface SmartParts {
   crossingsNear(placement: number): ReadonlyArray<SmartFit>;
 }
 
+export interface Replacements {
+  readonly pieces: Int32Array;
+  readonly partAt: Int32Array;
+}
+
+export const NO_REPLACEMENTS: Replacements = {
+  pieces: new Int32Array(0),
+  partAt: new Int32Array(0),
+};
+
+export function replacementsBefore(replacements: Replacements, moves: number): Replacements {
+  const kept: number[] = [];
+  for (let i = 0; i < replacements.partAt.length; i++) {
+    if ((replacements.partAt[i] ?? moves) < moves) kept.push(i);
+  }
+  if (kept.length === replacements.pieces.length) return replacements;
+  if (kept.length === 0) return NO_REPLACEMENTS;
+  return {
+    pieces: Int32Array.from(kept, (i) => replacements.pieces[i] ?? 0),
+    partAt: Int32Array.from(kept, (i) => replacements.partAt[i] ?? 0),
+  };
+}
+
+export function levelThrough({ partAt }: Replacements): number {
+  let last = -1;
+  for (const at of partAt) last = Math.max(last, at);
+  return last + 1;
+}
+
 export interface SmartStart {
   readonly pose: Pose16;
   readonly fixed: boolean;
@@ -75,7 +104,7 @@ export interface SmartRoute {
   readonly blocker: number;
   readonly closure: ClosureState;
   readonly withheld: JoinWithheld | null;
-  readonly replaces: ReadonlySet<number>;
+  readonly replaces: Replacements;
   readonly noFit: boolean;
 }
 
@@ -114,7 +143,7 @@ interface CrossedAt {
 interface Composed {
   readonly start: Pose16;
   readonly moves: ReadonlyArray<TrackMove>;
-  readonly replaces: ReadonlySet<number>;
+  readonly replaces: Replacements;
   readonly anchor: Pose16;
   readonly owner: number;
 }
@@ -152,10 +181,22 @@ function sameMoves(a: ReadonlyArray<TrackMove>, b: ReadonlyArray<TrackMove>): bo
   return true;
 }
 
-function sameSet(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
-  if (a.size !== b.size) return false;
-  for (const value of a) if (!b.has(value)) return false;
+function sameInts(a: Int32Array, b: Int32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+function sameReplacements(a: Replacements, b: Replacements): boolean {
+  return sameInts(a.pieces, b.pieces) && sameInts(a.partAt, b.partAt);
+}
+
+function replacementsOf(
+  pieces: ReadonlyArray<number>,
+  partAt: ReadonlyArray<number>,
+): Replacements {
+  if (pieces.length === 0) return NO_REPLACEMENTS;
+  return { pieces: Int32Array.from(pieces), partAt: Int32Array.from(partAt) };
 }
 
 function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
@@ -167,7 +208,7 @@ function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
     a.closure === b.closure &&
     a.withheld === b.withheld &&
     a.noFit === b.noFit &&
-    sameSet(a.replaces, b.replaces)
+    sameReplacements(a.replaces, b.replaces)
   );
 }
 
@@ -238,6 +279,8 @@ export class SmartRun {
       let runStart = start.pose;
       const moves: TrackMove[] = [];
       const replaces = new Set<number>();
+      const replaced: number[] = [];
+      const replacedAt: number[] = [];
       let segment = followed;
       let blocked: number | null = first;
       for (let parts = 0; blocked !== null && parts < MAX_SMART_PARTS; parts++) {
@@ -254,13 +297,17 @@ export class SmartRun {
             blocker: this.mapped(segment.blocker, base),
             closure: null,
             withheld: null,
-            replaces: replaces.size === 0 ? NO_REPLACED : replaces,
+            replaces: replacementsOf(replaced, replacedAt),
             noFit: true,
           };
         }
         if (!fixed) runStart = crossed.start;
         moves.push(...crossed.lead, crossed.move);
-        for (const placement of crossed.fit.replaces) replaces.add(placement);
+        for (const placement of crossed.fit.replaces) {
+          replaces.add(placement);
+          replaced.push(placement);
+          replacedAt.push(moves.length - 1);
+        }
         anchor = crossed.exit;
         owner = crossed.owner;
         fixed = true;
@@ -273,7 +320,7 @@ export class SmartRun {
             : null;
       }
       return this.finish(
-        { start: runStart, moves, replaces, anchor, owner },
+        { start: runStart, moves, replaces: replacementsOf(replaced, replacedAt), anchor, owner },
         segment,
         stroke,
         field,
@@ -307,7 +354,7 @@ export class SmartRun {
       blocker: this.mapped(blocker, base),
       closure,
       withheld,
-      replaces: laid.length === 0 ? NO_REPLACED : replaces,
+      replaces: laid.length === 0 ? NO_REPLACEMENTS : replaces,
       noFit: false,
     });
     if (!goal)

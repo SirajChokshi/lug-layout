@@ -188,7 +188,14 @@ import {
 } from "./track-extension.ts";
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
-import { SmartRun, type SmartFit } from "./smart-run.ts";
+import {
+  NO_REPLACEMENTS,
+  SmartRun,
+  levelThrough,
+  replacementsBefore,
+  type Replacements,
+  type SmartFit,
+} from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { TableOverhang } from "./table-overhang.ts";
 
@@ -493,6 +500,7 @@ interface DragRun extends PreviewRun {
   readonly route: DragRoute;
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlockView | null;
+  readonly replaces: Replacements;
 }
 
 export interface LowClearance {
@@ -2454,12 +2462,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     startPlates: number,
     moves: ReadonlyArray<TrackMove>,
     goalPlates: number | null,
+    levelUntil = 0,
   ): RunHeightsResult {
     const toward = goalPlates ?? this.heightPlates;
-    const reached = reachablePlates(startPlates, toward, moves.length, this.risePerPiece);
-    const straights = moves.map((move) => move.turn === 0);
-    const rises = rampRises(startPlates, reached, straights, this.risePerPiece);
-    if (!rises) throw new Error(`a run of ${moves.length} pieces can't reach ${reached} plates`);
+    const free = Math.max(0, moves.length - levelUntil);
+    const reached = reachablePlates(startPlates, toward, free, this.risePerPiece);
+    const straights = moves.slice(moves.length - free).map((move) => move.turn === 0);
+    const ramp = rampRises(startPlates, reached, straights, this.risePerPiece);
+    if (!ramp) throw new Error(`a run of ${free} pieces can't reach ${reached} plates`);
+    const rises = new Int8Array(moves.length);
+    rises.set(ramp, moves.length - free);
     const heights = runHeights(moves, startPlates, rises);
     return {
       kind: goalPlates === null || reached === goalPlates ? "heights" : "too-steep",
@@ -2523,9 +2535,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const joining = route.closure === "exact" && route.withheld === null;
     const goalPlates = joining && route.goalEnd !== null ? this.endHeight(route.goalEnd) : null;
     const shown = route.blockedMove ? [...route.moves, route.blockedMove] : route.moves;
-    const planned = this.runPlan(startPlates, shown, goalPlates);
+    const { replaces } = route;
+    const planned = this.runPlan(startPlates, shown, goalPlates, levelThrough(replaces));
     const { heights } = planned;
-    const whole = { route, start, heights, moves: route.moves, refused: route.blockedMove };
+    const whole = {
+      route,
+      start,
+      heights,
+      moves: route.moves,
+      refused: route.blockedMove,
+      replaces,
+    };
     if (planned.kind === "too-steep") return { ...whole, refusal: "too-steep", blocked: null };
     const raised = this.raisedBlock(start, startPlates, route.moves, heights);
     if (!raised) return { ...whole, refusal: null, blocked: route.blocked };
@@ -2533,6 +2553,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ...whole,
       moves: route.moves.slice(0, raised.at),
       refused: route.moves[raised.at] ?? null,
+      replaces: replacementsBefore(replaces, raised.at),
     };
     return joining
       ? { ...cut, refusal: "blocked", blocked: raised.block }
@@ -2742,8 +2763,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const blocked = run?.blocked ?? route.blocked;
     const { noFit } = route;
     if (!run || run.moves.length === 0) return { ...NOTHING_LAID, blocked, withheld, noFit };
-    const replaces = run.moves === route.moves ? route.replaces : NO_PLACEMENTS;
-    const { change, end } = this.runChange(run.start, run.moves, run.heights, replaces);
+    const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
     return { change, goal, end, refusal: null, blocked, withheld, noFit };
@@ -2817,7 +2837,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     start: Pose16,
     moves: ReadonlyArray<TrackMove>,
     heights: RunHeights,
-    replaces: ReadonlySet<number> = NO_PLACEMENTS,
+    replaces: Replacements = NO_REPLACEMENTS,
   ): { readonly change: TrackChange; readonly end: Pose16 } {
     const { placed, end } = layMoves(start, moves);
     const entries: Placed[] = [];
@@ -2834,8 +2854,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return { change: this.appended(entries, replaces), end };
   }
 
-  private appended(entries: ReadonlyArray<Placed>, replaces: ReadonlySet<number>): TrackChange {
-    const lift = [...replaces].toSorted((a, b) => a - b).map((p) => this.laidPiece(p));
+  private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
+    const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
+    const lift = lifted.map((p) => this.laidPiece(p));
     const first = this.layout.count - lift.length;
     return {
       lift,
