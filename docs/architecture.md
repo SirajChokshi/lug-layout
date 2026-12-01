@@ -542,6 +542,8 @@ Every page has the trademark disclaimer, and every drawing page a check bar that
 
 Layouts reference catalog items by namespaced id and imported models by hash, and they pin `bundleVersion`. A migration step remaps ids when part aliases change.
 
+*Moved parts:* the bundle records, on each part, the old numbers whose `~Moved to` chain in the pinned library ends at it (`movedFrom`). A link counts only when it only renumbers, read the way BlueBrick import reads it (§9, *B5.2 BlueBrick id mapping status*): one colour 16 reference at identity and no geometry of its own. 2301, which turns 2301b, and 154, which shifts 32080, aren't followed. Opening a world resolves a placement or track ref that isn't a bundle id through that list and nothing else, and says so in a note ("262 is now 3811 (moved in the LDraw library)"). The stored world isn't rewritten on opening; saving writes the current numbers.
+
 *M1 S9 status:*
 - **Schema.** `@brr/schema/world` defines world schema v1 as valibot `strictObject` schemas, each type inferred from its schema (`WorldManifestV1`, `WorldShardV1`, `PlacementRecordV1`, `WorldIndexEntry`, `TrackRecordV1`, …):
   - a manifest with `format`, `schemaVersion`, `name`, `bundleVersion`, the placement and track counts, the shard list, the saved camera `view`, `credits` and the trademark `disclaimer`;

@@ -40,6 +40,7 @@ export interface LdrawPartFacts {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly components: ReadonlyArray<LdrawComponent>;
+  readonly renumbersTo?: string;
 }
 
 export interface CrosswalkInputs {

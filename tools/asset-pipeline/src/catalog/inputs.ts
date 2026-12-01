@@ -22,6 +22,10 @@ const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
 const SUBFILE_REFERENCE_TOKEN = 14;
+const SUBFILE_PLACEMENT_TOKEN = 2;
+const IDENTITY_PLACEMENT = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const INHERITED_COLOR = 16;
+const GEOMETRY_LINE_TYPES = new Set(["2", "3", "4", "5"]);
 const PART_REFERENCE = /^([^/]+)\.dat$/u;
 
 export interface LdrawPin {
@@ -76,6 +80,13 @@ interface ScannedPart {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly references: ReadonlyArray<LdrawComponent>;
+  readonly renumbersTo: string | undefined;
+}
+
+function placesAtIdentity(tokens: ReadonlyArray<string>): boolean {
+  return IDENTITY_PLACEMENT.every(
+    (value, index) => Number(tokens[SUBFILE_PLACEMENT_TOKEN + index]) === value,
+  );
 }
 
 function scanPart(text: string): ScannedPart {
@@ -85,6 +96,9 @@ function scanPart(text: string): ScannedPart {
   let license = "";
   const keywords: string[] = [];
   const references: LdrawComponent[] = [];
+  let subfileLines = 0;
+  let geometryLines = 0;
+  let renumbered: string | undefined;
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
     if (line === "") continue;
@@ -104,13 +118,21 @@ function scanPart(text: string): ScannedPart {
             .filter((keyword) => keyword !== ""),
         );
       }
-    } else if (tokens[0] === "1" && tokens.length > SUBFILE_REFERENCE_TOKEN) {
+    } else if (tokens[0] === "1") {
+      subfileLines++;
+      if (tokens.length <= SUBFILE_REFERENCE_TOKEN) continue;
       const reference = normalizeReference(tokens.slice(SUBFILE_REFERENCE_TOKEN).join(" "));
       const id = PART_REFERENCE.exec(reference)?.[1];
-      if (id !== undefined) references.push({ id, color: Number(tokens[1]) });
+      if (id === undefined) continue;
+      const color = Number(tokens[1]);
+      references.push({ id, color });
+      if (color === INHERITED_COLOR && placesAtIdentity(tokens)) renumbered = id;
+    } else if (GEOMETRY_LINE_TYPES.has(tokens[0] ?? "")) {
+      geometryLines++;
     }
   }
-  return { title: title ?? "", category, keywords, ldrawOrg, license, references };
+  const renumbersTo = subfileLines === 1 && geometryLines === 0 ? renumbered : undefined;
+  return { title: title ?? "", category, keywords, ldrawOrg, license, references, renumbersTo };
 }
 
 async function ldrawPartFacts(
@@ -137,6 +159,9 @@ async function ldrawPartFacts(
         ldrawOrg: part.ldrawOrg,
         license: part.license,
         components: part.references.filter((reference) => scanned.has(reference.id)),
+        ...(part.renumbersTo !== undefined && scanned.has(part.renumbersTo)
+          ? { renumbersTo: part.renumbersTo }
+          : {}),
       },
     ]),
   );
