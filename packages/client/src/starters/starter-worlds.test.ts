@@ -22,20 +22,18 @@ import type { PlanArchive } from "@brr/schema/plan";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import {
   CREDITS_FILE,
-  MANIFEST_FILE,
-  WorldManifestV1,
-  WorldShardV1,
   WorldShardV2,
   canonicalJson,
+  readWorldFiles,
   noteShardEntry,
   shardEntry,
   shardName,
-  shardPath,
   worldArchiveFiles,
   worldManifest,
   type ImportedFile,
   type WorldArchive,
   type WorldFiles,
+  type WorldManifestV2,
   type WorldHeader,
   type NoteShardV2,
   type WorldIndexEntry,
@@ -53,7 +51,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
-import { trackToolId } from "../edit/track-edit-session.ts";
+import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
+import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
@@ -61,7 +60,8 @@ import type { IStarterFiles } from "./starter-files.ts";
 import { sourceInstances, type SourceInstance } from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 
-const TRACK_ITEM_ID = trackToolId("ldraw:74746");
+const TRACK_SYSTEM = "ldraw:74746";
+const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const shippedStartersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
@@ -82,6 +82,8 @@ const RUN_Z = 800;
 const DRAG_STEPS = 8;
 const SYNTHETIC_BRICK = "brick-2x4";
 const LOOP = "loop-and-brick";
+const TRAIN_LOOP = "train-loop";
+const TRAIN_LOOP_FAR_STRAIGHT = { x: 0, z: -800 };
 const MISSING_PART = "missing-part";
 const utf8 = new TextEncoder();
 
@@ -586,6 +588,20 @@ async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   return files;
 }
 
+function starterContents(
+  files: ReadonlyMap<string, Uint8Array>,
+  world: string,
+): Omit<WorldFiles, "imports"> {
+  const prefix = starterFilePath(world, "");
+  const decoder = new TextDecoder();
+  const texts = new Map(
+    [...files]
+      .filter(([path]) => path.startsWith(prefix))
+      .map(([path, bytes]) => [path.slice(prefix.length), decoder.decode(bytes)]),
+  );
+  return decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+}
+
 function jsonFile(files: ReadonlyMap<string, Uint8Array>, path: string): unknown {
   const bytes = files.get(path);
   if (!bytes) throw new Error(`no shipped starter file ${path}`);
@@ -713,7 +729,7 @@ function omrModelName(ref: string): string | null {
 
 async function sourcePlacedParts(
   container: Container,
-  shards: ReadonlyArray<WorldShardV1>,
+  shards: ReadonlyArray<WorldShardV2>,
 ): Promise<ReadonlyArray<string>> {
   const keys: string[] = [];
   for (const placement of shards.flatMap((shard) => shard.placements)) {
@@ -735,7 +751,7 @@ async function sourcePlacedParts(
 
 function drawnPlacedParts(
   backend: HeadlessBackend,
-  shards: ReadonlyArray<WorldShardV1>,
+  shards: ReadonlyArray<WorldShardV2>,
 ): ReadonlyArray<string> {
   const laidTrack = new Set(shards.flatMap((shard) => shard.track.map((piece) => piece.ref)));
   const keys: string[] = [];
@@ -761,7 +777,7 @@ function rigidBodySource(
 
 async function consistSources(
   container: Container,
-  manifest: WorldManifestV1,
+  manifest: WorldManifestV2,
 ): Promise<ReadonlyArray<RigidBodySource>> {
   const bodies: RigidBodySource[] = [];
   for (const consist of manifest.consists ?? []) {
@@ -804,6 +820,31 @@ function unmatchedVehicles(
   return { drawn, sources: open.length, unposed };
 }
 
+it("opens the shipped Train loop with straights a Passing siding drops into as held, replacing straights and leaving every end joined", async () => {
+  const { editor, backend, starters } = await startEditor(await shippedStarterFiles());
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect(await starters.open(TRAIN_LOOP)).toBe(true);
+  const before = editor.snapshot().track;
+  await chosen(editor, blueprintId("passing-siding", TRACK_SYSTEM));
+  backend.aim(TRAIN_LOOP_FAR_STRAIGHT.x, TRAIN_LOOP_FAR_STRAIGHT.z);
+  editor.pointerMove(0, 0);
+  const held = toolHints(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  const after = editor.snapshot().track;
+
+  expect({
+    held,
+    openEnds: [before?.openEnds, after?.openEnds],
+    grew: (after?.pieces ?? 0) > (before?.pieces ?? 0),
+    trains: trainsOf(editor),
+  }).toEqual({
+    held: "replaces 8 pieces",
+    openEnds: [0, 0],
+    grew: true,
+    trains: [`${LOCOMOTIVE} on rails true`],
+  });
+}, 120_000);
+
 it("draws every shipped starter's parts in the orientations their pinned LDraw sources give them, mirrored parts, standing trains and the figures beside them included", async () => {
   const files = await shippedStarterFiles();
   const shelf = decodedOrThrow(
@@ -812,18 +853,7 @@ it("draws every shipped starter's parts in the orientations their pinned LDraw s
   );
   const results: StarterOrientations[] = [];
   for (const { world } of shelf.starters) {
-    const manifestPath = starterFilePath(world, MANIFEST_FILE);
-    const manifest = decodedOrThrow(
-      decode(WorldManifestV1, jsonFile(files, manifestPath), manifestPath),
-      `${world}'s manifest is invalid`,
-    );
-    const shards = manifest.shards.map((entry) => {
-      const path = starterFilePath(world, shardPath(entry.superChunk));
-      return decodedOrThrow(
-        decode(WorldShardV1, jsonFile(files, path), path),
-        `${path} is invalid`,
-      );
-    });
+    const { manifest, shards } = starterContents(files, world);
     const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     expect(await starters.open(world)).toBe(true);

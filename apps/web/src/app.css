@@ -185,9 +185,38 @@ footer {
   border-color: var(--border-control);
 }
 
+.tool-button[aria-pressed="true"],
+.tool-button[aria-pressed="true"]:not(:disabled):hover,
+.view-controls button[aria-pressed="true"],
+.view-controls button[aria-pressed="true"]:not(:disabled):hover {
+  border-color: var(--accent);
+  background: var(--accent-soft-strong);
+}
+
 .tool-button {
   anchor-name: --tool-button;
   anchor-scope: --tool-button;
+}
+
+.skip-links a {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--layer-overlay);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--text-on-accent);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.skip-links a:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .tool-tip {
@@ -594,17 +623,17 @@ footer {
 }
 
 .table-fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: max-content 1fr 1fr;
+  gap: var(--space-2) var(--space-3);
   margin: var(--space-3) 0;
 }
 
 .stud-cm {
   display: grid;
-  grid-template-columns: 96px 1fr 1fr;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: var(--space-3);
 }
 
 .stud-cm-label {
@@ -618,9 +647,18 @@ footer {
 }
 
 .scaled-field input {
-  width: 100%;
-  min-width: 0;
+  flex: 1 1 0;
+  box-sizing: content-box;
+  width: 0;
+  min-width: 3ch;
+  padding-inline: var(--space-2);
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.scaled-field input::-webkit-inner-spin-button,
+.scaled-field input::-webkit-outer-spin-button {
+  appearance: none;
 }
 
 .scaled-unit {
@@ -672,6 +710,14 @@ footer {
   flex: 1;
   min-width: 0;
   font: inherit;
+}
+
+.plan-name {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--space-2);
+  font: inherit;
+  font-weight: 600;
 }
 
 .table-type-new {
@@ -1903,7 +1949,7 @@ footer a {
 }
 
 .switch-lever:focus-visible .switch-lever-base {
-  stroke: var(--accent);
+  stroke: var(--focus-visible);
 }
 
 .play-follow {
@@ -1951,7 +1997,6 @@ footer a {
 }
 
 .starter:hover:not(:disabled),
-.starter:focus-visible,
 .starter[aria-busy="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -1994,11 +2039,19 @@ footer a {
   color: var(--text-primary);
 }
 
+.print-sheets .plan-grid {
+  grid-template-columns: repeat(2, minmax(max-content, 1fr));
+}
+
 .print-sheets select {
   font: inherit;
   font-size: var(--text-small);
   width: 100%;
-  min-width: 0;
+}
+
+.print-sheets .mm-field input {
+  width: 0;
+  min-width: 100%;
 }
 
 .sheet-layers {
