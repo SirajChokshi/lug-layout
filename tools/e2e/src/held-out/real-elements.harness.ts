@@ -58,7 +58,7 @@ function notAllProduced(name: string, result: RealElements) {
   return {
     name,
     level: result.level,
-    byRelative: result.byRelative,
+    relative: result.relative.map(({ part, ldrawColor }) => `${part} in ${ldrawColor}`),
     neverProduced: result.neverProduced.map(({ part, ldrawColor }) => `${part} in ${ldrawColor}`),
     unverifiable: result.unverifiable.map(({ part, reason }) => `${part}: ${reason}`),
   };
@@ -115,7 +115,7 @@ it(
       parts += lines.length;
       clear += lines.filter((line) => translucent.has(line.ldrawColor)).length;
       const result = realElementsOf(lines, crosswalk, bundle.elements.existence);
-      if (result.level !== "real" || result.byRelative > 0) {
+      if (result.level !== "real" || result.relative.length > 0) {
         failures.push(notAllProduced(name, result));
       }
     }
