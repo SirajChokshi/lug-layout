@@ -34,9 +34,13 @@ import {
   type TitleLine,
 } from "./sheet-blocks.ts";
 import {
+  fitsOneImage,
   IMAGE_PIXELS_PER_MM,
   imageDenominator,
+  MAX_PIXELS_PER_STUD,
+  MIN_PIXELS_PER_STUD,
   sheetLayoutProblems,
+  type ResolvedSheetLayout,
   type SheetDocument,
   type SheetLayout,
   type SheetPage,
@@ -55,6 +59,7 @@ import { TableHeights } from "./table-heights.ts";
 import type { ISheetTiler, TileGrid } from "./tile-grid.ts";
 
 export interface ISheetComposer {
+  resolved(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): ResolvedSheetLayout;
   compose(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): SheetDocument;
 }
 
@@ -185,6 +190,12 @@ function bestBy<T extends object>(candidates: ReadonlyArray<T>, cost: (candidate
   return best;
 }
 
+interface WholeSide {
+  readonly legend: Block;
+  readonly key: Block;
+  readonly width: number;
+}
+
 interface DrawingView {
   readonly overlay: ReadonlyArray<DrawItem>;
   readonly origin: Point;
@@ -218,74 +229,114 @@ export class SheetComposer implements ISheetComposer {
     this.bounds = new DrawBounds(typeface);
   }
 
+  resolved(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): ResolvedSheetLayout {
+    if (layout.kind !== "image") return layout;
+    const { pixelsPerStud } = layout;
+    if (pixelsPerStud !== "auto") return { kind: "image", pixelsPerStud };
+    return { kind: "image", pixelsPerStud: this.largestOneImage(new SheetJob(sheet, selection)) };
+  }
+
   compose(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): SheetDocument {
     const problems = sheetLayoutProblems(layout);
     if (problems.length > 0) throw new RangeError(problems.join(" "));
     const job = new SheetJob(sheet, selection);
-    switch (layout.kind) {
+    const chosen = this.resolved(sheet, layout, selection);
+    switch (chosen.kind) {
       case "whole":
         return this.finished(
           job,
           this.whole(job, 1, this.titleContent(job, 1, "drawn at 1:1", [])),
         );
       case "image": {
-        const denominator = imageDenominator(layout.pixelsPerStud);
-        const scaleLine = `drawn at ${layout.pixelsPerStud} px per stud`;
+        const denominator = imageDenominator(chosen.pixelsPerStud);
         return this.finished(
           job,
-          this.whole(job, denominator, {
-            ...this.titleContent(job, denominator, scaleLine, [], false),
-            pixelsPerMm: IMAGE_PIXELS_PER_MM,
-          }),
+          this.whole(job, denominator, this.imageTitle(job, chosen.pixelsPerStud)),
         );
       }
       case "fit":
-        return this.finished(job, this.fitted(job, paperSize(layout.paper), layout.orientation));
+        return this.finished(job, this.fitted(job, paperSize(chosen.paper), chosen.orientation));
       case "tiled":
         return this.finished(
           job,
           this.tiled(
             job,
-            paperSize(layout.paper),
-            layout.orientation,
-            layout.denominator,
-            layout.overlapMm,
+            paperSize(chosen.paper),
+            chosen.orientation,
+            chosen.denominator,
+            chosen.overlapMm,
           ),
         );
       default: {
-        const unhandled: never = layout;
+        const unhandled: never = chosen;
         throw new Error(`unhandled sheet layout ${String(unhandled)}`);
       }
     }
   }
 
+  private imageTitle(job: SheetJob, pixelsPerStud: number): TitleContent {
+    const denominator = imageDenominator(pixelsPerStud);
+    return {
+      ...this.titleContent(job, denominator, `drawn at ${pixelsPerStud} px per stud`, [], false),
+      pixelsPerMm: IMAGE_PIXELS_PER_MM,
+    };
+  }
+
+  private largestOneImage(job: SheetJob): number {
+    const side = this.wholeSide(job);
+    for (
+      let pixelsPerStud = MAX_PIXELS_PER_STUD;
+      pixelsPerStud > MIN_PIXELS_PER_STUD;
+      pixelsPerStud--
+    ) {
+      const extent = this.drawings.extent(job.sheet, imageDenominator(pixelsPerStud), job.layers);
+      const title = this.wholeTitle(extent, side, this.imageTitle(job, pixelsPerStud));
+      if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
+    }
+    return MIN_PIXELS_PER_STUD;
+  }
+
   private whole(job: SheetJob, denominator: number, titleContent: TitleContent): PageDraft[] {
     const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.heights);
-    const legend = this.legend(job, []);
-    const keyTable = this.keyTable(job, Number.POSITIVE_INFINITY);
-    const sideWidth = Math.max(legend.width, keyTable.widthMm);
-    const contentWidth = drawing.extent.width + GAP_MM + sideWidth;
-    const title = this.blocks.title(titleContent, contentWidth);
+    const side = this.wholeSide(job);
+    const title = this.wholeTitle(drawing.extent, side, titleContent);
     const top = WHOLE_MARGIN_MM + title.height;
     const sideLeft = WHOLE_MARGIN_MM + drawing.extent.width + GAP_MM;
-    const key = keyTable.column(0, keyTable.rowCount, false);
-    const bodyHeight = Math.max(drawing.extent.height, key.height + GAP_MM + legend.height);
     const page: PageDraft = {
       name: "sheet",
-      size: {
-        widthMm: 2 * WHOLE_MARGIN_MM + contentWidth,
-        heightMm: top + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
-      },
+      size: this.wholeSize(drawing.extent, side, title),
       items: [],
       footer: { kind: "disclaimer" },
     };
     page.items.push(
       placed("title-block", title, [WHOLE_MARGIN_MM, WHOLE_MARGIN_MM]),
       placedDrawing(drawing, [WHOLE_MARGIN_MM, top]),
-      placed("key", key, [sideLeft, top]),
-      placed("legend", legend, [sideLeft, top + key.height + GAP_MM]),
+      placed("key", side.key, [sideLeft, top]),
+      placed("legend", side.legend, [sideLeft, top + side.key.height + GAP_MM]),
     );
     return [page];
+  }
+
+  private wholeSide(job: SheetJob): WholeSide {
+    const legend = this.legend(job, []);
+    const keyTable = this.keyTable(job, Number.POSITIVE_INFINITY);
+    return {
+      legend,
+      key: keyTable.column(0, keyTable.rowCount, false),
+      width: Math.max(legend.width, keyTable.widthMm),
+    };
+  }
+
+  private wholeTitle(extent: Box, side: WholeSide, content: TitleContent): Block {
+    return this.blocks.title(content, extent.width + GAP_MM + side.width);
+  }
+
+  private wholeSize(extent: Box, side: WholeSide, title: Block): PageSize {
+    const bodyHeight = Math.max(extent.height, side.key.height + GAP_MM + side.legend.height);
+    return {
+      widthMm: 2 * WHOLE_MARGIN_MM + extent.width + GAP_MM + side.width,
+      heightMm: WHOLE_MARGIN_MM + title.height + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
+    };
   }
 
   private fitted(job: SheetJob, paper: PaperSize, choice: Orientation | "auto"): PageDraft[] {

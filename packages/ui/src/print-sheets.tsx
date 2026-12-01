@@ -1,6 +1,4 @@
 import {
-  DEFAULT_OVERLAP_MM,
-  DEFAULT_PIXELS_PER_STUD,
   MAX_OVERLAP_MM,
   MAX_PIXELS_PER_STUD,
   MIN_OVERLAP_MM,
@@ -8,6 +6,7 @@ import {
   PAPER_SIZES,
   SHEET_LAYER_IDS,
   TILED_SCALE_DENOMINATORS,
+  layoutIn,
   scaleText,
   sheetLayoutProblems,
   type IEditor,
@@ -20,7 +19,9 @@ import {
   type SheetFile,
   type SheetFormat,
   type SheetLayerId,
+  type PixelsPerStudChoice,
   type SheetLayout,
+  type SheetLayoutChoices,
   type SheetRequest,
   type SheetSet,
   type SheetSetPatch,
@@ -88,68 +89,8 @@ function isContent(value: string): value is SheetContent {
   return CONTENTS.some((content) => content.id === value);
 }
 
-interface LayoutChoices {
-  readonly mode: SheetMode;
-  readonly paper: PaperId;
-  readonly orientation: OrientationChoice;
-  readonly denominator: number;
-  readonly overlapMm: number;
-  readonly pixelsPerStud: number;
-}
-
-const DEFAULT_CHOICES: Omit<LayoutChoices, "mode"> = {
-  paper: "a4",
-  orientation: "auto",
-  denominator: 1,
-  overlapMm: DEFAULT_OVERLAP_MM,
-  pixelsPerStud: DEFAULT_PIXELS_PER_STUD,
-};
-
-function choicesOf(layout: SheetLayout): LayoutChoices {
-  switch (layout.kind) {
-    case "whole":
-      return { ...DEFAULT_CHOICES, mode: "whole" };
-    case "image":
-      return { ...DEFAULT_CHOICES, mode: "image", pixelsPerStud: layout.pixelsPerStud };
-    case "fit":
-      return {
-        ...DEFAULT_CHOICES,
-        mode: "fit",
-        paper: layout.paper,
-        orientation: layout.orientation,
-      };
-    case "tiled":
-      return {
-        ...DEFAULT_CHOICES,
-        mode: "tiled",
-        paper: layout.paper,
-        orientation: layout.orientation,
-        denominator: layout.denominator,
-        overlapMm: layout.overlapMm,
-      };
-    default: {
-      const unhandled: never = layout;
-      throw new Error(`unhandled sheet layout ${String(unhandled)}`);
-    }
-  }
-}
-
-function layoutOf(choices: LayoutChoices): SheetLayout {
-  const { mode, paper, orientation, denominator, overlapMm, pixelsPerStud } = choices;
-  switch (mode) {
-    case "whole":
-      return { kind: "whole" };
-    case "image":
-      return { kind: "image", pixelsPerStud };
-    case "fit":
-      return { kind: "fit", paper, orientation };
-    case "tiled":
-      return { kind: "tiled", paper, orientation, denominator, overlapMm };
-    default: {
-      const unhandled: never = mode;
-      throw new Error(`unhandled sheet mode ${String(unhandled)}`);
-    }
-  }
+function pixelsPerStudOf(value: string): PixelsPerStudChoice {
+  return value === "" ? "auto" : Number(value);
 }
 
 function requestOf(set: SheetSet): SheetRequest {
@@ -204,13 +145,14 @@ export function PrintSheets({
     );
   }
   const update = (patch: SheetSetPatch): void => sheetSets.update(plan.id, chosen.id, patch);
-  const choices = choicesOf(chosen.layout);
-  const choose = (patch: Partial<LayoutChoices>): void =>
-    update({ layout: layoutOf({ ...choices, ...patch }) });
+  const { choices } = chosen;
+  const mode = chosen.layout.kind;
+  const choose = (patch: Partial<SheetLayoutChoices>): void =>
+    update({ layout: layoutIn(mode, { ...choices, ...patch }) });
   const problems = sheetLayoutProblems(chosen.layout);
-  const onPaper = choices.mode === "fit" || choices.mode === "tiled";
-  const tiled = choices.mode === "tiled";
-  const image = choices.mode === "image";
+  const onPaper = mode === "fit" || mode === "tiled";
+  const tiled = mode === "tiled";
+  const image = mode === "image";
   const allValid = sets.every((set) => sheetLayoutProblems(set.layout).length === 0);
   const save = (file: SheetFile, format: SheetFormat): void => {
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
@@ -262,13 +204,13 @@ export function PrintSheets({
           Layout
           <select
             name="sheet-layout"
-            value={choices.mode}
+            value={mode}
             onChange={(event) => {
-              const mode = event.target.value;
-              if (!isMode(mode)) return;
+              const next = event.target.value;
+              if (!isMode(next)) return;
               update({
-                layout: layoutOf({ ...choices, mode }),
-                ...(mode === "image" ? { format: "png" } : {}),
+                layout: layoutIn(next, choices),
+                ...(next === "image" ? { format: "png" } : {}),
               });
             }}
           >
@@ -349,9 +291,10 @@ export function PrintSheets({
             min={MIN_PIXELS_PER_STUD}
             max={MAX_PIXELS_PER_STUD}
             step={1}
-            value={choices.pixelsPerStud}
+            value={choices.pixelsPerStud === "auto" ? "" : choices.pixelsPerStud}
+            placeholder="Auto"
             disabled={!image}
-            onChange={(event) => choose({ pixelsPerStud: Number(event.target.value) })}
+            onChange={(event) => choose({ pixelsPerStud: pixelsPerStudOf(event.target.value) })}
           />
         </label>
         <label className="mm-field">

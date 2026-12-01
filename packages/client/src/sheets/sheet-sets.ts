@@ -1,10 +1,27 @@
 import { injectable } from "inversify";
+import type { OrientationChoice, PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
-import type { SheetContent, SheetFormat, SheetLayout, SheetSelection } from "./sheet-document.ts";
+import {
+  DEFAULT_OVERLAP_MM,
+  type PixelsPerStudChoice,
+  type SheetContent,
+  type SheetFormat,
+  type SheetLayout,
+  type SheetSelection,
+} from "./sheet-document.ts";
+
+export interface SheetLayoutChoices {
+  readonly paper: PaperId;
+  readonly orientation: OrientationChoice;
+  readonly denominator: number;
+  readonly overlapMm: number;
+  readonly pixelsPerStud: PixelsPerStudChoice;
+}
 
 export interface SheetSet extends SheetSelection {
   readonly id: string;
   readonly layout: SheetLayout;
+  readonly choices: SheetLayoutChoices;
   readonly format: SheetFormat;
 }
 
@@ -44,13 +61,59 @@ export const WHOLE_PLAN_SELECTION: SheetSelection = {
   layers: MAIN_PLAN_LAYERS,
 };
 
-const FIT_TO_A3: SheetLayout = { kind: "fit", paper: "a3", orientation: "auto" };
+export function layoutIn(kind: SheetLayout["kind"], choices: SheetLayoutChoices): SheetLayout {
+  const { paper, orientation, denominator, overlapMm, pixelsPerStud } = choices;
+  switch (kind) {
+    case "whole":
+      return { kind: "whole" };
+    case "image":
+      return { kind: "image", pixelsPerStud };
+    case "fit":
+      return { kind: "fit", paper, orientation };
+    case "tiled":
+      return { kind: "tiled", paper, orientation, denominator, overlapMm };
+    default: {
+      const unhandled: never = kind;
+      throw new Error(`unhandled sheet layout ${String(unhandled)}`);
+    }
+  }
+}
+
+function choicesKept(choices: SheetLayoutChoices, layout: SheetLayout): SheetLayoutChoices {
+  switch (layout.kind) {
+    case "whole":
+      return choices;
+    case "image":
+      return { ...choices, pixelsPerStud: layout.pixelsPerStud };
+    case "fit":
+      return { ...choices, paper: layout.paper, orientation: layout.orientation };
+    case "tiled": {
+      const { paper, orientation, denominator, overlapMm } = layout;
+      return { ...choices, paper, orientation, denominator, overlapMm };
+    }
+    default: {
+      const unhandled: never = layout;
+      throw new Error(`unhandled sheet layout ${String(unhandled)}`);
+    }
+  }
+}
+
+const A3_CHOICES: SheetLayoutChoices = {
+  paper: "a3",
+  orientation: "auto",
+  denominator: 1,
+  overlapMm: DEFAULT_OVERLAP_MM,
+  pixelsPerStud: "auto",
+};
+
+const FIT_TO_A3 = layoutIn("fit", A3_CHOICES);
 
 const MAIN_PLAN: Omit<SheetSet, "id"> = {
   name: "Main plan",
   content: "placements",
   layers: MAIN_PLAN_LAYERS,
   layout: FIT_TO_A3,
+  choices: A3_CHOICES,
   format: "pdf",
 };
 
@@ -59,6 +122,7 @@ const TABLE_PLAN: Omit<SheetSet, "id"> = {
   content: "tables",
   layers: TABLE_PLAN_LAYERS,
   layout: FIT_TO_A3,
+  choices: A3_CHOICES,
   format: "pdf",
 };
 
@@ -104,6 +168,7 @@ export class SheetSets implements ISheetSets {
               ...set,
               ...patch,
               layers: canonicalLayers(patch.layers ?? set.layers),
+              choices: choicesKept(set.choices, patch.layout ?? set.layout),
             }
           : set,
       ),
