@@ -1,5 +1,7 @@
-use brick_compile::connect::{ShapeId, ShapeSet};
+use brick_compile::connect::Mate;
 use brick_compile::identify::SIXTEENTHS_PER_LDU;
+
+use crate::shapes::{Snap, Snaps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seat {
@@ -7,11 +9,10 @@ pub struct Seat {
     pub to: i32,
 }
 
-pub fn seats(shapes: &ShapeSet, male: ShapeId, hole: ShapeId) -> Vec<Seat> {
-    let spare = (shapes.length(male) - shapes.length(hole)) * f64::from(SIXTEENTHS_PER_LDU);
+pub fn seats(snaps: &Snaps, male: Snap, hole: Snap) -> Vec<Seat> {
+    let spare = (snaps.length(male) - snaps.length(hole)) * f64::from(SIXTEENTHS_PER_LDU);
     let deepest = spare.floor() as i32;
-    shapes
-        .mate(male, hole)
+    Mate::new(snaps.snap(male), snaps.snap(hole))
         .offsets()
         .ranges()
         .iter()

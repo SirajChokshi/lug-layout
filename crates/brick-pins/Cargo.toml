@@ -7,6 +7,8 @@ publish.workspace = true
 [dependencies]
 brick-compile.workspace = true
 brick-layout.workspace = true
+brick-plugin.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 brick-compile-cli = { path = "../brick-compile-cli" }

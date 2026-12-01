@@ -1,10 +1,11 @@
-use brick_compile::connect::{ShapeId, ShapeSet, ROUND};
+use brick_compile::connect::ROUND;
+use brick_layout::Shape;
 
 const COUNTERBORE_SECTIONS: usize = 3;
 
-pub fn is_pin_hole(shapes: &ShapeSet, shape: ShapeId) -> bool {
-    let sections = shapes.sections(shape);
-    if !shapes.slides(shape) || sections.len() < COUNTERBORE_SECTIONS {
+pub fn is_pin_hole(shape: &Shape) -> bool {
+    let sections = &shape.sections;
+    if !shape.slide || sections.len() < COUNTERBORE_SECTIONS {
         return false;
     }
     if sections.iter().any(|section| section.code != ROUND) {

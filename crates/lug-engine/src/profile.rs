@@ -74,7 +74,10 @@ impl Profile {
 }
 
 pub fn profile() -> Result<Profile, ProfileError> {
-    Profile::new(Vec::new())
+    Profile::new(vec![
+        #[cfg(feature = "pins")]
+        brick_pins::DESCRIPTOR,
+    ])
 }
 
 pub fn seal<T: ?Sized + Described>(

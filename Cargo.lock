@@ -68,6 +68,8 @@ dependencies = [
  "brick-compile",
  "brick-compile-cli",
  "brick-layout",
+ "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
@@ -92,6 +94,7 @@ name = "lug-engine"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-pins",
  "brick-plugin",
 ]
 

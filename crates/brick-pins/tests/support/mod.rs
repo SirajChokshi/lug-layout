@@ -3,17 +3,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::connect::{
-    engaged_offset, published_faces, ConnectorExtractor, FacePose, Gender, InferredFeatures,
-    MatingFace, PosedFace, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
+    engaged_offset, published_faces, ConnectorExtractor, FacePose, FaceSection,
+    Gender as SnapGender, InferredFeatures, MatingFace, PosedFace, PrimitiveConnectors,
+    PrimitiveTable, ShadowPatches, ShadowSnaps, SnapShape,
 };
 use brick_compile::identify::SIXTEENTHS_PER_LDU;
 use brick_compile::model::bake_model;
 use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
-use brick_layout::{Axis, LatticePose, PartKey, PlacementId};
-use brick_pins::adapter::{
-    face_pose, Bridge, Collide, Completion, Completions, HeldAt, NoSolids, Probes, Region, World,
+use brick_layout::bridge::Unchecked;
+use brick_layout::connector_words::{encode, CONNECTOR_WORDS_FORMAT};
+use brick_layout::face::RecordFace;
+use brick_layout::{
+    Axis, Bridge, Collide, Completion, ConnectorId, Gender, LatticePose, LayoutPlugin,
+    LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, Region, Section, Shape,
+    World, WorldView,
 };
 use brick_pins::Pins;
+use brick_plugin::Registry;
 
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
@@ -23,8 +29,7 @@ fn root() -> PathBuf {
 }
 
 pub fn fixture(path: &str) -> String {
-    fs::read_to_string(root().join(path))
-        .expect("the fixture exists")
+    fs::read_to_string(root().join(path)).expect("the fixture exists")
 }
 
 pub fn part_faces<'a>(
@@ -145,19 +150,78 @@ pub fn model_faces(source: &str, parts: &BTreeMap<String, Vec<MatingFace>>) -> V
     faces
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Held {
-    pub placement: u32,
-    pub part: PartKey,
-    pub pose: LatticePose,
+pub fn connector_words(faces: &[MatingFace]) -> Vec<u32> {
+    let record: Vec<RecordFace> = faces
+        .iter()
+        .filter_map(|face| {
+            let [x, y, z] = face.sixteenths?;
+            let axis = face.direction.and_then(Axis::from_code)?;
+            Some((face, [x, y, z], axis))
+        })
+        .enumerate()
+        .map(|(index, (face, origin, axis))| RecordFace {
+            connector: ConnectorId(index as u32),
+            gender: match face.gender {
+                SnapGender::Male => Gender::Male,
+                SnapGender::Female => Gender::Female,
+            },
+            axis,
+            origin,
+            shape: Shape {
+                caps: face.caps,
+                slide: face.slide,
+                group: face.group.as_deref().map(Into::into),
+                sections: face
+                    .sections
+                    .iter()
+                    .map(|section| Section {
+                        code: section.code,
+                        size: section.size,
+                        length: section.length,
+                    })
+                    .collect(),
+            },
+        })
+        .collect();
+    encode(&record)
 }
+
+fn snap_shape(shape: &Shape) -> SnapShape {
+    let sections: Vec<FaceSection> = shape
+        .sections
+        .iter()
+        .map(|section| FaceSection {
+            code: section.code,
+            size: section.size,
+            length: section.length,
+        })
+        .collect();
+    SnapShape::new(shape.caps, shape.slide, shape.group.as_deref(), &sections)
+        .expect("a loaded shape reads")
+}
+
+fn snap_gender(gender: Gender) -> SnapGender {
+    match gender {
+        Gender::Male => SnapGender::Male,
+        Gender::Female => SnapGender::Female,
+    }
+}
+
+fn face_pose(axis: Axis, origin: [i32; 3]) -> FacePose {
+    FacePose {
+        sixteenths: origin,
+        direction: axis.code(),
+    }
+}
+
+const NEAR_MARGIN: i32 = 16;
 
 #[derive(Default)]
 pub struct Scene {
     pub world: World,
     pub pins: Pins,
     keys: BTreeMap<String, PartKey>,
-    placements: Vec<(PlacementId, PartKey, LatticePose)>,
+    words: BTreeMap<PartKey, Vec<u32>>,
 }
 
 impl Scene {
@@ -166,25 +230,17 @@ impl Scene {
     }
 
     pub fn load(&mut self, name: &str, faces: &[MatingFace]) -> PartKey {
-        let key = PartKey(self.keys.len() as u64 + 1);
-        self.keys.insert(name.to_string(), key);
+        let key = *self
+            .keys
+            .entry(name.to_string())
+            .or_insert(PartKey(self.words.len() as u64 + 1));
+        let words = connector_words(faces);
         self.world
-            .add_part(key, faces)
-            .expect("the faces read as shapes");
-        self.pins
-            .load(key, &self.world.facts(key))
-            .expect("pins loads the part");
+            .load_part(key, &words)
+            .expect("the world loads the part");
+        self.pins.load(key, &words).expect("pins loads the part");
+        self.words.insert(key, words);
         key
-    }
-
-    pub fn reload(&mut self, name: &str, faces: &[MatingFace]) {
-        let key = self.keys[name];
-        self.world
-            .add_part(key, faces)
-            .expect("the faces read as shapes");
-        self.pins
-            .load(key, &self.world.facts(key))
-            .expect("pins loads the part again");
     }
 
     pub fn name(&self, key: PartKey) -> &str {
@@ -196,67 +252,112 @@ impl Scene {
     }
 
     pub fn place(&mut self, placement: u32, part: PartKey, pose: LatticePose) {
-        self.world.place(PlacementId(placement), part, pose);
-        self.placements.push((PlacementId(placement), part, pose));
+        self.world
+            .place(PlacementId(placement), part, pose)
+            .expect("the part is loaded and the placement new");
     }
 
-    pub fn propose(&self, held: Held) -> (Completions, Probes) {
-        self.propose_among(held, &NoSolids)
+    pub fn unplace(&mut self, placement: u32) {
+        self.world
+            .unplace(PlacementId(placement))
+            .expect("the placement exists");
     }
 
-    pub fn propose_among(&self, held: Held, collide: &dyn Collide) -> (Completions, Probes) {
-        let mut out = Completions::default();
+    pub fn near(&self, placement: u32) -> Region {
+        let mut faces = Vec::new();
+        self.world
+            .connectors()
+            .of(PlacementId(placement), &mut faces);
+        let mut min = [i32::MAX; 3];
+        let mut max = [i32::MIN; 3];
+        for face in &faces {
+            for k in 0..3 {
+                min[k] = min[k].min(face.origin[k] - NEAR_MARGIN);
+                max[k] = max[k].max(face.origin[k] + NEAR_MARGIN);
+            }
+        }
+        Region { min, max }
+    }
+
+    pub fn propose(&self, held: u32) -> (Proposals, Probes) {
+        self.propose_among(held, &Unchecked)
+    }
+
+    pub fn propose_among(&self, held: u32, collide: &dyn Collide) -> (Proposals, Probes) {
+        let mut out = Proposals::default();
         let mut probes = Probes::default();
-        let view = self.world.view(
-            Some(HeldAt {
-                placement: PlacementId(held.placement),
-                faces: self.world.faces(held.part),
-                pose: held.pose,
-            }),
+        let view = WorldView {
+            connectors: self.world.connectors(),
+            shapes: self.world.shapes(),
             collide,
-            &NoSolids,
-        );
+            support: &Unchecked,
+        };
         self.pins
-            .propose(&view, Region::EVERYWHERE, &mut out, &mut probes);
+            .propose(&view, self.near(held), &mut out, &mut probes);
+        out.settle();
         (out, probes)
     }
 
-    pub fn engages_both_holes(&self, completion: &Completion, held: Held) -> bool {
-        let shapes = &self.world.shapes;
-        let pin_faces: Vec<(Gender, FacePose, usize)> = self
+    pub fn propose_through_registry(&self, held: u32) -> Proposals {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Pins::new())).expect("pins registers");
+        let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
+        for (key, words) in &self.words {
+            plugins
+                .load("pins", CONNECTOR_WORDS_FORMAT, *key, words)
+                .expect("pins admits its own format");
+        }
+        let mut out = Proposals::default();
+        let mut probes = Probes::default();
+        self.world
+            .propose(&plugins, self.near(held), &mut out, &mut probes);
+        out
+    }
+
+    fn placed_face(&self, placement: PlacementId, connector: ConnectorId) -> PlacedFace {
+        let mut faces = Vec::new();
+        self.world.connectors().of(placement, &mut faces);
+        *faces
+            .iter()
+            .find(|face| face.connector == connector)
+            .expect("a joined face is placed")
+    }
+
+    pub fn engages_both_holes(&self, completion: &Completion) -> bool {
+        let shapes = self.world.shapes();
+        let origin = completion.origin();
+        let pin: Vec<(Gender, FacePose, SnapShape)> = self
             .world
             .faces(completion.part)
+            .expect("the pin is loaded")
             .iter()
             .map(|face| {
-                let (x, y, z) = face.axis.unit();
-                let turned = completion.frame.orientation.apply((x, y, z));
+                let turned = completion.frame.orientation.apply(face.axis.unit());
                 let axis = Axis::from_unit(turned).expect("a turned unit");
-                (
-                    face.gender,
-                    face_pose(axis, completion.place(face.origin)),
-                    face.shape,
-                )
+                let (x, y, z) = completion.frame.orientation.apply((
+                    face.origin[0],
+                    face.origin[1],
+                    face.origin[2],
+                ));
+                let at = [x + origin[0], y + origin[1], z + origin[2]];
+                let shape = snap_shape(shapes.get(face.shape).expect("an interned shape"));
+                (face.gender, face_pose(axis, at), shape)
             })
             .collect();
         completion.joins.iter().all(|&(placement, connector)| {
-            let (part, pose) = self
-                .placements
-                .iter()
-                .find(|(id, _, _)| *id == placement)
-                .map_or((held.part, held.pose), |&(_, part, pose)| (part, pose));
-            let hole = self.world.faces(part)[connector.0 as usize];
-            let hole_pose = face_pose(hole.axis.turned(pose.turn), pose.place(hole.origin));
-            pin_faces.iter().any(|&(gender, pose, shape)| {
+            let hole = self.placed_face(placement, connector);
+            let hole_shape = snap_shape(shapes.get(hole.shape).expect("an interned shape"));
+            pin.iter().any(|(gender, pose, shape)| {
                 engaged_offset(
                     PosedFace {
-                        gender,
-                        pose,
-                        shape: shapes.shape(shape),
+                        gender: snap_gender(*gender),
+                        pose: *pose,
+                        shape,
                     },
                     PosedFace {
-                        gender: Gender::Female,
-                        pose: hole_pose,
-                        shape: shapes.shape(hole.shape),
+                        gender: SnapGender::Female,
+                        pose: face_pose(hole.axis, hole.origin),
+                        shape: &hole_shape,
                     },
                 )
                 .is_some()

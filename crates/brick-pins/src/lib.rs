@@ -1,28 +1,33 @@
-pub mod adapter;
 mod holes;
 mod seats;
 mod shaft;
+mod shapes;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
-use brick_compile::connect::{axial_offset, EngagedOffsets, FacePose, Gender, ShapeId, ShapeSet};
-use brick_layout::{Axis, Orientation, PartKey};
-
-use adapter::{
-    face_pose, upright_pose_and_frame, Bridge, Completion, Completions, ConnectorId, HeldAt, Join,
-    LoadRefusal, PartFace, PartFacts, PlacedConnector, Point, Probes, Region, WorldView,
+use brick_compile::connect::{axial_offset, EngagedOffsets, FacePose, Mate};
+use brick_layout::connector_words::{decode, CONNECTOR_WORDS_FORMAT};
+use brick_layout::{
+    Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PartKey, PlacedFace,
+    PlacementId, PluginRefusal, Probes, Proposals, Region, UnmetJoin, Verdict, WorldView,
 };
+use brick_plugin::{Described, Descriptor, PluginId};
+use rustc_hash::FxHashMap;
 
 pub use holes::is_pin_hole;
 pub use seats::{centred_seat, seats, Centred, Seat};
-pub use shaft::{shaft, Shaft, ShaftPair};
+pub use shaft::{shaft, PinFace, Shaft, ShaftPair};
+pub use shapes::{Snap, Snaps};
 
-pub const ID: &str = "pins";
-pub const FORMAT: u32 = 1;
+use shaft::{dimension, reach};
+
+pub const PINS: PluginId = PluginId::new("pins");
+pub const DESCRIPTOR: Descriptor = Descriptor::new(PINS, CONNECTOR_WORDS_FORMAT);
+pub const UNREADABLE_SHAPE: u32 = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
-    faces: Vec<PartFace>,
+    faces: Vec<PinFace>,
     shaft: Shaft,
 }
 
@@ -32,20 +37,35 @@ struct Fit {
     centred: Centred,
 }
 
-#[derive(Debug, Default)]
-pub struct Pins {
-    loaded: BTreeSet<PartKey>,
-    holes: BTreeSet<ShapeId>,
-    males: BTreeSet<ShapeId>,
-    shaft_males: BTreeSet<ShapeId>,
-    engaged: HashMap<(ShapeId, ShapeId), EngagedOffsets>,
-    seats: HashMap<(ShapeId, ShapeId), Vec<Seat>>,
-    candidates: BTreeMap<PartKey, Candidate>,
+#[derive(Clone, Copy, Debug)]
+struct Hole {
+    face: PlacedFace,
+    snap: Snap,
 }
 
-fn scaled(axis: Axis, by: i32) -> Point {
+#[derive(Default)]
+pub struct Pins {
+    snaps: Snaps,
+    loaded: BTreeSet<PartKey>,
+    holes: BTreeSet<Snap>,
+    males: BTreeSet<Snap>,
+    shaft_males: BTreeSet<Snap>,
+    engaged: FxHashMap<(Snap, Snap), EngagedOffsets>,
+    seats: FxHashMap<(Snap, Snap), Vec<Seat>>,
+    candidates: BTreeMap<PartKey, Candidate>,
+    longest_male: i32,
+}
+
+fn pose_of(axis: Axis, origin: [i32; 3]) -> FacePose {
+    FacePose {
+        sixteenths: origin,
+        direction: axis.code(),
+    }
+}
+
+fn scaled(axis: Axis, by: i32) -> [i32; 3] {
     let (x, y, z) = axis.unit();
-    (x * by, y * by, z * by)
+    [x * by, y * by, z * by]
 }
 
 fn turned_to(from: Axis, to: Axis) -> Orientation {
@@ -55,50 +75,60 @@ fn turned_to(from: Axis, to: Axis) -> Orientation {
         .unwrap_or(Orientation::IDENTITY)
 }
 
+fn along_line(axis: Axis, origin: [i32; 3], reach: i32) -> Region {
+    let d = dimension(axis);
+    let mut min = origin;
+    let mut max = origin;
+    min[d] = origin[d].saturating_sub(reach);
+    max[d] = origin[d].saturating_add(reach);
+    Region { min, max }
+}
+
 impl Pins {
     pub fn new() -> Self {
         Self::default()
     }
 
-    fn learn_hole(&mut self, shapes: &ShapeSet, hole: ShapeId) {
+    fn learn_hole(&mut self, hole: Snap) {
         if !self.holes.insert(hole) {
             return;
         }
         for &male in &self.males {
-            self.engaged
-                .insert((male, hole), shapes.mate(male, hole).offsets());
+            let offsets = Mate::new(self.snaps.snap(male), self.snaps.snap(hole)).offsets();
+            self.engaged.insert((male, hole), offsets);
         }
         for &male in &self.shaft_males {
-            self.seats.insert((male, hole), seats(shapes, male, hole));
+            self.seats
+                .insert((male, hole), seats(&self.snaps, male, hole));
         }
     }
 
-    fn learn_male(&mut self, shapes: &ShapeSet, male: ShapeId) {
+    fn learn_male(&mut self, male: Snap) {
         if !self.males.insert(male) {
             return;
         }
+        self.longest_male = self.longest_male.max(reach(&self.snaps, male));
         for &hole in &self.holes {
-            self.engaged
-                .insert((male, hole), shapes.mate(male, hole).offsets());
+            let offsets = Mate::new(self.snaps.snap(male), self.snaps.snap(hole)).offsets();
+            self.engaged.insert((male, hole), offsets);
         }
     }
 
-    fn learn_shaft_male(&mut self, shapes: &ShapeSet, male: ShapeId) {
+    fn learn_shaft_male(&mut self, male: Snap) {
         if !self.shaft_males.insert(male) {
             return;
         }
         for &hole in &self.holes {
-            self.seats.insert((male, hole), seats(shapes, male, hole));
+            self.seats
+                .insert((male, hole), seats(&self.snaps, male, hole));
         }
     }
 
-    fn engages(
-        &self,
-        male: ShapeId,
-        hole: ShapeId,
-        male_pose: FacePose,
-        hole_pose: FacePose,
-    ) -> bool {
+    fn snap_of(&self, world: &WorldView<'_>, face: &PlacedFace) -> Option<Snap> {
+        self.snaps.find(world.shapes.get(face.shape)?)
+    }
+
+    fn engages(&self, male: Snap, hole: Snap, male_pose: FacePose, hole_pose: FacePose) -> bool {
         axial_offset(male_pose, hole_pose).is_some_and(|offset| {
             i32::try_from(offset).is_ok_and(|offset| {
                 self.engaged
@@ -108,41 +138,28 @@ impl Pins {
         })
     }
 
-    fn occupied(
-        &self,
-        hole: ShapeId,
-        hole_pose: FacePose,
-        line: &[PlacedConnector],
-        held: &HeldAt<'_>,
-    ) -> bool {
-        let by_placed = line.iter().any(|placed| {
+    fn occupied(&self, world: &WorldView<'_>, hole: &Hole, scratch: &mut Vec<PlacedFace>) -> bool {
+        let line = along_line(hole.face.axis, hole.face.origin, self.longest_male);
+        world.connectors.in_region(&line, scratch);
+        let hole_pose = pose_of(hole.face.axis, hole.face.origin);
+        scratch.iter().any(|placed| {
             placed.gender == Gender::Male
-                && self.engages(placed.shape, hole, placed.pose(), hole_pose)
-        });
-        by_placed
-            || held.faces.iter().any(|face| {
-                face.gender == Gender::Male
-                    && self.engages(
-                        face.shape,
-                        hole,
-                        face_pose(
-                            face.axis.turned(held.pose.turn),
-                            held.pose.place(face.origin),
-                        ),
+                && self.snap_of(world, placed).is_some_and(|male| {
+                    self.engages(
+                        male,
+                        hole.snap,
+                        pose_of(placed.axis, placed.origin),
                         hole_pose,
                     )
-            })
+                })
+        })
     }
 
-    fn fit(&self, candidate: &Candidate, held_hole: ShapeId, placed_hole: ShapeId) -> Option<Fit> {
+    fn fit(&self, candidate: &Candidate, first: Snap, second: Snap) -> Option<Fit> {
         let mut best: Option<Fit> = None;
         for &pair in &candidate.shaft.pairs {
-            let near = self
-                .seats
-                .get(&(candidate.faces[pair.into].shape, held_hole));
-            let far = self
-                .seats
-                .get(&(candidate.faces[pair.across].shape, placed_hole));
+            let near = self.seats.get(&(candidate.faces[pair.into].snap, first));
+            let far = self.seats.get(&(candidate.faces[pair.across].snap, second));
             let (Some(near), Some(far)) = (near, far) else {
                 continue;
             };
@@ -156,24 +173,53 @@ impl Pins {
         best
     }
 
-    fn seated_at(
-        candidate: &Candidate,
-        fit: Fit,
-        hole_axis: Axis,
-        entrance: Point,
-    ) -> (Orientation, Point) {
+    fn seated_at(candidate: &Candidate, fit: Fit, hole: &PlacedFace) -> (Orientation, [i32; 3]) {
         let into = candidate.faces[fit.pair.into];
-        let orientation = turned_to(into.axis, hole_axis.opposite());
-        let (dx, dy, dz) = scaled(hole_axis, fit.centred.offset);
-        let (lx, ly, lz) = orientation.apply(into.origin);
+        let orientation = turned_to(into.axis, hole.axis.opposite());
+        let step = scaled(hole.axis, fit.centred.offset);
+        let (lx, ly, lz) = orientation.apply((into.origin[0], into.origin[1], into.origin[2]));
+        let lever = [lx, ly, lz];
         (
             orientation,
-            (
-                entrance.0 + dx - lx,
-                entrance.1 + dy - ly,
-                entrance.2 + dz - lz,
-            ),
+            [0, 1, 2].map(|k| hole.origin[k] + step[k] - lever[k]),
         )
+    }
+
+    fn lined_up(&self, world: &WorldView<'_>, faces: &[PlacedFace]) -> Vec<(Hole, Hole)> {
+        let mut holes: Vec<Hole> = faces
+            .iter()
+            .filter(|face| face.gender == Gender::Female)
+            .filter_map(|face| {
+                let snap = self.snap_of(world, face)?;
+                self.holes
+                    .contains(&snap)
+                    .then_some(Hole { face: *face, snap })
+            })
+            .collect();
+        holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
+        let mut pairs = Vec::new();
+        let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
+        for (k, first) in holes.iter().enumerate() {
+            for second in holes[k + 1..]
+                .iter()
+                .take_while(|other| other.face.origin == first.face.origin)
+            {
+                let facing = second.face.axis == first.face.axis.opposite();
+                if !facing || second.face.placement == first.face.placement {
+                    continue;
+                }
+                let joins = [
+                    (first.face.placement, first.face.connector),
+                    (second.face.placement, second.face.connector),
+                ];
+                if joins.iter().any(|join| claimed.contains(join)) {
+                    continue;
+                }
+                claimed.extend(joins);
+                pairs.push((*first, *second));
+            }
+        }
+        pairs
     }
 
     fn rank(candidate: &Candidate, fit: Fit) -> [i32; 4] {
@@ -181,44 +227,48 @@ impl Pins {
     }
 }
 
-impl Bridge for Pins {
-    fn id(&self) -> &'static str {
-        ID
+impl Described for Pins {
+    fn descriptor(&self) -> Descriptor {
+        DESCRIPTOR
     }
+}
 
-    fn format(&self) -> u32 {
-        FORMAT
-    }
-
-    fn load(&mut self, part: PartKey, facts: &PartFacts<'_>) -> Result<(), LoadRefusal> {
-        if self.loaded.contains(&part) {
-            return Ok(());
-        }
-        let shapes = facts.shapes;
-        if let Some(face) = facts.faces.iter().find(|face| face.shape >= shapes.count()) {
-            return Err(LoadRefusal {
-                reason: format!("shape {} is not in the shape set", face.shape),
+impl LayoutPlugin for Pins {
+    fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
+        let record = decode(words).map_err(|error| PluginRefusal(error.code()))?;
+        let mut faces = Vec::with_capacity(record.len());
+        for face in &record {
+            let snap = self
+                .snaps
+                .intern(&face.shape)
+                .map_err(|_| PluginRefusal(UNREADABLE_SHAPE))?;
+            faces.push(PinFace {
+                gender: face.gender,
+                axis: face.axis,
+                origin: face.origin,
+                snap,
             });
         }
+        self.unload(part);
         self.loaded.insert(part);
-        for face in facts.faces {
-            if face.gender == Gender::Female && is_pin_hole(shapes, face.shape) {
-                self.learn_hole(shapes, face.shape);
+        for face in &faces {
+            if face.gender == Gender::Female && is_pin_hole(self.snaps.shape(face.snap)) {
+                self.learn_hole(face.snap);
             }
         }
-        for face in facts.faces {
+        for face in &faces {
             if face.gender == Gender::Male {
-                self.learn_male(shapes, face.shape);
+                self.learn_male(face.snap);
             }
         }
-        if let Some(found) = shaft(facts.faces, shapes) {
+        if let Some(found) = shaft(&faces, &self.snaps) {
             for pair in &found.pairs {
-                self.learn_shaft_male(shapes, facts.faces[pair.into].shape);
+                self.learn_shaft_male(faces[pair.into].snap);
             }
             self.candidates.insert(
                 part,
                 Candidate {
-                    faces: facts.faces.to_vec(),
+                    faces,
                     shaft: found,
                 },
             );
@@ -231,74 +281,54 @@ impl Bridge for Pins {
         self.candidates.remove(&part);
     }
 
+    fn bridge(&self) -> Option<&dyn Bridge> {
+        Some(self)
+    }
+}
+
+impl Bridge for Pins {
     fn propose(
         &self,
         world: &WorldView<'_>,
         near: Region,
-        out: &mut Completions,
+        out: &mut Proposals,
         probes: &mut Probes,
     ) {
-        let Some(held) = world.held else {
-            return;
-        };
-        let start = out.found.len();
-        let mut claimed: BTreeSet<Join> = BTreeSet::new();
-        for (index, face) in (0u32..).zip(held.faces) {
-            if face.gender != Gender::Female || !self.holes.contains(&face.shape) {
-                continue;
-            }
-            let axis = face.axis.turned(held.pose.turn);
-            let entrance = held.pose.place(face.origin);
-            if !near.contains(entrance) {
-                continue;
-            }
-            let line = world.connectors.on_line(axis, entrance);
-            probes.rows_scanned += line.len() as u64;
-            let facing = line
-                .iter()
-                .filter(|placed| {
-                    placed.gender == Gender::Female
-                        && placed.axis == axis.opposite()
-                        && placed.at == entrance
-                        && self.holes.contains(&placed.shape)
-                })
-                .min_by_key(|placed| placed.join());
-            let Some(facing) = facing else {
-                continue;
-            };
-            if !claimed.insert(facing.join()) {
-                continue;
-            }
-            let hole_pose = face_pose(axis, entrance);
-            if self.occupied(face.shape, hole_pose, line, &held)
-                || self.occupied(facing.shape, facing.pose(), line, &held)
+        let mut faces = Vec::new();
+        world.connectors.in_region(&near, &mut faces);
+        probes.faces_visited += faces.len() as u32;
+        let mut scratch = Vec::new();
+        for (first, second) in self.lined_up(world, &faces) {
+            if self.occupied(world, &first, &mut scratch)
+                || self.occupied(world, &second, &mut scratch)
             {
                 continue;
             }
-            probes.slots_gathered += 1;
-            let joins = [(held.placement, ConnectorId(index)), facing.join()];
-            let before = out.found.len();
+            let joins = [
+                (first.face.placement, first.face.connector),
+                (second.face.placement, second.face.connector),
+            ];
+            let before = out.completions.len();
             for (&part, candidate) in &self.candidates {
-                let Some(fit) = self.fit(candidate, face.shape, facing.shape) else {
+                probes.pairs_tested += 1;
+                let Some(fit) = self.fit(candidate, first.snap, second.snap) else {
                     continue;
                 };
-                let (orientation, origin) = Self::seated_at(candidate, fit, axis, entrance);
-                let (pose, frame) = upright_pose_and_frame(orientation, origin);
-                if world.collide.collides(part, &pose, &frame) {
+                let (orientation, origin) = Self::seated_at(candidate, fit, &first.face);
+                let completion =
+                    Completion::at(part, origin, orientation, joins, Self::rank(candidate, fit));
+                if world
+                    .collide
+                    .collides(part, completion.pose, completion.frame)
+                    == Verdict::Blocked
+                {
                     continue;
                 }
-                out.found.push(Completion {
-                    part,
-                    pose,
-                    frame,
-                    joins,
-                    rank: Self::rank(candidate, fit),
-                });
+                out.completions.push(completion);
             }
-            if out.found.len() == before {
-                out.unmet.push(joins);
+            if out.completions.len() == before {
+                out.unmet.push(UnmetJoin { joins });
             }
         }
-        out.found[start..].sort();
     }
 }
