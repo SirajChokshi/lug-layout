@@ -2,6 +2,7 @@ import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
+  type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
 import { NO_END, crossingOf } from "@brr/domain";
@@ -16,6 +17,10 @@ import {
   modelTrackEnds,
   type TrackInstances,
 } from "../connect/model-track-ends.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import {
   CORPUS_LAYOUTS,
@@ -51,14 +56,14 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 let bundle: PartBundle;
+let loader: IPartBundleLoader;
 
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  bundle = await container
-    .get(PART_BUNDLE_LOADER)
-    .load("standard", (part) => part.role === "track");
+  loader = container.get(PART_BUNDLE_LOADER);
+  bundle = await loader.load("standard", (part) => part.role === "track");
 });
 
 function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
@@ -174,38 +179,22 @@ function seeded(seed: number): () => number {
   };
 }
 
-function usersYardInstances(text: string): TrackInstances {
-  const partIndex: number[] = [];
-  const matrices: number[] = [];
-  for (const line of text.split("\n")) {
-    const fields = line.trim().split(/\s+/u);
-    if (fields[0] !== "1" || fields.length !== 15) continue;
-    const [x, y, z, a, b, c, d, e, f, g, h, i] = fields.slice(2, 14).map(Number);
-    const part = bundle.parts.findIndex(
-      (candidate) => candidate.id === `ldraw:${fields[14]?.replace(/\.dat$/u, "")}`,
-    );
-    if (part < 0) throw new Error(`${fields[14]} is not a bundle part`);
-    partIndex.push(part);
-    matrices.push(
-      a ?? 0,
-      -(b ?? 0),
-      -(c ?? 0),
-      x ?? 0,
-      -(d ?? 0),
-      e ?? 0,
-      f ?? 0,
-      -(y ?? 0) - (bundle.parts[part]?.boundsMin[1] ?? 0),
-      -(g ?? 0),
-      h ?? 0,
-      i ?? 0,
-      -(z ?? 0),
-    );
-  }
-  return { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) };
+async function usersYardInstances(): Promise<TrackInstances> {
+  const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
+    "my-twin-line-yard.ldr",
+    await readFile(USERS_YARD, "utf8"),
+  );
+  const partIndex = Array.from(imported.partIndex.subarray(0, imported.instanceCount), (part) => {
+    const id = imported.partIds[part];
+    const index = bundle.parts.findIndex((candidate) => candidate.id === id);
+    if (index < 0) throw new Error(`${id} is not a bundle part`);
+    return index;
+  });
+  return { count: imported.instanceCount, partIndex, matrices: imported.partTransforms };
 }
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
-  const instances = usersYardInstances(await readFile(USERS_YARD, "utf8"));
+  const instances = await usersYardInstances();
   const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
