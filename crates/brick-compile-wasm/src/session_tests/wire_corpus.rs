@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use brick_compile::bake::ModelBaker;
-use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
     published_faces, verified_patch_paths, ConnectorExtractor, Gender, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
@@ -11,20 +9,30 @@ use brick_compile::connect::{
 use brick_compile::model::bake_model;
 use brick_compile::vehicle::PartFace;
 use brick_compile::{wire, Library};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use crate::session::Session;
+use super::harness::{
+    face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
+};
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
+const PROTOCOL_PIN: &str = "protocol.json";
+const PROTOCOL_SOURCE: &str =
+    "protocol.version in packages/schema/src/compiler-wire/wire-constants.json";
 const REWRITE: &str = "pnpm wire-corpus";
 const LIBRARY_KEY: &str = "compiler-wire-corpus";
 const RECORDS_KEY: &str = "compiler-wire-corpus-records";
-const MAX_ROUNDS: usize = 64;
 const PRINT_WIDTH: usize = 100;
 const INDENT: usize = 2;
 const GLB_JSON_CHUNK_AT: usize = 12;
 const GLB_CHUNK_HEADER_BYTES: usize = 8;
 const TRANSLUCENT_COLORS: [u32; 2] = [36, 47];
+const OPAQUE_BUNDLE_INPUTS: [&str; 3] = [
+    "request.request.connectors.primitives",
+    "request.request.connectors.sectionVocabulary",
+    "request.request.connectors.shadowPatchManifest",
+];
+const KEYED_BY_DATA: [&str; 1] = ["reply.bricklinkIds"];
 
 const OFFICIAL: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
@@ -36,18 +44,12 @@ const UNOFFICIAL: &str = "0 !LDRAW_ORG Unofficial_Part
 ";
 
 const MY_WAGONS: &str =
-    include_str!("../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
+    include_str!("../../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
 const SYNTHETIC_YARD: &[u8] =
-    include_bytes!("../../../packages/test-fixtures/bluebrick/synthetic-yard.bbm");
-
-fn repo(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
-}
+    include_bytes!("../../../../packages/test-fixtures/bluebrick/synthetic-yard.bbm");
 
 fn json_file(path: &str) -> Value {
-    let bytes = fs::read(repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let bytes = fs::read(repository_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
@@ -68,7 +70,7 @@ impl Library for Files {
 
 impl Files {
     fn under(root: &str, namespace: &str) -> Files {
-        let root = repo(root);
+        let root = repository_file(root);
         let mut files = HashMap::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
@@ -104,13 +106,21 @@ impl Files {
         self
     }
 
-    fn joined(mut self, other: Files) -> Files {
-        self.0.extend(other.0);
-        self
+    fn within(&self, namespace: &str) -> Files {
+        Files(
+            self.0
+                .iter()
+                .filter_map(|(path, text)| {
+                    path.strip_prefix(namespace)
+                        .map(|path| (path.to_string(), text.clone()))
+                })
+                .collect(),
+        )
     }
 }
 
 struct Inputs {
+    served: Files,
     library: Files,
     table: Value,
     vocabulary: Value,
@@ -142,17 +152,27 @@ impl Inputs {
                 })
             })
             .collect();
+        let mut served = custom_parts();
+        served
+            .0
+            .extend(Files::under(".cache/ldcad-shadow-bundle", wire::namespace::SHADOW).0);
+        served.0.extend(
+            Files::under(
+                "tools/asset-pipeline/shadow-patches",
+                wire::namespace::SHADOW_PATCH,
+            )
+            .0,
+        );
+        let mut library = Files::under(".cache/ldraw", "");
+        library.0.extend(
+            served
+                .0
+                .iter()
+                .map(|(path, text)| (path.clone(), text.clone())),
+        );
         Inputs {
-            library: Files::under(".cache/ldraw", "")
-                .joined(Files::under(
-                    ".cache/ldcad-shadow-bundle",
-                    wire::namespace::SHADOW,
-                ))
-                .joined(Files::under(
-                    "tools/asset-pipeline/shadow-patches",
-                    wire::namespace::SHADOW_PATCH,
-                ))
-                .joined(custom_parts()),
+            served,
+            library,
             table: json_file("tools/asset-pipeline/primitive-connectors.json"),
             vocabulary: json!({ "sizes": vocabulary["sizes"], "lengths": vocabulary["lengths"] }),
             probe: json_file("tools/asset-pipeline/inferred-connectors.json")["cavityProbe"]
@@ -161,14 +181,17 @@ impl Inputs {
                 .to_string(),
             manifest: json_file("tools/asset-pipeline/shadow-patches/manifest.json"),
             rails,
-            table_depth: geometry["tablePlane"]["depthBelowTopLdu"]
-                .as_f64()
-                .expect("the table plane depth"),
+            table_depth: table_depth(),
         }
     }
 
-    fn stud_primitives(&self) -> Vec<String> {
-        stud_primitives_from_table(&self.table).expect("the stud primitives read")
+    fn compiler(&self) -> Compiler {
+        self.served
+            .0
+            .iter()
+            .fold(Compiler::new(LIBRARY_KEY), |compiler, (path, text)| {
+                compiler.with_file(path, text)
+            })
     }
 
     fn connectors(&self, infer: &[&str]) -> Value {
@@ -252,187 +275,6 @@ fn custom_parts() -> Files {
         )
 }
 
-#[derive(Default)]
-struct Payload {
-    bytes: Vec<u8>,
-}
-
-impl Payload {
-    fn add(&mut self, bytes: &[u8]) -> Value {
-        let range = json!([self.bytes.len(), bytes.len()]);
-        self.bytes.extend_from_slice(bytes);
-        range
-    }
-}
-
-fn framed(header: &Value, payload: &[u8]) -> Vec<u8> {
-    let header = serde_json::to_vec(header).expect("a request header encodes");
-    let length = u32::try_from(header.len()).expect("a header length fits a u32");
-    let mut out =
-        Vec::with_capacity(wire::frame::HEADER_LENGTH_BYTES + header.len() + payload.len());
-    out.extend(length.to_le_bytes());
-    out.extend(header);
-    out.extend(payload);
-    out
-}
-
-fn unframed(reply: &[u8]) -> (Value, Vec<u8>) {
-    let (length, rest) = reply.split_at(wire::frame::HEADER_LENGTH_BYTES);
-    let length = u32::from_le_bytes(length.try_into().expect("a length prefix"));
-    let (header, body) = rest.split_at(usize::try_from(length).expect("a header length"));
-    (
-        serde_json::from_slice(header).expect("a JSON reply header"),
-        body.to_vec(),
-    )
-}
-
-struct Request {
-    op: Value,
-    segments: Vec<(&'static str, Vec<u8>)>,
-    records: Option<BTreeMap<String, Vec<u8>>>,
-}
-
-impl Request {
-    fn op(op: Value) -> Request {
-        Request {
-            op,
-            segments: Vec::new(),
-            records: None,
-        }
-    }
-
-    fn segment(mut self, name: &'static str, bytes: &[u8]) -> Request {
-        self.segments.push((name, bytes.to_vec()));
-        self
-    }
-
-    fn faces(mut self, faces: &FaceSegments) -> Request {
-        self.segments.extend(faces.segments());
-        self
-    }
-
-    fn records(mut self, records: &BTreeMap<String, Vec<u8>>) -> Request {
-        self.records = Some(records.clone());
-        self
-    }
-}
-
-struct Exchange {
-    request: Value,
-    reply: Value,
-    body: Vec<u8>,
-}
-
-struct Client<'i> {
-    session: Session,
-    library: &'i Files,
-    sent: HashSet<String>,
-}
-
-impl<'i> Client<'i> {
-    fn new(library: &'i Files) -> Client<'i> {
-        Client {
-            session: Session::default(),
-            library,
-            sent: HashSet::new(),
-        }
-    }
-
-    fn call(&mut self, request: &Request, paths: &BTreeSet<String>) -> Exchange {
-        let mut payload = Payload::default();
-        let mut segments = Map::new();
-        for (name, bytes) in &request.segments {
-            segments.insert((*name).to_string(), payload.add(bytes));
-        }
-        let mut header = json!({ "request": request.op, "segments": segments });
-        if !paths.is_empty() {
-            let mut files = Vec::new();
-            let mut absent = Vec::new();
-            for path in paths
-                .iter()
-                .filter(|path| self.sent.insert((*path).clone()))
-            {
-                match self.library.source(path) {
-                    Some(text) => {
-                        files.push(json!({ "path": path, "bytes": payload.add(text.as_bytes()) }))
-                    }
-                    None => absent.push(path.clone()),
-                }
-            }
-            header["library"] = json!({ "key": LIBRARY_KEY, "files": files, "absent": absent });
-        }
-        if let Some(records) = &request.records {
-            let files: Vec<Value> = records
-                .iter()
-                .map(|(reference, bytes)| json!({ "reference": reference, "bytes": payload.add(bytes) }))
-                .collect();
-            header["records"] = json!({
-                "key": RECORDS_KEY,
-                "files": files,
-                "references": records.keys().collect::<Vec<_>>(),
-            });
-        }
-        let (reply, body) = unframed(&self.session.handle(&framed(&header, &payload.bytes)));
-        Exchange {
-            request: header,
-            reply,
-            body,
-        }
-    }
-
-    fn first(&mut self, request: &Request) -> Exchange {
-        self.call(request, &BTreeSet::new())
-    }
-
-    fn settled(&mut self, request: &Request) -> Exchange {
-        let mut exchange = self.first(request);
-        for _ in 0..MAX_ROUNDS {
-            let paths = needed(&exchange.reply);
-            if paths.is_empty() {
-                return exchange;
-            }
-            exchange = self.call(request, &paths);
-        }
-        panic!("the closure still grows after {MAX_ROUNDS} rounds");
-    }
-}
-
-fn needed(reply: &Value) -> BTreeSet<String> {
-    let paths_of = |value: &Value| -> Vec<String> {
-        value["paths"]
-            .as_array()
-            .map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(|p| p.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let mut paths: BTreeSet<String> = paths_of(reply).into_iter().collect();
-    for list in ["parts", "inline"] {
-        for outcome in reply[list].as_array().into_iter().flatten() {
-            paths.extend(paths_of(outcome));
-        }
-    }
-    paths
-}
-
-fn range_of(value: &Value) -> (usize, usize) {
-    let at = |k: usize| {
-        value[k]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .expect("a byte range")
-    };
-    (at(0), at(1))
-}
-
-fn bytes_at(body: &[u8], range: &Value) -> Vec<u8> {
-    let (offset, length) = range_of(range);
-    body[offset..offset + length].to_vec()
-}
-
 fn glb_extras(glb: &[u8]) -> Value {
     let length = u32::from_le_bytes(
         glb[GLB_JSON_CHUNK_AT..GLB_JSON_CHUNK_AT + 4]
@@ -445,180 +287,105 @@ fn glb_extras(glb: &[u8]) -> Value {
     document["extras"].clone()
 }
 
-#[derive(Default)]
-struct FaceSegments {
+fn face(published: &PartFace) -> Face {
+    Face {
+        origin: published.origin,
+        direction: published.direction,
+        gender: match published.gender {
+            Gender::Male => wire::gender::MALE,
+            Gender::Female => wire::gender::FEMALE,
+        },
+        caps: published.caps,
+        slide: u8::from(published.slide),
+        group: published.group.clone().unwrap_or_default(),
+        sections: published
+            .sections
+            .iter()
+            .map(|section| (section.code, section.size, section.length))
+            .collect(),
+    }
+}
+
+struct ModelFaces {
     instance_parts: Vec<u32>,
-    part_starts: Vec<u32>,
-    sixteenths: Vec<i32>,
-    directions: Vec<u8>,
-    genders: Vec<u8>,
-    caps: Vec<u8>,
-    slides: Vec<u8>,
-    groups: Vec<String>,
-    section_starts: Vec<u32>,
-    section_codes: Vec<u8>,
-    section_sizes: Vec<f64>,
-    section_lengths: Vec<f64>,
+    parts: Vec<Vec<Face>>,
 }
 
-fn le<T: Copy, const N: usize>(values: &[T], bytes: fn(T) -> [u8; N]) -> Vec<u8> {
-    values.iter().flat_map(|&value| bytes(value)).collect()
-}
-
-fn index(count: usize) -> u32 {
-    u32::try_from(count).expect("an index fits a u32")
-}
-
-impl FaceSegments {
-    fn of(instance_parts: Vec<u32>, parts: &[Vec<PartFace>]) -> FaceSegments {
-        let mut segments = FaceSegments {
-            instance_parts,
-            part_starts: vec![0],
-            section_starts: vec![0],
-            ..FaceSegments::default()
-        };
-        for faces in parts {
-            for face in faces {
-                segments.sixteenths.extend(face.origin);
-                segments.directions.push(face.direction);
-                segments.genders.push(match face.gender {
-                    Gender::Male => wire::gender::MALE,
-                    Gender::Female => wire::gender::FEMALE,
-                });
-                segments.caps.push(face.caps);
-                segments.slides.push(u8::from(face.slide));
-                segments.groups.push(face.group.clone().unwrap_or_default());
-                for section in &face.sections {
-                    segments.section_codes.push(section.code);
-                    segments.section_sizes.push(section.size);
-                    segments.section_lengths.push(section.length);
-                }
-                segments
-                    .section_starts
-                    .push(index(segments.section_codes.len()));
+impl ModelFaces {
+    fn of(inputs: &Inputs, model: &str) -> ModelFaces {
+        let instances = bake_model(model).expect("the model reads").instances;
+        let shadow = inputs.library.within(wire::namespace::SHADOW);
+        let patches = inputs.library.within(wire::namespace::SHADOW_PATCH);
+        let verified = verified_patch_paths(&inputs.manifest);
+        let mut extractor = ConnectorExtractor::new(
+            ShadowSnaps::new(&inputs.library, &shadow).patched(ShadowPatches {
+                files: &patches,
+                verified: &verified,
+            }),
+            PrimitiveConnectors::new(
+                &inputs.library,
+                PrimitiveTable::from_json(&inputs.table).expect("the primitive table reads"),
+            ),
+            InferredFeatures::new(
+                &inputs.library,
+                SectionVocabulary::from_json(&inputs.vocabulary).expect("the vocabulary reads"),
+                &inputs.probe,
+            )
+            .expect("the cavity probe measures"),
+        );
+        let mut baker = ModelBaker::new(
+            &inputs.library,
+            stud_primitives(),
+            Vec::new(),
+            HashSet::new(),
+            inputs.table_depth,
+        )
+        .expect("the stud primitives compile");
+        let mut parts: Vec<Vec<Face>> = Vec::new();
+        let mut part_of: HashMap<String, u32> = HashMap::new();
+        let mut instance_parts = Vec::with_capacity(instances.len());
+        for instance in &instances {
+            let next = u32::try_from(parts.len()).expect("few parts");
+            let at = *part_of.entry(instance.part.clone()).or_insert(next);
+            if at == next {
+                let path = baker
+                    .standard_part(&instance.part)
+                    .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
+                    .path
+                    .clone();
+                parts.push(
+                    published_faces(&extractor.extract(&path))
+                        .iter()
+                        .filter_map(|published| PartFace::of(&published.face))
+                        .map(|published| face(&published))
+                        .collect(),
+                );
             }
-            segments.part_starts.push(index(segments.directions.len()));
+            instance_parts.push(at);
         }
-        segments
+        ModelFaces {
+            instance_parts,
+            parts,
+        }
     }
 
     fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
-        vec![
-            (
-                wire::face_segment::INSTANCE_PARTS,
-                le(&self.instance_parts, u32::to_le_bytes),
-            ),
-            (
-                wire::face_segment::PART_STARTS,
-                le(&self.part_starts, u32::to_le_bytes),
-            ),
-            (
-                wire::face_segment::SIXTEENTHS,
-                le(&self.sixteenths, i32::to_le_bytes),
-            ),
-            (wire::face_segment::DIRECTIONS, self.directions.clone()),
-            (wire::face_segment::GENDERS, self.genders.clone()),
-            (wire::face_segment::CAPS, self.caps.clone()),
-            (wire::face_segment::SLIDES, self.slides.clone()),
-            (
-                wire::face_segment::GROUPS,
-                serde_json::to_vec(&self.groups).expect("face groups encode"),
-            ),
-            (
-                wire::face_segment::SECTION_STARTS,
-                le(&self.section_starts, u32::to_le_bytes),
-            ),
-            (
-                wire::face_segment::SECTION_CODES,
-                self.section_codes.clone(),
-            ),
-            (
-                wire::face_segment::SECTION_SIZES,
-                le(&self.section_sizes, f64::to_le_bytes),
-            ),
-            (
-                wire::face_segment::SECTION_LENGTHS,
-                le(&self.section_lengths, f64::to_le_bytes),
-            ),
-        ]
+        face_segments(&self.instance_parts, &self.parts)
     }
 }
 
-fn faces_of_model(inputs: &Inputs, model: &str) -> FaceSegments {
-    let instances = bake_model(model).expect("the model reads").instances;
-    let shadow = Files(
-        inputs
-            .library
-            .0
-            .iter()
-            .filter_map(|(path, text)| {
-                path.strip_prefix(wire::namespace::SHADOW)
-                    .map(|path| (path.to_string(), text.clone()))
-            })
-            .collect(),
-    );
-    let patches = Files(
-        inputs
-            .library
-            .0
-            .iter()
-            .filter_map(|(path, text)| {
-                path.strip_prefix(wire::namespace::SHADOW_PATCH)
-                    .map(|path| (path.to_string(), text.clone()))
-            })
-            .collect(),
-    );
-    let verified = verified_patch_paths(&inputs.manifest);
-    let mut extractor = ConnectorExtractor::new(
-        ShadowSnaps::new(&inputs.library, &shadow).patched(ShadowPatches {
-            files: &patches,
-            verified: &verified,
-        }),
-        PrimitiveConnectors::new(
-            &inputs.library,
-            PrimitiveTable::from_json(&inputs.table).expect("the primitive table reads"),
-        ),
-        InferredFeatures::new(
-            &inputs.library,
-            SectionVocabulary::from_json(&inputs.vocabulary).expect("the vocabulary reads"),
-            &inputs.probe,
-        )
-        .expect("the cavity probe measures"),
-    );
-    let mut baker = ModelBaker::new(
-        &inputs.library,
-        inputs.stud_primitives(),
-        Vec::new(),
-        HashSet::new(),
-        inputs.table_depth,
-    )
-    .expect("the stud primitives compile");
-    let mut parts: Vec<Vec<PartFace>> = Vec::new();
-    let mut part_of: HashMap<String, u32> = HashMap::new();
-    let mut instance_parts = Vec::with_capacity(instances.len());
-    for instance in &instances {
-        let next = index(parts.len());
-        let at = *part_of.entry(instance.part.clone()).or_insert(next);
-        if at == next {
-            let path = baker
-                .standard_part(&instance.part)
-                .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
-                .path
-                .clone();
-            parts.push(
-                published_faces(&extractor.extract(&path))
-                    .iter()
-                    .filter_map(|published| PartFace::of(&published.face))
-                    .collect(),
-            );
-        }
-        instance_parts.push(at);
-    }
-    FaceSegments::of(instance_parts, &parts)
+fn model_segments(model: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let instances = bake_model(model).expect("the model reads").instances.len();
+    vec![
+        (wire::segment::SOURCE, model.as_bytes().to_vec()),
+        (wire::segment::DRAWN, vec![1; instances]),
+    ]
 }
 
-fn drawn(model: &str) -> Vec<u8> {
-    vec![1; bake_model(model).expect("the model reads").instances.len()]
+fn with_faces(model: &str, faces: &ModelFaces) -> Vec<(&'static str, Vec<u8>)> {
+    let mut segments = model_segments(model);
+    segments.extend(faces.segments());
+    segments
 }
 
 fn studio_archive(entries: &[(&str, &str)], flags: u16) -> Vec<u8> {
@@ -688,27 +455,94 @@ fn rational(decimal: &str) -> Value {
     })
 }
 
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn wire_fields(value: &Value, path: &str, scope: &str, out: &mut BTreeSet<String>) {
+    if OPAQUE_BUNDLE_INPUTS.contains(&path) {
+        out.insert(format!("{scope} {path}: bundle data"));
+        return;
+    }
+    out.insert(format!("{scope} {path}: {}", kind(value)));
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                wire_fields(item, &format!("{path}[]"), scope, out);
+            }
+        }
+        Value::Object(entries) if KEYED_BY_DATA.contains(&path) => {
+            for item in entries.values() {
+                wire_fields(item, &format!("{path}{{key}}"), scope, out);
+            }
+        }
+        Value::Object(entries) => {
+            for (key, item) in entries {
+                wire_fields(item, &format!("{path}.{key}"), scope, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Default)]
-struct Corpus(BTreeMap<String, String>);
+struct Corpus {
+    exchanges: BTreeMap<String, String>,
+    fields: BTreeSet<String>,
+}
 
 impl Corpus {
-    fn record(&mut self, name: &str, exchange: &Exchange) {
-        let mut reply = exchange.reply.clone();
-        if let Some(phases) = reply.get_mut("phases").and_then(Value::as_object_mut) {
+    fn record(&mut self, name: &str, compiler: &Compiler, reply: &Reply) {
+        let mut header = reply.header.clone();
+        if let Some(phases) = header.get_mut("phases").and_then(Value::as_object_mut) {
             for timing in phases.values_mut() {
                 *timing = json!(0.0);
             }
         }
-        let golden = json!({ "request": exchange.request, "reply": reply });
-        let mut text = String::new();
-        printed(&golden, 0, 0, &mut text);
-        text.push('\n');
+        let op = compiler.last_envelope["request"]["op"]
+            .as_str()
+            .expect("every request names its op");
+        let status = header["status"].as_str().expect("every reply has a status");
+        wire_fields(&compiler.last_envelope, "request", op, &mut self.fields);
+        wire_fields(
+            &header,
+            "reply",
+            &format!("{op} {status}"),
+            &mut self.fields,
+        );
+        let exchange = json!({ "request": compiler.last_envelope, "reply": header });
         let file = format!("{name}.json");
         assert!(
-            self.0.insert(file.clone(), text).is_none(),
+            self.exchanges
+                .insert(file.clone(), text(&exchange))
+                .is_none(),
             "the corpus names {file} twice"
         );
     }
+
+    fn pin(&self) -> Value {
+        json!({ "protocol": wire::protocol::VERSION, "fields": self.fields })
+    }
+
+    fn files(&self) -> BTreeMap<String, String> {
+        let mut files = self.exchanges.clone();
+        files.insert(PROTOCOL_PIN.to_string(), text(&self.pin()));
+        files
+    }
+}
+
+fn text(value: &Value) -> String {
+    let mut out = String::new();
+    printed(value, 0, 0, &mut out);
+    out.push('\n');
+    out
 }
 
 fn printed(value: &Value, indent: usize, lead: usize, out: &mut String) {
@@ -742,10 +576,6 @@ fn printed(value: &Value, indent: usize, lead: usize, out: &mut String) {
     }
 }
 
-fn status(exchange: &Exchange) -> &str {
-    exchange.reply["status"].as_str().unwrap_or_default()
-}
-
 fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     let source = "0 FILE corpus.mpd
 0 Compiler wire corpus model
@@ -763,16 +593,17 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 0 Name: 3024.dat
 3 16 -10 0 -10 10 0 -10 10 0 10
 ";
-    let mut client = Client::new(&inputs.library);
-    let read = client.first(
-        &Request::op(json!({ "op": "readModel", "omrAuthoringIdentification": true }))
-            .segment(wire::segment::SOURCE, source.as_bytes()),
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(
+        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
+        None,
     );
-    assert_eq!(status(&read), "read", "{}", read.reply);
-    corpus.record("read-model", &read);
-    let refused = client.first(&Request::op(json!({ "op": "readModel" })));
-    assert_eq!(status(&refused), "error", "{}", refused.reply);
-    corpus.record("read-model-error", &refused);
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-model", &compiler, &read);
+    let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("read-model-error", &compiler, &refused);
 }
 
 fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
@@ -788,16 +619,15 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
         ],
         0,
     );
-    let mut client = Client::new(&inputs.library);
-    let read = client
-        .first(&Request::op(json!({ "op": "readStudio" })).segment(wire::segment::IO, &archive));
-    assert_eq!(status(&read), "read", "{}", read.reply);
-    corpus.record("read-studio", &read);
+    let read_studio = json!({ "op": "readStudio" });
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(&read_studio, &[(wire::segment::IO, archive)], None);
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-studio", &compiler, &read);
     let encrypted = studio_archive(&[("model.ldr", "0 x\n")], 1);
-    let refused = client
-        .first(&Request::op(json!({ "op": "readStudio" })).segment(wire::segment::IO, &encrypted));
-    assert_eq!(status(&refused), "rejected", "{}", refused.reply);
-    corpus.record("read-studio-rejected", &refused);
+    let refused = compiler.call(&read_studio, &[(wire::segment::IO, encrypted)], None);
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("read-studio-rejected", &compiler, &refused);
 }
 
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
@@ -863,26 +693,34 @@ fn bluebrick_with_broken_references() -> String {
 }
 
 fn read_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
-    let mut client = Client::new(&inputs.library);
-    let read = client.first(
-        &Request::op(json!({ "op": "readBlueBrick" })).segment(wire::segment::BBM, SYNTHETIC_YARD),
+    let read_bluebrick = json!({ "op": "readBlueBrick" });
+    let mut compiler = inputs.compiler();
+    let read = compiler.call(
+        &read_bluebrick,
+        &[(wire::segment::BBM, SYNTHETIC_YARD.to_vec())],
+        None,
     );
-    assert_eq!(status(&read), "read", "{}", read.reply);
-    corpus.record("read-bluebrick", &read);
-    let broken = client.first(&Request::op(json!({ "op": "readBlueBrick" })).segment(
-        wire::segment::BBM,
-        bluebrick_with_broken_references().as_bytes(),
-    ));
-    assert!(broken.reply["map"]["issues"]
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-bluebrick", &compiler, &read);
+    let broken = compiler.call(
+        &read_bluebrick,
+        &[(
+            wire::segment::BBM,
+            bluebrick_with_broken_references().into_bytes(),
+        )],
+        None,
+    );
+    assert!(broken.header["map"]["issues"]
         .as_array()
         .is_some_and(|issues| !issues.is_empty()));
-    corpus.record("read-bluebrick-issues", &broken);
-    let refused = client.first(
-        &Request::op(json!({ "op": "readBlueBrick" }))
-            .segment(wire::segment::BBM, b"<NotABlueBrickMap/>"),
+    corpus.record("read-bluebrick-issues", &compiler, &broken);
+    let refused = compiler.call(
+        &read_bluebrick,
+        &[(wire::segment::BBM, b"<NotABlueBrickMap/>".to_vec())],
+        None,
     );
-    assert_eq!(status(&refused), "rejected", "{}", refused.reply);
-    corpus.record("read-bluebrick-rejected", &refused);
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("read-bluebrick-rejected", &compiler, &refused);
 }
 
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
@@ -909,10 +747,10 @@ const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
 ";
 
 fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
-    let request = Request::op(json!({
+    let request = json!({
         "op": "compile",
         "lod": "standard",
-        "studPrimitives": inputs.stud_primitives(),
+        "studPrimitives": stud_primitives(),
         "unofficialAllowlist": [],
         "connectors": inputs.connectors(&["3001.dat"]),
         "parts": [
@@ -932,16 +770,20 @@ fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
         ],
         "records": true,
         "glyphs": { "translucentColors": TRANSLUCENT_COLORS },
-    }))
-    .segment(wire::segment::SOURCE, INLINE_MODEL.as_bytes());
-    let mut client = Client::new(&inputs.library);
-    let needing = client.first(&request);
-    assert!(!needed(&needing.reply).is_empty(), "{}", needing.reply);
-    corpus.record("compile-need", &needing);
-    let compiled = client.settled(&request);
-    assert_eq!(status(&compiled), "compiled", "{}", compiled.reply);
-    corpus.record("compile", &compiled);
-    compiled.reply["parts"]
+    });
+    let segments = [(wire::segment::SOURCE, INLINE_MODEL.as_bytes().to_vec())];
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&request, &segments, None);
+    assert_eq!(
+        needing.header["parts"][0]["status"], "need",
+        "{}",
+        needing.header
+    );
+    corpus.record("compile-need", &compiler, &needing);
+    let compiled = compiler.served(&request, &segments, None);
+    assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
+    corpus.record("compile", &compiler, &compiled);
+    compiled.header["parts"]
         .as_array()
         .into_iter()
         .flatten()
@@ -952,10 +794,32 @@ fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
                     .as_str()
                     .expect("a reference")
                     .to_string(),
-                bytes_at(&compiled.body, &outcome["record"]),
+                compiled.range(&outcome["record"]).to_vec(),
             )
         })
         .collect()
+}
+
+fn records(shelved: &BTreeMap<String, Vec<u8>>) -> Records<'_> {
+    Records {
+        key: RECORDS_KEY,
+        files: shelved
+            .iter()
+            .map(|(reference, bytes)| (reference.as_str(), bytes.as_slice()))
+            .collect(),
+        references: shelved.keys().map(String::as_str).collect(),
+    }
+}
+
+fn bake_request(inputs: &Inputs, vehicles: bool) -> Value {
+    json!({
+        "op": "bake",
+        "studPrimitives": stud_primitives(),
+        "unofficialAllowlist": [],
+        "translucentColors": TRANSLUCENT_COLORS,
+        "tableDepthLdu": inputs.table_depth,
+        "vehicles": if vehicles { inputs.vehicles() } else { Value::Null },
+    })
 }
 
 const BAKE_MODEL: &str = "0 Compiler wire corpus bake
@@ -966,81 +830,51 @@ const BAKE_MODEL: &str = "0 Compiler wire corpus bake
 1 14 10 -56 -10 1 0 0 0 1 0 0 0 1 3024.dat
 ";
 
-fn bake(corpus: &mut Corpus, inputs: &Inputs, records: &BTreeMap<String, Vec<u8>>) {
-    let faces = faces_of_model(inputs, BAKE_MODEL);
-    let mask = drawn(BAKE_MODEL);
-    let needs = Request::op(json!({
+fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>>) {
+    let faces = ModelFaces::of(inputs, BAKE_MODEL);
+    let segments = with_faces(BAKE_MODEL, &faces);
+    let offered = records(shelved);
+
+    let needs = json!({
         "op": "bakeNeeds",
-        "studPrimitives": inputs.stud_primitives(),
+        "studPrimitives": stud_primitives(),
         "vehicles": inputs.vehicles(),
-    }))
-    .segment(wire::segment::SOURCE, BAKE_MODEL.as_bytes())
-    .segment(wire::segment::DRAWN, &mask)
-    .faces(&faces)
-    .records(records);
-    let mut client = Client::new(&inputs.library);
-    let needing = client.first(&needs);
-    assert_eq!(status(&needing), "need", "{}", needing.reply);
-    corpus.record("bake-needs-need", &needing);
-    let complete = client.settled(&needs);
-    assert_eq!(status(&complete), "complete", "{}", complete.reply);
-    corpus.record("bake-needs-complete", &complete);
+    });
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&needs, &segments, Some(&offered));
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("bake-needs-need", &compiler, &needing);
+    let complete = compiler.served(&needs, &segments, Some(&offered));
+    assert_eq!(complete.status(), "complete", "{}", complete.header);
+    corpus.record("bake-needs-complete", &compiler, &complete);
 
-    let baking = Request::op(json!({
-        "op": "bake",
-        "studPrimitives": inputs.stud_primitives(),
-        "unofficialAllowlist": [],
-        "translucentColors": TRANSLUCENT_COLORS,
-        "tableDepthLdu": inputs.table_depth,
-        "vehicles": null,
-        "keepParts": true,
-        "omrAuthoringIdentification": true,
-        "glyph": true,
-    }))
-    .segment(wire::segment::SOURCE, BAKE_MODEL.as_bytes())
-    .segment(wire::segment::DRAWN, &mask)
-    .faces(&faces)
-    .records(records);
-    let mut client = Client::new(&inputs.library);
-    let needing = client.first(&baking);
-    assert_eq!(status(&needing), "need", "{}", needing.reply);
-    corpus.record("bake-need", &needing);
-    let baked = client.settled(&baking);
-    assert_eq!(status(&baked), "baked", "{}", baked.reply);
-    corpus.record("bake", &baked);
+    let mut baking = bake_request(inputs, false);
+    baking["keepParts"] = json!(true);
+    baking["omrAuthoringIdentification"] = json!(true);
+    baking["glyph"] = json!(true);
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&baking, &segments, Some(&offered));
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("bake-need", &compiler, &needing);
+    let baked = compiler.served(&baking, &segments, Some(&offered));
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake", &compiler, &baked);
 
-    let visibility = Request::op(json!({
-        "op": "bake",
-        "studPrimitives": inputs.stud_primitives(),
-        "unofficialAllowlist": [],
-        "translucentColors": TRANSLUCENT_COLORS,
-        "tableDepthLdu": inputs.table_depth,
-        "vehicles": null,
-        "shard": { "from": 0, "to": 1, "of": 2, "visibilityOnly": true },
-    }))
-    .segment(wire::segment::SOURCE, BAKE_MODEL.as_bytes())
-    .segment(wire::segment::DRAWN, &mask);
-    let shard = client.settled(&visibility);
-    assert_eq!(status(&shard), "baked", "{}", shard.reply);
-    corpus.record("bake-visibility-shard", &shard);
+    let mut visibility = bake_request(inputs, false);
+    visibility["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
+    let shard = compiler.served(&visibility, &model_segments(BAKE_MODEL), None);
+    assert_eq!(shard.status(), "baked", "{}", shard.header);
+    corpus.record("bake-visibility-shard", &compiler, &shard);
 
-    let mut split = faces_of_model(inputs, BAKE_MODEL);
+    let mut split = ModelFaces::of(inputs, BAKE_MODEL);
     split.instance_parts[1] = split.instance_parts[2];
-    let refused = client.settled(
-        &Request::op(json!({
-            "op": "bake",
-            "studPrimitives": inputs.stud_primitives(),
-            "unofficialAllowlist": [],
-            "translucentColors": TRANSLUCENT_COLORS,
-            "tableDepthLdu": inputs.table_depth,
-            "vehicles": null,
-        }))
-        .segment(wire::segment::SOURCE, BAKE_MODEL.as_bytes())
-        .segment(wire::segment::DRAWN, &mask)
-        .faces(&split),
+    let refused = compiler.served(
+        &bake_request(inputs, false),
+        &with_faces(BAKE_MODEL, &split),
+        None,
     );
-    assert_eq!(status(&refused), "failed", "{}", refused.reply);
-    corpus.record("bake-failed", &refused);
+    assert_eq!(refused.status(), "failed", "{}", refused.header);
+    corpus.record("bake-failed", &compiler, &refused);
 }
 
 const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
@@ -1071,69 +905,69 @@ const A_WAGON_ON_ONE_BOGIE: &str = "0 Custom wagon on one bogie and a pair of fi
 1 0 -80 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
-fn baked_with_faces(inputs: &Inputs, model: &str, vehicles: bool) -> Exchange {
-    let request = Request::op(json!({
-        "op": "bake",
-        "studPrimitives": inputs.stud_primitives(),
-        "unofficialAllowlist": [],
-        "translucentColors": TRANSLUCENT_COLORS,
-        "tableDepthLdu": inputs.table_depth,
-        "vehicles": if vehicles { inputs.vehicles() } else { Value::Null },
-        "glyph": true,
-    }))
-    .segment(wire::segment::SOURCE, model.as_bytes())
-    .segment(wire::segment::DRAWN, &drawn(model))
-    .faces(&faces_of_model(inputs, model));
-    let baked = Client::new(&inputs.library).settled(&request);
-    assert_eq!(status(&baked), "baked", "{}", baked.reply);
-    baked
+fn bake_outcome(corpus: &mut Corpus, inputs: &Inputs, name: &str, model: &str, vehicles: bool) {
+    let mut request = bake_request(inputs, vehicles);
+    request["glyph"] = json!(true);
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(
+        &request,
+        &with_faces(model, &ModelFaces::of(inputs, model)),
+        None,
+    );
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record(name, &compiler, &baked);
 }
 
 fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
-    let vehicles = baked_with_faces(inputs, MY_WAGONS, true);
-    assert!(vehicles.reply["vehicles"]
-        .as_array()
-        .is_some_and(|v| !v.is_empty()));
-    corpus.record("bake-vehicles", &vehicles);
-    let unsupported = baked_with_faces(inputs, A_WAGON_ON_ONE_BOGIE, true);
-    assert!(
-        unsupported.reply["vehicleIssue"].is_string(),
-        "{}",
-        unsupported.reply
+    bake_outcome(corpus, inputs, "bake-vehicles", MY_WAGONS, true);
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-vehicle-issue",
+        A_WAGON_ON_ONE_BOGIE,
+        true,
     );
-    corpus.record("bake-vehicle-issue", &unsupported);
-    let refused = baked_with_faces(inputs, JUMPER_ROW_BESIDE_A_LOCKING_HINGE, false);
-    assert!(
-        refused.reply["seatRefusals"].is_array(),
-        "{}",
-        refused.reply
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-seat-refused",
+        JUMPER_ROW_BESIDE_A_LOCKING_HINGE,
+        false,
     );
-    corpus.record("bake-seat-refused", &refused);
-    let tied = baked_with_faces(inputs, PLATES_HALF_A_STUD_APART, false);
-    assert!(tied.reply["latticeIssue"].is_string(), "{}", tied.reply);
-    corpus.record("bake-lattice-issue", &tied);
-    let wide = baked_with_faces(inputs, A_PART_TOO_WIDE_FOR_A_GLYPH, false);
-    assert!(wide.reply["glyphIssue"].is_string(), "{}", wide.reply);
-    corpus.record("bake-glyph-issue", &wide);
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-lattice-issue",
+        PLATES_HALF_A_STUD_APART,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-glyph-issue",
+        A_PART_TOO_WIDE_FOR_A_GLYPH,
+        false,
+    );
 }
 
 fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
-    let compiled = Client::new(&inputs.library).settled(
-        &Request::op(json!({
+    let mut compiler = inputs.compiler();
+    let compiled = compiler.served(
+        &json!({
             "op": "compile",
             "lod": "standard",
-            "studPrimitives": inputs.stud_primitives(),
+            "studPrimitives": stud_primitives(),
             "unofficialAllowlist": [],
             "connectors": inputs.connectors(&[]),
             "parts": ["corpus-wheelset.dat"],
             "inlineChecks": [],
-        }))
-        .segment(wire::segment::SOURCE, b""),
+        }),
+        &[(wire::segment::SOURCE, Vec::new())],
+        None,
     );
-    let outcome = &compiled.reply["parts"][0];
-    assert_eq!(outcome["status"], "compiled", "{}", compiled.reply);
-    let extras = glb_extras(&bytes_at(&compiled.body, &outcome["glb"]));
-    let surfaces = extras["rolling"]["surfaces"].clone();
+    let outcome = &compiled.header["parts"][0];
+    assert_eq!(outcome["status"], "compiled", "{}", compiled.header);
+    let surfaces = glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone();
     let heads: Vec<Value> = inputs
         .rails
         .iter()
@@ -1145,27 +979,28 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
             }] })
         })
         .collect();
-    let rides = Client::new(&inputs.library).first(&Request::op(json!({
-        "op": "wheelsetRides",
-        "surfaces": surfaces,
-        "heads": heads,
-    })));
-    assert_eq!(status(&rides), "rides", "{}", rides.reply);
-    corpus.record("wheelset-rides", &rides);
+    let mut compiler = inputs.compiler();
+    let rides = compiler.call(
+        &json!({ "op": "wheelsetRides", "surfaces": surfaces, "heads": heads }),
+        &[],
+        None,
+    );
+    assert_eq!(rides.status(), "rides", "{}", rides.header);
+    corpus.record("wheelset-rides", &compiler, &rides);
 }
 
 fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
-    let request = Request::op(json!({
+    let request = json!({
         "op": "trackGeometry",
         "query": { "op": "ends", "parts": ["53401"] },
-    }));
-    let mut client = Client::new(&inputs.library);
-    let needing = client.first(&request);
-    assert_eq!(status(&needing), "need", "{}", needing.reply);
-    corpus.record("track-geometry-need", &needing);
-    let geometry = client.settled(&request);
-    assert_eq!(status(&geometry), "geometry", "{}", geometry.reply);
-    corpus.record("track-geometry", &geometry);
+    });
+    let mut compiler = inputs.compiler();
+    let needing = compiler.call(&request, &[], None);
+    assert_eq!(needing.status(), "need", "{}", needing.header);
+    corpus.record("track-geometry-need", &compiler, &needing);
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry", &compiler, &geometry);
 }
 
 fn generated() -> Corpus {
@@ -1174,8 +1009,8 @@ fn generated() -> Corpus {
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
-    let records = compile(&mut corpus, &inputs);
-    bake(&mut corpus, &inputs, &records);
+    let shelved = compile(&mut corpus, &inputs);
+    bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
@@ -1183,7 +1018,7 @@ fn generated() -> Corpus {
 }
 
 fn committed() -> BTreeMap<String, String> {
-    let dir = repo(CORPUS);
+    let dir = repository_file(CORPUS);
     let Ok(entries) = fs::read_dir(&dir) else {
         return BTreeMap::new();
     };
@@ -1204,35 +1039,69 @@ fn committed() -> BTreeMap<String, String> {
         .collect()
 }
 
+fn reshaped_under_one_protocol(committed: &BTreeMap<String, String>, corpus: &Corpus) -> String {
+    let Some(pin) = committed.get(PROTOCOL_PIN) else {
+        return String::new();
+    };
+    let pin: Value = serde_json::from_str(pin).expect("the protocol pin is JSON");
+    if pin["protocol"] != json!(wire::protocol::VERSION) {
+        return String::new();
+    }
+    let pinned: BTreeSet<String> = pin["fields"]
+        .as_array()
+        .expect("the protocol pin lists the wire's fields")
+        .iter()
+        .map(|field| field.as_str().expect("a field").to_string())
+        .collect();
+    let added: Vec<&String> = corpus.fields.difference(&pinned).collect();
+    let removed: Vec<&String> = pinned.difference(&corpus.fields).collect();
+    if added.is_empty() && removed.is_empty() {
+        String::new()
+    } else {
+        format!("added {added:?}, removed {removed:?}")
+    }
+}
+
+fn refuse_a_reshape_without_a_new_protocol(committed: &BTreeMap<String, String>, corpus: &Corpus) {
+    let reshaped = reshaped_under_one_protocol(committed, corpus);
+    assert!(
+        reshaped.is_empty(),
+        "the wire's shape changed ({reshaped}), but the compiler protocol is still {}; bump {PROTOCOL_SOURCE}, then run `{REWRITE}`",
+        wire::protocol::VERSION
+    );
+}
+
 #[test]
 fn the_committed_compiler_wire_corpus_is_what_the_compiler_says() {
-    let corpus = generated().0;
+    let corpus = generated();
     let committed = committed();
-    let drifted: Vec<&String> = corpus
+    refuse_a_reshape_without_a_new_protocol(&committed, &corpus);
+    let files = corpus.files();
+    let drifted: Vec<&String> = files
         .iter()
         .filter(|(name, text)| committed.get(*name) != Some(text))
         .map(|(name, _)| name)
-        .chain(committed.keys().filter(|name| !corpus.contains_key(*name)))
+        .chain(committed.keys().filter(|name| !files.contains_key(*name)))
         .collect();
     assert!(
         drifted.is_empty(),
-        "{CORPUS} has drifted from the compiler in {drifted:?}; run `{REWRITE}` and commit the result with the wire change"
+        "{CORPUS} has drifted from the compiler in {drifted:?}; run `{REWRITE}` and commit the result with the change"
     );
 }
 
 #[test]
 #[ignore = "rewrites packages/test-fixtures/compiler-wire; run it with `pnpm wire-corpus`"]
 fn rewrite_the_compiler_wire_corpus() {
-    let corpus = generated().0;
-    let dir = repo(CORPUS);
+    let corpus = generated();
+    let committed = committed();
+    refuse_a_reshape_without_a_new_protocol(&committed, &corpus);
+    let files = corpus.files();
+    let dir = repository_file(CORPUS);
     fs::create_dir_all(&dir).expect("the corpus directory");
-    for name in committed()
-        .keys()
-        .filter(|name| !corpus.contains_key(*name))
-    {
+    for name in committed.keys().filter(|name| !files.contains_key(*name)) {
         fs::remove_file(dir.join(name)).expect("a stale golden is removable");
     }
-    for (name, text) in &corpus {
+    for (name, text) in &files {
         fs::write(dir.join(name), text).expect("a golden is writable");
     }
 }

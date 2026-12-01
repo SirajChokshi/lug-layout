@@ -23,6 +23,7 @@
     ]
   },
   "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
       "heads": [
         {

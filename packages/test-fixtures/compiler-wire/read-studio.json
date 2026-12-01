@@ -10,5 +10,9 @@
     "studioVersion": null,
     "unconvertedLines": []
   },
-  "request": {"request":{"op":"readStudio"},"segments":{"io":[0,546]}}
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readStudio"},
+    "segments": {"io":[0,546]}
+  }
 }

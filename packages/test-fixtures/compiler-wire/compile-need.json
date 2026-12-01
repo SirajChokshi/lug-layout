@@ -258,6 +258,7 @@
     "weldEpsilonLdu": 0.05
   },
   "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
       "connectors": {
         "cavityProbe": "p/stud.dat",

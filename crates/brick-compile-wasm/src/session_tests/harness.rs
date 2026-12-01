@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use brick_compile::compile::stud_primitives_from_table;
+use brick_compile::wire;
 use serde_json::{json, Map, Value};
 
 use crate::session::Session;
 
-const HEADER_LENGTH_BYTES: usize = 4;
+const HEADER_LENGTH_BYTES: usize = wire::frame::HEADER_LENGTH_BYTES;
 const MAX_ROUNDS: usize = 64;
 const BODY_RANGE_KEYS: [&str; 3] = ["glb", "record", "glyph"];
 
@@ -71,7 +72,7 @@ pub struct Face {
     pub gender: u8,
     pub caps: u8,
     pub slide: u8,
-    pub group: &'static str,
+    pub group: String,
     pub sections: Vec<(u8, f64, f64)>,
 }
 
@@ -97,7 +98,7 @@ pub fn face_segments(instance_parts: &[u32], parts: &[Vec<Face>]) -> Vec<(&'stat
             genders.push(face.gender);
             caps.push(face.caps);
             slides.push(face.slide);
-            groups.push(face.group);
+            groups.push(face.group.as_str());
             for &(code, size, length) in &face.sections {
                 codes.push(code);
                 sizes.extend(size.to_le_bytes());
@@ -108,21 +109,21 @@ pub fn face_segments(instance_parts: &[u32], parts: &[Vec<Face>]) -> Vec<(&'stat
         part_starts.push(u32::try_from(directions.len()).expect("few faces"));
     }
     vec![
-        ("faceParts", words(instance_parts)),
-        ("faceStarts", words(&part_starts)),
-        ("faceSixteenths", sixteenths),
-        ("faceDirections", directions),
-        ("faceGenders", genders),
-        ("faceCaps", caps),
-        ("faceSlides", slides),
+        (wire::face_segment::INSTANCE_PARTS, words(instance_parts)),
+        (wire::face_segment::PART_STARTS, words(&part_starts)),
+        (wire::face_segment::SIXTEENTHS, sixteenths),
+        (wire::face_segment::DIRECTIONS, directions),
+        (wire::face_segment::GENDERS, genders),
+        (wire::face_segment::CAPS, caps),
+        (wire::face_segment::SLIDES, slides),
         (
-            "faceGroups",
+            wire::face_segment::GROUPS,
             serde_json::to_vec(&groups).expect("groups encode"),
         ),
-        ("faceSectionStarts", words(&section_starts)),
-        ("faceSectionCodes", codes),
-        ("faceSectionSizes", sizes),
-        ("faceSectionLengths", lengths),
+        (wire::face_segment::SECTION_STARTS, words(&section_starts)),
+        (wire::face_segment::SECTION_CODES, codes),
+        (wire::face_segment::SECTION_SIZES, sizes),
+        (wire::face_segment::SECTION_LENGTHS, lengths),
     ]
 }
 
@@ -176,7 +177,7 @@ impl Frame {
         self
     }
 
-    pub fn encode(&self, request: &Value) -> Vec<u8> {
+    pub fn envelope(&self, request: &Value) -> Value {
         let mut envelope = json!({ "request": request, "segments": self.segments });
         if let Some(library) = &self.library {
             envelope["library"] = library.clone();
@@ -184,8 +185,12 @@ impl Frame {
         if let Some(records) = &self.records {
             envelope["records"] = records.clone();
         }
+        envelope
+    }
+
+    pub fn encode(&self, request: &Value) -> Vec<u8> {
         framed(
-            &serde_json::to_vec(&envelope).expect("an encodable envelope"),
+            &serde_json::to_vec(&self.envelope(request)).expect("an encodable envelope"),
             &self.payload,
         )
     }
@@ -310,6 +315,7 @@ pub struct Compiler {
     sent_files: usize,
     sent_absent: BTreeSet<String>,
     pub requested: Vec<Vec<String>>,
+    pub last_envelope: Value,
 }
 
 impl Compiler {
@@ -323,6 +329,7 @@ impl Compiler {
             sent_files: 0,
             sent_absent: BTreeSet::new(),
             requested: Vec::new(),
+            last_envelope: Value::Null,
         }
     }
 
@@ -378,6 +385,7 @@ impl Compiler {
         if let Some(records) = records {
             frame = frame.records(records.key, &records.files, &records.references);
         }
+        self.last_envelope = frame.envelope(request);
         let reply = Reply::parse(&self.session.handle(&frame.encode(request)));
         self.sent_files = self.held.len();
         self.sent_absent.clone_from(&self.absent);

@@ -149,14 +149,16 @@ impl Session {
                 },
                 body,
             ),
-            Operation::ReadStudio => Ok(match read_io(request.segment(wire::segment::IO)?) {
+            Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
             }),
-            Operation::ReadBlueBrick => Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
-                Ok(map) => Reply::BlueBrickRead { map },
-                Err(error) => Reply::from(error),
-            }),
+            Operation::ReadBlueBrick {} => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),

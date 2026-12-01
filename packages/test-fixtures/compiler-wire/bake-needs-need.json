@@ -32,6 +32,7 @@
     "status": "need"
   },
   "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "records": {
       "files": [
         {"bytes":[1070,7978],"reference":"3001.dat"},

@@ -134,5 +134,9 @@
     },
     "status": "read"
   },
-  "request": {"request":{"op":"readBlueBrick"},"segments":{"bbm":[0,3435]}}
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readBlueBrick"},
+    "segments": {"bbm":[0,3435]}
+  }
 }

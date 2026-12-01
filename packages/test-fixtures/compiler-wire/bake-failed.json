@@ -1,6 +1,7 @@
 {
   "reply": {"message":"instances of 3001.dat name different connector face parts","status":"failed"},
   "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
       "op": "bake",
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],

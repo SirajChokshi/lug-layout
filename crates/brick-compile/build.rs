@@ -13,6 +13,7 @@ const NAMED_SEGMENT_GROUPS: [&str; 2] = ["segment", "faceSegment"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
+    Version,
     Code,
     Count,
     Sixteenths,
@@ -21,7 +22,8 @@ enum Kind {
     Name,
 }
 
-const GROUPS: [(&str, Kind); 15] = [
+const GROUPS: [(&str, Kind); 16] = [
+    ("protocol", Kind::Version),
     ("frame", Kind::Count),
     ("units", Kind::Sixteenths),
     ("identify", Kind::Ldu),
@@ -42,6 +44,7 @@ const GROUPS: [(&str, Kind); 15] = [
 impl Kind {
     fn rust_type(self) -> &'static str {
         match self {
+            Kind::Version => "u32",
             Kind::Code => "u8",
             Kind::Count => "usize",
             Kind::Sixteenths => "i32",
@@ -54,6 +57,10 @@ impl Kind {
     fn literal(self, at: &str, value: &Value) -> String {
         let refuse = || panic!("wire constant {at} is {value}, not a {}", self.rust_type());
         match self {
+            Kind::Version => value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map_or_else(refuse, |n| n.to_string()),
             Kind::Code => value
                 .as_u64()
                 .and_then(|n| u8::try_from(n).ok())

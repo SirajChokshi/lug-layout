@@ -2071,27 +2071,15 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 
-## BlueBrick maps
-
-BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/test-fixtures/bluebrick/sources.json`. Each published map is committed byte for byte as its source holds it at the commit linked, under the licence named, with the full licence text beside it. BlueBrick is © Alban Nanty and free software under GPL-3.0; these maps were saved with it and aren't part of it.
-
-| File | Author | License | License text | Source | SHA-256 |
-|---|---|---|---|---|---|
-| `packages/test-fixtures/bluebrick/fordyce-2026.bbm` | Aaron Kimbrell (ArkLUG) | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/fordyce-2026.bbm | `18c8bb76e4f5ed96e1d9ada7b7d36731953c661b2731e769783b7f2a44811d9d` |
-| `packages/test-fixtures/bluebrick/queue.bbm` | mirabilos (Thorsten Glaser), licensor Deutsche Telekom LLCTO | GPL-2.0 (the repository's COPYING; janz/ is "GPLv2, same as the Linux kernel") | `packages/test-fixtures/bluebrick/licenses/GPL-2.0.txt` | https://github.com/qvest-digital/sch_jens/blob/8a216612cb1ec77eb5346c53bec8ad296d0dcb90/janz/queue.bbm | `686d74bba8ccaf17c92c0529cb9af2cd6a74b572a27ec03f1a1e30bbe8d8abf8` |
-| `packages/test-fixtures/bluebrick/sample_track01.bbm` | Shin Kuboaki | MIT (Copyright (c) 2022 Shin Kuboaki) | `packages/test-fixtures/bluebrick/licenses/MIT-ev3_train.txt` | https://github.com/kuboaki/ev3_train/blob/b935c07e07f831ea5e004dca33aaf3eb769002f5/images/parts_wrk/sample_track01.bbm | `38ec8312f232fdeb7e48881cd71f8040aa4568135d3915fb91165e6a5f597445` |
-| `packages/test-fixtures/bluebrick/synthetic-yard.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811, 53400 and 53401 | `0248d194b504015938b0d5f08303b8e347fef1c70c18a8cabe9f77ae9c744fd0` |
-| `packages/test-fixtures/bluebrick/tight-corner.bbm` | Aaron Kimbrell | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/tight-corner.bbm | `ab8fc5496966d8106c72d758139e2f6b41a48a238da067297a06e16524ebfe90` |
-
 ## Compiler wire corpus
 
-The request and reply headers in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus` from the exchanges `crates/brick-compile-wasm/src/wire_corpus.rs` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.
+The request and reply headers in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-corpus` from the exchanges `crates/brick-compile-wasm/src/session_tests/wire_corpus.rs` drives through the compiler. They carry what the compiler read or measured from its inputs: LDraw part headers and library paths, connector records, rolling surfaces and track ends, modified from LDraw by measuring them; the section sizes and connectivity derived from the LDCad Shadow Library; and the project shadow patches.
 
 | Input | Author | License |
 |---|---|---|
 | The LDraw files listed above | each file's author | each file's `!LICENSE` line |
-| LDCad Shadow Library by Roland Melkert and the LDCad Shadow Library contributors, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35, CC BY-SA 4.0 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
-| Brick Railroad shadow patches (tools/asset-pipeline/shadow-patches), CC BY-SA 4.0 | Brick Railroad | CC BY-SA 4.0 |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr`, `packages/test-fixtures/bluebrick/synthetic-yard.bbm` and the parts, models and maps `wire_corpus.rs` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
 
 | File |
@@ -2109,6 +2097,7 @@ The request and reply headers in `packages/test-fixtures/compiler-wire` are writ
 | `packages/test-fixtures/compiler-wire/bake.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
+| `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
@@ -2119,3 +2108,15 @@ The request and reply headers in `packages/test-fixtures/compiler-wire` are writ
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+
+## BlueBrick maps
+
+BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/test-fixtures/bluebrick/sources.json`. Each published map is committed byte for byte as its source holds it at the commit linked, under the licence named, with the full licence text beside it. BlueBrick is © Alban Nanty and free software under GPL-3.0; these maps were saved with it and aren't part of it.
+
+| File | Author | License | License text | Source | SHA-256 |
+|---|---|---|---|---|---|
+| `packages/test-fixtures/bluebrick/fordyce-2026.bbm` | Aaron Kimbrell (ArkLUG) | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/fordyce-2026.bbm | `18c8bb76e4f5ed96e1d9ada7b7d36731953c661b2731e769783b7f2a44811d9d` |
+| `packages/test-fixtures/bluebrick/queue.bbm` | mirabilos (Thorsten Glaser), licensor Deutsche Telekom LLCTO | GPL-2.0 (the repository's COPYING; janz/ is "GPLv2, same as the Linux kernel") | `packages/test-fixtures/bluebrick/licenses/GPL-2.0.txt` | https://github.com/qvest-digital/sch_jens/blob/8a216612cb1ec77eb5346c53bec8ad296d0dcb90/janz/queue.bbm | `686d74bba8ccaf17c92c0529cb9af2cd6a74b572a27ec03f1a1e30bbe8d8abf8` |
+| `packages/test-fixtures/bluebrick/sample_track01.bbm` | Shin Kuboaki | MIT (Copyright (c) 2022 Shin Kuboaki) | `packages/test-fixtures/bluebrick/licenses/MIT-ev3_train.txt` | https://github.com/kuboaki/ev3_train/blob/b935c07e07f831ea5e004dca33aaf3eb769002f5/images/parts_wrk/sample_track01.bbm | `38ec8312f232fdeb7e48881cd71f8040aa4568135d3915fb91165e6a5f597445` |
+| `packages/test-fixtures/bluebrick/synthetic-yard.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811, 53400 and 53401 | `0248d194b504015938b0d5f08303b8e347fef1c70c18a8cabe9f77ae9c744fd0` |
+| `packages/test-fixtures/bluebrick/tight-corner.bbm` | Aaron Kimbrell | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/tight-corner.bbm | `ab8fc5496966d8106c72d758139e2f6b41a48a238da067297a06e16524ebfe90` |

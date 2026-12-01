@@ -38,6 +38,7 @@
     "status": "read"
   },
   "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {"omrAuthoringIdentification":true,"op":"readModel"},
     "segments": {"source":[0,441]}
   }
