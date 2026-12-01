@@ -2073,6 +2073,19 @@ export class Editor implements IEditor, IEditedWorld {
       studio: null,
     } as const;
     if (announced) this.update({ modelImport: importing });
+    try {
+      return await this.adoptImport(file, importing, announced);
+    } catch (error) {
+      if (this.state.modelImport === importing) this.update({ modelImport: null });
+      throw error;
+    }
+  }
+
+  private async adoptImport(
+    file: ImportedFile,
+    importing: ModelImportView,
+    announced: boolean,
+  ): Promise<ModelFileOutcome> {
     const outcome = await this.catalog.addImported(file);
     switch (outcome.kind) {
       case "refused": {
