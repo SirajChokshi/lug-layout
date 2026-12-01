@@ -5,12 +5,16 @@ export interface ISheetTypeface {
   pdfFontName(bold: boolean): string;
   widthMm(text: string, sizeMm: number): number;
   capHeightMm(sizeMm: number): number;
+  ascentMm(sizeMm: number): number;
+  descentMm(sizeMm: number): number;
   fitted(text: string, sizeMm: number, widthMm: number): string;
   wrapped(text: string, sizeMm: number, widthMm: number): ReadonlyArray<string>;
 }
 
 const COURIER_ADVANCE_EM = 0.6;
 const COURIER_CAP_HEIGHT_EM = 0.562;
+const COURIER_ASCENDER_EM = 0.629;
+const COURIER_DESCENDER_EM = 0.157;
 const ELLIPSIS = "…";
 
 function characters(text: string): string[] {
@@ -31,6 +35,14 @@ export class CourierTypeface implements ISheetTypeface {
 
   capHeightMm(sizeMm: number): number {
     return COURIER_CAP_HEIGHT_EM * sizeMm;
+  }
+
+  ascentMm(sizeMm: number): number {
+    return COURIER_ASCENDER_EM * sizeMm;
+  }
+
+  descentMm(sizeMm: number): number {
+    return COURIER_DESCENDER_EM * sizeMm;
   }
 
   fitted(text: string, sizeMm: number, widthMm: number): string {

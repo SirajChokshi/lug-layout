@@ -13,7 +13,7 @@ import {
 import { PdfFile, pdfLiteral, pdfNumber, pdfTextString } from "./pdf/pdf-file.ts";
 import { winAnsi } from "./pdf/win-ansi.ts";
 import type { ISheetWriter, SheetDocument, SheetFile, SheetPage } from "./sheet-document.ts";
-import { PAPER } from "./sheet-paints.ts";
+import { HALO_MM, PAPER } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
 const POINTS_PER_INCH = 72;
@@ -23,7 +23,6 @@ const SCALE_DECIMALS = 10;
 const COLOR_DECIMALS = 4;
 const BYTE = 255;
 const SVG_MITER_LIMIT = 4;
-const HALO_MM = 0.8;
 const ROUND_JOIN = 1;
 const STROKE_TEXT = 1;
 const FILL_TEXT = 0;
