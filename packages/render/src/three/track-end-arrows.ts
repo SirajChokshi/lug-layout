@@ -19,6 +19,7 @@ import {
   type Node,
   type Sphere,
 } from "three/webgpu";
+import { ACCENT_SRGB } from "../design-tokens.ts";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
@@ -41,6 +42,7 @@ const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
   target: 0x1fbf4a,
+  joinable: ACCENT_SRGB,
 };
 const ARROW_RADIUS_LDU = 16;
 const ARROW_LIFT_LDU = 44;
@@ -146,6 +148,7 @@ export class TrackEndArrows {
     open: new Color(TRACK_END_COLORS.open),
     gap: new Color(TRACK_END_COLORS.gap),
     target: new Color(TRACK_END_COLORS.target),
+    joinable: new Color(TRACK_END_COLORS.joinable),
   };
   private markers: ReadonlyArray<TrackEndMarker> = [];
   private arrowCount = 0;

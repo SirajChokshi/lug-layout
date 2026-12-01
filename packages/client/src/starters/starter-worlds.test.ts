@@ -288,6 +288,10 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   async importedFile(): Promise<ImportedFile | undefined> {
     return undefined;
   }
+
+  async importNumbers(): Promise<ReadonlyArray<number>> {
+    return [];
+  }
 }
 
 class MemoryStarterFiles implements IStarterFiles {

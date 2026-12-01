@@ -37,19 +37,24 @@ function catalogItem(
 
 const PLATE = catalogItem("plate", "Baseplate 32 x 32, Green", 32, 32, GREEN);
 const IMPORTED = catalogItem("import:custom", "Custom_yard", 16, 8, null);
+const EDITED: CatalogItemView = {
+  ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
+  numbered: { name: "Custom_yard", number: 2 },
+};
 const MISSING = "import:no-longer-in-the-catalog";
 describe("hotbar view", () => {
-  it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, and marks pinned slots", () => {
+  it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
     const hotbar = hotbarWithPinToggled(
-      [PLATE.id, IMPORTED.id, MISSING].reduce(hotbarWith, EMPTY_HOTBAR),
+      [PLATE.id, IMPORTED.id, EDITED.id, MISSING].reduce(hotbarWith, EMPTY_HOTBAR),
       0,
     );
 
-    expect(hotbarView(hotbar, [PLATE, IMPORTED])).toEqual([
+    expect(hotbarView(hotbar, [PLATE, IMPORTED, EDITED])).toEqual([
       {
         item: PLATE.id,
         label: "Baseplate 32 x 32, Green",
         caption: "Baseplate 32 x 32, Green",
+        captionNumber: null,
         footprint: { studsWide: 32, studsDeep: 32, wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
         pinned: true,
@@ -59,6 +64,17 @@ describe("hotbar view", () => {
         item: IMPORTED.id,
         label: "Custom yard",
         caption: "Custom_yard",
+        captionNumber: null,
+        footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
+        color: null,
+        pinned: false,
+        pinnable: true,
+      },
+      {
+        item: EDITED.id,
+        label: "Custom yard (2)",
+        caption: "Custom_yard",
+        captionNumber: 2,
         footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
         color: null,
         pinned: false,
@@ -68,6 +84,7 @@ describe("hotbar view", () => {
         item: MISSING,
         label: MISSING,
         caption: MISSING,
+        captionNumber: null,
         footprint: null,
         color: null,
         pinned: false,

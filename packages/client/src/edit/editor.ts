@@ -120,6 +120,7 @@ import {
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
+import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   notDrawnItems,
@@ -330,6 +331,7 @@ import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { errorText } from "./error-text.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
+import type { NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
 import {
   FillTool,
@@ -539,6 +541,7 @@ export interface ModelImportView {
   readonly reason: string | null;
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
+  readonly numbered?: NumberedName;
 }
 
 export interface EditorSnapshot
@@ -756,6 +759,10 @@ const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
+
+function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
+  return item.numbered ? { numbered: item.numbered } : {};
+}
 
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
   const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
@@ -2088,7 +2095,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.catalog.placeables().filter((placeable) => placeable !== null);
   }
 
-  async addImportedModel(file: ImportedFile, notice: ModelImportNotice): Promise<ModelFileOutcome> {
+  async addImportedModel(
+    file: LibraryImport,
+    notice: ModelImportNotice,
+  ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
     if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
     const announced = notice === "announce";
@@ -2110,7 +2120,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async adoptImport(
-    file: ImportedFile,
+    file: LibraryImport,
     importing: ModelImportView,
     announced: boolean,
   ): Promise<ModelFileOutcome> {
@@ -2128,7 +2138,12 @@ export class Editor implements IEditor, IEditedWorld {
         const imported = refId === null ? null : this.catalog.placeables()[refId];
         if (imported) await this.connectorTables.load(imported);
         this.remeasureTrains(imported);
-        const reported = { ...importing, report: outcome.report, studio: outcome.studio };
+        const reported = {
+          ...importing,
+          ...listedAs(outcome.item),
+          report: outcome.report,
+          studio: outcome.studio,
+        };
         this.addImportedItem(
           outcome.item,
           outcome.credit,
@@ -2143,7 +2158,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.addImportedItem(
           outcome.item,
           outcome.credit,
-          announced ? { ...importing, status: "checking", item: outcome.item.id } : null,
+          announced
+            ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
+            : null,
         );
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),

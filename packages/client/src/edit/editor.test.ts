@@ -87,7 +87,6 @@ import {
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
-  type ImportedFile,
   type NoteShardV2,
   type TrackRecordV2,
   type WorldArchive,
@@ -101,6 +100,8 @@ import {
   WORLD_REPOSITORY,
   type IWorldLocks,
   type IWorldRepository,
+  type LibraryImport,
+  type StoredImport,
   type WorldLease,
   type StoredWorld,
   type WorldChange,
@@ -1392,6 +1393,7 @@ describe("notes", () => {
     expect(await editor.openWorld(id)).toBe(true);
     const reopened = annotations.records();
     const exported = (await editor.exportWorld()).bytes;
+    expect(await editor.deleteWorld(id)).toBe(true);
     expect(await editor.importWorld(exported)).toBe(true);
     const imported = annotations.records();
     const exportedAgain = (await editor.exportWorld()).bytes;
@@ -2513,7 +2515,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2): its height isn't a whole number of plates from brick-layout.ldr's.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -3091,7 +3093,7 @@ interface MemoryWorld {
 
 class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
-  private readonly imports = new Map<string, ImportedFile>();
+  private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository | null = null) {
@@ -3219,12 +3221,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.planArchives().readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: ImportedFile): Promise<void> {
+  async putImportedFile(file: LibraryImport): Promise<void> {
     this.imports.set(file.sha256, file);
   }
 
-  async importedFile(sha256: string): Promise<ImportedFile | undefined> {
+  async importedFile(sha256: string): Promise<StoredImport | undefined> {
     return this.imports.get(sha256);
+  }
+
+  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
+    return [...this.imports.values()].flatMap((file) => (file.name === name ? [file.number] : []));
   }
 }
 
@@ -5272,6 +5278,65 @@ it("stops showing a builder's import as in progress once it fails, as when the p
     shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
   });
 }, 120_000);
+
+const MY_TRACK_MODULE = "my-track-module.ldr";
+
+function trackModuleIn(color: number): Uint8Array {
+  return moduleFile(MY_TRACK_MODULE, [`1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`]);
+}
+
+function listedLabel(editor: IEditor, id: string): string | undefined {
+  return editor.snapshot().catalog.find((item) => item.id === id)?.label;
+}
+
+it("lists each different file a builder imports under one name as that name with the next free number, and says in the import notice which name it took and why", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const items: string[] = [];
+  for (const color of [2, 4, 1]) {
+    items.push(await importUserFile(editor, MY_TRACK_MODULE, trackModuleIn(color)));
+  }
+  const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
+
+  expect({
+    distinct: new Set(items).size,
+    labels: items.map(listed),
+    notices: notices.notices().map((notice) => notice.text),
+  }).toEqual({
+    distinct: 3,
+    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
+    notices: [
+      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
+    ],
+  });
+}, 120_000);
+
+it("keeps the number each file was listed with when it joined the library, after a reload that opens a world placing only the second file and a re-import of the first", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+  const first = await importUserFile(saving.editor, MY_TRACK_MODULE, trackModuleIn(2));
+  const second = await importUserFile(saving.editor, MY_TRACK_MODULE, trackModuleIn(19));
+  await placer(saving.editor, saving.backend)(second, 0, 0);
+  await vi.waitFor(async () => {
+    expect(repository.storedPlacements()).toBe(1);
+    expect(await repository.importNumbers(MY_TRACK_MODULE)).toHaveLength(2);
+  });
+  const imported = [listedLabel(saving.editor, first), listedLabel(saving.editor, second)];
+
+  const reopened = await startImportingEditor(() => repository);
+  const reloaded = listedLabel(reopened.editor, second);
+  const firstAgain = await importUserFile(reopened.editor, MY_TRACK_MODULE, trackModuleIn(2));
+
+  expect({
+    imported,
+    reloaded,
+    reimported: [firstAgain, listedLabel(reopened.editor, firstAgain)],
+  }).toEqual({
+    imported: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`],
+    reloaded: `${MY_TRACK_MODULE} (2)`,
+    reimported: [first, MY_TRACK_MODULE],
+  });
+}, 240_000);
 
 const MY_TECHNIC_POST = [
   "0 A 1 x 2 Technic brick on a 1 x 2 plate, its hole facing east and west",
@@ -11523,6 +11588,56 @@ it("warns while track is drawn on from a user's own track file, extended or held
     stopTitle: "Stopped short",
     stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
     listedByStop: 1,
+  });
+}, 120_000);
+
+const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
+const BRICK_AHEAD_LDU = 720;
+
+it("marks every open end, a user's own track file's among them, while a straight is held, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(run, 0, 0);
+  const straight = `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`;
+  const shown = () => {
+    backend.aim(...AWAY_FROM_THE_ENDS);
+    editor.pointerMove(0, 0);
+    const marked = backend.trackEnds.map(({ xLdu, zLdu }) => [xLdu, zLdu]);
+    const open = editor.dump().trackEnds.map(({ xLdu, zLdu }) => [xLdu, zLdu]);
+    return {
+      everyEnd:
+        marked.length === open.length &&
+        open.every(([x, z]) => marked.some(([mx, mz]) => mx === x && mz === z)),
+      joinable: backend.trackEnds
+        .filter(({ kind }) => kind === "joinable")
+        .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
+    };
+  };
+
+  editor.chooseItem(straight);
+  const onTheFile = shown();
+  backend.aim(ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const afterLaying = shown();
+  await place(brick, BRICK_AHEAD_LDU, 0);
+  editor.chooseItem(straight);
+  const blocked = shown();
+
+  expect({ onTheFile, afterLaying, blocked }).toEqual({
+    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]] },
+    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]] },
+    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]] },
   });
 }, 120_000);
 
