@@ -3,13 +3,15 @@ mod seats;
 mod shaft;
 mod shapes;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use brick_compile::connect::{axial_offset, EngagedOffsets, FacePose, Mate};
 use brick_layout::connector_words::{decode, CONNECTOR_WORDS_FORMAT};
 use brick_layout::{
-    Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PartKey, PlacedFace,
-    PlacementId, PluginRefusal, Probes, Proposals, Region, UnmetJoin, Verdict, WorldView,
+    Axis, Bridge, Completion, ConnectorId, Gender, HeldView, LayoutPlugin, Orientation, PartKey,
+    PlacedFace, PlacementId, PluginRefusal, Probes, Proposals, Region, ShapeId, UnmetJoin, Verdict,
+    WorldView,
 };
 use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
@@ -19,7 +21,7 @@ pub use seats::{centred_seat, seats, Centred, Seat};
 pub use shaft::{shaft, PinFace, Shaft, ShaftPair};
 pub use shapes::{Snap, Snaps};
 
-use shaft::{dimension, reach};
+use shaft::{across, dimension, reach};
 
 pub const PINS: PluginId = PluginId::new("pins");
 pub const DESCRIPTOR: Descriptor = Descriptor::new(PINS, CONNECTOR_WORDS_FORMAT);
@@ -43,10 +45,32 @@ struct Hole {
     snap: Snap,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PartHoles {
+    holes: Vec<PinFace>,
+    males: Vec<Vec<PinFace>>,
+}
+
+#[derive(Default)]
+struct WorldShapes {
+    mapped: usize,
+    missing: Vec<Snap>,
+    local_of: FxHashMap<ShapeId, Snap>,
+}
+
+#[derive(Default)]
+struct Scratch {
+    region: Vec<PlacedFace>,
+    line: Vec<PlacedFace>,
+}
+
 #[derive(Default)]
 pub struct Pins {
     snaps: Snaps,
     loaded: BTreeSet<PartKey>,
+    part_holes: FxHashMap<PartKey, PartHoles>,
+    world_shapes: RefCell<WorldShapes>,
+    scratch: RefCell<Scratch>,
     holes: BTreeSet<Snap>,
     males: BTreeSet<Snap>,
     shaft_males: BTreeSet<Snap>,
@@ -124,8 +148,22 @@ impl Pins {
         }
     }
 
-    fn snap_of(&self, world: &WorldView<'_>, face: &PlacedFace) -> Option<Snap> {
-        self.snaps.find(world.shapes.get(face.shape)?)
+    fn sync(&self, world: &WorldView<'_>) {
+        let mut map = self.world_shapes.borrow_mut();
+        let WorldShapes {
+            mapped,
+            missing,
+            local_of,
+        } = &mut *map;
+        missing.extend((*mapped..self.snaps.count()).map(|k| Snap(k as u32)));
+        *mapped = self.snaps.count();
+        missing.retain(|&snap| match world.shapes.find(self.snaps.shape(snap)) {
+            Some(id) => {
+                local_of.insert(id, snap);
+                false
+            }
+            None => true,
+        });
     }
 
     fn engages(&self, male: Snap, hole: Snap, male_pose: FacePose, hole_pose: FacePose) -> bool {
@@ -138,13 +176,21 @@ impl Pins {
         })
     }
 
-    fn occupied(&self, world: &WorldView<'_>, hole: &Hole, scratch: &mut Vec<PlacedFace>) -> bool {
-        let line = along_line(hole.face.axis, hole.face.origin, self.longest_male);
-        world.connectors.in_region(&line, scratch);
+    fn occupied(
+        &self,
+        world: &WorldView<'_>,
+        local: &FxHashMap<ShapeId, Snap>,
+        hole: &Hole,
+        held_males: &[PlacedFace],
+        line: &mut Vec<PlacedFace>,
+    ) -> bool {
+        let skip = world.held.as_ref().map(|held| held.placement);
+        let along = along_line(hole.face.axis, hole.face.origin, self.longest_male);
+        world.connectors.in_region(&along, line);
         let hole_pose = pose_of(hole.face.axis, hole.face.origin);
-        scratch.iter().any(|placed| {
+        let engages = |placed: &PlacedFace| {
             placed.gender == Gender::Male
-                && self.snap_of(world, placed).is_some_and(|male| {
+                && local.get(&placed.shape).is_some_and(|&male| {
                     self.engages(
                         male,
                         hole.snap,
@@ -152,7 +198,120 @@ impl Pins {
                         hole_pose,
                     )
                 })
-        })
+        };
+        line.iter()
+            .filter(|placed| Some(placed.placement) != skip)
+            .any(engages)
+            || held_males.iter().any(|male| {
+                self.engages(
+                    Snap(male.shape.0),
+                    hole.snap,
+                    pose_of(male.axis, male.origin),
+                    hole_pose,
+                )
+            })
+    }
+
+    fn placed_holes(
+        &self,
+        local: &FxHashMap<ShapeId, Snap>,
+        faces: &[PlacedFace],
+        skip: Option<PlacementId>,
+    ) -> Vec<Hole> {
+        faces
+            .iter()
+            .filter(|face| face.gender == Gender::Female && Some(face.placement) != skip)
+            .filter_map(|face| {
+                let snap = *local.get(&face.shape)?;
+                self.holes
+                    .contains(&snap)
+                    .then_some(Hole { face: *face, snap })
+            })
+            .collect()
+    }
+
+    fn lined_up(holes: &mut [Hole], with: Option<PlacementId>) -> Vec<(Hole, Hole)> {
+        holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
+        let mut pairs = Vec::new();
+        let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
+        for (k, first) in holes.iter().enumerate() {
+            for second in holes[k + 1..]
+                .iter()
+                .take_while(|other| other.face.origin == first.face.origin)
+            {
+                let facing = second.face.axis == first.face.axis.opposite();
+                let involved = with.is_none_or(|placement| {
+                    first.face.placement == placement || second.face.placement == placement
+                });
+                if !facing || !involved || second.face.placement == first.face.placement {
+                    continue;
+                }
+                let joins = [
+                    (first.face.placement, first.face.connector),
+                    (second.face.placement, second.face.connector),
+                ];
+                if joins.iter().any(|join| claimed.contains(join)) {
+                    continue;
+                }
+                claimed.extend(joins);
+                pairs.push((*first, *second));
+            }
+        }
+        pairs
+    }
+
+    fn held_faces(held: &HeldView<'_>, faces: &[PinFace]) -> Vec<PlacedFace> {
+        faces
+            .iter()
+            .map(|face| {
+                let (x, y, z) = held
+                    .pose
+                    .place((face.origin[0], face.origin[1], face.origin[2]));
+                PlacedFace {
+                    placement: held.placement,
+                    connector: face.connector,
+                    gender: face.gender,
+                    axis: face.axis.turned(held.pose.turn),
+                    origin: [x, y, z],
+                    shape: ShapeId(face.snap.0),
+                }
+            })
+            .collect()
+    }
+
+    fn offer(
+        &self,
+        world: &WorldView<'_>,
+        first: &Hole,
+        second: &Hole,
+        out: &mut Proposals,
+        probes: &mut Probes,
+    ) {
+        let joins = [
+            (first.face.placement, first.face.connector),
+            (second.face.placement, second.face.connector),
+        ];
+        let before = out.completions.len();
+        for (&part, candidate) in &self.candidates {
+            probes.pairs_tested += 1;
+            let Some(fit) = self.fit(candidate, first.snap, second.snap) else {
+                continue;
+            };
+            let (orientation, origin) = Self::seated_at(candidate, fit, &first.face);
+            let completion =
+                Completion::at(part, origin, orientation, joins, Self::rank(candidate, fit));
+            if world
+                .collide
+                .collides(part, completion.pose, completion.frame)
+                == Verdict::Blocked
+            {
+                continue;
+            }
+            out.completions.push(completion);
+        }
+        if out.completions.len() == before {
+            out.unmet.push(UnmetJoin { joins });
+        }
     }
 
     fn fit(&self, candidate: &Candidate, first: Snap, second: Snap) -> Option<Fit> {
@@ -185,43 +344,6 @@ impl Pins {
         )
     }
 
-    fn lined_up(&self, world: &WorldView<'_>, faces: &[PlacedFace]) -> Vec<(Hole, Hole)> {
-        let mut holes: Vec<Hole> = faces
-            .iter()
-            .filter(|face| face.gender == Gender::Female)
-            .filter_map(|face| {
-                let snap = self.snap_of(world, face)?;
-                self.holes
-                    .contains(&snap)
-                    .then_some(Hole { face: *face, snap })
-            })
-            .collect();
-        holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
-        let mut pairs = Vec::new();
-        let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
-        for (k, first) in holes.iter().enumerate() {
-            for second in holes[k + 1..]
-                .iter()
-                .take_while(|other| other.face.origin == first.face.origin)
-            {
-                let facing = second.face.axis == first.face.axis.opposite();
-                if !facing || second.face.placement == first.face.placement {
-                    continue;
-                }
-                let joins = [
-                    (first.face.placement, first.face.connector),
-                    (second.face.placement, second.face.connector),
-                ];
-                if joins.iter().any(|join| claimed.contains(join)) {
-                    continue;
-                }
-                claimed.extend(joins);
-                pairs.push((*first, *second));
-            }
-        }
-        pairs
-    }
-
     fn rank(candidate: &Candidate, fit: Fit) -> [i32; 4] {
         [candidate.shaft.extent, fit.centred.off_centre, 0, 0]
     }
@@ -243,6 +365,7 @@ impl LayoutPlugin for Pins {
                 .intern(&face.shape)
                 .map_err(|_| PluginRefusal(UNREADABLE_SHAPE))?;
             faces.push(PinFace {
+                connector: face.connector,
                 gender: face.gender,
                 axis: face.axis,
                 origin: face.origin,
@@ -251,10 +374,26 @@ impl LayoutPlugin for Pins {
         }
         self.unload(part);
         self.loaded.insert(part);
+        let mut own = PartHoles::default();
         for face in &faces {
             if face.gender == Gender::Female && is_pin_hole(self.snaps.shape(face.snap)) {
                 self.learn_hole(face.snap);
+                own.holes.push(*face);
+                own.males.push(
+                    faces
+                        .iter()
+                        .filter(|male| {
+                            male.gender == Gender::Male
+                                && dimension(male.axis) == dimension(face.axis)
+                                && across(male.axis, male.origin) == across(face.axis, face.origin)
+                        })
+                        .copied()
+                        .collect(),
+                );
             }
+        }
+        if !own.holes.is_empty() {
+            self.part_holes.insert(part, own);
         }
         for face in &faces {
             if face.gender == Gender::Male {
@@ -278,6 +417,7 @@ impl LayoutPlugin for Pins {
 
     fn unload(&mut self, part: PartKey) {
         self.loaded.remove(&part);
+        self.part_holes.remove(&part);
         self.candidates.remove(&part);
     }
 
@@ -294,41 +434,66 @@ impl Bridge for Pins {
         out: &mut Proposals,
         probes: &mut Probes,
     ) {
-        let mut faces = Vec::new();
-        world.connectors.in_region(&near, &mut faces);
-        probes.faces_visited += faces.len() as u32;
-        let mut scratch = Vec::new();
-        for (first, second) in self.lined_up(world, &faces) {
-            if self.occupied(world, &first, &mut scratch)
-                || self.occupied(world, &second, &mut scratch)
+        self.sync(world);
+        let map = self.world_shapes.borrow();
+        let local = &map.local_of;
+        let mut scratch = self.scratch.borrow_mut();
+        let Scratch { region, line } = &mut *scratch;
+        let (mut holes, held_males) = match world.held.as_ref() {
+            Some(held) => {
+                let Some(part) = self.part_holes.get(&held.part) else {
+                    return;
+                };
+                let mut holes = Vec::new();
+                for (own, males) in Self::held_faces(held, &part.holes)
+                    .into_iter()
+                    .zip(&part.males)
+                {
+                    if !near.contains(own.origin) {
+                        continue;
+                    }
+                    let at = Region {
+                        min: own.origin,
+                        max: own.origin,
+                    };
+                    world.connectors.in_region(&at, region);
+                    probes.faces_visited += region.len() as u32 + 1;
+                    let facing = self.placed_holes(local, region, Some(held.placement));
+                    if facing.is_empty() {
+                        continue;
+                    }
+                    holes.push((
+                        Hole {
+                            face: own,
+                            snap: Snap(own.shape.0),
+                        },
+                        Self::held_faces(held, males),
+                    ));
+                    holes.extend(facing.into_iter().map(|hole| (hole, Vec::new())));
+                }
+                let males: Vec<PlacedFace> = holes
+                    .iter()
+                    .flat_map(|(_, males)| males.iter().copied())
+                    .collect();
+                (
+                    holes.into_iter().map(|(hole, _)| hole).collect::<Vec<_>>(),
+                    males,
+                )
+            }
+            None => {
+                world.connectors.in_region(&near, region);
+                probes.faces_visited += region.len() as u32;
+                (self.placed_holes(local, region, None), Vec::new())
+            }
+        };
+        let with = world.held.as_ref().map(|held| held.placement);
+        for (first, second) in Self::lined_up(&mut holes, with) {
+            if self.occupied(world, local, &first, &held_males, line)
+                || self.occupied(world, local, &second, &held_males, line)
             {
                 continue;
             }
-            let joins = [
-                (first.face.placement, first.face.connector),
-                (second.face.placement, second.face.connector),
-            ];
-            let before = out.completions.len();
-            for (&part, candidate) in &self.candidates {
-                probes.pairs_tested += 1;
-                let Some(fit) = self.fit(candidate, first.snap, second.snap) else {
-                    continue;
-                };
-                let (orientation, origin) = Self::seated_at(candidate, fit, &first.face);
-                let completion =
-                    Completion::at(part, origin, orientation, joins, Self::rank(candidate, fit));
-                if world
-                    .collide
-                    .collides(part, completion.pose, completion.frame)
-                    == Verdict::Blocked
-                {
-                    continue;
-                }
-                out.completions.push(completion);
-            }
-            if out.completions.len() == before {
-                out.unmet.push(UnmetJoin { joins });
-            }
+            self.offer(world, &first, &second, out, probes);
         }
     }
 }

@@ -19,15 +19,23 @@ const { values } = parseArgs({
 const Word = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(HIGH_WORD - 1));
 const Whole = v.pipe(v.number(), v.integer());
 const Triple = v.tuple([Whole, Whole, Whole]);
+const Placement = v.object({
+  placement: Word,
+  part: Whole,
+  x: Whole,
+  z: Whole,
+  yPlates: Whole,
+  rot: Word,
+});
 const ParityCase = v.object({
   name: v.string(),
   parts: v.array(v.object({ key: Whole, words: v.array(Word) })),
-  placements: v.array(
-    v.object({ placement: Word, part: Whole, x: Whole, z: Whole, yPlates: Whole, rot: Word }),
-  ),
+  placements: v.array(Placement),
+  held: v.nullable(Placement),
   near: v.object({ min: Triple, max: Triple }),
   out: v.array(Word),
 });
+const ParityRun = v.object({ protocol: Word, cases: v.array(ParityCase) });
 type ParityCase = v.InferOutput<typeof ParityCase>;
 
 type Call = (...args: number[]) => number;
@@ -98,8 +106,12 @@ function halves(key: number): [number, number] {
   return [key % HIGH_WORD, Math.floor(key / HIGH_WORD)];
 }
 
-async function throughWasm(entry: ParityCase): Promise<Uint32Array> {
+async function throughWasm(entry: ParityCase, protocol: number): Promise<Uint32Array> {
   const layout = await RawLayout.open(values.wasm);
+  const speaks = layout.call("brr_layout_protocol");
+  if (speaks !== protocol) {
+    throw new Error(`the layout module speaks protocol ${speaks}, and the native run ${protocol}`);
+  }
   const plugins = layout.plugins();
   if (!plugins.some((plugin) => plugin.id === "pins")) {
     throw new Error("the layout module doesn't register pins");
@@ -138,7 +150,20 @@ async function throughWasm(entry: ParityCase): Promise<Uint32Array> {
     if (status !== 0)
       throw new Error(`${entry.name}: placement ${placed.placement} answered ${status}`);
   }
-  const completions = layout.call("brr_layout_propose", ...entry.near.min, ...entry.near.max);
+  const held = entry.held;
+  const completions = held
+    ? layout.call(
+        "brr_layout_propose_held",
+        held.placement,
+        ...halves(held.part),
+        held.x,
+        held.z,
+        held.yPlates,
+        held.rot,
+        ...entry.near.min,
+        ...entry.near.max,
+      )
+    : layout.call("brr_layout_propose", ...entry.near.min, ...entry.near.max);
   if (completions < 0) throw new Error(`${entry.name}: propose answered ${completions}`);
   return layout.out();
 }
@@ -151,11 +176,11 @@ function firstDifference(a: ArrayLike<number>, b: ArrayLike<number>): number {
 
 const run = spawnSync(values.native, ["--root", values.root], { maxBuffer: 1 << 28 });
 if (run.status !== 0) throw new Error(`pins-parity failed: ${run.stderr.toString()}`);
-const entries = v.parse(v.array(ParityCase), JSON.parse(run.stdout.toString()));
+const { protocol, cases: entries } = v.parse(ParityRun, JSON.parse(run.stdout.toString()));
 let different = 0;
 let words = 0;
 for (const entry of entries) {
-  const fromWasm = await throughWasm(entry);
+  const fromWasm = await throughWasm(entry, protocol);
   const at = firstDifference(entry.out, fromWasm);
   words += entry.out.length;
   if (at >= 0) different++;
@@ -163,5 +188,7 @@ for (const entry of entries) {
     `${at < 0 ? "same" : `DIFFERENT at word ${at}`}  ${entry.name}: ${entry.out[0] ?? 0} completions, ${entry.out[1] ?? 0} unmet, ${entry.out.length} words\n`,
   );
 }
-process.stdout.write(`${entries.length} cases, ${words} words, ${different} different\n`);
+process.stdout.write(
+  `protocol ${protocol}: ${entries.length} cases, ${words} words, ${different} different\n`,
+);
 if (different > 0) process.exitCode = 1;

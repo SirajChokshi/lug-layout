@@ -33,6 +33,7 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-layout",
+ "brick-layout-wasm",
  "lug-engine",
  "serde_json",
 ]

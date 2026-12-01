@@ -9,9 +9,9 @@ use brick_compile_cli::layout_inputs;
 use brick_layout::bridge::Unchecked;
 use brick_layout::connector_words::CONNECTOR_WORDS_FORMAT;
 use brick_layout::{
-    Axis, Bridge, Collide, Completion, ConnectorId, Gender, LatticePose, LayoutPlugin,
-    LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, Region, Shape, World,
-    WorldView,
+    Axis, Bridge, Collide, Completion, ConnectorId, Gender, Held, HeldView, LatticePose,
+    LayoutPlugin, LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, Region,
+    Shape, World, WorldView,
 };
 use brick_pins::Pins;
 use brick_plugin::Registry;
@@ -117,48 +117,71 @@ impl Scene {
             .expect("the part is loaded and the placement new");
     }
 
-    pub fn unplace(&mut self, placement: u32) {
-        self.world
-            .unplace(PlacementId(placement))
-            .expect("the placement exists");
-    }
-
-    pub fn near(&self, placement: u32) -> Region {
-        let mut faces = Vec::new();
-        self.world
-            .connectors()
-            .of(PlacementId(placement), &mut faces);
+    pub fn near(&self, part: PartKey, pose: LatticePose) -> Region {
         let mut min = [i32::MAX; 3];
         let mut max = [i32::MIN; 3];
-        for face in &faces {
-            for k in 0..3 {
-                min[k] = min[k].min(face.origin[k] - NEAR_MARGIN);
-                max[k] = max[k].max(face.origin[k] + NEAR_MARGIN);
+        for face in self.world.faces(part).expect("the held part is loaded") {
+            let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
+            for (k, at) in [x, y, z].into_iter().enumerate() {
+                min[k] = min[k].min(at - NEAR_MARGIN);
+                max[k] = max[k].max(at + NEAR_MARGIN);
             }
         }
         Region { min, max }
     }
 
-    pub fn propose(&self, held: u32) -> (Proposals, Probes) {
-        self.propose_among(held, &Unchecked)
+    pub fn hold(&self, held: Held) -> (Proposals, Probes) {
+        self.hold_among(held, &Unchecked)
     }
 
-    pub fn propose_among(&self, held: u32, collide: &dyn Collide) -> (Proposals, Probes) {
+    pub fn hold_among(&self, held: Held, collide: &dyn Collide) -> (Proposals, Probes) {
         let mut out = Proposals::default();
         let mut probes = Probes::default();
         let view = WorldView {
             connectors: self.world.connectors(),
             shapes: self.world.shapes(),
+            held: Some(HeldView {
+                placement: held.placement,
+                part: held.part,
+                faces: self
+                    .world
+                    .faces(held.part)
+                    .expect("the held part is loaded"),
+                pose: held.pose,
+            }),
             collide,
             support: &Unchecked,
         };
-        self.pins
-            .propose(&view, self.near(held), &mut out, &mut probes);
+        self.pins.propose(
+            &view,
+            self.near(held.part, held.pose),
+            &mut out,
+            &mut probes,
+        );
         out.settle();
         (out, probes)
     }
 
-    pub fn propose_through_registry(&self, held: u32) -> Proposals {
+    pub fn propose_placed(&self, held: Held) -> Proposals {
+        let mut out = Proposals::default();
+        let view = WorldView {
+            connectors: self.world.connectors(),
+            shapes: self.world.shapes(),
+            held: None,
+            collide: &Unchecked,
+            support: &Unchecked,
+        };
+        self.pins.propose(
+            &view,
+            self.near(held.part, held.pose),
+            &mut out,
+            &mut Probes::default(),
+        );
+        out.settle();
+        out
+    }
+
+    pub fn hold_through_registry(&self, held: Held) -> Proposals {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
         registry.add(Box::new(Pins::new())).expect("pins registers");
         let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
@@ -168,22 +191,37 @@ impl Scene {
                 .expect("pins admits its own format");
         }
         let mut out = Proposals::default();
-        let mut probes = Probes::default();
         self.world
-            .propose(&plugins, self.near(held), &mut out, &mut probes);
+            .propose_held(
+                &plugins,
+                held,
+                self.near(held.part, held.pose),
+                &mut out,
+                &mut Probes::default(),
+            )
+            .expect("the held part is loaded");
         out
     }
 
-    fn placed_face(&self, placement: PlacementId, connector: ConnectorId) -> PlacedFace {
+    fn face_at(&self, placement: PlacementId, connector: ConnectorId, held: Held) -> PlacedFace {
         let mut faces = Vec::new();
         self.world.connectors().of(placement, &mut faces);
+        if placement == held.placement {
+            faces = self
+                .world
+                .faces(held.part)
+                .expect("the held part is loaded")
+                .iter()
+                .map(|face| PlacedFace::posed(held.placement, held.pose, face))
+                .collect();
+        }
         *faces
             .iter()
             .find(|face| face.connector == connector)
-            .expect("a joined face is placed")
+            .expect("a joined face is placed or held")
     }
 
-    pub fn engages_both_holes(&self, completion: &Completion) -> bool {
+    pub fn engages_both_holes(&self, completion: &Completion, held: Held) -> bool {
         let shapes = self.world.shapes();
         let origin = completion.origin();
         let pin: Vec<(Gender, FacePose, SnapShape)> = self
@@ -205,7 +243,7 @@ impl Scene {
             })
             .collect();
         completion.joins.iter().all(|&(placement, connector)| {
-            let hole = self.placed_face(placement, connector);
+            let hole = self.face_at(placement, connector, held);
             let hole_shape = snap_shape(shapes.get(hole.shape).expect("an interned shape"));
             pin.iter().any(|(gender, pose, shape)| {
                 engaged_offset(

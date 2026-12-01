@@ -1,10 +1,11 @@
 use brick_compile::identify::SIXTEENTHS_PER_LDU;
-use brick_layout::{Axis, Gender};
+use brick_layout::{Axis, ConnectorId, Gender};
 
 use crate::shapes::{Snap, Snaps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinFace {
+    pub connector: ConnectorId,
     pub gender: Gender,
     pub axis: Axis,
     pub origin: [i32; 3],
@@ -36,7 +37,7 @@ pub fn sign(axis: Axis) -> i32 {
     }
 }
 
-fn across(axis: Axis, at: [i32; 3]) -> [i32; 2] {
+pub fn across(axis: Axis, at: [i32; 3]) -> [i32; 2] {
     let d = dimension(axis);
     [at[(d + 1) % 3], at[(d + 2) % 3]]
 }

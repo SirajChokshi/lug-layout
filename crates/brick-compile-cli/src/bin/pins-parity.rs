@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use brick_compile::connect::MatingFace;
 use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_words};
 use brick_layout::{
-    LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals, QuarterTurn, Region, World,
+    Held, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals, QuarterTurn, Region,
+    World,
 };
 use serde_json::{json, Value};
 
@@ -24,6 +25,7 @@ struct Case {
     skip: &'static [&'static str],
     extra: &'static [&'static str],
     placed: Vec<(u32, &'static str, LatticePose)>,
+    held: Option<(u32, &'static str, LatticePose)>,
 }
 
 fn upright(x: i32, z: i32, y_plates: i32) -> LatticePose {
@@ -53,6 +55,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
             skip: &[],
             extra: &[],
             placed: pair("custom", upright(0, 80, 0)),
+            held: None,
         },
         Case {
             name: "custom pair, both turned a quarter",
@@ -63,6 +66,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
                 (PLACED, "custom", turned(QuarterTurn::R90, 0, 0)),
                 (HELD, "custom", turned(QuarterTurn::R90, 0, 80)),
             ],
+            held: None,
         },
         Case {
             name: "custom pair with only 3673 loaded",
@@ -70,6 +74,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
             skip: &["2780.dat"],
             extra: &[],
             placed: pair("custom", upright(0, 80, 0)),
+            held: None,
         },
         Case {
             name: "custom pair with no pin loaded",
@@ -77,6 +82,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
             skip: &["2780.dat", "3673.dat"],
             extra: &[],
             placed: pair("custom", upright(0, 80, 0)),
+            held: None,
         },
         Case {
             name: "official MILS module behind its copy",
@@ -84,6 +90,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
             skip: &[],
             extra: &[],
             placed: pair("official", upright(0, 640, 0)),
+            held: None,
         },
         Case {
             name: "official MILS module beside its copy",
@@ -91,6 +98,7 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
             skip: &[],
             extra: &[],
             placed: pair("official", upright(640, 0, 0)),
+            held: None,
         },
         Case {
             name: "synthetic pair across vertical holes",
@@ -104,6 +112,61 @@ fn cases(root: &Path) -> Result<Vec<Case>, String> {
                 (PLACED, "lower", upright(0, 0, 0)),
                 (HELD, "upper", upright(0, 0, 2)),
             ],
+            held: None,
+        },
+        Case {
+            name: "custom module held beside its copy",
+            models: models("custom", &custom),
+            skip: &[],
+            extra: &[],
+            placed: vec![(PLACED, "custom", upright(0, 0, 0))],
+            held: Some((HELD, "custom", upright(0, 80, 0))),
+        },
+        Case {
+            name: "custom module held, both turned a quarter",
+            models: models("custom", &custom),
+            skip: &[],
+            extra: &[],
+            placed: vec![(PLACED, "custom", turned(QuarterTurn::R90, 0, 0))],
+            held: Some((HELD, "custom", turned(QuarterTurn::R90, 0, 80))),
+        },
+        Case {
+            name: "custom module moved while still placed",
+            models: models("custom", &custom),
+            skip: &[],
+            extra: &[],
+            placed: vec![
+                (PLACED, "custom", upright(0, 0, 0)),
+                (HELD, "custom", upright(0, -80, 0)),
+            ],
+            held: Some((HELD, "custom", upright(0, 80, 0))),
+        },
+        Case {
+            name: "official MILS module held behind its copy",
+            models: models("official", &official),
+            skip: &[],
+            extra: &[],
+            placed: vec![(PLACED, "official", upright(0, 0, 0))],
+            held: Some((HELD, "official", upright(0, 640, 0))),
+        },
+        Case {
+            name: "official MILS module held beside its copy",
+            models: models("official", &official),
+            skip: &[],
+            extra: &[],
+            placed: vec![(PLACED, "official", upright(0, 0, 0))],
+            held: Some((HELD, "official", upright(640, 0, 0))),
+        },
+        Case {
+            name: "synthetic module held above vertical holes",
+            models: vec![
+                ("lower", SIDEWAYS_LOWER.to_string()),
+                ("upper", SIDEWAYS_UPPER.to_string()),
+            ],
+            skip: &[],
+            extra: &["2780.dat"],
+            placed: vec![(PLACED, "lower", upright(0, 0, 0))],
+            held: Some((HELD, "upper", upright(0, 0, 2))),
         },
     ])
 }
@@ -214,14 +277,44 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
             "rot": pose.turn.index(),
         }));
     }
-    let &(_, held_model, held_pose) = case.placed.last().ok_or("a case holds a model")?;
+    let &(held_placement, held_model, held_pose) = case
+        .held
+        .as_ref()
+        .or(case.placed.last())
+        .ok_or("a case holds a model")?;
     let region = near(&faces[held_model], held_pose);
     let mut proposals = Proposals::default();
-    world.propose(&plugins, region, &mut proposals, &mut Probes::default());
+    let held = case.held.map(|_| {
+        json!({
+            "placement": held_placement,
+            "part": keys[held_model],
+            "x": held_pose.x,
+            "z": held_pose.z,
+            "yPlates": held_pose.y_plates,
+            "rot": held_pose.turn.index(),
+        })
+    });
+    match case.held {
+        Some(_) => world
+            .propose_held(
+                &plugins,
+                Held {
+                    placement: PlacementId(held_placement),
+                    part: PartKey(keys[held_model]),
+                    pose: held_pose,
+                },
+                region,
+                &mut proposals,
+                &mut Probes::default(),
+            )
+            .map_err(|error| format!("{error:?}"))?,
+        None => world.propose(&plugins, region, &mut proposals, &mut Probes::default()),
+    }
     Ok(json!({
         "name": case.name,
         "parts": loads.iter().map(|(key, words)| json!({ "key": key, "words": words })).collect::<Vec<_>>(),
         "placements": placements,
+        "held": held,
         "near": { "min": region.min, "max": region.max },
         "out": out_words(&proposals),
     }))
@@ -242,7 +335,10 @@ fn main() -> ExitCode {
     });
     match result {
         Ok(cases) => {
-            println!("{}", Value::Array(cases));
+            println!(
+                "{}",
+                json!({ "protocol": brick_layout_wasm::PROTOCOL, "cases": cases })
+            );
             ExitCode::SUCCESS
         }
         Err(error) => {
