@@ -144,6 +144,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, readOnly } = snapshot;
@@ -184,6 +185,18 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
     void file
       .arrayBuffer()
       .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         input.value = "";
       });
@@ -295,6 +308,23 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           accept=".zip,application/zip"
           aria-label="Import a .brr.zip world"
           onChange={onImport}
+        />
+        <button
+          type="button"
+          data-action="add-to-world"
+          disabled={!ready || readOnly}
+          title="Hold a member's world or plan file under the cursor to place it here"
+          onClick={() => addInput.current?.click()}
+        >
+          Add to this world
+        </button>
+        <input
+          ref={addInput}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
+          onChange={onAdd}
         />
         <button
           type="button"

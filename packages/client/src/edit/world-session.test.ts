@@ -232,6 +232,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  itemLabel(): string | null {
+    return null;
+  }
+
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
   }

@@ -1707,6 +1707,7 @@ export class Editor implements IEditor, IEditedWorld {
     worlds: [],
     kits: [],
     fileError: null,
+    fileNote: null,
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
@@ -6114,6 +6115,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+    const refs = new Set(shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)));
+    await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return stored.issues;
     const { models, pieces } = stored.value;
@@ -6128,6 +6131,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.chooseItem(null);
     this.holdCopied({ models, pieces, pivot }, name);
     return [];
+  }
+
+  itemLabel(ref: string, color: number): string | null {
+    const target = this.catalog.resolveRef(ref, color);
+    return target === null ? null : (this.catalogItems[target.refId]?.label ?? null);
   }
 
   private holdCopied(copied: Copied, kitName: string | null): void {
@@ -7688,6 +7696,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   openPlan(bytes: Uint8Array): Promise<boolean> {
     return this.session.openPlan(bytes);
+  }
+
+  addToWorld(file: ModelFileInput): Promise<boolean> {
+    return this.session.addToWorld(file);
   }
 
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {
