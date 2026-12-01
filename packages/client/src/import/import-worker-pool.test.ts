@@ -165,6 +165,12 @@ it("rejects the import in flight when the primary crashes, and runs the next one
   await expect(nextImport).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
+function described(error: unknown): string {
+  if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
+  if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
+  return error instanceof Error ? `other ${error.message}` : String(error);
+}
+
 it("rejects an import the worker failed because the part library didn't answer or didn't serve a part as that, naming the part, and any other failure with its message", async () => {
   const { pool, primary } = poolOfFakes();
   let sent = 0;
@@ -174,11 +180,6 @@ it("rejects an import the worker failed because the part library didn't answer o
     await vi.waitFor(() => expect(primary().imports()).toHaveLength(sent));
     primary().answer(primary().imports()[sent - 1] as Sent, reply);
     return running.catch((error: unknown) => error);
-  };
-  const described = (error: unknown): string => {
-    if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
-    if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
-    return error instanceof Error ? `other ${error.message}` : String(error);
   };
 
   const failures = [

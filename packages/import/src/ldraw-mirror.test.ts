@@ -88,23 +88,25 @@ it("with the library's listing, fetches only the listed path of each reference, 
   });
 });
 
+function answering(status: number): FetchFunction {
+  return async () => new Response(status === 200 ? "0 Brick 2 x 4\n" : null, { status });
+}
+
+function outcome(mirror: LdrawMirror): Promise<string> {
+  return mirror.file("parts/3001.dat").then(
+    () => "read",
+    (error: unknown) => {
+      if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
+      if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
+      throw error;
+    },
+  );
+}
+
 it("takes a listed file the mirror doesn't serve as the library failing, and a listing it can't read as no answer", async () => {
-  const answering =
-    (status: number): FetchFunction =>
-    async () =>
-      new Response(status === 200 ? "0 Brick 2 x 4\n" : null, { status });
   const unreadable: ILibraryListing = {
     read: () => Promise.reject(new Error("GET standard/library-files.json failed with 503")),
   };
-  const outcome = (mirror: LdrawMirror): Promise<string> =>
-    mirror.file("parts/3001.dat").then(
-      () => "read",
-      (error: unknown) => {
-        if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
-        if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
-        throw error;
-      },
-    );
 
   expect(
     await Promise.all([
