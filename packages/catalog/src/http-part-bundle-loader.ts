@@ -773,6 +773,7 @@ function studPrimitiveNamesOf(index: Pick<BundleIndex, "studPrimitives">): Reado
 }
 
 function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>): PartShapeRecord {
+  const cells = shape.cells ? modelCells(shape.cells, shape.id) : null;
   return {
     id: shape.id,
     title: shape.title,
@@ -787,6 +788,7 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     rolling: shape.rolling ?? null,
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
+    ...(cells ? { cells } : {}),
   };
 }
 

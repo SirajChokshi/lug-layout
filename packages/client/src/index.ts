@@ -134,6 +134,7 @@ export type {
   StudioReport,
 } from "@brr/import";
 export type {
+  CouplerEnd,
   GearBox,
   GearCoupler,
   GearModelView,

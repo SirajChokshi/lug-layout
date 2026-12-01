@@ -729,8 +729,9 @@ it("starts with a stud-less set in the bundle, leaving it out of the catalog and
 
 const LOCOMOTIVE = "omr:10133-1";
 const LOCOMOTIVE_LABEL = "10133-1 Burlington Northern Santa Fe Locomotive (2004)";
+const LOCOMOTIVE_NAME = "10133-1 Burlington Northern Santa Fe Locomotive";
 const CABOOSE = "omr:10014-1";
-const CABOOSE_LABEL = "10014-1 Caboose (2001)";
+const CABOOSE_NAME = "10014-1 Caboose";
 const MY_OWN_TRAIN = "omr:10205-1";
 const DRAG_STEPS = 8;
 const TRAIN_SPEED_LDU_PER_S = 200;
@@ -915,8 +916,8 @@ it("seats a held train on the rails of a hand-drawn oval where the cursor points
   expect(farSide).toMatchObject({ placements: 0, refusedClicks: 0 });
   expect(awayFromRails).toMatchObject({ placements: 1, refusedClicks: 0 });
   expect(editor.snapshot().trains.map((train) => [train.label, train.onRails])).toEqual([
-    [`${CABOOSE_LABEL} + ${LOCOMOTIVE_LABEL}`, true],
-    [CABOOSE_LABEL, true],
+    [`${CABOOSE_NAME} + 1`, true],
+    [CABOOSE_NAME, true],
   ]);
 }, 120_000);
 
@@ -1152,19 +1153,19 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   await editor.newWorld("Second");
   await editor.openWorld(first);
 
-  const whole = `${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd + my-container-and-tank-wagons.ldr`;
+  const whole = `${LOCOMOTIVE_NAME} + 2`;
   expect({ behindLoco, behindCaboose }).toEqual({
-    behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_LABEL }, refused: null },
+    behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_NAME }, refused: null },
     behindCaboose: {
-      couples: { end: "rear", train: `${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd` },
+      couples: { end: "rear", train: `${LOCOMOTIVE_NAME} + 1` },
       refused: null,
     },
   });
   expect({ coupled, running, undoneOnce, undoneTwice, redone }).toEqual({
     coupled: [whole],
     running: [[whole, 4]],
-    undoneOnce: [`${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd`],
-    undoneTwice: [LOCOMOTIVE_LABEL],
+    undoneOnce: [`${LOCOMOTIVE_NAME} + 1`],
+    undoneTwice: [LOCOMOTIVE_NAME],
     redone: [whole],
   });
   expect(saved()).toEqual([
@@ -1250,9 +1251,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
       ["my-log-train.ldr", 1, partsOf(logTrain)],
     ],
   ];
-  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
-    `${LOCOMOTIVE_LABEL} + my-log-train.ldr`,
-  ]);
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([`${LOCOMOTIVE_NAME} + 1`]);
   expect(world.parts).toBe(
     (editor.snapshot().track?.pieces ?? 0) + (partsOf(LOCOMOTIVE) ?? 0) + (partsOf(logTrain) ?? 0),
   );
@@ -1264,6 +1263,98 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
   expect(inShow).toEqual(world);
   expect(awayFromIt.rollingStock).toBeUndefined();
 }, 240_000);
+
+const HOPPER = "omr:10017-1";
+const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
+const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
+
+const CREDITS_HEADINGS = new Set([
+  "LDraw Official Model Repository models",
+  "Imported models",
+  "Connector data",
+]);
+
+function creditsSection(credits: string, heading: string): ReadonlyArray<string> {
+  const lines = credits.split("\n");
+  const start = lines.indexOf(heading);
+  if (start < 0) return [];
+  const end = lines.findIndex((line, i) => i > start && CREDITS_HEADINGS.has(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end).filter((line) => line !== "");
+}
+
+function credited(credits: string) {
+  return {
+    models: creditsSection(credits, "LDraw Official Model Repository models").filter(
+      (line) => line !== "" && !line.startsWith(" ") && !line.startsWith("Source:"),
+    ),
+    imported: creditsSection(credits, "Imported models"),
+  };
+}
+
+it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4), HOPPER.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const show = plans.createPlan({
+    name: "Show",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -4,
+    originChunkZ: -4,
+  });
+  drawOval(editor, backend);
+  for (const item of [LOCOMOTIVE, HOPPER]) await loadCatalogItem(catalog, item);
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(HOPPER, 0, 0);
+  await editor.importModelFile({ name: "4557-1.mpd", bytes: await readFile(FREIGHT_STATION) });
+  const station = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: "my-odd-parts.ldr", bytes: await readFile(MY_ODD_PARTS) });
+  const oddParts = editor.snapshot().modelImport?.item ?? "";
+  await place(station, 3200, 0);
+  await place(oddParts, 2000, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(show)).toBe(0), { timeout: 60_000 });
+  const repository = container.get(WORLD_REPOSITORY);
+  const world = await repository.readArchive((await editor.exportWorld()).bytes);
+  const plan = await editor.exportPlan(show);
+  const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
+
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
+    `10017-1 Hopper Wagon (2001) + ${LOCOMOTIVE_LABEL}`,
+  ]);
+  const expected = {
+    models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
+    imported: [
+      "  4557-1.mpd (sha256 f454f0b69b518da6186a2fc3c4a71cc34eb45991e749c55b356493989e08fcf8)",
+      "    Authors: TotalyWicked [TotalyWicked]",
+      "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "    Custom parts, compiled from this file and drawn only on the device that opens it:",
+      "      4557 - ls60.dat: !LEOCAD MODEL BACKGROUND GRADIENT 0 0 0.74902 1 1 1, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
+      "    Authors: Siraj Chokshi's exports pass (lug-layout)",
+      "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+    ],
+  };
+  expect(world.ok && credited(world.value.credits)).toEqual(expected);
+  expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
+}, 480_000);
 
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
@@ -1319,7 +1410,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await play.start();
   const labels = play.snapshot().trains.map((train) => train.label);
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
-  const approaching = labels.indexOf(LOCOMOTIVE_LABEL);
+  const approaching = labels.indexOf(LOCOMOTIVE_NAME);
   play.chooseDriven(onTheSwitch);
   play.drive(0);
   play.chooseDriven(approaching);
@@ -1331,7 +1422,7 @@ it("names the train that holds another at a switch: the held train's readout and
   const { notice, switches } = play.snapshot();
   play.stop();
 
-  expect(labels.toSorted()).toEqual([LOCOMOTIVE_LABEL, "my-container-and-tank-wagons.ldr"]);
+  expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
     trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
@@ -1339,7 +1430,7 @@ it("names the train that holds another at a switch: the held train's readout and
   }).toEqual({
     readout: [0, TRAIN_SPEED_LDU_PER_S, "my-container-and-tank-wagons.ldr"],
     trains: expect.arrayContaining([
-      [LOCOMOTIVE_LABEL, 0, "my-container-and-tank-wagons.ldr"],
+      [LOCOMOTIVE_NAME, 0, "my-container-and-tank-wagons.ldr"],
       ["my-container-and-tank-wagons.ldr", 0, null],
     ]),
     notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
@@ -1425,7 +1516,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     targetLduPerS: TRAIN_SPEED_LDU_PER_S,
   });
   expect(started.trains.map((train) => [train.label, train.vehicles])).toEqual([
-    ["10133-1 Burlington Northern Santa Fe Locomotive (2004)", 1],
+    [LOCOMOTIVE_NAME, 1],
     ["my-blue-caboose.mpd", 1],
     ["my-container-and-tank-wagons.ldr", 2],
   ]);
@@ -3258,7 +3349,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
   return { ...started, wagons };
 }
 
-const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_LABEL} + my-container-and-tank-wagons.ldr`;
+const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_NAME} + 1`;
 
 it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, and refuses to delete a track piece a train stands on", async () => {
   const { editor, backend, catalog, wagons } = await startTrainEditor([LOCOMOTIVE]);
@@ -3375,7 +3466,7 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   editor.redo(0);
   const redone = standingPoses(backend);
 
-  expect(placed).toEqual([CABOOSE_LABEL, LOCOMOTIVE_AND_MY_WAGONS]);
+  expect(placed).toEqual([CABOOSE_NAME, LOCOMOTIVE_AND_MY_WAGONS]);
   expect(escaped).toMatchObject({
     drag: "move",
     held: { kind: "train", onRails: true, refusal: null, trains: 1 },
@@ -3384,7 +3475,7 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(sameStanding(escaped.poses, stood)).toBe(true);
   expect(refused).toMatchObject({
     drag: "move",
-    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_LABEL} already stands on.`,
+    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_NAME} already stands on.`,
     undoDepth: depth,
   });
   expect(sameStanding(refused.poses, stood)).toBe(true);
@@ -6025,6 +6116,43 @@ it("keeps the number each file was listed with when it joined the library, after
     reimported: [first, MY_TRACK_MODULE],
   });
 }, 240_000);
+
+it.each([
+  {
+    item: BASEPLATE,
+    file: "my-lone-baseplate.ldr",
+    line: "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    flatUnderside: true,
+  },
+  {
+    item: RECESSED_ROAD_PLATE,
+    file: "my-lone-road-plate.ldr",
+    line: "1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat",
+    flatUnderside: false,
+  },
+])(
+  "reads the underside of the library's $item from its bake, the same as the same part alone in a user's own file: the cells under it, the cells of those its flat underside covers and its height",
+  async ({ item, file, line, flatUnderside }) => {
+    const { editor, backend } = await startImportingEditor();
+    const own = await importUserFile(editor, file, userRoadFile(file, [line]));
+    const place = placer(editor, backend);
+    await place(item, 0, 0);
+    await place(own, 2 * 32 * STUD, 0);
+    const underside = (id: string) => {
+      const cover = editor.dump().covers.find((placed) => placed.id === id);
+      return (
+        cover && { anti: cover.footprintCells, flat: cover.flatCells, plates: cover.heightPlates }
+      );
+    };
+    const palette = underside(item);
+    const users = underside(own);
+
+    expect(palette).toEqual(users);
+    expect(palette?.anti).toBeGreaterThan(0);
+    expect(palette?.flat).toBe(flatUnderside ? palette?.anti : 0);
+  },
+  120_000,
+);
 
 const MY_TECHNIC_POST = [
   "0 A 1 x 2 Technic brick on a 1 x 2 plate, its hole facing east and west",
@@ -9406,7 +9534,16 @@ describe("selection groups", () => {
     expect({ flush, landed, oneIn, refused, cancelled, undone: posesOf(editor) }).toEqual({
       flush: {
         kind: "move",
-        gesture: { kind: "move", models: 1, pieces: 0, trains: 0, dx: -640, dz: 0, refusal: null },
+        gesture: {
+          kind: "move",
+          models: 1,
+          pieces: 0,
+          trains: 0,
+          dx: -640,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+        },
         ghost: { x: 640, z: 0, rot: 0 },
       },
       landed: {
@@ -9979,6 +10116,76 @@ describe("selection groups with laid track", () => {
     expect(undone).toEqual([turned, nudged, laid]);
   }, 120_000);
 
+  it("says how many joins with unselected track a held move or turn of a user's own track model and a laid piece would open, still moves them and undoes it, and counts nothing for a held piece that joins the run again elsewhere", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const file = await importUserFile(
+      editor,
+      "my-9v-run.ldr",
+      userRoadFile("my-9v-run.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    trackDrawer(editor, backend)([-ONE_STRAIGHT_LDU, 0], [-3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const laid = groupOutcome(editor);
+    const held = (from: Ground, to: Ground, turn: boolean) => {
+      backend.aim(...from);
+      editor.selectDragStart(0, 0, false);
+      backend.aim(...to);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      if (turn) editor.rotate(0, 1);
+      return toolHints(editor.snapshot()).detail;
+    };
+
+    boxSelect(
+      editor,
+      backend,
+      [-ONE_STRAIGHT_LDU - STUD, -5 * STUD],
+      [2 * ONE_STRAIGHT_LDU + STUD, 5 * STUD],
+    );
+    const selected = selectedItems(editor);
+    const moving = held([0, 0], [0, 16 * STUD], false);
+    editor.cancelGesture();
+    const turning = held([0, 0], [0, 16 * STUD], true);
+    editor.cancelGesture();
+    held([0, 0], [0, 16 * STUD], false);
+    editor.selectDragEnd(0, 0, 0);
+    const moved = groupOutcome(editor);
+    editor.undo(0);
+    const undone = groupOutcome(editor);
+
+    const east: Ground = [2.5 * ONE_STRAIGHT_LDU, 0];
+    expect(selectAt(editor, backend, ...east)?.item).toBe(STRAIGHT_PIECE);
+    const rejoining = held(east, [east[0] - 6 * ONE_STRAIGHT_LDU, 0], false);
+    editor.cancelGesture();
+    const elsewhere = held(east, [east[0], 16 * STUD], false);
+    editor.cancelGesture();
+
+    expect(selected).toEqual([file, STRAIGHT_PIECE].toSorted());
+    expect({ moving, turning }).toEqual({
+      moving: "by 0, 16 studs · opens 2 joins",
+      turning: expect.stringMatching(/ studs · opens 2 joins$/u),
+    });
+    expect(moved).toMatchObject({
+      joins: (laid.joins ?? 0) - 2,
+      openEnds: (laid.openEnds ?? 0) + 4,
+      undo: "move",
+    });
+    expect({ joins: undone.joins, openEnds: undone.openEnds, poses: undone.poses }).toEqual({
+      joins: laid.joins,
+      openEnds: laid.openEnds,
+      poses: laid.poses,
+    });
+    expect({ rejoining, elsewhere }).toEqual({
+      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs`,
+      elsewhere: "by 0, 16 studs · opens 1 join",
+    });
+  }, 120_000);
+
   it("drags a lone laid piece along its line until it joins the open end exactly, nudges it off that join and back by undo, and pastes a copy of it on the cursor in one undo step", async () => {
     const { editor, backend } = await startEditor([]);
     editor.chooseItem(TRACK_ITEM_ID);
@@ -10016,6 +10223,7 @@ describe("selection groups with laid track", () => {
           dx: -16 * STUD,
           dz: 0,
           refusal: null,
+          opensJoins: 0,
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -13890,7 +14098,6 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   editor.raiseTrack(1);
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const overTrain = clearanceOutcome(editor, ground);
-  const caboose = editor.snapshot().catalog.find((item) => item.id === CABOOSE)?.label ?? CABOOSE;
   const tooLow = `too low: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, has ${BRIDGE_PLATES - 1}`;
 
   expect(tallest?.model).toBe(TALLEST_TRAIN);
@@ -13919,7 +14126,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
   expect(throughTrain).toMatchObject({
     commit: "laid",
-    block: { kind: "model", label: caboose, unseated: false },
+    block: { kind: "model", label: CABOOSE_NAME, unseated: false },
     raised: 1,
   });
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
@@ -14571,7 +14778,7 @@ it("refuses a train set where its body meets a model over the track and a model 
     trains: editor.snapshot().trains.length,
   }).toEqual({
     standing: { placements: 0, refusedClicks: 0, reason: null },
-    lowOverTrain: `my-low-tunnel.ldr would cut through ${LOCOMOTIVE_LABEL} standing there.`,
+    lowOverTrain: `my-low-tunnel.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
     tallOverTrain: null,
     tunnelsAfterTall: 1,
     underLowTunnel: {
@@ -14627,7 +14834,7 @@ it("takes a station platform beside the track under a train body's overhang, set
   expect({ byPlatform, lowByTrain, highByTrain, trains: editor.snapshot().trains.length }).toEqual({
     byPlatform: { placements: 1, refusedClicks: 0, reason: null },
     lowByTrain: null,
-    highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_LABEL} standing there.`,
+    highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
     trains: 2,
   });
 }, 180_000);
@@ -14683,7 +14890,7 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 4,
-    notice: `${LOCOMOTIVE_LABEL} stopped at my-low-tunnel.ldr`,
+    notice: `${LOCOMOTIVE_NAME} stopped at my-low-tunnel.ldr`,
   });
   expect(underLow).toMatchObject({ blockedBy: "my-low-tunnel.ldr", speedLduPerS: 0 });
   expect(Math.abs(underLow?.xLdu ?? 0)).toBeGreaterThan(0);
@@ -14755,7 +14962,7 @@ it("stops a running train under a user's own long model reaching over the track 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 2,
-    notice: `${LOCOMOTIVE_LABEL} stopped at my-cantilever.ldr`,
+    notice: `${LOCOMOTIVE_NAME} stopped at my-cantilever.ldr`,
   });
   expect(train).toMatchObject({ blockedBy: "my-cantilever.ldr", speedLduPerS: 0 });
   expect(Math.abs(train?.xLdu ?? 0) + (train?.lengthLdu ?? 0) / 2).toBeLessThan(TUNNEL_ALONG_LDU);
@@ -15682,7 +15889,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       seen.platformBlocks++;
     if (
       observed.aboveGroundTrack.some(
-        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_LABEL,
+        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_NAME,
       )
     ) {
       seen.trainBlocks++;
