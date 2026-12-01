@@ -41,24 +41,15 @@ const INK_SRGB = 0x1e1e1e;
 const REFUSED_SRGB = 0xc42b2b;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
-const SEGMENT_FLOATS = 8;
+const SEGMENT_FLOATS = 4;
 const HELD_GLYPH_OPACITY = 0.85;
 const REFUSED_GLYPH_TINT = 0.45;
 const ALPHA_FLOOR = 1 / 255;
 const QUARTER_TURN = Math.PI / 2;
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
 const SEGMENT_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
-const VEC4 = 4;
 const VERTEX_FLOATS = 3;
 const TEXEL_FLOATS = 2;
-const FACING_GAP_PX = 6;
-const FACING_LENGTH_PX = 22;
-const FACING_HEAD_PX = 8;
-const FACING_SEGMENTS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [0, FACING_GAP_PX, 0, FACING_LENGTH_PX],
-  [-FACING_HEAD_PX, FACING_LENGTH_PX - FACING_HEAD_PX, 0, FACING_LENGTH_PX],
-  [FACING_HEAD_PX, FACING_LENGTH_PX - FACING_HEAD_PX, 0, FACING_LENGTH_PX],
-];
 
 const TONE_INK: Readonly<Record<GhostTone, number>> = {
   fits: INK_SRGB,
@@ -89,11 +80,7 @@ export function heldOutline(sprite: PlanSprite): Float32Array {
     const end = loopStarts[loop + 1] ?? 0;
     if (loopArea(vertices, start, end) > 0) count += end - start;
   }
-  if (count === 0) return new Float32Array(0);
-  const out = new Float32Array((count + FACING_SEGMENTS.length) * SEGMENT_FLOATS);
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
+  const out = new Float32Array(count * SEGMENT_FLOATS);
   let at = 0;
   for (let loop = 0; loop + 1 < loopStarts.length; loop++) {
     const start = loopStarts[loop] ?? 0;
@@ -101,29 +88,12 @@ export function heldOutline(sprite: PlanSprite): Float32Array {
     if (loopArea(vertices, start, end) <= 0) continue;
     for (let k = start; k < end; k++) {
       const next = k + 1 === end ? start : k + 1;
-      const ax = baseX + (vertices[2 * k] ?? 0) * sampleLdu;
-      const az = baseZ + (vertices[2 * k + 1] ?? 0) * sampleLdu;
-      out[at] = ax;
-      out[at + 1] = az;
-      out[at + 4] = baseX + (vertices[2 * next] ?? 0) * sampleLdu;
-      out[at + 5] = baseZ + (vertices[2 * next + 1] ?? 0) * sampleLdu;
-      minX = Math.min(minX, ax);
-      maxX = Math.max(maxX, ax);
-      maxZ = Math.max(maxZ, az);
+      out[at] = baseX + (vertices[2 * k] ?? 0) * sampleLdu;
+      out[at + 1] = baseZ + (vertices[2 * k + 1] ?? 0) * sampleLdu;
+      out[at + 2] = baseX + (vertices[2 * next] ?? 0) * sampleLdu;
+      out[at + 3] = baseZ + (vertices[2 * next + 1] ?? 0) * sampleLdu;
       at += SEGMENT_FLOATS;
     }
-  }
-  const frontX = (minX + maxX) / 2;
-  for (const [fromX, fromZ, toX, toZ] of FACING_SEGMENTS) {
-    out[at] = frontX;
-    out[at + 1] = maxZ;
-    out[at + 2] = fromX;
-    out[at + 3] = fromZ;
-    out[at + 4] = frontX;
-    out[at + 5] = maxZ;
-    out[at + 6] = toX;
-    out[at + 7] = toZ;
-    at += SEGMENT_FLOATS;
   }
   return out;
 }
@@ -140,10 +110,9 @@ function segmentMaterial(
     side: DoubleSide,
   });
   const corner = positionGeometry.xz;
-  const from = attribute("heldFrom", "vec4");
-  const to = attribute("heldTo", "vec4");
-  const a = from.xy.add(from.zw.mul(lduPerPx));
-  const b = to.xy.add(to.zw.mul(lduPerPx));
+  const segment = attribute("heldSegment", "vec4");
+  const a = segment.xy;
+  const b = segment.zw;
   const along = normalize(b.sub(a));
   const across = vec2(along.y.negate(), along.x);
   const half = lduPerPx.mul(halfWidthPx);
@@ -203,19 +172,11 @@ function glyphQuad(slot: AtlasSlot): BufferGeometry {
 }
 
 function segmentGeometry(segments: Float32Array): InstancedBufferGeometry {
-  const count = segments.length / SEGMENT_FLOATS;
-  const from = new Float32Array(count * VEC4);
-  const to = new Float32Array(count * VEC4);
-  for (let s = 0; s < count; s++) {
-    from.set(segments.subarray(s * SEGMENT_FLOATS, s * SEGMENT_FLOATS + VEC4), s * VEC4);
-    to.set(segments.subarray(s * SEGMENT_FLOATS + VEC4, (s + 1) * SEGMENT_FLOATS), s * VEC4);
-  }
   const geometry = new InstancedBufferGeometry();
   geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
   geometry.setAttribute("position", new Float32BufferAttribute(SEGMENT_CORNERS, VERTEX_FLOATS));
-  geometry.setAttribute("heldFrom", new InstancedBufferAttribute(from, VEC4));
-  geometry.setAttribute("heldTo", new InstancedBufferAttribute(to, VEC4));
-  geometry.instanceCount = count;
+  geometry.setAttribute("heldSegment", new InstancedBufferAttribute(segments, SEGMENT_FLOATS));
+  geometry.instanceCount = segments.length / SEGMENT_FLOATS;
   return geometry;
 }
 

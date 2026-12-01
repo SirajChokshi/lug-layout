@@ -18,13 +18,9 @@ const NEUTRAL_SPREAD = 24;
 const HALO_MIN = 200;
 const REFUSED_MIN_RED = 150;
 const REFUSED_LEAD = 60;
-const EDGE_BAND_PX = 2;
-const ARROW_REACH_PX = 22;
 const SIZE_SLACK_PX = 5;
 const OVERLAY_HIDDEN = ".scene-labels, .placement-chip { display: none !important; }";
 const AWAY_PX = 300;
-
-type Side = "-x" | "+x" | "-z" | "+z";
 
 interface Inked {
   readonly ink: number;
@@ -32,13 +28,6 @@ interface Inked {
   readonly refused: number;
   readonly widthPx: number;
   readonly heightPx: number;
-  readonly sparsestEdge: "left" | "right" | "top" | "bottom";
-}
-
-interface ScreenAxes {
-  readonly pxPerLdu: number;
-  readonly plusXRight: boolean;
-  readonly plusZDown: boolean;
 }
 
 function ticketBooth(): string {
@@ -64,42 +53,20 @@ async function frames(page: Page): Promise<void> {
   );
 }
 
-async function zoomOntoFootprint(editor: EditorPage): Promise<ScreenAxes> {
+async function zoomOntoFootprint(editor: EditorPage): Promise<number> {
   for (let step = 0; step < ZOOM_STEPS; step++) {
-    const axes = await screenAxes(editor);
-    if (axes.pxPerLdu < LEAST_PX_PER_LDU) await editor.zoomAt(HELD_AT, -ZOOM_STEP);
-    else if (axes.pxPerLdu > MOST_PX_PER_LDU) await editor.zoomAt(HELD_AT, ZOOM_STEP);
-    else return axes;
+    const pxPerLdu = await screenScale(editor);
+    if (pxPerLdu < LEAST_PX_PER_LDU) await editor.zoomAt(HELD_AT, -ZOOM_STEP);
+    else if (pxPerLdu > MOST_PX_PER_LDU) await editor.zoomAt(HELD_AT, ZOOM_STEP);
+    else return pxPerLdu;
   }
   throw new Error(`${ZOOM_STEPS} wheel steps didn't bring the footprint to a readable size`);
 }
 
-async function screenAxes(editor: EditorPage): Promise<ScreenAxes> {
+async function screenScale(editor: EditorPage): Promise<number> {
   const at = await editor.screenOf(HELD_AT);
   const east = await editor.screenOf({ x: HELD_AT.x + FOOTPRINT_X_LDU, z: HELD_AT.z });
-  const south = await editor.screenOf({ x: HELD_AT.x, z: HELD_AT.z + FOOTPRINT_X_LDU });
-  return {
-    pxPerLdu: Math.hypot(east.sx - at.sx, east.sy - at.sy) / FOOTPRINT_X_LDU,
-    plusXRight: east.sx > at.sx,
-    plusZDown: south.sy > at.sy,
-  };
-}
-
-function sideOf(edge: Inked["sparsestEdge"], axes: ScreenAxes): Side {
-  switch (edge) {
-    case "left":
-      return axes.plusXRight ? "-x" : "+x";
-    case "right":
-      return axes.plusXRight ? "+x" : "-x";
-    case "top":
-      return axes.plusZDown ? "-z" : "+z";
-    case "bottom":
-      return axes.plusZDown ? "+z" : "-z";
-    default: {
-      const unhandled: never = edge;
-      throw new Error(`unhandled edge ${String(unhandled)}`);
-    }
-  }
+  return Math.hypot(east.sx - at.sx, east.sy - at.sy) / FOOTPRINT_X_LDU;
 }
 
 async function inkedAround(
@@ -128,7 +95,6 @@ async function inkedAround(
       if (!context) throw new Error("no 2D canvas to read the screenshot back");
       context.drawImage(bitmap, 0, 0);
       const { data, width, height } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-      const lined = new Uint8Array(width * height);
       let ink = 0;
       let halo = 0;
       let refused = 0;
@@ -158,32 +124,12 @@ async function inkedAround(
           if (isInk) ink++;
           if (isRefused) refused++;
           if (!isInk && !isRefused) continue;
-          lined[y * width + x] = 1;
           minX = Math.min(minX, x);
           minY = Math.min(minY, y);
           maxX = Math.max(maxX, x);
           maxY = Math.max(maxY, y);
         }
       }
-      const band = (fromX: number, toX: number, fromY: number, toY: number): number => {
-        let count = 0;
-        for (let y = Math.max(fromY, 0); y <= Math.min(toY, height - 1); y++) {
-          for (let x = Math.max(fromX, 0); x <= Math.min(toX, width - 1); x++) {
-            count += lined[y * width + x] ?? 0;
-          }
-        }
-        return count;
-      };
-      const reach = limits.bandPx - 1;
-      const edges = {
-        left: band(minX, minX + reach, minY, maxY),
-        right: band(maxX - reach, maxX, minY, maxY),
-        top: band(minX, maxX, minY, minY + reach),
-        bottom: band(minX, maxX, maxY - reach, maxY),
-      };
-      const sparsestEdge = (Object.keys(edges) as Array<keyof typeof edges>).reduce((a, b) =>
-        edges[b] < edges[a] ? b : a,
-      );
       const cssPerPx = cssWidth / width;
       return {
         ink,
@@ -191,7 +137,6 @@ async function inkedAround(
         refused,
         widthPx: maxX < 0 ? 0 : (maxX - minX + 1) * cssPerPx,
         heightPx: maxY < 0 ? 0 : (maxY - minY + 1) * cssPerPx,
-        sparsestEdge,
       };
     },
     {
@@ -203,13 +148,12 @@ async function inkedAround(
         haloMin: HALO_MIN,
         refusedMinRed: REFUSED_MIN_RED,
         refusedLead: REFUSED_LEAD,
-        bandPx: EDGE_BAND_PX,
       },
     },
   );
 }
 
-test("in the 2D plan a user's own model held over a green baseplate is outlined along its footprint in ink on a white halo, with an arrow off the side its file faces that turns with R, and the outline turns the refusal colour where it can't go", async ({
+test("in the 2D plan a user's own model held over a green baseplate is outlined along its footprint in ink on a white halo, the outline turns with R, and it takes the refusal colour where the model can't go", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -224,10 +168,10 @@ test("in the 2D plan a user's own model held over a green baseplate is outlined 
   await page.locator('[data-action="view-plan"]').click();
   await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
   await editor.zoom(-ZOOM_STEP);
-  const axes = await zoomOntoFootprint(editor);
-  const reachPx = FOOTPRINT_X_LDU * axes.pxPerLdu + CAPTURE_MARGIN_PX;
-  const long = FOOTPRINT_X_LDU * axes.pxPerLdu;
-  const short = FOOTPRINT_Z_LDU * axes.pxPerLdu;
+  const pxPerLdu = await zoomOntoFootprint(editor);
+  const reachPx = FOOTPRINT_X_LDU * pxPerLdu + CAPTURE_MARGIN_PX;
+  const long = FOOTPRINT_X_LDU * pxPerLdu;
+  const short = FOOTPRINT_Z_LDU * pxPerLdu;
 
   const point = await editor.aim(model.item, HELD_AT, 0);
   await editor.hoverIn("assist");
@@ -244,26 +188,20 @@ test("in the 2D plan a user's own model held over a green baseplate is outlined 
   const refused = await inkedAround(page, "held-refused", point, reachPx);
 
   expect({
-    facing: {
-      inked: facing.ink > 0 && facing.halo > 0,
-      side: sideOf(facing.sparsestEdge, axes),
-    },
-    turned: {
-      inked: turned.ink > 0 && turned.halo > 0,
-      side: sideOf(turned.sparsestEdge, axes),
-    },
+    facing: facing.ink > 0 && facing.halo > 0,
+    turned: turned.ink > 0 && turned.halo > 0,
     refused: {
       accepted: refusedHover?.accepted ?? null,
       redInk: refused.refused > facing.ink / 2,
       darkInk: refused.ink < facing.ink / 4,
     },
   }).toEqual({
-    facing: { inked: true, side: "+z" },
-    turned: { inked: true, side: "+x" },
+    facing: true,
+    turned: true,
     refused: { accepted: false, redInk: true, darkInk: true },
   });
   expect(Math.abs(facing.widthPx - long)).toBeLessThan(SIZE_SLACK_PX);
-  expect(Math.abs(facing.heightPx - short - ARROW_REACH_PX)).toBeLessThan(SIZE_SLACK_PX);
-  expect(Math.abs(turned.widthPx - short - ARROW_REACH_PX)).toBeLessThan(SIZE_SLACK_PX);
+  expect(Math.abs(facing.heightPx - short)).toBeLessThan(SIZE_SLACK_PX);
+  expect(Math.abs(turned.widthPx - short)).toBeLessThan(SIZE_SLACK_PX);
   expect(Math.abs(turned.heightPx - long)).toBeLessThan(SIZE_SLACK_PX);
 });
