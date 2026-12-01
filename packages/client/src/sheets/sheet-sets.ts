@@ -1,4 +1,6 @@
-import { injectable } from "inversify";
+import { inject, injectable } from "inversify";
+import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
+import { PLAN_SERVICE } from "../tokens.ts";
 import type { OrientationChoice, PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
 import {
@@ -133,10 +135,27 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
 
 @injectable()
 export class SheetSets implements ISheetSets {
-  private readonly byPlan = new Map<string, ReadonlyArray<SheetSet>>();
+  private byPlan = new Map<string, ReadonlyArray<SheetSet>>();
   private readonly listeners = new Set<() => void>();
   private serial = 0;
   private revision = 0;
+
+  constructor(@inject(PLAN_SERVICE) plans: IPlanService) {
+    plans.onRenamed((renames) => this.follow(renames));
+  }
+
+  private follow({ renamed, dropped, opened }: PlanRenames): void {
+    if (opened) {
+      this.byPlan.clear();
+    } else {
+      const moved = new Map<string, ReadonlyArray<SheetSet>>();
+      for (const [planId, sets] of this.byPlan) {
+        if (!dropped.has(planId)) moved.set(renamed.get(planId) ?? planId, sets);
+      }
+      this.byPlan = moved;
+    }
+    this.changed();
+  }
 
   sets(planId: string): ReadonlyArray<SheetSet> {
     const known = this.byPlan.get(planId);

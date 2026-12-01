@@ -7358,7 +7358,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
-    this.plans.restore(stored.plans);
+    this.plans.open(stored.plans);
     const allowThirdParty = stored.document.allowThirdParty === true;
     this.update({
       allowThirdParty,

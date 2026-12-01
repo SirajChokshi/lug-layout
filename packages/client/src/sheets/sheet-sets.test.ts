@@ -1,20 +1,27 @@
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { SHEET_SETS } from "../tokens.ts";
+import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
+import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
 
-function sheetSets() {
-  const container = new Container();
-  container.load(
+function container(): Container {
+  const services = new Container();
+  services.load(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  return container.get(SHEET_SETS);
+  return services;
 }
+
+function sheetSets() {
+  return container().get(SHEET_SETS);
+}
+
+const NEW_PLAN = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 0, originChunkZ: 0 };
 
 const A3_AUTO = {
   paper: "a3",
@@ -95,4 +102,29 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
   expect(() => sets.update("plan-1", "no-such-sheet", { name: "x" })).toThrow(
     "no sheet set no-such-sheet",
   );
+});
+
+it("keeps each plan's sheets with it when an earlier plan is deleted and the delete undone, and opens a world's plans with fresh sheets", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  const harbour = sets.add(ids[2] ?? "").id;
+  const named = (planId: string) => sets.sets(planId).map((set) => set.id);
+
+  plans.removePlan(ids[1] ?? "");
+  const afterDelete = { ids: plans.plans().map((plan) => plan.id), second: named(ids[1] ?? "") };
+  const deleted = changes.at(-1);
+  if (deleted) plans.restore(deleted.before);
+  const afterUndo = named(ids[2] ?? "");
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  expect(ids).toEqual(["plan-0", "plan-1", "plan-2"]);
+  expect(afterDelete.ids).toEqual(["plan-0", "plan-1"]);
+  expect(afterDelete.second).toContain(harbour);
+  expect(afterUndo).toContain(harbour);
+  expect(named(ids[1] ?? "")).not.toContain(harbour);
+  expect(named(ids[2] ?? "")).not.toContain(harbour);
 });
