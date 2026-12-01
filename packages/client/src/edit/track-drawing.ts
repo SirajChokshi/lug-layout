@@ -58,6 +58,7 @@ import {
   outlineContains,
   trackInsertions,
   type InsertionEnds,
+  type TrackInsertion,
   arranged,
   pieceArrangement,
   ovalBlueprint,
@@ -223,6 +224,8 @@ export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
+const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
+const BETWEEN_CANDIDATES = 3;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
@@ -236,6 +239,17 @@ interface SkippedIds {
 interface HeadingOutline {
   readonly outline: Float64Array;
   readonly box: Float64Array;
+}
+
+interface ScoredInsertion {
+  readonly insertion: TrackInsertion;
+  readonly blocked: boolean;
+  readonly centreX: number;
+  readonly centreZ: number;
+}
+
+function meetsAnotherTrack({ otherRuns, offJointStuds }: TrackInsertion): boolean {
+  return otherRuns > 0 || offJointStuds !== null;
 }
 
 function sameEnds(a: InsertionEnds | null, b: InsertionEnds | null): boolean {
@@ -876,6 +890,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private overhangMoves: ReadonlyArray<TrackMove> = [];
   private overhangTables = -1;
   private overhangVerdicts = new Uint8Array(0);
+  private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
+  private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
+  private readonly arrangementReaches = new WeakMap<TrackArrangement, number>();
+  private readonly scoredThrough = new Map<number, ReadonlyArray<ScoredInsertion>>();
+  private scoredArrangement: TrackArrangement | null = null;
+  private scoredVersion = -1;
+  private scoredBands = -1;
   private drag: TrackDrag | null = null;
   private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
@@ -2802,27 +2823,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     zLdu: number,
     preferredEnds: InsertionEnds | null,
   ): PieceSnap | null {
-    const through = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
-    if (through === null) return null;
-    const ranked = trackInsertions(
-      this.graph,
-      this.combined,
-      this.layout.count,
-      through,
-      arrangement,
-    )
-      .map((insertion) => {
-        const { placement, yPlates, replaces } = insertion;
-        const centre = this.arrangementCentre(arrangement, placement);
-        const blocked = this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null;
-        const unwanted = preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds);
-        return {
-          insertion,
-          blocked,
-          unwanted,
-          distance: planeHypot(centre.x - xLdu, centre.z - zLdu),
-        };
-      })
+    const ranked = this.insertionsNear(arrangement, xLdu, zLdu)
+      .map(({ insertion, blocked, centreX, centreZ }) => ({
+        insertion,
+        blocked,
+        unwanted: preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds),
+        distance: planeHypot(centreX - xLdu, centreZ - zLdu),
+      }))
       .toSorted(
         (a, b) =>
           Number(a.blocked) - Number(b.blocked) ||
@@ -2848,6 +2855,99 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ends,
       offJointStuds,
     };
+  }
+
+  private insertionsNear(
+    arrangement: TrackArrangement,
+    xLdu: number,
+    zLdu: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    const under = this.laidPieceAt(xLdu, zLdu, this.heightPlates);
+    if (under !== null) return this.insertionsThrough(arrangement, under);
+    const count = this.laidPiecesNear(xLdu, zLdu, this.heightPlates, this.reachOf(arrangement));
+    for (let k = 0; k < count; k++) {
+      const through = this.nearPieces[k] ?? 0;
+      const between = this.insertionsThrough(arrangement, through).filter(({ insertion }) =>
+        meetsAnotherTrack(insertion),
+      );
+      if (between.length > 0) return between;
+    }
+    return NO_INSERTIONS;
+  }
+
+  private insertionsThrough(
+    arrangement: TrackArrangement,
+    through: number,
+  ): ReadonlyArray<ScoredInsertion> {
+    if (
+      arrangement !== this.scoredArrangement ||
+      this.changes !== this.scoredVersion ||
+      this.bandsVersion !== this.scoredBands
+    ) {
+      this.scoredThrough.clear();
+      this.scoredArrangement = arrangement;
+      this.scoredVersion = this.changes;
+      this.scoredBands = this.bandsVersion;
+    }
+    const known = this.scoredThrough.get(through);
+    if (known) return known;
+    const scored = trackInsertions(
+      this.graph,
+      this.combined,
+      this.layout.count,
+      through,
+      arrangement,
+    ).map((insertion): ScoredInsertion => {
+      const { placement, yPlates, replaces } = insertion;
+      const centre = this.arrangementCentre(arrangement, placement);
+      return {
+        insertion,
+        blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
+        centreX: centre.x,
+        centreZ: centre.z,
+      };
+    });
+    this.scoredThrough.set(through, scored);
+    return scored;
+  }
+
+  private reachOf(arrangement: TrackArrangement): number {
+    const known = this.arrangementReaches.get(arrangement);
+    if (known !== undefined) return known;
+    const ends = arrangement.ends.map((end) => zeta16ToStuds(end.position));
+    let reach = 0;
+    for (const a of ends) {
+      for (const b of ends) reach = Math.max(reach, planeHypot(b.x - a.x, b.z - a.z));
+    }
+    const ldu = (reach * STUD_LDU) / 2;
+    this.arrangementReaches.set(arrangement, ldu);
+    return ldu;
+  }
+
+  private laidPiecesNear(xLdu: number, zLdu: number, yPlates: number, reachLdu: number): number {
+    const boxes = this.pieceBoxes;
+    const into = this.nearPieces;
+    const distances = this.nearPieceDistances;
+    const most = into.length;
+    let count = 0;
+    for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.yPlates(p) !== yPlates) continue;
+      const at = p * PIECE_BOX_FLOATS;
+      const dx = Math.max((boxes[at] ?? 0) - xLdu, 0, xLdu - (boxes[at + 3] ?? 0));
+      const dz = Math.max((boxes[at + 2] ?? 0) - zLdu, 0, zLdu - (boxes[at + 5] ?? 0));
+      const distance = planeHypot(dx, dz);
+      if (distance > reachLdu) continue;
+      if (count === most && distance >= (distances[most - 1] ?? 0)) continue;
+      let slot = count < most ? count++ : most - 1;
+      while (slot > 0 && (distances[slot - 1] ?? 0) > distance) {
+        distances[slot] = distances[slot - 1] ?? 0;
+        into[slot] = into[slot - 1] ?? 0;
+        slot--;
+      }
+      distances[slot] = distance;
+      into[slot] = p;
+    }
+    return count;
   }
 
   private arrangementCentre(
