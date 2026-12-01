@@ -137,6 +137,7 @@ import {
   CONNECTOR_TABLES,
   EDITOR,
   EDITOR_CAMERA,
+  HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
   PLACEABLE_CATALOG,
@@ -13873,6 +13874,42 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   expect(undone).toEqual({ laid: laid - 1, piers: laid - 1 });
   expect(layoutState(editor)).toEqual(before);
 }, 180_000);
+
+it.each([
+  { end: "on the ground, laid at once", plates: 0 },
+  { end: "raised on piers, laid once its piers are built", plates: PIER_PLATES },
+])(
+  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported after it takes the least recently used slot and the switch keeps its own",
+  async ({ plates }) => {
+    const { editor, backend, container } = await raisedEditor([]);
+    const hotbar = container.get(HOTBAR);
+    const slots = () => hotbar.snapshot().slots.map((slot) => slot.item);
+    const rightSwitch = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+    editor.chooseItem(rightSwitch);
+    editor.chooseItem(BASEPLATE);
+    editor.chooseItem(ROAD_STRAIGHT);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.raiseTrack(plates);
+    await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    const laidBefore = editor.dump().laidTrack.length;
+    const before = slots();
+    hotbar.pick(before.indexOf(rightSwitch));
+    const piering = editor.snapshot().track?.placingPiers;
+    await piersPlaced(editor);
+    const laid = editor.dump().laidTrack.length - laidBefore;
+    const held = editor.snapshot().activeItem;
+    const imported = await importUserFile(
+      editor,
+      "my-signal-box.ldr",
+      new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    );
+
+    expect(before).toEqual([BASEPLATE, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect({ piering, laid, held }).toEqual({ piering: plates > 0, laid: 1, held: TRACK_ITEM_ID });
+    expect(slots()).toEqual([imported, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+  },
+  180_000,
+);
 
 function clearanceOutcome(editor: IEditor, ground: number) {
   const track = editor.snapshot().track;

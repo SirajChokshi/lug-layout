@@ -432,6 +432,11 @@ export type GestureView =
       readonly refusal: string | null;
     } & SelectionTally);
 
+export interface ItemUse {
+  readonly item: string;
+  readonly serial: number;
+}
+
 export interface RailTrainView {
   readonly item: string;
   readonly label: string;
@@ -593,6 +598,7 @@ export interface EditorSnapshot
   readonly placements: number;
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
+  readonly lastUse: ItemUse | null;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
@@ -1083,6 +1089,7 @@ interface GroupPlacement extends GroupTargets {
 type GroupAction = "turn" | "move" | "delete";
 
 const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>(["place", "rotate", "move", "remove"]);
+const ITEM_USES: ReadonlySet<EditKind> = new Set<EditKind>(["place", "fill", "lay-track"]);
 
 interface BoxDrag {
   readonly kind: "box";
@@ -1655,6 +1662,7 @@ export class Editor implements IEditor, IEditedWorld {
       redoDepth: 0,
     },
     lastLatency: null,
+    lastUse: null,
     latencies: [],
     stats: null,
     studs: null,
@@ -2781,7 +2789,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.repaintTrackPreview();
         return;
       case "lay":
-        this.commitLay(end.lay, eventTimeMs);
+        this.commitLay(end.lay, eventTimeMs, this.state.activeItem);
         this.tracks.settleLay(end.lay);
         this.update(this.tracks.view());
         this.repaintTrackPreview();
@@ -2793,7 +2801,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private commitLay(lay: TrackLayRequest, eventTimeMs: number): void {
+  private commitLay(lay: TrackLayRequest, eventTimeMs: number, used: string | null): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const layerRefusal = this.layers.activeLayerRefusal();
@@ -2817,7 +2825,12 @@ export class Editor implements IEditor, IEditedWorld {
       raised.every((piece) => track.seated(piece)) &&
       rampEnds.every((rest) => track.rampEndSeated(rest));
     if ((raised.length === 0 && rampEnds.length === 0 && !rampsWaiting) || allSeated) {
-      this.show(this.history.commit("lay-track", [], change), eventTimeMs, lay.sample ?? undefined);
+      this.show(
+        this.history.commit("lay-track", [], change),
+        eventTimeMs,
+        lay.sample ?? undefined,
+        used,
+      );
       this.tracks.finishLay(lay);
       return;
     }
@@ -2845,6 +2858,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.history.commit("lay-track", requests, change),
           eventTimeMs,
           lay.sample ?? undefined,
+          used,
         );
         this.tracks.finishLay(lay);
         this.update(this.tracks.view());
@@ -2887,15 +2901,19 @@ export class Editor implements IEditor, IEditedWorld {
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
     if (this.tracks.dragging() || this.tracks.piering()) return;
-    this.layExtension(this.tracks.extend(turn), eventTimeMs);
+    this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
   }
 
   private appendTrackPiece(id: string): boolean {
     if (this.state.mode !== "track") return false;
-    return this.layExtension(this.tracks.appendPiece(id), performance.now());
+    return this.layExtension(this.tracks.appendPiece(id), performance.now(), id);
   }
 
-  private layExtension(attempt: ExtensionAttempt, eventTimeMs: number): boolean {
+  private layExtension(
+    attempt: ExtensionAttempt,
+    eventTimeMs: number,
+    used: string | null,
+  ): boolean {
     switch (attempt.kind) {
       case "none":
         return false;
@@ -2903,7 +2921,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update(this.tracks.view());
         return true;
       case "lay":
-        this.commitLay(attempt.lay, eventTimeMs);
+        this.commitLay(attempt.lay, eventTimeMs, used);
         this.repaintTrackPreview();
         return true;
       default: {
@@ -2964,7 +2982,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.dragging() || this.tracks.piering()) return;
     const lay = this.tracks.closeLoop(key);
     if (!lay) return;
-    this.commitLay(lay, eventTimeMs);
+    this.commitLay(lay, eventTimeMs, this.state.activeItem);
     this.repaintTrackPreview();
   }
 
@@ -3113,7 +3131,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update(this.tracks.view());
         return;
       case "lay":
-        this.commitLay(placement.lay, eventTimeMs);
+        this.commitLay(placement.lay, eventTimeMs, this.state.activeItem);
         this.tracks.settleLay(placement.lay);
         this.showHeldPiece();
         this.update(this.tracks.view());
@@ -4855,10 +4873,16 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private noteUse(edit: AppliedEdit, item: string | null): void {
+    if (item === null || edit.step !== "do" || !ITEM_USES.has(edit.kind)) return;
+    this.update({ lastUse: { item, serial: (this.state.lastUse?.serial ?? 0) + 1 } });
+  }
+
   private show(
     edit: AppliedEdit,
     eventTimeMs: number,
     sample: EditSample | null = this.sampleOf(edit),
+    used: string | null = this.state.activeItem,
   ): ViewUpdate {
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
@@ -4886,6 +4910,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestFarModel(placeable);
     }
     const track = this.applyTrackChange(edit.track);
+    this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     if (worldChanged) this.session.placementsEdited(edit);
     if (trackChanged) this.session.trackEdited(edit.track.lift);
