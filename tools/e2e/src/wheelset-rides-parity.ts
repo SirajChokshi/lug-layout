@@ -1,4 +1,4 @@
-import { BrickCompiler } from "@brr/import";
+import { BrickCompiler } from "@brr/import/brick-compiler";
 import {
   exactRationalFromDecimal,
   formatExactRational,

@@ -1,12 +1,12 @@
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
+import { bakeFaces } from "@brr/import/bake-faces";
 import {
   BrickCompiler,
-  bakeFaces,
   type BakeRequest,
   type CompileLod,
   type CompileOutput,
   type PlacementBakeRequest,
-} from "@brr/import";
+} from "@brr/import/brick-compiler";
 import {
   SectionVocabularyFile,
   type AuthoredIdentification,

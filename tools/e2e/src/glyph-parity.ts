@@ -1,4 +1,5 @@
-import { BrickCompiler, bakeFaces } from "@brr/import";
+import { bakeFaces } from "@brr/import/bake-faces";
+import { BrickCompiler } from "@brr/import/brick-compiler";
 import { decodePlanGlyph } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { readdir, readFile } from "node:fs/promises";

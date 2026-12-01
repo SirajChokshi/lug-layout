@@ -1,5 +1,10 @@
-import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
+import type {
+  ModelCells,
+  ModelStudCover,
+  PartModelLattice,
+  PartVehicle,
+} from "@brr/catalog/part-bundle";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,

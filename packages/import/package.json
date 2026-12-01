@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./bake-faces": "./src/bake-faces.ts",
+    "./brick-compiler": "./src/brick-compiler.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

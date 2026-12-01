@@ -1,4 +1,4 @@
-import { BrickCompiler } from "@brr/import";
+import { BrickCompiler } from "@brr/import/brick-compiler";
 import { TrackInterlock, type TrackGeometryQuery } from "@brr/schema/bundle";
 import { spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";

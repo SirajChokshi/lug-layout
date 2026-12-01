@@ -1,5 +1,5 @@
-import type { PartConnectors } from "@brr/catalog";
-import { AXIS_FREE } from "@brr/domain";
+import type { PartConnectors } from "@brr/catalog/connector-records";
+import { AXIS_FREE } from "@brr/domain/connector-table";
 
 export interface BakeFaces {
   readonly instanceParts: Uint32Array;
