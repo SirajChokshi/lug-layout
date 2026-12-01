@@ -1,10 +1,17 @@
 import {
   HALF_TURN_16,
   POSE16_IDENTITY,
+  QUARTER_TURN_16,
   ZETA16_ORDER,
+  ZETA16_ZERO,
   isLatticePose16,
   normalizeHeading16,
+  pose16,
   pose16Equals,
+  rotateZeta16,
+  subtractZeta16,
+  type Pose16,
+  type Zeta16,
 } from "@brr/math";
 import { solveClosure, type SearchBudget } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
@@ -95,21 +102,76 @@ export function reversingLoopBlueprint(
 }
 
 export function crossoverBlueprint(kit: DrawingKit, turnout: Turnout): ReadonlyArray<PlacedPiece> {
+  return laidCrossover(kit, turnout)?.placed ?? [];
+}
+
+export function doubleOvalBlueprint(
+  kit: DrawingKit,
+  turnout: Turnout,
+  mirror: Turnout,
+  straights: number,
+): ReadonlyArray<PlacedPiece> {
+  const apart = straightsBetweenLines(kit, turnout);
+  const quarter = QUARTER_TURN_16 / kit.left.turn;
+  if (apart === null || apart !== straightsBetweenLines(kit, mirror)) return [];
+  if (!Number.isInteger(quarter)) return [];
+  const inner = ovalBlueprint(kit, straights);
+  if (inner.length === 0) return [];
+  const turn = repeated(kit.left, quarter);
+  const side = [
+    ...repeated(kit.straight, straights + 2 * apart),
+    ...turn,
+    ...repeated(kit.straight, 2 * apart),
+    ...turn,
+  ];
+  const behind = straightsFrom(ZETA16_ZERO, HALF_TURN_16, kit, apart);
+  const start = pose16(
+    straightsFrom(behind, -QUARTER_TURN_16, kit, apart),
+    POSE16_IDENTITY.heading,
+  );
+  const { placed, end } = layMoves(start, [...side, ...side]);
+  return pose16Equals(end, start) ? [...inner, ...placed] : [];
+}
+
+interface LaidCrossover {
+  readonly placed: ReadonlyArray<PlacedPiece>;
+  readonly firstLine: Pose16;
+  readonly secondLine: Pose16;
+}
+
+function laidCrossover(kit: DrawingKit, turnout: Turnout): LaidCrossover | null {
   const { placed, end: alongFirst } = layMoves(POSE16_IDENTITY, [
     trackMove(turnout.piece, turnout.points, turnout.straight),
   ]);
   const [first] = placed;
-  if (!first) return [];
+  if (!first) return null;
   const from = connectorPose(first, turnout.branch);
   const into = trackMove(turnout.piece, turnout.branch, turnout.points);
   for (let length = 0; length <= MAX_CROSSOVER_MOVES; length++) {
     for (const between of movesOfLength(kit, length)) {
       const { placed: rest, end } = layMoves(from, [...between, into]);
       if (end.heading !== alongFirst.heading || !isLatticePose16(end)) continue;
-      return [first, ...rest];
+      return { placed: [first, ...rest], firstLine: alongFirst, secondLine: end };
     }
   }
-  return [];
+  return null;
+}
+
+function straightsBetweenLines(kit: DrawingKit, turnout: Turnout): number | null {
+  const crossover = laidCrossover(kit, turnout);
+  if (!crossover) return null;
+  const { firstLine, secondLine } = crossover;
+  const offset = subtractZeta16(secondLine.position, firstLine.position);
+  const across = pose16(rotateZeta16(offset, -firstLine.heading), POSE16_IDENTITY.heading);
+  if (!isLatticePose16(across)) return null;
+  const signed = across.position[QUARTER_TURN_16] ?? 0n;
+  const studs = signed < 0n ? -signed : signed;
+  if (studs === 0n || studs % kit.straightStuds !== 0n) return null;
+  return Number(studs / kit.straightStuds);
+}
+
+function straightsFrom(from: Zeta16, heading: number, kit: DrawingKit, count: number): Zeta16 {
+  return layMoves(pose16(from, heading), repeated(kit.straight, count)).end.position;
 }
 
 function movesOfLength(kit: DrawingKit, length: number): ReadonlyArray<ReadonlyArray<TrackMove>> {

@@ -308,21 +308,31 @@ export const TRACK_BLUEPRINT_GROUP = "track-blueprints";
 const TRACK_BLUEPRINT_GROUP_LABEL = "Track blueprints";
 const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   oval: "Oval",
+  "double-oval": "Double oval",
   "passing-siding": "Passing siding",
   crossover: "Crossover",
   "reversing-loop": "Reversing loop",
 };
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
+  "double-oval": ["double track", "double loop", "circuit"],
   "passing-siding": ["passing loop", "loop"],
   crossover: ["double track", "cross over"],
   "reversing-loop": ["balloon loop", "return loop"],
 };
 const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   oval: 2,
+  "double-oval": 2,
   "passing-siding": 2,
   crossover: null,
   "reversing-loop": null,
+};
+const BLUEPRINT_HANDED: Readonly<Record<TrackBlueprint, boolean>> = {
+  oval: false,
+  "double-oval": false,
+  "passing-siding": true,
+  crossover: true,
+  "reversing-loop": true,
 };
 export const TRACK_PIECE_GROUP = "track-pieces";
 const TRACK_PIECE_GROUP_LABEL = "Track pieces";
@@ -342,6 +352,8 @@ type HeldSource =
       readonly size: number;
       readonly hand: number;
     };
+
+type BlueprintSource = Extract<HeldSource, { readonly kind: "blueprint" }>;
 
 interface HeldAim {
   readonly hitX: number;
@@ -366,11 +378,34 @@ function linesApartStuds({ ends }: TrackArrangement): number {
   return Math.round(Math.max(...across) - Math.min(...across));
 }
 
-function heldBlueprintLabel(blueprint: TrackBlueprint, arrangement: TrackArrangement): string {
+function straightsASide(straights: number): string {
+  return `${straights} ${straights === 1 ? "straight" : "straights"} a side`;
+}
+
+function heldBlueprintLabel(
+  track: TrackDrawing,
+  { blueprint, size, hand }: BlueprintSource,
+  arrangement: TrackArrangement,
+): string {
   const label = BLUEPRINT_LABELS[blueprint];
-  return blueprint === "crossover"
-    ? `${label}, tracks ${linesApartStuds(arrangement)} studs apart`
-    : label;
+  switch (blueprint) {
+    case "oval":
+      return `${label}, ${straightsASide(size)}`;
+    case "double-oval": {
+      const crossover = track.blueprint("crossover", 0, hand);
+      const apart = crossover ? `, tracks ${linesApartStuds(crossover)} studs apart` : "";
+      return `${label}, inner loop ${straightsASide(size)}${apart}`;
+    }
+    case "crossover":
+      return `${label}, tracks ${linesApartStuds(arrangement)} studs apart`;
+    case "passing-siding":
+    case "reversing-loop":
+      return label;
+    default: {
+      const unhandled: never = blueprint;
+      throw new Error(`unhandled blueprint ${String(unhandled)}`);
+    }
+  }
 }
 
 function undrawableTrack(
@@ -1103,7 +1138,7 @@ export class TrackEditSession implements ITrackEditSession {
         return mirror === null ? null : { kind: "piece", catalogIndex: mirror };
       }
       case "blueprint":
-        return source.blueprint === "oval" ? null : { ...source, hand: source.hand + 1 };
+        return BLUEPRINT_HANDED[source.blueprint] ? { ...source, hand: source.hand + 1 } : null;
       default: {
         const unhandled: never = source;
         throw new Error(`unhandled held source ${String(unhandled)}`);
@@ -1120,7 +1155,7 @@ export class TrackEditSession implements ITrackEditSession {
   private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
     return source.kind === "piece"
       ? track.pieceByIndex(source.catalogIndex).piece.title
-      : heldBlueprintLabel(source.blueprint, arrangement);
+      : heldBlueprintLabel(track, source, arrangement);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {
@@ -1333,7 +1368,7 @@ export class TrackEditSession implements ITrackEditSession {
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
-          : heldBlueprintLabel(source.blueprint, held.arrangement),
+          : heldBlueprintLabel(track, source, held.arrangement),
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,
