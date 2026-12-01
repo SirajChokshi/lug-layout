@@ -100,8 +100,8 @@ body {
 }
 
 :where(button:focus-visible, summary:focus-visible, a:focus-visible, [tabindex]:focus-visible) {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-offset);
 }
 
 :where(summary) {

@@ -28,6 +28,7 @@ import {
 } from "@brr/client";
 import type { KitLibrary } from "@brr/schema/world";
 import { downloadBlob } from "./download.ts";
+import { ImportPipelineRows } from "./import-report.tsx";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
@@ -1003,6 +1004,7 @@ export function EditorHud({
         <h3>Go to a lattice point</h3>
         <GoTo editor={editor} />
       </section>
+      {snapshot.modelImport?.report && <ImportPipelineRows report={snapshot.modelImport.report} />}
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
       <RoadJoins snapshot={snapshot} />
