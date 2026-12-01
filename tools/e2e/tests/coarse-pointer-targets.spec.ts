@@ -1,0 +1,133 @@
+import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseShellMode,
+  curveFarthestFrom,
+  isCurve,
+  nearestLattice,
+  routeMiddle,
+} from "./editor-page.ts";
+
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
+const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
+const HEADINGS = 16;
+const EAST = 0;
+const WEST = HEADINGS / 2;
+const MIN_TARGET_PX = 24;
+
+const VIEWPORTS = [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+] as const;
+
+const TARGETS = [
+  "button",
+  "input:not([type=hidden])",
+  "select",
+  "summary",
+  "a[href]",
+  "[role=button]",
+  "[role=option]",
+  "[role=tab]",
+  "[data-item]",
+].join(",");
+
+interface TargetCount {
+  readonly total: number;
+  readonly small: ReadonlyArray<string>;
+}
+
+function countTargets({ selector, minPx }: { selector: string; minPx: number }): TargetCount {
+  const small: string[] = [];
+  let total = 0;
+  for (const element of document.querySelectorAll(selector)) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (rect.right < 0 || rect.bottom < 0 || rect.left > innerWidth || rect.top > innerHeight) {
+      continue;
+    }
+    const style = getComputedStyle(element);
+    if (style.visibility === "hidden" || style.display === "none") continue;
+    total += 1;
+    if (Math.min(rect.width, rect.height) >= minPx) continue;
+    const name =
+      element.getAttribute("aria-label") ||
+      element.getAttribute("data-action") ||
+      element.getAttribute("data-item") ||
+      (element.textContent ?? "").trim().slice(0, 40) ||
+      [element.tagName.toLowerCase(), ...element.classList].join(".");
+    small.push(`${name} ${rect.width.toFixed(0)}×${rect.height.toFixed(0)}`);
+  }
+  return { total, small };
+}
+
+async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    const { total, small } = await page.evaluate(countTargets, {
+      selector: TARGETS,
+      minPx: MIN_TARGET_PX,
+    });
+    expect(total, `${scope} at ${viewport.width}×${viewport.height} shows targets`).toBeGreaterThan(
+      0,
+    );
+    for (const target of small)
+      found.push(`${scope} at ${viewport.width}×${viewport.height}: ${target}`);
+  }
+  return found;
+}
+
+test.use({ hasTouch: true });
+
+test("on a coarse pointer every tap target is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+  expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+  await editor.escape();
+  const middle = (await editor.trackRoutes())
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+  if (!middle) throw new Error("the oval has no straight");
+  await editor.placeAt(RIGHT_SWITCH, middle);
+  await editor.escape();
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
+  await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+
+  const small = await smallTargetsAtEveryViewport(page, "Build");
+
+  await chooseShellMode(page, "plan");
+  await page.locator('[data-action="new-plan"]').click();
+  await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+  small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
+
+  await chooseShellMode(page, "play");
+  await editor.startPlay();
+  await expect(page.locator(".switch-lever")).toHaveCount(1);
+  small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
+
+  expect(small).toEqual([]);
+});

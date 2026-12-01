@@ -238,6 +238,12 @@ footer {
   margin: 0 0 0 auto;
 }
 
+.status-legal a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target-min);
+}
+
 .shell-section > details > summary,
 .stats-section > summary {
   display: flex;
@@ -1913,6 +1919,11 @@ footer a {
 
 .switch-lever-arm {
   stroke-width: 4;
+}
+
+.switch-lever-hit {
+  r: calc(var(--target-size) / 2);
+  fill: transparent;
 }
 
 .switch-lever-base {
