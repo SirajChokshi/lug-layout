@@ -10,6 +10,7 @@ import {
   type MRTNode,
   type Node,
   type NodeBuilder,
+  type Texture,
   type TextureNode,
 } from "three/webgpu";
 import {
@@ -233,11 +234,18 @@ export interface MaterialTint {
 
 export const UNTINTED: MaterialTint = { color: 0xffffff, emissive: 0x000000 };
 
+interface SceneEnvironment {
+  readonly texture: Texture;
+  readonly intensity: number;
+}
+
 export class PlasticMaterials {
   private readonly instanced = new Map<number, MeshStandardNodeMaterial>();
   private readonly fixed = new Map<number, MeshStandardNodeMaterial>();
   private readonly basis = new Map<number, MeshStandardNodeMaterial>();
   private shownTint: MaterialTint = UNTINTED;
+  private environment: SceneEnvironment | null = null;
+  private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
 
   constructor(
     private readonly plastic: boolean,
@@ -256,6 +264,30 @@ export class PlasticMaterials {
     }
   }
 
+  setEnvironment(texture: Texture | null, intensity: number): void {
+    this.environment = texture ? { texture, intensity } : null;
+    for (const [material, factor] of this.environmentScaled) {
+      this.applyEnvironment(material, factor);
+    }
+  }
+
+  private scaledByFinish(
+    material: MeshStandardNodeMaterial,
+    look: MaterialLook,
+  ): MeshStandardNodeMaterial {
+    const factor = finishLookAt(look.finish).environmentIntensity;
+    if (factor === 1) return material;
+    this.environmentScaled.set(material, factor);
+    this.applyEnvironment(material, factor);
+    return material;
+  }
+
+  private applyEnvironment(material: MeshStandardNodeMaterial, factor: number): void {
+    material.envMap = this.environment?.texture ?? null;
+    material.envMapIntensity = (this.environment?.intensity ?? 1) * factor;
+    material.needsUpdate = true;
+  }
+
   private applyTint(material: MeshStandardNodeMaterial): void {
     material.color.setHex(this.shownTint.color);
     material.emissive.setHex(this.shownTint.emissive);
@@ -263,11 +295,19 @@ export class PlasticMaterials {
 
   instanceColored(look: MaterialLook): MeshStandardNodeMaterial {
     return this.cached(this.instanced, look.key, () =>
-      withLookOutputs(
-        plasticMaterial(this.plastic, false, this.opacityOf(look.alpha), finishLookAt(look.finish)),
+      this.scaledByFinish(
+        withLookOutputs(
+          plasticMaterial(
+            this.plastic,
+            false,
+            this.opacityOf(look.alpha),
+            finishLookAt(look.finish),
+          ),
+          look,
+          this.lookups,
+          instanceColorIndex(),
+        ),
         look,
-        this.lookups,
-        instanceColorIndex(),
       ),
     );
   }
@@ -280,16 +320,19 @@ export class PlasticMaterials {
 
   basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
     return this.cached(this.basis, look.key, () =>
-      withLookOutputs(
-        basisInstancedMaterial(
-          this.plastic,
-          this.opacityOf(look.alpha),
-          finishLookAt(look.finish),
+      this.scaledByFinish(
+        withLookOutputs(
+          basisInstancedMaterial(
+            this.plastic,
+            this.opacityOf(look.alpha),
+            finishLookAt(look.finish),
+            this.lookups,
+          ),
+          look,
           this.lookups,
+          studColorIndex(),
         ),
         look,
-        this.lookups,
-        studColorIndex(),
       ),
     );
   }

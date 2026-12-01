@@ -675,6 +675,7 @@ interface ThumbnailStage {
   readonly renderer: WebGPURenderer;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
+  readonly materials: PlasticMaterials;
 }
 
 const THUMBNAIL_FOV_DEGREES = 30;
@@ -944,8 +945,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     sun.position.copy(SUN_DIRECTION);
     this.scene.add(sun);
     if (look.plastic) {
-      this.scene.environment = skyEnvironment(renderer);
+      const environment = skyEnvironment(renderer);
+      this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+      for (const materials of [this.materials, this.shellMaterials, this.ghostMaterials]) {
+        materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
+      }
       this.scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
     } else {
       this.scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
@@ -2408,7 +2413,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     stage.renderer.setSize(sizePx, sizePx, false);
     const group = new Group();
     const page = this.pageFor(model);
-    this.addNearInstances(group, page, this.materials);
+    this.addNearInstances(group, page, stage.materials);
     group.position.set(
       -(box.minX + box.maxX) / 2,
       -(box.minY + box.maxY) / 2,
@@ -2438,6 +2443,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.setPixelRatio(1);
     renderer.setClearColor(0x000000, 0);
     const scene = new Scene();
+    const materials = new PlasticMaterials(this.look.plastic, 1, this.studLookups);
     const sun = new DirectionalLight(
       0xffffff,
       this.look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY,
@@ -2445,14 +2451,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     sun.position.copy(SUN_DIRECTION);
     scene.add(sun);
     if (this.look.plastic) {
-      scene.environment = skyEnvironment(renderer);
+      const environment = skyEnvironment(renderer);
+      scene.environment = environment;
       scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+      materials.setEnvironment(environment, ENVIRONMENT_INTENSITY);
       scene.add(new HemisphereLight(FILL_SKY_COLOR, FILL_GROUND_COLOR, FILL_INTENSITY));
     } else {
       scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
     const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera };
+    return { canvas, renderer, scene, camera, materials };
   }
 
   resize(width: number, height: number): void {
