@@ -4,6 +4,7 @@ import {
   Pair,
   runSeed,
   runsJoinedAndSplitAcrossASeam,
+  seamHeadline,
   withPlan,
 } from "./plan-sync.test-support.ts";
 
@@ -35,15 +36,22 @@ it("gives today's results for a NaN reach and an infinite reach", () => {
   expect(pair.mismatchList).toEqual([]);
 });
 
-it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, and matches today's full recompute after each", () => {
+it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, shows the joined rows without their moves until something reads them, and matches today's full recompute after each", () => {
   const pair = new Pair(8, lcg(8));
-  const [apart, joined, split] = runsJoinedAndSplitAcrossASeam(pair);
+  const { apart, shownOnJoining, joined, split } = runsJoinedAndSplitAcrossASeam(pair);
   pair.compare();
 
   expect(pair.mismatchList).toEqual([]);
   expect(apart).toHaveLength(2);
-  expect({ joined: joined.every((row) => !apart.includes(row)), split }).toEqual({
+  expect({
+    joined: joined.every((row) => !apart.includes(row)),
+    shownOnJoining,
+    movesRead: joined.every((row, k) => row !== shownOnJoining[k]),
+    split,
+  }).toEqual({
     joined: true,
+    shownOnJoining: joined.map(seamHeadline),
+    movesRead: true,
     split: apart,
   });
 });

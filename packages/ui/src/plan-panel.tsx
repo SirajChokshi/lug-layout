@@ -37,7 +37,7 @@ import {
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { useIssueTextVersion, usePlanVersion } from "./use-plan-version.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
@@ -859,9 +859,11 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
 
 function IssueRows({
   issues,
+  plans,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly plans: IPlanService;
   readonly onShow: (issue: PlanIssue) => void;
 }) {
   if (issues.length === 0) return null;
@@ -870,7 +872,7 @@ function IssueRows({
       {issues.map((issue, i) => (
         <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
           {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
+            <span className="plan-issue">{plans.issueText(issue)}</span>
           ) : (
             <button
               type="button"
@@ -878,7 +880,7 @@ function IssueRows({
               title="Select and frame"
               onClick={() => onShow(issue)}
             >
-              {issue.message}
+              {plans.issueText(issue)}
             </button>
           )}
         </li>
@@ -898,6 +900,7 @@ function PlanChecks({
   readonly plans: IPlanService;
   readonly planId: string;
 }) {
+  useIssueTextVersion(plans);
   const issues = plans.issues(planId);
   const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
@@ -920,7 +923,7 @@ function PlanChecks({
           {verdictText(plans, planId, tally)}
         </span>
       </h3>
-      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
+      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} plans={plans} onShow={show} />
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
           const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
@@ -934,7 +937,7 @@ function PlanChecks({
             >
               <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
               {PLAN_CHECKS[rule]}
-              <IssueRows issues={ruleIssues} onShow={show} />
+              <IssueRows issues={ruleIssues} plans={plans} onShow={show} />
             </li>
           );
         })}

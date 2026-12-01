@@ -16312,3 +16312,55 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     acrossAfterFollowing: [],
   });
 }, 120_000);
+
+it("puts the moves a selection change left unworked into the plan state export, though the panel hasn't shown them: with both loops of a double oval selected each row's move is the both-loops one, and the panel's rows fill in at idle with nothing reading them", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(BEFORE_OVAL_SEAM);
+  plans.drawTable(AFTER_OVAL_SEAM);
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const [inner, outer] = straightSides(editor)
+    .filter(([z]) => z < 0)
+    .toReversed();
+  if (!inner || !outer) throw new Error("the double oval has no two straight sides");
+  const seamRows = () => plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
+  const shownMoves = () =>
+    seamRows().map((issue) => SEAM_MOVE.exec(plans.issueText(issue))?.[0] ?? null);
+  backend.aim(...outer[1]);
+  editor.selectTrackPath(0, 0, "run");
+  backend.aim(...inner[1]);
+  editor.selectTrackPath(0, 0, "network");
+  const shownOnSelecting = shownMoves();
+  const exported = (
+    JSON.parse(JSON.stringify(plans.materialize())) as {
+      readonly checks: ReadonlyArray<{
+        readonly issues: ReadonlyArray<{ readonly rule: string; readonly message: string }>;
+      }>;
+    }
+  ).checks[0]?.issues
+    .filter((issue) => issue.rule === "trackSeam")
+    .map((issue) => SEAM_MOVE.exec(issue.message)?.[0] ?? null);
+  editor.selectPlacements([]);
+  const shownOnClearing = shownMoves();
+  const textVersion = plans.issueTextVersion();
+  await vi.waitFor(() => expect(plans.issueTextVersion()).toBeGreaterThan(textVersion));
+  await vi.waitFor(() => expect(shownMoves()).not.toContain(null));
+  const shownAtIdle = shownMoves();
+  const readAtIdle = seamRows().map((issue) => SEAM_MOVE.exec(issue.message)?.[0] ?? null);
+
+  const bothLoops = 'Move 48 studs toward "Table 2"';
+  expect({ shownOnSelecting, exported, shownOnClearing }).toEqual({
+    shownOnSelecting: [null, null, null, null],
+    exported: [bothLoops, bothLoops, bothLoops, bothLoops],
+    shownOnClearing: [null, null, null, null],
+  });
+  expect(shownAtIdle).toEqual(readAtIdle);
+  expect(shownAtIdle).not.toContain(bothLoops);
+}, 120_000);

@@ -32,6 +32,7 @@ import {
   type LduRect,
   type PlacementKey,
   type PlanCheck,
+  type PlanIssue,
   type PlanPlacement,
   type PlanRegion,
   type PlanShape,
@@ -69,6 +70,7 @@ import {
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
   PlanService,
+  type IPlanService,
   type NewPlan,
   type PlacedForPlan,
   type PlanPatch,
@@ -1344,6 +1346,7 @@ export class Pair {
     const sameObject = (a: unknown, b: unknown, what: string): void => {
       if (!sameValue(a, b)) this.mismatch(what, a, b);
     };
+    const shownBeforeRead = todaySnap.checks.map((check) => shownIssueText(sut, check.regionId));
     sameObject(sut.materialize(), fiveFields(todaySnap), "materialize");
     sameObject(sut.plans(), todaySnap.plans, "plans");
     sameObject(sut.activePlanId(), todaySnap.activePlanId, "activePlanId");
@@ -1403,7 +1406,35 @@ export class Pair {
       attempt(() => todaysFitAllBox(todaySnap)),
       "fitAll",
     );
+    todaySnap.checks.forEach((check: PlanCheck, at) => {
+      const messages = check.issues.map((issue) => issue.message);
+      sameObject(
+        (shownBeforeRead[at] ?? []).map((shown, k) => asWorkedOut(shown, messages[k] ?? "")),
+        messages,
+        `issue text shown before anything read it ${check.regionId}`,
+      );
+      sameObject(
+        shownIssueText(sut, check.regionId),
+        messages,
+        `issue text shown once read ${check.regionId}`,
+      );
+    });
   }
+}
+
+const SEAM_HEADLINE_END = "; a seam must fall between placements.";
+
+export function seamHeadline(message: string): string {
+  const end = message.indexOf(SEAM_HEADLINE_END);
+  return end < 0 ? message : message.slice(0, end + SEAM_HEADLINE_END.length);
+}
+
+function shownIssueText(plans: IPlanService, planId: string): ReadonlyArray<string> {
+  return plans.issues(planId).map((issue) => plans.issueText(issue));
+}
+
+function asWorkedOut(shown: string, message: string): string {
+  return shown === seamHeadline(message) ? message : shown;
 }
 
 export function deepSame(a: unknown, b: unknown): boolean {
@@ -1456,7 +1487,18 @@ const OUT_OF_STEP_ROW_STUDS = 70;
 
 type SeamRows = ReadonlyArray<string>;
 
-export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, SeamRows, SeamRows] {
+function messageOf(issue: PlanIssue): string {
+  return issue.message;
+}
+
+interface SeamRowsJoinedAndSplit {
+  readonly apart: SeamRows;
+  readonly shownOnJoining: SeamRows;
+  readonly joined: SeamRows;
+  readonly split: SeamRows;
+}
+
+export function runsJoinedAndSplitAcrossASeam(pair: Pair): SeamRowsJoinedAndSplit {
   pair.both((s) =>
     s.createPlan({
       name: "Seam",
@@ -1476,21 +1518,22 @@ export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, S
       }),
     );
   }
-  const seamRows = (): SeamRows =>
+  const seamRows = (text: (issue: PlanIssue) => string): SeamRows =>
     pair.sut
       .issues(planId)
       .filter((issue) => issue.rule === "trackSeam")
-      .map((issue) => issue.message);
+      .map(text);
   const inStep = pair.layStraights(IN_STEP_STUDS, IN_STEP_ROW_STUDS);
   const outOfStep = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
   pair.compare();
-  const apart = seamRows();
+  const apart = seamRows(messageOf);
   const runs = pair.track.pieces.map((piece) => piece.run);
   pair.relabel((p) => (p >= outOfStep ? inStep : (runs[p] ?? p)));
+  const shownOnJoining = seamRows((issue) => pair.sut.issueText(issue));
   pair.compare();
-  const joined = seamRows();
+  const joined = seamRows(messageOf);
   pair.relabel((p) => runs[p] ?? p);
-  return [apart, joined, seamRows()];
+  return { apart, shownOnJoining, joined, split: seamRows(messageOf) };
 }
 
 function recover(pair: Pair): void {

@@ -12,6 +12,7 @@ import {
   floorRects,
   isMarker,
   lowestFreeTableNumber,
+  messageSoFar,
   mmRectFromWorld,
   mmRectInWorld,
   MODEL_SEGMENT,
@@ -132,6 +133,9 @@ export interface IPlanService {
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
+  issueText(issue: PlanIssue): string;
+  issueTextVersion(): number;
+  subscribeIssueText(listener: () => void): () => void;
   sandboxCount(): number;
   placementCount(): number;
   placements(): PlanPlacementsView;
@@ -187,6 +191,22 @@ interface UncheckedIssues {
 
 const HEX_RADIX = 16;
 const HEX_COLOR_DIGITS_FROM = 1;
+const MOVES_IDLE_WAIT_MS = 1_000;
+const MOVES_SLICE_MS = 4;
+
+function whenIdle(run: (hasTime: () => boolean) => void): void {
+  const slice = (remainingMs: () => number): void => {
+    const started = performance.now();
+    run(() => remainingMs() > 0 || performance.now() - started < MOVES_SLICE_MS);
+  };
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback((deadline) => slice(() => deadline.timeRemaining()), {
+      timeout: MOVES_IDLE_WAIT_MS,
+    });
+  } else {
+    setTimeout(() => slice(() => 0), 0);
+  }
+}
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
@@ -316,6 +336,7 @@ function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion
 @injectable()
 export class PlanService implements IPlanService {
   private readonly listeners = new Set<() => void>();
+  private readonly textListeners = new Set<() => void>();
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
@@ -328,6 +349,8 @@ export class PlanService implements IPlanService {
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
   private changes = 0;
+  private textChanges = 0;
+  private movesQueued = false;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
@@ -448,7 +471,11 @@ export class PlanService implements IPlanService {
 
   issues(planId: string): ReadonlyArray<PlanIssue> {
     const index = this.indexOf(planId);
-    if (!this.evaluation.unchecked()) return this.evaluation.issues(index);
+    if (!this.evaluation.unchecked()) {
+      const issues = this.evaluation.issues(index);
+      this.settleMovesWhenIdle();
+      return issues;
+    }
     const at = this.evaluation.issueVersion(index);
     const cached = this.uncheckedIssues.get(planId);
     if (cached && cached.at === at) return cached.issues;
@@ -457,6 +484,32 @@ export class PlanService implements IPlanService {
     const issues = uncheckedPlan(region, [], this.uncheckedReason()).issues;
     this.uncheckedIssues.set(planId, { at, issues });
     return issues;
+  }
+
+  issueText(issue: PlanIssue): string {
+    return messageSoFar(issue);
+  }
+
+  issueTextVersion(): number {
+    return this.textChanges;
+  }
+
+  subscribeIssueText(listener: () => void): () => void {
+    this.textListeners.add(listener);
+    return () => this.textListeners.delete(listener);
+  }
+
+  private settleMovesWhenIdle(): void {
+    if (this.movesQueued || !this.evaluation.movesPending()) return;
+    this.movesQueued = true;
+    whenIdle((hasTime) => {
+      this.movesQueued = false;
+      if (this.evaluation.settleMoves(hasTime) > 0) {
+        this.textChanges++;
+        this.textListeners.forEach(this.deliver);
+      }
+      this.settleMovesWhenIdle();
+    });
   }
 
   sandboxCount(): number {
