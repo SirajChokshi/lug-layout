@@ -525,6 +525,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     if (model && parts) this.addPartMembers(model, parts);
     const count = this.memberCount;
     this.heldComplete = this.membersComplete && count > 0;
+    if (!this.heldComplete) {
+      this.held.clear();
+      return;
+    }
     this.held.show(
       {
         count,
