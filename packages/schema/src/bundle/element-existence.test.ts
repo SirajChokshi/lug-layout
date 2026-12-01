@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
-import { ElementExistence, NO_ELEMENT_FAMILY } from "./element-existence.ts";
+import { ElementExistence, NO_ELEMENT_FAMILY, REBRICKABLE_ANY_COLOR } from "./element-existence.ts";
 import { ELEMENT_EXISTENCE_FORMAT, ElementExistenceFile } from "./index.ts";
 
 const RED = 4;
@@ -13,10 +13,10 @@ const file: ElementExistenceFile = {
   sources: {},
   relaxedRelations: ["P", "M"],
   parts: {
-    rebrickable: ["3001", "3001pr0011", "3068b"],
-    colorCount: [2, 1, 0],
-    colors: [BLUE, RED, WHITE],
-    family: [0, 0, NO_ELEMENT_FAMILY],
+    rebrickable: ["3001", "3001pr0011", "3068b", "41790"],
+    colorCount: [2, 1, 0, 1],
+    colors: [BLUE, RED, WHITE, REBRICKABLE_ANY_COLOR],
+    family: [0, 0, NO_ELEMENT_FAMILY, NO_ELEMENT_FAMILY],
   },
   families: { colorCount: [3], colors: [BLUE, RED, WHITE] },
 };
@@ -35,24 +35,33 @@ describe("reading the element-existence table", () => {
   });
 
   it("lists each part and the colours it was itself produced in, leaving out its relatives' colours", () => {
-    expect(existence.parts()).toEqual(["3001", "3001pr0011", "3068b"]);
+    expect(existence.parts()).toEqual(["3001", "3001pr0011", "3068b", "41790"]);
     expect(existence.parts().map((part) => existence.producedColors(part))).toEqual([
       [BLUE, RED],
       [WHITE],
       [],
+      [REBRICKABLE_ANY_COLOR],
     ]);
     expect(existence.producedColors("99999")).toEqual([]);
+  });
+
+  it("reads a part Rebrickable lists as produced in no colour or any colour as produced in every colour", () => {
+    expect([RED, GLOW, 0].map((color) => existence.status("41790", color))).toEqual([
+      "produced",
+      "produced",
+      "produced",
+    ]);
   });
 
   it("refuses a file whose parts name a family it doesn't carry or aren't in order", () => {
     const ok = decode(ElementExistenceFile, file).ok;
     const strayFamily = decode(ElementExistenceFile, {
       ...file,
-      parts: { ...file.parts, family: [0, 1, NO_ELEMENT_FAMILY] },
+      parts: { ...file.parts, family: [0, 1, NO_ELEMENT_FAMILY, NO_ELEMENT_FAMILY] },
     }).ok;
     const unordered = decode(ElementExistenceFile, {
       ...file,
-      parts: { ...file.parts, rebrickable: ["3001pr0011", "3001", "3068b"] },
+      parts: { ...file.parts, rebrickable: ["3001pr0011", "3001", "3068b", "41790"] },
     }).ok;
     expect([ok, strayFamily, unordered]).toEqual([true, false, false]);
   });

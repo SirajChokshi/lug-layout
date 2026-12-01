@@ -2331,4 +2331,9 @@ export {
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
 
-export { ElementExistence, NO_ELEMENT_FAMILY, type ElementStatus } from "./element-existence.ts";
+export {
+  ElementExistence,
+  NO_ELEMENT_FAMILY,
+  REBRICKABLE_ANY_COLOR,
+  type ElementStatus,
+} from "./element-existence.ts";

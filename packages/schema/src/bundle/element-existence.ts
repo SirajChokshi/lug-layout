@@ -1,6 +1,7 @@
 import type { ElementExistenceFile } from "./index.ts";
 
 export const NO_ELEMENT_FAMILY = -1;
+export const REBRICKABLE_ANY_COLOR = 9999;
 
 export type ElementStatus = "produced" | "relative" | "never" | "unlisted";
 
@@ -17,7 +18,9 @@ function holds(
   color: number,
 ): boolean {
   const end = starts[at + 1] ?? 0;
-  for (let k = starts[at] ?? 0; k < end; k++) if (colors[k] === color) return true;
+  for (let k = starts[at] ?? 0; k < end; k++) {
+    if (colors[k] === color || colors[k] === REBRICKABLE_ANY_COLOR) return true;
+  }
   return false;
 }
 
