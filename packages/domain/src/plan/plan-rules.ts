@@ -1,4 +1,4 @@
-import { lduFromMm } from "@brr/math";
+import { STUD_LDU, lduFromMm } from "@brr/math";
 import {
   ExactFrame,
   exactArea,
@@ -43,6 +43,7 @@ import {
   SEAM_PAIR,
   freeTableEdges,
   tableSeams,
+  type SeamSides,
   type TableSeams,
 } from "./plan-table-edges.ts";
 import { PIECES_PER_CUT, RECT_STRIDE, growTo, subtractCut } from "./rect-cut.ts";
@@ -396,7 +397,7 @@ export function coverageContext(
   };
 }
 
-const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [] };
+const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
 
 export function regionContext(region: PlanRegion): PlanRegionContext {
   const room = roomRect(region);
@@ -784,15 +785,76 @@ function seamPairs(ctx: PlanRegionContext, rects: Float64Array, count: number): 
   return pairs;
 }
 
-function outlineSeamPairs(ctx: PlanRegionContext, outlines: ReadonlyArray<TrackOutline>): string[] {
-  const pairs: string[] = [];
-  const edges = ctx.seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
-    const pair = ctx.seams.pairs[edges[seam + SEAM_PAIR] ?? -1];
-    if (pair !== undefined && !pairs.includes(pair)) pairs.push(pair);
+const movedSeam = new Float64Array(SEAM_FLOATS);
+
+function clearedByMove(
+  edges: Float64Array,
+  seam: number,
+  outlines: ReadonlyArray<TrackOutline>,
+  move: number,
+): boolean {
+  movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
+  movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
+  return !outlines.some((outline) => outlineCrossesSeam(movedSeam, 0, outline));
+}
+
+function studsText(studs: number): string {
+  return `${studs} ${studs === 1 ? "stud" : "studs"}`;
+}
+
+interface SeamMove {
+  readonly studs: number;
+  readonly table: string;
+}
+
+function movesText([nearest, other]: ReadonlyArray<SeamMove>): string {
+  if (nearest === undefined) return "no move puts a joint on the seam";
+  const first = `${studsText(nearest.studs)} toward "${nearest.table}"`;
+  if (other === undefined) return `move it ${first} to put a joint on the seam`;
+  const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
+  return `move it ${first} or ${studs} toward "${other.table}" to put a joint on the seam`;
+}
+
+function seamMoveClause(
+  edges: Float64Array,
+  seam: number,
+  outlines: ReadonlyArray<TrackOutline>,
+  sides: SeamSides,
+): string {
+  let square = 0;
+  const offsets: number[] = [];
+  for (const outline of outlines) {
+    if (!outlineCrossesSeam(edges, seam, outline)) continue;
+    const ends = outline.squareEnds(edges, seam);
+    square += ends.count;
+    offsets.push(...ends.offsets);
   }
-  return pairs;
+  if (square === 0) return "none of its ends faces across the seam, so no move puts a joint on it";
+  if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
+    return "the seam is off the stud grid, so no move puts a joint on it";
+  }
+  if (offsets.length === 0)
+    return "its ends are off the stud grid, so no move puts a joint on the seam";
+  let towardLow = Number.NEGATIVE_INFINITY;
+  let towardHigh = Number.POSITIVE_INFINITY;
+  for (const move of offsets) {
+    const nearer = move < 0 ? move > towardLow : move > 0 && move < towardHigh;
+    if (!nearer || !clearedByMove(edges, seam, outlines, move)) continue;
+    if (move < 0) towardLow = move;
+    else towardHigh = move;
+  }
+  return movesText(
+    [
+      { studs: -towardLow / STUD_LDU, table: sides.low },
+      { studs: towardHigh / STUD_LDU, table: sides.high },
+    ]
+      .filter((move) => Number.isFinite(move.studs))
+      .toSorted((a, b) => a.studs - b.studs),
+  );
+}
+
+function sentence(clause: string): string {
+  return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 }
 
 function outlineSeamIssue(
@@ -801,12 +863,27 @@ function outlineSeamIssue(
   subject: string,
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
-  const pairs = ctx.seams.edges.length > 0 ? outlineSeamPairs(ctx, outlines) : [];
-  if (pairs.length === 0) return null;
+  const { edges, pairs, sides } = ctx.seams;
+  const crossed: string[] = [];
+  const clauses: string[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
+    const index = edges[seam + SEAM_PAIR] ?? -1;
+    const pair = pairs[index];
+    const side = sides[index];
+    if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
+    crossed.push(pair);
+    clauses.push(seamMoveClause(edges, seam, outlines, side));
+  }
+  if (crossed.length === 0) return null;
+  const moves =
+    clauses.length === 1
+      ? sentence(clauses[0] ?? "")
+      : clauses.map((clause, i) => `Between ${crossed[i] ?? ""}, ${clause}.`).join(" ");
   return issue(
     "trackSeam",
     [key],
-    `${subject} stands across the seam between tables ${pairs.join("; ")}; a seam must fall between placements.`,
+    `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves}`,
   );
 }
 

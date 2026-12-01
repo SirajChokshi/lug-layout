@@ -7,6 +7,10 @@ const TABLE_HALF_DEPTH_LDU = 640;
 const ROW_LDU = 400;
 const STUD_LDU = 20;
 const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements.`;
+
+function toward(first: string, second: string): string {
+  return `Move it ${first} toward "Table 1" or ${second} toward "Table 2" to put a joint on the seam.`;
+}
 const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
 
 function outlineRows(rows: ReadonlyArray<PlanRow>): ReadonlyArray<string> {
@@ -99,10 +103,11 @@ test("a user's own track container is judged by its exact track outlines: a run 
   expect(poses.map(({ x, z }) => `${x}, ${z}`).toSorted()).toEqual(
     ["0, 0", `0, ${-ROW_LDU}`, `${SEAM_LDU / 2}, ${ROW_LDU}`].toSorted(),
   );
-  const across = `trackSeam: Track carried by my-9V-run.ldr at stud ${SEAM_LDU / 2 / STUD_LDU}, ${ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM}`;
+  const across = `trackSeam: Track carried by my-9V-run.ldr at stud ${SEAM_LDU / 2 / STUD_LDU}, ${ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM} ${toward("8 studs", "8")}`;
+  const oneStudOver = toward("1 stud", "15 studs");
   expect(outlineRows(oneStudEast)).toEqual([
-    `trackSeam: Track carried by my-9V-run.ldr at stud 1, 0 stands across the seam ${ACROSS_THE_SEAM}`,
-    `trackSeam: Track carried by my-plastic-run.ldr at stud 1, ${-ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM}`,
+    `trackSeam: Track carried by my-9V-run.ldr at stud 1, 0 stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
+    `trackSeam: Track carried by my-plastic-run.ldr at stud 1, ${-ROW_LDU / STUD_LDU} stands across the seam ${ACROSS_THE_SEAM} ${oneStudOver}`,
   ]);
   expect(outlineRows(endsOnTheSeam)).toEqual([]);
   expect(outlineRows(spanning)).toEqual([across]);
@@ -146,7 +151,7 @@ test("a wall standing in the cell a user's run's end joiner reaches into keeps i
   expect((await editor.poses()).map(({ x, z }) => [x, z])).toEqual([[0, 0]]);
   expect(outlineRows(oneWallRows)).toEqual([]);
   expect(outlineRows(oneStudEast)).toEqual([
-    `trackSeam: Track carried by my-run-and-wall.ldr at stud 2, 0 stands across the seam ${ACROSS_THE_SEAM}`,
+    `trackSeam: Track carried by my-run-and-wall.ldr at stud 2, 0 stands across the seam ${ACROSS_THE_SEAM} ${toward("1 stud", "15 studs")}`,
   ]);
   expect(outlineRows(twoWallRows)).toEqual([
     `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM}`,

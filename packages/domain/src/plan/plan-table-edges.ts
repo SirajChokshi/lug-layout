@@ -15,9 +15,15 @@ export interface NamedSurface {
   readonly surface: LduRect;
 }
 
+export interface SeamSides {
+  readonly low: string;
+  readonly high: string;
+}
+
 export interface TableSeams {
   readonly edges: Float64Array;
   readonly pairs: ReadonlyArray<string>;
+  readonly sides: ReadonlyArray<SeamSides>;
 }
 
 type Interval = readonly [number, number];
@@ -91,31 +97,39 @@ export function freeTableEdges(
   return Float64Array.from(free);
 }
 
-function seamBetween(a: LduRect, b: LduRect, axis: number): readonly [number, Interval] | null {
+interface Seam {
+  readonly line: number;
+  readonly from: number;
+  readonly to: number;
+  readonly firstBelow: boolean;
+}
+
+function seamBetween(a: LduRect, b: LduRect, axis: number): Seam | null {
   const [aLow, aHigh] = across(a, axis);
   const [bLow, bHigh] = across(b, axis);
-  const line = aHigh === bLow ? aHigh : bHigh === aLow ? bHigh : null;
-  if (line === null) return null;
+  const firstBelow = aHigh === bLow;
+  if (!firstBelow && bHigh !== aLow) return null;
   const [aFrom, aTo] = along(a, axis);
   const [bFrom, bTo] = along(b, axis);
   const from = Math.max(aFrom, bFrom);
   const to = Math.min(aTo, bTo);
-  return from < to ? [line, [from, to]] : null;
+  return from < to ? { line: firstBelow ? aHigh : bHigh, from, to, firstBelow } : null;
 }
 
 export function tableSeams(tables: ReadonlyArray<NamedSurface>): TableSeams {
   const edges: number[] = [];
   const pairs: string[] = [];
+  const sides: SeamSides[] = [];
   tables.forEach((a, i) => {
     tables.slice(i + 1).forEach((b) => {
       for (const axis of [ALONG_X, ALONG_Z]) {
         const seam = seamBetween(a.surface, b.surface, axis);
         if (!seam) continue;
-        const [line, [from, to]] = seam;
-        edges.push(axis, line, from, to, pairs.length);
+        edges.push(axis, seam.line, seam.from, seam.to, pairs.length);
         pairs.push(`"${a.name}" and "${b.name}"`);
+        sides.push(seam.firstBelow ? { low: a.name, high: b.name } : { low: b.name, high: a.name });
       }
     });
   });
-  return { edges: Float64Array.from(edges), pairs };
+  return { edges: Float64Array.from(edges), pairs, sides };
 }

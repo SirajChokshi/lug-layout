@@ -329,6 +329,11 @@ function seamNormal(heading: number, alongX: boolean): boolean {
   return heading === across || heading === across + HALF_TURN_16;
 }
 
+export interface SquareEnds {
+  readonly count: number;
+  readonly offsets: ReadonlyArray<number>;
+}
+
 export class TrackOutline {
   readonly minX: number;
   readonly minZ: number;
@@ -402,6 +407,21 @@ export class TrackOutline {
       if (this.endWithin(e, along, seams, seam)) return true;
     }
     return false;
+  }
+
+  squareEnds(seams: Float64Array, seam: number): SquareEnds {
+    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+    const line = seams[seam + EDGE_LINE] ?? Number.NaN;
+    const across = alongX ? AT_Z : AT_X;
+    let count = 0;
+    const offsets: number[] = [];
+    for (let e = 0; e < this.endHeading.length; e++) {
+      if (!seamNormal(this.endHeading[e] ?? -1, alongX)) continue;
+      count++;
+      const at = 2 * e + across;
+      if (this.endExact[at] === 1) offsets.push(line - (this.endCoordinates[at] ?? Number.NaN));
+    }
+    return { count, offsets };
   }
 
   private placeEnd(e: number, position: Zeta16): void {
