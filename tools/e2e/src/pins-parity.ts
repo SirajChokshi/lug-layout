@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -13,7 +14,7 @@ const { values } = parseArgs({
   options: {
     root: { type: "string", default: "../.." },
     native: { type: "string", default: "../../target/release/pins-parity" },
-    wasm: { type: "string", default: "../../packages/engine-wasm/dist/brick-layout.wasm" },
+    wasm: { type: "string" },
   },
 });
 
@@ -53,8 +54,9 @@ class RawLayout {
     private readonly calls: Map<string, Call>,
   ) {}
 
-  static async open(path: string): Promise<RawLayout> {
-    const module = new WebAssembly.Module(await readFile(path));
+  static async open(path: string | undefined): Promise<RawLayout> {
+    const bytes = path === undefined ? await engineModuleBytes("layout") : await readFile(path);
+    const module = new WebAssembly.Module(bytes);
     const instance = await WebAssembly.instantiate(module, {});
     const memory = instance.exports["memory"];
     if (!(memory instanceof WebAssembly.Memory)) throw new Error("the layout module has no memory");
