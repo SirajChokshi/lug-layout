@@ -15,6 +15,7 @@
     "tools/asset-pipeline/library-connectors.json",
     "tools/asset-pipeline/library-end-faces.json",
     "tools/asset-pipeline/omr-library.json",
+    "tools/asset-pipeline/section-vocabulary.json",
     "tools/asset-pipeline/shadow-library.json",
     "tools/asset-pipeline/shadow-patches/**",
     "target/**"
