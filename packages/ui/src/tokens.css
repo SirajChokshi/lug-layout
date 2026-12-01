@@ -57,6 +57,10 @@
   --accent-soft-strong: var(--ref-blue-100);
   --accent-ink: var(--ref-blue-800);
   --focus-ring: 0 0 0 1px var(--accent);
+  --focus-visible: var(--ref-gray-900);
+  --focus-visible-outline: 2px solid var(--focus-visible);
+  --focus-visible-offset: 2px;
+  --focus-visible-inset-offset: -4px;
 
   --status-ok: var(--ref-green-600);
   --status-ok-soft: var(--ref-green-50);
