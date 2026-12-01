@@ -116,6 +116,7 @@ import {
 import { toolHints } from "../commands/tool-hints.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
+  FetchFunction,
   ImportResult,
   LayoutPart,
   PlacementListener,
@@ -1725,11 +1726,12 @@ function startImportingEditor(
   repository: (archives: IWorldRepository) => IWorldRepository = (archives) =>
     new MemoryRepository(archives),
   models: ReadonlyArray<string> = [],
+  mirror?: FetchFunction,
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
   });
@@ -5219,6 +5221,36 @@ it("tells a builder about their own model's import in one notice that follows it
       ["error", expect.stringMatching(/ failed: /u)],
     ],
     afterOne: [["error", expect.stringMatching(/ failed: /u)]],
+  });
+}, 120_000);
+
+const HTTP_SERVER_ERROR = 500;
+const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
+const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
+
+it("stops showing a builder's import as in progress once it fails, as when the parts mirror answers HTTP 500, so the failure is the only notice left", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
+  const notices = container.get(NOTICES);
+  const shown = () => notices.notices().map((notice) => [notice.tone, notice.text]);
+  const told: Array<ReturnType<typeof shown>> = [];
+  const unsubscribe = notices.subscribe(() => told.push(shown()));
+
+  const imported = await editor.importModelFile({
+    name: "my-tree.ldr",
+    bytes: new TextEncoder().encode(MY_TREE),
+  });
+  unsubscribe();
+
+  expect({
+    imported,
+    first: told[0],
+    modelImport: editor.snapshot().modelImport,
+    shown: shown(),
+  }).toEqual({
+    imported: false,
+    first: [["progress", "Importing my-tree.ldr…"]],
+    modelImport: null,
+    shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
   });
 }, 120_000);
 

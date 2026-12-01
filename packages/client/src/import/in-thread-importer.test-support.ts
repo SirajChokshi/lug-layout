@@ -91,6 +91,7 @@ export class InThreadModelImporter implements IModelImporter {
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
+    private readonly mirror: FetchFunction = pinnedMirror,
   ) {}
 
   async importText(
@@ -101,7 +102,7 @@ export class InThreadModelImporter implements IModelImporter {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
       await this.compiler(lod),
-      new LdrawMirror(context.source, pinnedMirror),
+      new LdrawMirror(context.source, this.mirror),
       this.connectors,
       null,
       () => 0,
