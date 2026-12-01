@@ -38,6 +38,7 @@ export interface PlayTrainView {
   readonly derailSpeedLduPerS: number;
   readonly bogiesOffTrack: number;
   readonly blockedBy: string | null;
+  readonly heldBy: string | null;
   readonly xLdu: number;
   readonly zLdu: number;
 }
@@ -56,6 +57,7 @@ export interface PlaySnapshot {
   readonly direction: number;
   readonly derailSpeedLduPerS: number;
   readonly bogiesOffTrack: number;
+  readonly heldBy: string | null;
   readonly trainXLdu: number;
   readonly trainZLdu: number;
   readonly switches: ReadonlyArray<PlaySwitchView>;
@@ -94,6 +96,7 @@ const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
 const STATUS_INTERVAL_MS = 100;
 const DIVERGING = 1;
 const NOT_BLOCKED = 0;
+const NOT_HELD = 0;
 const STRAIGHT = 0;
 const OFF_TRACK_YAW_RADIANS = 0.12;
 const OFF_TRACK_ROLL_RADIANS = 0.22;
@@ -123,6 +126,7 @@ const IDLE: PlaySnapshot = {
   direction: 1,
   derailSpeedLduPerS: 0,
   bogiesOffTrack: 0,
+  heldBy: null,
   trainXLdu: 0,
   trainZLdu: 0,
   switches: [],
@@ -324,10 +328,21 @@ export class TrainPlay implements ITrainPlay {
     if (!current) return;
     const state = current.diverging ? STRAIGHT : DIVERGING;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
-      this.update({
-        notice: accepted ? null : `${current.label} is locked`,
-      });
+      this.update({ notice: accepted ? null : this.lockedNotice(index, current.label) });
     });
+  }
+
+  private lockedNotice(index: number, label: string): string {
+    const frame = this.sim.latestFrame();
+    const layout = this.layout;
+    const holder =
+      frame && layout ? this.heldByLabel(frame.data[layout.switchHeldStart + index]) : null;
+    return holder === null ? `${label} is locked` : `${label} is locked by ${holder}`;
+  }
+
+  private heldByLabel(held: number | undefined): string | null {
+    if (held === undefined || held === NOT_HELD) return null;
+    return this.running[held - 1]?.label ?? null;
   }
 
   rerail(): void {
@@ -442,6 +457,7 @@ export class TrainPlay implements ITrainPlay {
         derailSpeedLduPerS: data[layout.trainDerailSpeedStart + t] ?? 0,
         bogiesOffTrack: off,
         blockedBy: this.obstacleLabels[train.blockedBy - 1] ?? null,
+        heldBy: this.heldByLabel(data[layout.trainHeldStart + t]),
         xLdu: this.trainX(data, layout, train),
         zLdu: this.trainZ(data, layout, train),
       };
@@ -464,6 +480,7 @@ export class TrainPlay implements ITrainPlay {
       direction: driven?.direction ?? 1,
       derailSpeedLduPerS: driven?.derailSpeedLduPerS ?? 0,
       bogiesOffTrack: driven?.bogiesOffTrack ?? 0,
+      heldBy: driven?.heldBy ?? null,
       switches,
       tick: frame.tick,
     });

@@ -137,6 +137,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     direction: 1,
     derailSpeedLduPerS: 0,
     bogiesOffTrack: 0,
+    heldBy: null,
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
