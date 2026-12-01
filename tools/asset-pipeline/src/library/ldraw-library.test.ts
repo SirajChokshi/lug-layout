@@ -166,6 +166,19 @@ describe("LDraw library publishing", () => {
     expect(await verifyServedLibrary(store.read, lock, "all")).toEqual([]);
   });
 
+  it("lists the index's files in code-point order, so a capitalised root text precedes p/ and parts/", async () => {
+    const { index } = await published({ ...LIBRARY, "Readme.txt": "LDraw library\n" }, {});
+
+    expect(Object.keys(index.files)).toEqual([
+      "CAlicense4.txt",
+      "Readme.txt",
+      "p/8/stud.dat",
+      "p/stud.dat",
+      "parts/3001.dat",
+      "parts/s/3001s01.dat",
+    ]);
+  });
+
   it("uploads nothing again once every object is in the bucket", async () => {
     const { store, index, out } = await published(LIBRARY, {});
 
