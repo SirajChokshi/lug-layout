@@ -6752,10 +6752,10 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
 }, 120_000);
 
 const GREEN_GROCER = "omr:10185-1";
-const MY_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
-const MY_TRACK_MODULE = [
+const MY_FIXED_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
+const MY_FIXED_TRACK_MODULE = [
   "0 My track module (fixed)",
-  `0 Name: ${MY_TRACK_MODULE_FILE}`,
+  `0 Name: ${MY_FIXED_TRACK_MODULE_FILE}`,
   "0 Author: Siraj Chokshi",
   "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
@@ -6782,7 +6782,11 @@ it.each([
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) =>
-      importUserFile(editor, MY_TRACK_MODULE_FILE, new TextEncoder().encode(MY_TRACK_MODULE)),
+      importUserFile(
+        editor,
+        MY_FIXED_TRACK_MODULE_FILE,
+        new TextEncoder().encode(MY_FIXED_TRACK_MODULE),
+      ),
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
