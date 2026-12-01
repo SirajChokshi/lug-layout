@@ -57,7 +57,7 @@ interface Section {
   readonly subfiles: SubfileLine[];
 }
 
-export interface PartUse {
+interface PartUse {
   readonly part: string;
   readonly ldrawColor: number;
   quantity: number;
@@ -104,7 +104,7 @@ function sections(text: string): Map<string, Section> {
   return found;
 }
 
-export function partUses(text: string): ReadonlyArray<PartUse> {
+function partUses(text: string): ReadonlyArray<PartUse> {
   const all = sections(text);
   const [root] = all.keys();
   const uses = new Map<string, PartUse>();
