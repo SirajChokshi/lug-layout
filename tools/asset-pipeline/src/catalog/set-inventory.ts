@@ -43,6 +43,29 @@ function rowText(row: CsvRecord): string {
   ].join(",");
 }
 
+export function reachedInventories(
+  sets: Iterable<string>,
+  tables: Omit<InventoryTables, "inventoryParts">,
+): ReadonlySet<string> {
+  const versions = groupBy(tables.inventories, "set_num");
+  const minifigs = groupBy(tables.inventoryMinifigs, "inventory_id");
+  const inner = groupBy(tables.inventorySets, "inventory_id");
+  const firstVersion = (set: string): string | undefined =>
+    (versions.get(set) ?? [])
+      .toSorted((a, b) => Number(a["version"]) - Number(b["version"]))
+      .map((row) => row["id"] ?? "")[0];
+  const reached = new Set<string>();
+  const pending = [...sets];
+  for (let set = pending.pop(); set !== undefined; set = pending.pop()) {
+    const id = firstVersion(set);
+    if (id === undefined || reached.has(id)) continue;
+    reached.add(id);
+    for (const fig of minifigs.get(id) ?? []) pending.push(fig["fig_num"] ?? "");
+    for (const row of inner.get(id) ?? []) pending.push(row["set_num"] ?? "");
+  }
+  return reached;
+}
+
 export class SetInventories {
   private readonly versions: Map<string, CsvRecord[]>;
   private readonly parts: Map<string, CsvRecord[]>;

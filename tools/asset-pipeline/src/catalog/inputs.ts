@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
-import { readGzipCsv, type CsvRecord } from "./csv.ts";
+import { readGzipCsv, readGzipCsvWhere, type CsvRecord } from "./csv.ts";
+import { reachedInventories, type InventoryTables } from "./set-inventory.ts";
 import { readTarGz } from "./tar.ts";
 import { ALPHA_OPAQUE, type CatalogSourceUse, type CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
@@ -22,6 +23,7 @@ const ELEMENTS_FILE = "elements.csv.gz";
 const INVENTORIES_FILE = "inventories.csv.gz";
 const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
 const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
+const INVENTORY_ID_COLUMN = "inventory_id";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
@@ -69,23 +71,26 @@ export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): stri
 export async function readInventoryTables(
   lock: CatalogLock,
   catalogRoot: string,
-): Promise<{
-  readonly inventories: ReadonlyArray<CsvRecord>;
-  readonly inventoryParts: ReadonlyArray<CsvRecord>;
-  readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
-  readonly inventorySets: ReadonlyArray<CsvRecord>;
-}> {
-  const [inventories, inventoryParts, inventoryMinifigs, inventorySets] = await Promise.all(
-    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE, INVENTORY_SETS_FILE].map(
-      (file) => readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+  sets: Iterable<string>,
+): Promise<InventoryTables> {
+  const path = (file: string): string => sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file);
+  const [inventories, inventoryMinifigs, inventorySets] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_MINIFIGS_FILE, INVENTORY_SETS_FILE].map((file) =>
+      readGzipCsv(path(file)),
     ),
   );
-  return {
+  const small = {
     inventories: inventories ?? [],
-    inventoryParts: inventoryParts ?? [],
     inventoryMinifigs: inventoryMinifigs ?? [],
     inventorySets: inventorySets ?? [],
   };
+  const reached = reachedInventories(sets, small);
+  const inventoryParts = await readGzipCsvWhere(
+    path(INVENTORY_PARTS_FILE),
+    INVENTORY_ID_COLUMN,
+    (id) => reached.has(id),
+  );
+  return { ...small, inventoryParts };
 }
 
 export async function readElementsAndRelationships(

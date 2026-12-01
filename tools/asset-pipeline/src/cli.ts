@@ -444,7 +444,11 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     ldrawParts: crosswalkInputs.ldrawParts,
     relationships: elementsAndRelationships.relationships,
     existence,
-    ...(await readInventoryTables(catalog, catalogRoot)),
+    ...(await readInventoryTables(
+      catalog,
+      catalogRoot,
+      models.map((model) => model.set),
+    )),
   });
   const committedText = await readFile(omrErrataPath, "utf8");
   const committed = await readOmrErrata(omrErrataPath);
@@ -1159,17 +1163,18 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
+  const paletteSets = new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
   const realSetData = realSets({
     crosswalk,
     ldrawParts,
     relationships: elementsAndRelationships.relationships,
-    tables: await readInventoryTables(catalog, catalogRoot),
-    setOf: new Map(
-      palette.models.flatMap((model) => {
-        const set = model.origin === "omr" ? omrModelSet(model.file) : null;
-        return set === null ? [] : [[model.name, set] as const];
-      }),
-    ),
+    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
+    setOf: paletteSets,
   });
   const omrSets = deriveOmrSets(
     {
