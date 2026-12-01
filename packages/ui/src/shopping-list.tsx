@@ -25,7 +25,7 @@ export function ShoppingLines({
   return (
     <ThumbnailsContext value={thumbnails}>
       <div className="shopping-list" data-sets-as-parts={setsAsParts}>
-        {list.asSets.some((group) => group.section === "sets") && (
+        {list.splitsSets && (
           <label className="shopping-toggle">
             <input
               type="checkbox"

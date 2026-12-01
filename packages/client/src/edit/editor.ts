@@ -867,6 +867,20 @@ type SeatOnRails = "allowed" | "refused";
 
 interface BomContents extends PlacementContents {
   addPiece(placement: number): void;
+  addVehicle(counter: BomCounter, refId: number): void;
+}
+
+function vehicleRefs({ refId, coupled }: ConsistPose): ReadonlyArray<number> {
+  return [refId, ...coupled.map((vehicle) => vehicle.refId)];
+}
+
+function summedCounts(
+  a: ReadonlyMap<number, number>,
+  b: ReadonlyMap<number, number>,
+): Map<number, number> {
+  const sum = new Map(a);
+  for (const [refId, count] of b) sum.set(refId, (sum.get(refId) ?? 0) + count);
+  return sum;
 }
 
 interface ScopedBom {
@@ -4858,8 +4872,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.show(this.history.replaceConsist(ref, pose), eventTimeMs);
   }
 
-  private trainLabelOf({ refId, coupled }: ConsistPose): string {
-    return [refId, ...coupled.map((vehicle) => vehicle.refId)]
+  private trainLabelOf(pose: ConsistPose): string {
+    return vehicleRefs(pose)
       .map((ref) => this.placeableAt(ref).label)
       .join(" + ");
   }
@@ -5510,12 +5524,19 @@ export class Editor implements IEditor, IEditedWorld {
       colors.map((color) => color.code),
     );
     const placedCounts = new Map<number, number>();
+    const stockCounts = new Map<number, number>();
     const pieceCounts = new Map<number, number>();
     const contents: BomContents = {
       addTo: (target, refId) => {
         const placeable = placeables[refId];
         if (!placeable) throw new Error(`world holds unknown placeable ${refId}`);
         placedCounts.set(refId, (placedCounts.get(refId) ?? 0) + 1);
+        this.addPlaceableParts(target, placeable);
+      },
+      addVehicle: (target, refId) => {
+        const placeable = placeables[refId];
+        if (!placeable) throw new Error(`a train holds unknown placeable ${refId}`);
+        stockCounts.set(refId, (stockCounts.get(refId) ?? 0) + 1);
         this.addPlaceableParts(target, placeable);
       },
       addPiece: (placement) => {
@@ -5532,13 +5553,19 @@ export class Editor implements IEditor, IEditedWorld {
       placements,
       tables,
       counter,
-      uncounted: [...placedCounts].flatMap(([refId, count]) => {
+      uncounted: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
         if (!placeable) return [];
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
       }),
-      shopping: this.shoppingList(colors, placedCounts, pieceCounts),
+      shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
     };
+  }
+
+  private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
+    const vehicles = vehicleRefs(handle.pose);
+    for (const refId of vehicles) contents.addVehicle(counter, refId);
+    return vehicles.length;
   }
 
   private scopedBom(scope: BomScope, counter: BomCounter, contents: BomContents): ScopedBom {
@@ -5561,6 +5588,7 @@ export class Editor implements IEditor, IEditedWorld {
   private shoppingList(
     colors: ReadonlyArray<BundleColor>,
     placed: ReadonlyMap<number, number>,
+    stock: ReadonlyMap<number, number>,
     pieces: ReadonlyMap<number, number>,
   ): ShoppingList {
     const shopping = new ShoppingListBuilder(
@@ -5570,6 +5598,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.catalogItems,
     );
     for (const [refId, count] of placed) shopping.addPlaced(this.placeableAt(refId), count);
+    for (const [refId, count] of stock) shopping.addRollingStock(this.placeableAt(refId), count);
     const track = this.trackWorld.drawing();
     for (const [piece, count] of pieces) {
       if (!track) throw new Error(`track piece ${piece} is listed with no track laid`);
@@ -5597,8 +5626,7 @@ export class Editor implements IEditor, IEditedWorld {
         const z = (box.minZ + box.maxZ) / 2;
         if (x < region.minX || x >= region.maxX || z < region.minZ || z >= region.maxZ) continue;
       }
-      contents.addTo(counter, handle.pose.refId, handle.pose.colorId);
-      placements++;
+      placements += this.countTrain(handle, counter, contents);
     }
     const scope = region
       ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
@@ -5635,6 +5663,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
       placements++;
     }
+    for (const handle of this.consists.consists()) {
+      const box = this.railYard.box(handle);
+      if (box && this.plans.containsBox(planId, box)) {
+        placements += this.countTrain(handle, counter, contents);
+      }
+    }
     return {
       name: exportFileStem(this.worldName(), plan.name),
       placements,
@@ -5647,8 +5681,9 @@ export class Editor implements IEditor, IEditedWorld {
     const models = this.selection.models.filter((model) => model.handle.live);
     const trains = this.selection.trains.filter((train) => train.live);
     const placements = track ? this.selection.pieces : [];
+    let placementCount = models.length + placements.length;
     for (const model of models) contents.addTo(counter, model.handle.refId, model.handle.colorId);
-    for (const train of trains) contents.addTo(counter, train.pose.refId, train.pose.colorId);
+    for (const train of trains) placementCount += this.countTrain(train, counter, contents);
     for (const placement of placements) contents.addPiece(placement);
     const items = [
       ...models.map((model) => model.placeable.id),
@@ -5660,7 +5695,7 @@ export class Editor implements IEditor, IEditedWorld {
     const scope = second === undefined ? `selection-${only}` : `selection-${items.length}-items`;
     return {
       name: exportFileStem(this.worldName(), scope),
-      placements: items.length,
+      placements: placementCount,
       tables: null,
     };
   }
