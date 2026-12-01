@@ -12571,6 +12571,78 @@ function sheetPaths(svg: string, kind: string): string[] {
     .map((match) => match[2] ?? "");
 }
 
+const OVAL_WITH_PASSING_SIDING = new URL(
+  "../../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",
+  import.meta.url,
+);
+const SIDING_STRAIGHT = / -320 1 0 0 0 1 0 0 0 1 74746\.dat$/u;
+
+async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
+  const scene = await readFile(OVAL_WITH_PASSING_SIDING, "utf8");
+  return new TextEncoder().encode(
+    scene
+      .split("\n")
+      .filter((line) => !SIDING_STRAIGHT.test(line))
+      .join("\n")
+      .replaceAll("Oval Passing Siding 9V", "My yard with dead-end sidings"),
+  );
+}
+
+it("counts a plan's errors and warnings on its sheet as the plan panel does, with a user's own yard whose sidings end in dead ends and a run drawn with open ends", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  await editor.importModelFile({
+    name: "my-yard-with-dead-end-sidings.ldr",
+    bytes: await myYardWithDeadEndSidings(),
+  });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  boxSelect(editor, backend, [-6400, -6400], [6400, 6400]);
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("the yard wasn't placed");
+  const middle = [nearestStud((box.minX + box.maxX) / 2), nearestStud((box.minZ + box.maxZ) / 2)];
+  trackDrawer(editor, backend)(
+    [(middle[0] ?? 0) - 320, middle[1] ?? 0],
+    [(middle[0] ?? 0) + 320, middle[1] ?? 0],
+  );
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: Math.floor(box.minX / STUD_LDU) * STUD_LDU,
+    minZ: Math.floor(box.minZ / STUD_LDU) * STUD_LDU,
+    maxX: Math.ceil(box.maxX / STUD_LDU) * STUD_LDU,
+    maxZ: Math.ceil(box.maxZ / STUD_LDU) * STUD_LDU,
+  });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const issues = plans.issues(planId);
+  const ends = issues
+    .filter((issue) => issue.rule === "trackOpenEnd")
+    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .toSorted();
+  const errors = issues.filter((issue) => issue.severity === "error").length;
+  const warnings = issues.filter((issue) => issue.severity === "warning").length;
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+
+  expect(ends).toEqual([
+    ["error", "Open end on Train Track 9V Straight #1"],
+    ["error", "Open end on Train Track 9V Straight #2"],
+    ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+    ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+  ]);
+  expect(errors).toBe(2);
+  expect(texts).toContain(
+    `2 errors, ${warnings} warnings · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+  );
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],

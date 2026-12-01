@@ -7,6 +7,8 @@ import {
   UNSTATED_OBSTACLE_KIND,
   buildableAsPlanned,
   cmText,
+  issueTally,
+  issueTallyText,
   lduFromMm,
   lowestFreeTableNumber,
   placedTableCounts,
@@ -18,6 +20,7 @@ import {
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IssueTally,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
@@ -309,25 +312,8 @@ function RectFields({
   );
 }
 
-interface IssueTally {
-  readonly errors: number;
-  readonly warnings: number;
-}
-
-function tallyOf(issues: ReadonlyArray<PlanIssue>): IssueTally {
-  let warnings = 0;
-  for (const issue of issues) if (issue.severity === "warning") warnings++;
-  return { errors: issues.length - warnings, warnings };
-}
-
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-function tallyText({ errors, warnings }: IssueTally): string {
-  if (warnings === 0) return errors === 0 ? "ok" : counted(errors, "error", "errors");
-  const warned = counted(warnings, "warning", "warnings");
-  return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
 function tallyClass({ errors, warnings }: IssueTally): string {
@@ -337,7 +323,7 @@ function tallyClass({ errors, warnings }: IssueTally): string {
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
-  return `${active.name} · ${verdictText(plans, active.id, tallyOf(plans.issues(active.id)))}`;
+  return `${active.name} · ${verdictText(plans, active.id, issueTally(plans.issues(active.id)))}`;
 }
 
 function NewPlanForm({
@@ -845,7 +831,7 @@ type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
 
 function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
   const rank = (rule: CheckedRule): number => {
-    const { errors, warnings } = tallyOf(byRule.get(rule) ?? NO_ISSUES);
+    const { errors, warnings } = issueTally(byRule.get(rule) ?? NO_ISSUES);
     if (errors > 0) return 0;
     return warnings > 0 ? 1 : 2;
   };
@@ -855,7 +841,7 @@ function failingFirst(byRule: IssuesByRule): ReadonlyArray<CheckedRule> {
 function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
   if (buildableAsPlanned(plans, planId)) return "Buildable as planned";
   if (tally.errors + tally.warnings === 0) return "No errors yet";
-  return tallyText(tally);
+  return issueTallyText(tally);
 }
 
 function IssueRows({
@@ -900,7 +886,7 @@ function PlanChecks({
   readonly planId: string;
 }) {
   const issues = plans.issues(planId);
-  const tally = tallyOf(issues);
+  const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
@@ -925,7 +911,7 @@ function PlanChecks({
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
           const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
-          const counts = tallyOf(ruleIssues);
+          const counts = issueTally(ruleIssues);
           return (
             <li
               key={rule}
@@ -933,7 +919,8 @@ function PlanChecks({
               data-check-errors={counts.errors}
               data-check-warnings={counts.warnings}
             >
-              <span className={tallyClass(counts)}>{tallyText(counts)}</span> {PLAN_CHECKS[rule]}
+              <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+              {PLAN_CHECKS[rule]}
               <IssueRows issues={ruleIssues} onShow={show} />
             </li>
           );
