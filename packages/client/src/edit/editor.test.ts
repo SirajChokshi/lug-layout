@@ -6686,6 +6686,83 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
   });
 }, 120_000);
 
+const GREEN_GROCER = "omr:10185-1";
+const MY_TRACK_MODULE_FILE = "my-track-module-fixed.ldr";
+const MY_TRACK_MODULE = [
+  "0 My track module (fixed)",
+  `0 Name: ${MY_TRACK_MODULE_FILE}`,
+  "0 Author: Siraj Chokshi",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "",
+].join("\n");
+const FILLED_TABLE = [-640, 0, 640].flatMap((x) => [-640, 0, 640].map((z) => [x, z] as const));
+
+it.each([
+  {
+    name: "10185 Green Grocer, on its own baseplate,",
+    hold: async (_editor: IEditor, catalog: IPlaceableCatalog) => {
+      await loadCatalogItem(catalog, GREEN_GROCER);
+      return GREEN_GROCER;
+    },
+  },
+  {
+    name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
+    hold: (editor: IEditor) =>
+      importUserFile(editor, MY_TRACK_MODULE_FILE, new TextEncoder().encode(MY_TRACK_MODULE)),
+  },
+])(
+  "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
+  async ({ hold }) => {
+    const { editor, backend, catalog, frame } = await startEditor(
+      [GREEN_GROCER.slice("omr:".length)],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      },
+    );
+    const held = await hold(editor, catalog);
+    const place = placer(editor, backend);
+    for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+    const hovered = async (x: number, z: number) => {
+      await chosen(editor, held);
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const pose = (await settledHover(editor, frame))?.placement?.pose;
+      return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+    };
+
+    const beyondReach = await hovered(100, 0);
+    const offACell = await hovered(20, 40);
+    const clicked = await place(held, 20, 40);
+
+    expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
+      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click lifts 2 plates" },
+      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click lifts 1 plate" },
+      clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
+      poses: [
+        `${held} 0,0 y0`,
+        ...FILLED_TABLE.filter(([x, z]) => x !== 0 || z !== 0).map(
+          ([x, z]) => `${BASEPLATE} ${x},${z} y0`,
+        ),
+      ].toSorted(),
+    });
+  },
+  120_000,
+);
+
 it("measures in studs and cm: a user's model reads its size held and selected, a drag lays a ruler, a click lays none, and Delete or Escape drops a ruler mid-drag before lifting a laid one", async () => {
   const { editor, backend, catalog } = await startEditor(
     ["baseplate-row"],

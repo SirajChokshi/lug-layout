@@ -8,6 +8,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
@@ -36,17 +37,23 @@ export interface AssistTarget {
   readonly mode: PlacementMode;
 }
 
+export interface LiftOffer {
+  readonly pose: LatticePose;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
-  lifts(
+  lift(
     placeable: Placeable,
     connected: Connected,
+    window: PlacementWindow,
     pose: LatticePose,
-  ): ReadonlyArray<PlacedModelView>;
+  ): LiftOffer;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -362,15 +369,19 @@ export class AssistSession {
   private publish({ placeable, connected, mode }: AssistTarget, stage: HeldStage): void {
     const startedMs = performance.now();
     const choice = this.choice;
-    const pose = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
+    const offer =
+      hit && stage !== "provisional"
+        ? this.host.lift(placeable, connected, this.pick, chosen)
+        : null;
+    const lifts = offer?.lifts ?? NO_LIFTS;
+    const lifting = lifts.length > 0;
+    const pose = offer && lifting ? offer.pose : chosen;
     const magnet = magnetOffset(this.pick, pose);
     this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
-    const lifts =
-      hit && stage !== "provisional" ? this.host.lifts(placeable, connected, pose) : NO_LIFTS;
-    const lifting = lifts.length > 0;
     const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
     this.shownShapesWait = shapesWait;
