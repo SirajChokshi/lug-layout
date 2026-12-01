@@ -105,6 +105,7 @@ export class PlanFacts {
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
   private readonly region = new Float64Array(REGION_FLOATS);
+  private readonly matedPairs = new Map<number, Map<number, boolean>>();
   private readonly partners = new Set<number>();
   private readonly met: number[] = [];
   private readonly stretches: number[] = [];
@@ -199,6 +200,7 @@ export class PlanFacts {
   flush(out: PlacedModel[]): number {
     out.length = 0;
     this.standing.clear();
+    this.matedPairs.clear();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -310,6 +312,21 @@ export class PlanFacts {
   }
 
   private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const low = Math.min(aId, bId);
+    const high = Math.max(aId, bId);
+    let known = this.matedPairs.get(low);
+    if (!known) {
+      known = new Map();
+      this.matedPairs.set(low, known);
+    }
+    const cached = known.get(high);
+    if (cached !== undefined) return cached;
+    const mated = this.matedWhereBoxesMeet(a, aId, b, bId);
+    known.set(high, mated);
+    return mated;
+  }
+
+  private matedWhereBoxesMeet(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
     const region = this.region;
     const pad = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
     region[REGION_MIN_X] = (Math.max(a.box.minX, b.box.minX) - pad) * SIXTEENTHS_PER_LDU;

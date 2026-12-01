@@ -43,6 +43,8 @@ export const REGION_MAX_Y = 4;
 export const REGION_MAX_Z = 5;
 export const REGION_FLOATS = 6;
 const SPAN_BOX_FLOATS = 6;
+let reachingScratch = new Uint32Array(0);
+const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
 const X = 0;
 const Y = 1;
 const Z = 2;
@@ -545,6 +547,7 @@ export class ModelConnectors {
     readonly trackYPlates: Int32Array,
     readonly trackInstance: Int32Array,
     readonly instanceStart: Int32Array,
+    readonly transient = false,
   ) {}
 
   get internalMates(): number {
@@ -564,8 +567,9 @@ export class ModelConnectors {
     const highZ = Math.max(sin * x0 + cos * z0, sin * x1 + cos * z1);
     const lowY = (region[REGION_MIN_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
     const highY = (region[REGION_MAX_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
-    const keep = new Uint32Array(this.count);
-    const span = new Float64Array(SPAN_BOX_FLOATS);
+    if (reachingScratch.length < this.count) reachingScratch = new Uint32Array(this.count);
+    const keep = reachingScratch;
+    const span = reachingSpan;
     let kept = 0;
     for (let i = 0; i < this.count; i++) {
       const axis = this.axis[i] ?? AXIS_FREE;
@@ -638,6 +642,7 @@ export class ModelConnectors {
       this.trackYPlates,
       this.trackInstance,
       instanceStart,
+      true,
     );
   }
 

@@ -1249,9 +1249,11 @@ export class PlacementSearch implements IPlacementSearch {
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
     const { model, pose } = this.placedAt(placement);
-    const report = this.report;
-    this.solver.evaluate(model.reaching(this.mating.shapes, pose, region), pose, report);
+    const reaching = model.reaching(this.mating.shapes, pose, region);
     out.clear();
+    if (reaching.count + reaching.trackEndCount === 0) return;
+    const report = this.report;
+    this.solver.evaluate(reaching, pose, report);
     for (let k = 0; k < report.count; k++) {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
