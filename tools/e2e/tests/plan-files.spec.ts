@@ -116,7 +116,7 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   const download = page.waitForEvent("download");
   await page.locator('[data-action="save-plan"]').click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe("Plan-1.brrplan.zip");
+  expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
   await file.saveAs(planFile);
   const zip = await readZip(new Uint8Array(await readFile(planFile)));

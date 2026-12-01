@@ -146,6 +146,7 @@ export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 export { NO_ROW, lowestFreeTableNumber, placedTableCounts, tableName } from "@brr/domain";
+export type { TableNeeds, TableTypeNeed, UntypedTableNeed } from "@brr/domain";
 export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,

@@ -2660,7 +2660,7 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   const undonePlans = freshPlans.plans().length;
   fresh.editor.redo(0);
 
-  expect(saved.fileName).toBe("Plan-1.brrplan.zip");
+  expect(saved.fileName).toBe("World-1.plan-1.brrplan.zip");
   expect(
     archive.ok && new Map(archive.value.imports.map((file) => [file.name, file.bytes])),
   ).toEqual(
@@ -2692,6 +2692,50 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   );
   expect({ ...undone, plans: undonePlans }).toEqual({ poses: [], track: [], plans: 0 });
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
+}, 240_000);
+
+it("names every export after the world, filesystem-safe: the world file, the plan file, a plan sheet alone and all the sheets together, and the parts lists of the world, a region, the selection and the plan", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  expect(await editor.newWorld("Spring Train Show: Bay Area LUG / Ölvebro")).toBe(true);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  selectAt(editor, backend, 320, 320);
+  const boms = container.get(BOM_SERVICE);
+  const partsList = async (scope: BomScope) => (await boms.billOfMaterials(editor, scope)).name;
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const fitToA3 = {
+    selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
+    format: "pdf",
+    layout: { kind: "fit", paper: "a3", orientation: "auto" },
+  } as const;
+
+  const named = {
+    world: (await editor.exportWorld()).fileName,
+    plan: (await editor.exportPlan(planId))?.fileName,
+    sheet: (await sheets.download(editor, planId, fitToA3)).fileName,
+    sheets: (await sheets.downloadAll(editor, planId, [fitToA3], "pdf")).fileName,
+    worldParts: await partsList({ kind: "world" }),
+    regionParts: await partsList({
+      kind: "region",
+      region: { minX: -640, minZ: 0, maxX: 640, maxZ: 640 },
+    }),
+    selectionParts: await partsList({ kind: "selection" }),
+    planParts: await partsList({ kind: "plan", planId }),
+  };
+
+  const world = "Spring-Train-Show-Bay-Area-LUG-Ölvebro";
+  expect(named).toEqual({
+    world: `${world}.brr.zip`,
+    plan: `${world}.plan-1.brrplan.zip`,
+    sheet: `${world}.plan-1.main-plan-fit-a3.pdf`,
+    sheets: `${world}.plan-1.sheets.pdf`,
+    worldParts: world,
+    regionParts: `${world}.region_-640_0_640_640`,
+    selectionParts: `${world}.selection-ldraw-3811-2`,
+    planParts: `${world}.plan-1`,
+  });
 }, 240_000);
 
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
@@ -2776,7 +2820,7 @@ it.each([
     expect(posesOf(editor)).toEqual(poses);
     expect(refused).toBeNull();
     expect(refusalText).toContain(refusal);
-    expect(saved?.fileName).toBe("Plan-1.brrplan.zip");
+    expect(saved?.fileName).toBe("World-1.plan-1.brrplan.zip");
     expect(editor.snapshot().fileError).toBeNull();
   },
   240_000,
@@ -2926,6 +2970,63 @@ it("sets a train on the track inside a placed set, and refuses to delete or turn
   });
   expect(trainsOf(editor)).toEqual([]);
   expect(editor.snapshot().placements).toBe(1);
+}, 120_000);
+
+function tableAtMm(xMm: number, zMm: number, widthMm: number, depthMm: number) {
+  return {
+    minX: lduFromMm(xMm),
+    minZ: lduFromMm(zMm),
+    maxX: lduFromMm(xMm + widthMm),
+    maxZ: lduFromMm(zMm + depthMm),
+  };
+}
+
+it("lists the tables a plan needs in its parts list: for each of the user's table types it places, how many are placed, owned and to borrow or buy, and drawn tables with no type by size, turned or not", async () => {
+  const { editor, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const addType = (name: string, widthMm: number, depthMm: number, owned: number): number => {
+    const added = plans.addTableType({
+      name,
+      widthMm,
+      depthMm,
+      heightMm: 750,
+      color: "#c8a165",
+      owned,
+    });
+    if (!added.ok) throw new Error(`${name} wasn't added: ${JSON.stringify(added.issues)}`);
+    return added.value;
+  };
+  const folding = addType("Folding table", 1200, 600, 4);
+  const club = addType("Club board", 1600, 800, 2);
+  addType("Spare trestle", 1800, 750, 1);
+  for (let i = 0; i < 6; i++) {
+    plans.drawTable(tableAtMm((i % 3) * 1200, Math.floor(i / 3) * 600, 1200, 600), folding);
+  }
+  plans.drawTable(tableAtMm(0, 1200, 1600, 800), club);
+  plans.drawTable(tableAtMm(0, 2400, 1000, 500));
+  plans.drawTable(tableAtMm(1200, 2400, 500, 1000));
+  plans.drawTable(tableAtMm(2000, 2400, 800, 800));
+  const planId = plans.activePlanId() ?? "";
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const boms = container.get(BOM_SERVICE);
+
+  const planList = await boms.billOfMaterials(editor, { kind: "plan", planId });
+  const worldList = await boms.billOfMaterials(editor, { kind: "world" });
+
+  expect({ plan: planList.tables, world: worldList.tables }).toEqual({
+    plan: {
+      types: [
+        { typeId: folding, name: "Folding table", placed: 6, owned: 4, toGet: 2 },
+        { typeId: club, name: "Club board", placed: 1, owned: 2, toGet: 0 },
+      ],
+      untyped: [
+        { widthMm: 1000, depthMm: 500, heightMm: 750, placed: 2 },
+        { widthMm: 800, depthMm: 800, heightMm: 750, placed: 1 },
+      ],
+      toGet: 5,
+    },
+    world: null,
+  });
 }, 120_000);
 
 const TRACK_STRAIGHT = "ldraw:74746";
@@ -7239,7 +7340,7 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
         "brick-2x4 at stud 48, 218 isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
       ],
     ],
-    plan: ["plan-Two_tables", 5, 5],
+    plan: ["World-1.two-tables", 5, 5],
     world: [6, 6],
   });
 }, 120_000);
@@ -12006,7 +12107,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   );
   const tiles = [...pages].filter(([name]) => /^\d+-[A-Z]+\d+\.svg$/u.test(name));
   const onTiles = (kind: string) => new Set(tiles.flatMap(([, page]) => sheetPaths(page, kind)));
-  expect(tiled.fileName).toBe("Plan-1.main-plan-tiled-a4-1to1.svg.zip");
+  expect(tiled.fileName).toBe("World-1.plan-1.main-plan-tiled-a4-1to1.svg.zip");
   expect([...pages.keys()][0]).toBe("01-cover.svg");
   expect(tiles.length).toBe(tiled.pages - (pages.size - tiles.length));
   expect(
@@ -12034,7 +12135,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(packPages.filter((name) => /^\d+-table-plan-/u.test(name))).toEqual([
     `${String((separately[0] ?? 0) + 1).padStart(2, "0")}-table-plan-sheet.svg`,
   ]);
-  expect(pdfPack.fileName).toBe("Plan-1.sheets.pdf");
+  expect(pdfPack.fileName).toBe("World-1.plan-1.sheets.pdf");
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
 }, 120_000);
 

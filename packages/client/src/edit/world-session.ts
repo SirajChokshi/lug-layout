@@ -90,8 +90,12 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
+import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
-import { creditsForPlan, creditsForWorld, exportFileName, planFileName } from "./world-credits.ts";
+import { creditsForPlan, creditsForWorld } from "./world-credits.ts";
+
+const WORLD_ARCHIVE_EXTENSION = "brr.zip";
+const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
 
@@ -918,7 +922,7 @@ export class WorldSession implements IWorldSession {
         notes.map(noteShardEntry),
       );
       return {
-        fileName: exportFileName(current.name),
+        fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
         bytes: this.repository.packArchive({
           manifest,
           shards,
@@ -1004,7 +1008,7 @@ export class WorldSession implements IWorldSession {
     );
     const outputs = await this.planOutputs(planId);
     return {
-      fileName: planFileName(region.name),
+      fileName: exportFileName(this.current?.name ?? "", [region.name], PLAN_ARCHIVE_EXTENSION),
       bytes: this.repository.packPlanArchive({
         manifest,
         shards,
@@ -1092,7 +1096,7 @@ export class WorldSession implements IWorldSession {
           imports,
         });
         await this.storeKit(manifest, library, bytes);
-        saved = { fileName: exportFileName(manifest.name), bytes };
+        saved = { fileName: exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
       },
       true,
     );
@@ -1142,7 +1146,7 @@ export class WorldSession implements IWorldSession {
       "downloading the kit",
       async () => {
         const { kit, bytes } = await this.storedKit(id);
-        exported = { fileName: exportFileName(kit.name), bytes };
+        exported = { fileName: exportFileName(kit.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
       },
       true,
     );

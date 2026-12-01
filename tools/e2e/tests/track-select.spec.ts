@@ -86,7 +86,7 @@ test("clicking a laid track piece selects it, Delete removes it, undo puts it ba
   await page.screenshot({ path: test.info().outputPath("track-piece-selected.png") });
 });
 
-test("double-clicking a laid piece selects its run up to the switch in a user's own track file, Shift-double-click selects all the track joined to it, and double-clicking the file's model still frames it", async ({
+test("double-clicking a laid piece selects its run up to the switch in a user's own track file, Shift-double-click selects all the track joined to it, and double-clicking the file's model selects it without moving the camera, which F then frames", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -129,12 +129,14 @@ test("double-clicking a laid piece selects its run up to the switch in a user's 
   await page.screenshot({ path: test.info().outputPath("network-selected.png") });
   await editor.doubleClickAt(along(main, -STRAIGHT_LDU / 2));
   const model = await selected();
+  await editor.press("f");
 
   expect(counts).toEqual({ west: RUN_STRAIGHTS, east: RUN_STRAIGHTS });
   expect({ westRun, eastRun, network, model }).toEqual({
     westRun: { count: counts.west, primary: STRAIGHT_PIECE, cameraMoved: false },
     eastRun: { count: counts.east + 1, primary: STRAIGHT_PIECE, cameraMoved: false },
     network: { count: counts.west + counts.east + 1, primary: STRAIGHT_PIECE, cameraMoved: false },
-    model: { count: 1, primary: imported.item, cameraMoved: true },
+    model: { count: 1, primary: imported.item, cameraMoved: false },
   });
+  await expect.poll(selected).toEqual({ count: 1, primary: imported.item, cameraMoved: true });
 });

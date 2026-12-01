@@ -231,6 +231,10 @@ class BaseplateWorld implements IEditedWorld {
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
+
+  worldName(): string {
+    throw new Error("this test names no plan sheet");
+  }
 }
 
 interface MemoryWorld {

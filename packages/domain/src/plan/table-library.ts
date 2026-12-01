@@ -97,3 +97,59 @@ export function placedTableCounts(region: PlanRegion): ReadonlyMap<number, numbe
   }
   return counts;
 }
+
+export interface TableTypeNeed {
+  readonly typeId: number;
+  readonly name: string;
+  readonly placed: number;
+  readonly owned: number;
+  readonly toGet: number;
+}
+
+export interface UntypedTableNeed {
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly heightMm: number;
+  readonly placed: number;
+}
+
+export interface TableNeeds {
+  readonly types: ReadonlyArray<TableTypeNeed>;
+  readonly untyped: ReadonlyArray<UntypedTableNeed>;
+  readonly toGet: number;
+}
+
+function untypedSize(table: PlanTable): Omit<UntypedTableNeed, "placed"> {
+  const { width, depth } = table.rect;
+  return {
+    widthMm: Math.max(width, depth),
+    depthMm: Math.min(width, depth),
+    heightMm: table.heightMm,
+  };
+}
+
+export function tableNeeds(region: PlanRegion, types: ReadonlyArray<TableType>): TableNeeds {
+  const placed = new Map<number, number>();
+  const bySize = new Map<string, UntypedTableNeed>();
+  for (const table of region.footprint.tables) {
+    const type = typeOf(table, types);
+    if (type) {
+      placed.set(type.id, (placed.get(type.id) ?? 0) + 1);
+      continue;
+    }
+    const size = untypedSize(table);
+    const key = `${size.widthMm}x${size.depthMm}x${size.heightMm}`;
+    bySize.set(key, { ...size, placed: (bySize.get(key)?.placed ?? 0) + 1 });
+  }
+  const typeNeeds = types.flatMap((type): TableTypeNeed[] => {
+    const count = placed.get(type.id) ?? 0;
+    if (count === 0) return [];
+    const toGet = Math.max(0, count - type.owned);
+    return [{ typeId: type.id, name: type.name, placed: count, owned: type.owned, toGet }];
+  });
+  const untypedNeeds = [...bySize.values()];
+  const toGet =
+    typeNeeds.reduce((sum, need) => sum + need.toGet, 0) +
+    untypedNeeds.reduce((sum, need) => sum + need.placed, 0);
+  return { types: typeNeeds, untyped: untypedNeeds, toGet };
+}
