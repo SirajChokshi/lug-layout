@@ -113,6 +113,7 @@ export {
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type StudioSourceRequest,
+  type ThumbnailRequest,
   type WarmCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,

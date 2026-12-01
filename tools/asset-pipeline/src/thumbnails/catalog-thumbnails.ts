@@ -1,5 +1,15 @@
 import { parseGlb, readPartMesh } from "@brr/catalog/glb";
 import {
+  encodePng,
+  INHERIT_COLOR,
+  MATRIX_FLOATS,
+  renderThumbnail,
+  THUMBNAIL_PX,
+  type PartMesh,
+  type ThumbnailBox,
+  type ThumbnailScene,
+} from "@brr/catalog/thumbnail";
+import {
   BundleIndex,
   ModelFile,
   type BundleLod,
@@ -9,17 +19,8 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { constants, deflateSync } from "node:zlib";
 import * as v from "valibot";
-import { encodePng } from "./png.ts";
-import {
-  INHERIT_COLOR,
-  MATRIX_FLOATS,
-  renderThumbnail,
-  THUMBNAIL_PX,
-  type Box,
-  type Mesh,
-  type ThumbnailScene,
-} from "./rasterizer.ts";
 
 export const THUMBNAIL_DIRECTORY = "thumb";
 export const THUMBNAIL_LOD: BundleLod = "standard";
@@ -27,7 +28,7 @@ const MANIFEST_FILE = "manifest.json";
 const THUMBNAIL_ROLES: ReadonlySet<string> = new Set(["ground", "road"]);
 const BITS_PER_WORD = 32;
 const UNSAFE_FILE_CHARACTERS = /[^A-Za-z0-9._-]+/gu;
-const EMPTY_MESH: Mesh = {
+const EMPTY_MESH: PartMesh = {
   positions: new Float32Array(0),
   normals: new Float32Array(0),
   groups: [],
@@ -45,25 +46,29 @@ export interface RenderedThumbnail extends CatalogThumbnail {
 }
 
 interface CompiledPart {
-  readonly mesh: Mesh;
+  readonly mesh: PartMesh;
   readonly studs: ReadonlyArray<StudRecord>;
 }
 
 const ThumbnailInputs = v.pick(BundleIndex, ["catalogParts", "studPrimitives", "colors", "models"]);
 type ThumbnailInputs = v.InferOutput<typeof ThumbnailInputs>;
 
+async function bestDeflate(bytes: Uint8Array): Promise<Uint8Array> {
+  return deflateSync(bytes, { level: constants.Z_BEST_COMPRESSION });
+}
+
 export function thumbnailFile(item: string): string {
   return `${THUMBNAIL_DIRECTORY}/${item.replace(UNSAFE_FILE_CHARACTERS, "-")}.png`;
 }
 
 class SceneBuilder {
-  private readonly meshes: Mesh[] = [];
-  private readonly meshIndex = new Map<Mesh, number>();
+  private readonly meshes: PartMesh[] = [];
+  private readonly meshIndex = new Map<PartMesh, number>();
   private readonly mesh: number[] = [];
   private readonly color: number[] = [];
   private readonly matrices: number[] = [];
 
-  add(mesh: Mesh, color: number, matrix: ArrayLike<number>, offset: number): void {
+  add(mesh: PartMesh, color: number, matrix: ArrayLike<number>, offset: number): void {
     let index = this.meshIndex.get(mesh);
     if (index === undefined) {
       index = this.meshes.length;
@@ -75,7 +80,7 @@ class SceneBuilder {
     for (let k = 0; k < MATRIX_FLOATS; k++) this.matrices.push(matrix[offset + k] ?? 0);
   }
 
-  scene(box: Box): ThumbnailScene {
+  scene(box: ThumbnailBox): ThumbnailScene {
     return {
       meshes: this.meshes,
       count: this.mesh.length,
@@ -133,7 +138,7 @@ class CompiledBundle {
     return part;
   }
 
-  private async studMesh(name: string, owner: string): Promise<Mesh> {
+  private async studMesh(name: string, owner: string): Promise<PartMesh> {
     const file = this.studFiles.get(name);
     if (file === undefined) throw new Error(`${owner}: unknown stud primitive ${name}`);
     return (await this.part(file)).mesh;
@@ -163,7 +168,7 @@ class CompiledBundle {
     return studs.length;
   }
 
-  async partScene(file: string, color: number, box: Box): Promise<ThumbnailScene> {
+  async partScene(file: string, color: number, box: ThumbnailBox): Promise<ThumbnailScene> {
     const builder = new SceneBuilder();
     await this.addPart(builder, file, color, IDENTITY, 0, () => true);
     return builder.scene(box);
@@ -217,7 +222,7 @@ export async function renderCatalogThumbnails(
     files.set(file, item);
     const started = clock();
     const pixels = renderThumbnail(await scene(), manifest.colors);
-    const png = encodePng(THUMBNAIL_PX, THUMBNAIL_PX, pixels);
+    const png = await encodePng(THUMBNAIL_PX, THUMBNAIL_PX, pixels, bestDeflate);
     await writeFile(join(directory, file), png);
     rendered.push({ item, file, bytes: png.length, ms: clock() - started });
   };

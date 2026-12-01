@@ -45,7 +45,6 @@ export {
 } from "./credits/credits-view.ts";
 export type {
   CatalogColorView,
-  CatalogItemModel,
   CatalogItemView,
   ICatalogAssets,
   IPlaceableCatalog,

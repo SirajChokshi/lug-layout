@@ -1,6 +1,7 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
+import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { StudioSource } from "./studio-import.ts";
@@ -77,11 +78,18 @@ export interface WarmCompilerRequest {
   readonly compilerUrl: string;
 }
 
+export interface ThumbnailRequest {
+  readonly kind: "thumbnail";
+  readonly scene: ThumbnailScene;
+  readonly colors: ReadonlyArray<ThumbnailColor>;
+}
+
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
+  | { readonly kind: "thumbnail"; readonly url: string }
   | { readonly kind: "failed"; readonly message: string };
 
 export interface ImportWorkerPlaced {
