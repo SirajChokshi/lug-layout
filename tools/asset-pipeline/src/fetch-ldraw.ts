@@ -469,12 +469,25 @@ function evidenceLines(erratum: OmrErratum): ReadonlyArray<{ line: number; text:
     case "wall-course":
       return erratum.evidence.course;
     case "inventory-colour":
+    case "inventory-part":
       return [];
     default: {
       const unknown: never = erratum.evidence;
       throw new Error(`unknown erratum evidence ${String(unknown)}`);
     }
   }
+}
+
+export function withErrata(source: string, errata: ReadonlyArray<OmrErratum>): string {
+  const lines = source.split("\n");
+  for (const { line, from, to } of errata) {
+    const original = lines[line - 1];
+    if (original === undefined || original.replace(/\r$/u, "") !== from) {
+      throw new Error(`erratum for line ${line} expects ${JSON.stringify(from)}`);
+    }
+    lines[line - 1] = original.endsWith("\r") ? `${to}\r` : to;
+  }
+  return lines.join("\n");
 }
 
 export async function verifyOmrErrata(

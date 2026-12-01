@@ -26,6 +26,7 @@ const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
 const SUBFILE_REFERENCE_TOKEN = 14;
+const PLACEMENT_FIRST_TOKEN = 2;
 const PART_REFERENCE = /^([^/]+)\.dat$/u;
 
 export interface LdrawPin {
@@ -146,7 +147,13 @@ function scanPart(text: string): ScannedPart {
     } else if (tokens[0] === "1" && tokens.length > SUBFILE_REFERENCE_TOKEN) {
       const reference = normalizeReference(tokens.slice(SUBFILE_REFERENCE_TOKEN).join(" "));
       const id = PART_REFERENCE.exec(reference)?.[1];
-      if (id !== undefined) references.push({ id, color: Number(tokens[1]) });
+      if (id !== undefined) {
+        references.push({
+          id,
+          color: Number(tokens[1]),
+          placement: tokens.slice(PLACEMENT_FIRST_TOKEN, SUBFILE_REFERENCE_TOKEN).join(" "),
+        });
+      }
     }
   }
   return { title: title ?? "", category, keywords, ldrawOrg, license, references };
