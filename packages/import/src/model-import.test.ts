@@ -1847,7 +1847,7 @@ it(
 );
 
 it(
-  "bakes footing for each of an imported file's own instances, so a wall keeps the cell a track end's joiner also reaches",
+  "bakes footing for each of an imported file's own instances where its underside seats on a stud, so a wall keeps its cell and the track end's joiner reaching into it stands on nothing there",
   async () => {
     const result = await importWith(
       pinnedMirror,
@@ -1879,7 +1879,7 @@ it(
     ]);
     const [wall] = cellsOf(2);
     expect(cellsOf(2)).toHaveLength(1);
-    expect(cellsOf(1)).toContain(wall);
+    expect(cellsOf(1)).not.toContain(wall);
     expect(cellsOf(3)).toHaveLength(8);
     expect(cellsOf(4)).toEqual([]);
   },

@@ -52,6 +52,7 @@ export const PAINTS = {
   tileCell: outline(rgb("#1565c0"), 0.3, [1.5, 1]),
 } as const satisfies Record<string, Paint>;
 
+export const HALO_MM = 0.8;
 export const TITLE_MM = 8;
 export const TEXT_MM = 4;
 export const SMALL_MM = 3;

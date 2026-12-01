@@ -26,6 +26,29 @@ const RUN_AND_WALL: &str = "0 Custom run with a wall at its far end
 1 4 580 -40 0 1 0 0 0 1 0 0 0 1 3001.dat
 ";
 
+const BASEPLATE: usize = 0;
+const BASEPLATE_HALF_LDU: f64 = 320.0;
+const BASEPLATE_CELLS: usize = 32 * 32;
+
+const SIGNAL_BOX_MODULE: &str = "0 My signal box module
+0 Name: my-signal-box-module.ldr
+0 Author: Brick Railroad builder pass
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat
+1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat
+1 4 0 -24 -180 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 0 -48 -180 1 0 0 0 1 0 0 0 1 3001.dat
+1 72 0 -56 -180 1 0 0 0 1 0 0 0 1 3020.dat
+1 14 30 -64 -190 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
 fn table_depth() -> f64 {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
@@ -86,14 +109,15 @@ fn columns_of(cells: &ModelCells, footing: &[usize]) -> BTreeSet<usize> {
 }
 
 #[test]
-fn each_part_instance_keeps_its_own_footing_cells_even_where_another_part_shares_the_cell() {
+fn a_part_stands_only_in_the_cells_where_its_own_underside_seats_on_a_stud_at_the_model_underside()
+{
     let cells = baked_cells(RUN_AND_WALL);
 
     let wall = cell_at(&cells, 490.0, -50.0);
     assert_eq!(footing_of(&cells, WALL_AT_THE_FAR_END), [wall]);
     assert!(
-        footing_of(&cells, FAR_STRAIGHT).contains(&wall),
-        "the far straight's joiner reaches past its end at x = 480 into the wall's cell"
+        !footing_of(&cells, FAR_STRAIGHT).contains(&wall),
+        "the far straight's joiner reaches past its end at x = 480 into the wall's cell but seats on no stud there"
     );
     let brick: Vec<usize> = [-10.0, 10.0]
         .into_iter()
@@ -103,27 +127,43 @@ fn each_part_instance_keeps_its_own_footing_cells_even_where_another_part_shares
     assert!(footing_of(&cells, BRICK_ON_A_BRICK).is_empty());
 
     let joint = cell_at(&cells, 170.0, 0.0) % cells.width;
-    assert!(columns_of(&cells, &footing_of(&cells, NEAR_STRAIGHT)).contains(&joint));
+    let near = columns_of(&cells, &footing_of(&cells, NEAR_STRAIGHT));
+    let far = columns_of(&cells, &footing_of(&cells, FAR_STRAIGHT));
+    assert!(near.iter().all(|&column| column < joint) && !near.is_empty());
+    assert!(far.iter().all(|&column| column >= joint) && !far.is_empty());
+}
+
+#[test]
+fn a_module_on_its_own_baseplate_stands_on_the_baseplate_alone_so_pins_past_its_edge_stand_on_nothing(
+) {
+    let cells = baked_cells(SIGNAL_BOX_MODULE);
+
+    let standing: BTreeSet<usize> = cells.footing.instance.iter().copied().collect();
+    assert_eq!(standing, BTreeSet::from([BASEPLATE]));
+    let baseplate = footing_of(&cells, BASEPLATE);
+    assert_eq!(baseplate.len(), BASEPLATE_CELLS);
+    let inside = |cell: &usize| {
+        let x = cells.origin[0] + 20.0 * (cell % cells.width) as f64 + 10.0;
+        let z = cells.origin[1] + 20.0 * (cell / cells.width) as f64 + 10.0;
+        x.abs() < BASEPLATE_HALF_LDU && z.abs() < BASEPLATE_HALF_LDU
+    };
+    assert!(baseplate.iter().all(inside));
     assert!(
-        columns_of(&cells, &footing_of(&cells, FAR_STRAIGHT)).contains(&(joint - 1)),
-        "each straight reaches across the joint at x = 160 into cells the other stands in"
+        cells
+            .column_top
+            .iter()
+            .enumerate()
+            .any(|(cell, &top)| top != EMPTY_COLUMN && !inside(&cell)),
+        "the pins at x = 320 reach past the baseplate's edge"
     );
 }
 
 #[test]
-fn the_instances_footing_cells_together_are_the_cells_whose_column_reaches_the_lowest_band() {
+fn the_instances_footing_cells_together_are_the_footprint_cells() {
     let cells = baked_cells(RUN_AND_WALL);
-    let occupied = |cell: &usize| cells.column_top[*cell] != EMPTY_COLUMN;
-    let standing = (0..cells.column_bottom.len())
-        .filter(occupied)
-        .map(|cell| cells.column_bottom[cell])
-        .min()
-        .expect("the model stands somewhere");
-    let merged: BTreeSet<usize> = (0..cells.column_bottom.len())
-        .filter(|cell| occupied(cell) && cells.column_bottom[*cell] <= standing)
-        .collect();
+    let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
     let united: BTreeSet<usize> = cells.footing.cell.iter().copied().collect();
-    assert_eq!(united, merged);
+    assert_eq!(united, footprint);
 
     let pairs: Vec<(usize, usize)> = cells
         .footing

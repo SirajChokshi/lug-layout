@@ -1,0 +1,146 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
+import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+
+const MODULE_FILE = "my-track-module.ldr";
+const USER_MODULE = [
+  `0 ${MODULE_FILE}, a user's own track module of official parts`,
+  `0 Name: ${MODULE_FILE}`,
+  "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat",
+  "",
+].join("\n");
+const SECOND_HALL_LDU = 30_000;
+
+interface TableSurface {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+function onLattice(ldu: number): number {
+  return Math.round(ldu / STUD) * STUD;
+}
+
+async function tableCentre(page: Page, plan: number): Promise<LatticePoint> {
+  const state: {
+    readonly checks: ReadonlyArray<{ readonly tables: ReadonlyArray<{ surface: TableSurface }> }>;
+  } = JSON.parse((await page.locator("#plan-state").textContent()) ?? "");
+  const surface = state.checks[plan]?.tables[0]?.surface;
+  if (!surface) throw new Error(`plan ${plan} has no table`);
+  return {
+    x: onLattice((surface.minX + surface.maxX) / 2),
+    z: onLattice((surface.minZ + surface.maxZ) / 2),
+  };
+}
+
+async function planWithModule(
+  editor: EditorPage,
+  page: Page,
+  panel: Locator,
+  item: string,
+  plan: number,
+): Promise<void> {
+  await panel.locator('[data-action="new-plan"]').click();
+  await panel.locator('[data-action="add-table"]').click();
+  const centre = await tableCentre(page, plan);
+  await editor.goTo(centre);
+  await editor.placeAt(item, centre);
+  await editor.escape();
+}
+
+async function mainSheetTexts(page: Page): Promise<ReadonlyArray<string>> {
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  await sheets.locator('select[name="sheet-set"]').selectOption({ label: "Main plan" });
+  await sheets.locator('select[name="sheet-format"]').selectOption("svg");
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    sheets.getByRole("button", { name: "Download sheet" }).click(),
+  ]);
+  const bytes = await readFile(await file.path(), "utf8");
+  await writeFile(test.info().outputPath(file.suggestedFilename()), bytes);
+  return [...bytes.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? "");
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+interface Hall {
+  readonly editor: EditorPage;
+  readonly panel: Locator;
+}
+
+async function hallOfTwoPlans(page: Page): Promise<Hall> {
+  const moduleFile = test.info().outputPath(MODULE_FILE);
+  await writeFile(moduleFile, USER_MODULE);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const module = await editor.importModel(moduleFile);
+  expect(module.status, module.text).toBe("placeable");
+  await editor.escape();
+  await editor.chooseMode("plan");
+  const panel = page.locator(".plan-panel").first();
+  if ((await panel.getAttribute("open")) === null) await panel.locator("> summary").click();
+  await planWithModule(editor, page, panel, module.item, 0);
+  await editor.goTo({ x: SECOND_HALL_LDU, z: 0 });
+  await planWithModule(editor, page, panel, module.item, 1);
+  await editor.saved();
+  return { editor, panel };
+}
+
+test("in a hall of two plans, the parts list shows only the list built for the plan it names: switching plans hides it, with its downloads, until it's built for that plan", async ({
+  page,
+}) => {
+  const { panel } = await hallOfTwoPlans(page);
+  const select = panel.locator("> select");
+  const bom = page.getByRole("region", { name: "Parts list" });
+  const shown = async () => ({
+    scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
+    placements: await bom.locator("dl").count(),
+    downloads: await bom.locator(".bom-downloads").count(),
+  });
+  await select.selectOption({ index: 0 });
+  await bom.locator('input[value="plan"]').check();
+  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom.locator("dl")).toHaveCount(1);
+  const builtForPlan1 = await shown();
+  await select.selectOption({ index: 1 });
+  const switchedToPlan2 = await shown();
+  await bom.getByRole("button", { name: "Build parts list" }).click();
+  await expect(bom.locator("dl")).toHaveCount(1);
+  const builtForPlan2 = await shown();
+  await select.selectOption({ index: 0 });
+  const backToPlan1 = await shown();
+
+  expect([builtForPlan1, switchedToPlan2, builtForPlan2, backToPlan1]).toEqual([
+    { scope: "Plan (Plan 1)", placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 2)", placements: 0, downloads: 0 },
+    { scope: "Plan (Plan 2)", placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 1)", placements: 0, downloads: 0 },
+  ]);
+});
+
+test("the hall's Main plan sheet states, in one title line, the errors the plan panel shows and the checks its key lists as not made yet", async ({
+  page,
+}) => {
+  const { editor, panel } = await hallOfTwoPlans(page);
+  await panel.locator("> select").selectOption({ index: 0 });
+  const errors = (await editor.planRows()).filter((row) => row.rule !== "bomMapping").length;
+  const texts = await mainSheetTexts(page);
+  const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
+  expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
+  expect(texts).toContain(
+    `${counted(errors, "error", "errors")} · ${counted(notMadeYet, "check", "checks")} not made yet`,
+  );
+});

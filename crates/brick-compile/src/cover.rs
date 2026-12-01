@@ -768,46 +768,55 @@ impl Coverers<'_, '_> {
         true
     }
 
-    fn covers(&mut self, stud: StudFrame, owner: Option<usize>) -> Option<(CoverKind, usize)> {
-        let StudFrame { base, up, .. } = stud;
-        let probes = stud.probes(self.stud);
+    fn cover_by(
+        &mut self,
+        instance: usize,
+        stud: &StudFrame,
+        probes: &[Vec3; 5],
+    ) -> Option<CoverKind> {
         let model = self.model;
+        let placed = model.placed[instance].as_ref()?;
+        if dot(stud.up, placed.up) < UPRIGHT_COSINE {
+            return None;
+        }
+        let solid = &model.solids[placed.part];
+        let local_base = placed.inverse.apply(stud.base);
+        if (local_base[1] - solid.min[1]).abs() > WELD_EPSILON_LDU {
+            return None;
+        }
+        let mut centre = None;
+        for (k, probe) in probes.iter().enumerate() {
+            let enclosure = self.probe(placed, placed.inverse.apply(*probe))?;
+            if k == 0 {
+                centre = Some(enclosure);
+            }
+        }
+        centre
+    }
+
+    fn covers(&mut self, stud: StudFrame, owner: Option<usize>) -> Option<(CoverKind, usize)> {
+        let probes = stud.probes(self.stud);
         let mut nearby = std::mem::take(&mut self.nearby);
-        model.index.containing(base, &mut nearby);
-        let mut found = None;
+        self.model.index.containing(stud.base, &mut nearby);
+        let found = nearby
+            .iter()
+            .filter(|&&i| Some(i) != owner)
+            .find_map(|&i| self.cover_by(i, &stud, &probes).map(|kind| (kind, i)));
+        self.nearby = nearby;
+        found
+    }
+
+    fn seats(&mut self, stud: StudFrame, seated: &mut Vec<(CoverKind, usize)>) {
+        seated.clear();
+        let probes = stud.probes(self.stud);
+        let mut nearby = std::mem::take(&mut self.nearby);
+        self.model.index.containing(stud.base, &mut nearby);
         for &i in &nearby {
-            if Some(i) == owner {
-                continue;
-            }
-            let Some(placed) = &model.placed[i] else {
-                continue;
-            };
-            if dot(up, placed.up) < UPRIGHT_COSINE {
-                continue;
-            }
-            let solid = &model.solids[placed.part];
-            let local_base = placed.inverse.apply(base);
-            if (local_base[1] - solid.min[1]).abs() > WELD_EPSILON_LDU {
-                continue;
-            }
-            let mut centre = None;
-            for (k, probe) in probes.iter().enumerate() {
-                let enclosure = self.probe(placed, placed.inverse.apply(*probe));
-                if enclosure.is_none() {
-                    centre = None;
-                    break;
-                }
-                if k == 0 {
-                    centre = enclosure;
-                }
-            }
-            if let Some(kind) = centre {
-                found = Some((kind, i));
-                break;
+            if let Some(kind) = self.cover_by(i, &stud, &probes) {
+                seated.push((kind, i));
             }
         }
         self.nearby = nearby;
-        found
     }
 }
 
@@ -1219,11 +1228,14 @@ fn model_cells(
     ];
     let centre = |axis: usize, i: usize| origin[axis] + HALF_STUD_LDU + STUD_LDU * i as f64;
 
+    let mut seated = Vec::new();
+    let mut seats = Vec::new();
     for j in 0..depth {
         for i in 0..width {
             let cell = j * width + i;
             let base = [centre(0, i), underside_y, centre(1, j)];
-            match coverers.covers(StudFrame::upright_at(base), None) {
+            coverers.seats(StudFrame::upright_at(base), &mut seated);
+            match seated.first() {
                 None => {}
                 Some((CoverKind::AntiStud, _)) => footprint.push(cell),
                 Some((CoverKind::Flat, _)) => {
@@ -1231,8 +1243,15 @@ fn model_cells(
                     flat.push(cell);
                 }
             }
+            seats.extend(seated.iter().map(|&(_, instance)| (instance, cell)));
         }
     }
+    seats.sort_unstable();
+    seats.dedup();
+    let footing = InstanceFooting {
+        instance: seats.iter().map(|&(instance, _)| instance).collect(),
+        cell: seats.iter().map(|&(_, cell)| cell).collect(),
+    };
 
     let mut reach = ColumnReach::new(
         origin,
@@ -1259,23 +1278,6 @@ fn model_cells(
         bottom[cell] = bottom_plates(lowest, bottom_y);
         top[cell] = ((highest - bottom_y) / PLATE_LDU - WELD_SLACK_PLATES).ceil() as i32;
     }
-    let footing = bottom
-        .iter()
-        .zip(&top)
-        .filter(|(_, &column_top)| column_top != EMPTY_COLUMN)
-        .map(|(&column_bottom, _)| column_bottom)
-        .min()
-        .map(|standing| {
-            FootingBand {
-                origin,
-                width,
-                depth,
-                bottom_y,
-                standing,
-            }
-            .of_instances(instances, boxes, solids)
-        })
-        .unwrap_or_default();
 
     let part_cells = part_cells(
         instances,
@@ -1305,150 +1307,6 @@ const WELD_SLACK_PLATES: f64 = WELD_EPSILON_LDU / PLATE_LDU;
 
 fn bottom_plates(y: f64, bottom_y: f64) -> i32 {
     (((y - bottom_y) / PLATE_LDU + WELD_SLACK_PLATES).floor() as i32).max(0)
-}
-
-struct FootingBand {
-    origin: [f64; 2],
-    width: usize,
-    depth: usize,
-    bottom_y: f64,
-    standing: i32,
-}
-
-impl FootingBand {
-    fn ceiling_y(&self) -> f64 {
-        self.bottom_y + PLATE_LDU * f64::from(self.standing + 1)
-    }
-
-    fn of_instances(
-        &self,
-        instances: &[CoverInstance],
-        boxes: &[[Vec3; 2]],
-        solids: &[PartSolid],
-    ) -> InstanceFooting {
-        let mut footing = InstanceFooting::default();
-        let mut reached = Vec::new();
-        let ceiling = self.ceiling_y();
-        for (index, (instance, &[min, max])) in instances.iter().zip(boxes).enumerate() {
-            if min[1] > ceiling {
-                continue;
-            }
-            let span = CellSpan {
-                x: overlapping_cells(
-                    min[0] - STUD_LDU,
-                    max[0] + STUD_LDU,
-                    self.origin[0],
-                    self.width,
-                ),
-                z: overlapping_cells(
-                    min[2] - STUD_LDU,
-                    max[2] + STUD_LDU,
-                    self.origin[1],
-                    self.depth,
-                ),
-            };
-            reached.clear();
-            reached.resize(span.count(), false);
-            self.mark_reached(&solids[instance.part], instance.matrix, &span, &mut reached);
-            for j in span.z.0..span.z.1 {
-                for i in span.x.0..span.x.1 {
-                    if reached[span.local(i, j)] {
-                        footing.instance.push(index);
-                        footing.cell.push(j * self.width + i);
-                    }
-                }
-            }
-        }
-        footing
-    }
-
-    fn mark_reached(
-        &self,
-        solid: &PartSolid,
-        matrix: &Affine,
-        span: &CellSpan,
-        reached: &mut [bool],
-    ) {
-        let ceiling = self.ceiling_y();
-        let mut visit = |t: usize| {
-            let triangle = solid.tree_points[t].map(|p| matrix.apply(p));
-            self.mark_triangle(&triangle, span, reached);
-        };
-        if solid.tree_points.len() < TREE_WALK_TRIANGLES {
-            (0..solid.tree_points.len()).for_each(&mut visit);
-            return;
-        }
-        solid.tree.walk(|bounds, leaf| {
-            let low = corner_box(matrix, bounds.min, bounds.max)[0][1] <= ceiling;
-            if let (Some(range), true) = (leaf, low) {
-                range.for_each(&mut visit);
-            }
-            low
-        });
-    }
-
-    fn mark_triangle(&self, triangle: &[Vec3; 3], span: &CellSpan, reached: &mut [bool]) {
-        let span_of = |axis: usize| {
-            triangle
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                    (lo.min(p[axis]), hi.max(p[axis]))
-                })
-        };
-        let ((lo_x, hi_x), (lo_y, _), (lo_z, hi_z)) = (span_of(0), span_of(1), span_of(2));
-        if lo_y > self.ceiling_y() {
-            return;
-        }
-        let (x0, x1) = overlapping_cells(lo_x, hi_x, self.origin[0], self.width);
-        let (z0, z1) = overlapping_cells(lo_z, hi_z, self.origin[1], self.depth);
-        for j in z0.max(span.z.0)..z1.min(span.z.1) {
-            for i in x0.max(span.x.0)..x1.min(span.x.1) {
-                let local = span.local(i, j);
-                if reached[local] {
-                    continue;
-                }
-                let edge_x = self.origin[0] + STUD_LDU * i as f64;
-                let edge_z = self.origin[1] + STUD_LDU * j as f64;
-                let inside = clip_to_box(
-                    triangle,
-                    [
-                        edge_x + WELD_EPSILON_LDU,
-                        f64::NEG_INFINITY,
-                        edge_z + WELD_EPSILON_LDU,
-                    ],
-                    [
-                        edge_x + STUD_LDU - WELD_EPSILON_LDU,
-                        f64::INFINITY,
-                        edge_z + STUD_LDU - WELD_EPSILON_LDU,
-                    ],
-                );
-                if polygon_area(&inside) <= 0.0 {
-                    continue;
-                }
-                let (points, len) = inside;
-                let lowest = points[..len]
-                    .iter()
-                    .map(|point| point[1])
-                    .fold(f64::INFINITY, f64::min);
-                reached[local] = bottom_plates(lowest, self.bottom_y) <= self.standing;
-            }
-        }
-    }
-}
-
-struct CellSpan {
-    x: (usize, usize),
-    z: (usize, usize),
-}
-
-impl CellSpan {
-    fn count(&self) -> usize {
-        (self.x.1 - self.x.0) * (self.z.1 - self.z.0)
-    }
-
-    fn local(&self, i: usize, j: usize) -> usize {
-        (j - self.z.0) * (self.x.1 - self.x.0) + (i - self.x.0)
-    }
 }
 
 #[cfg(test)]
