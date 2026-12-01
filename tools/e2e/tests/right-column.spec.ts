@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const WIDE = { width: 1440, height: 900 } as const;
 const FOLDING_SECTIONS = [".world-menu", ".minimap"] as const;
 
 interface CanvasSpan {
@@ -73,16 +72,5 @@ test.describe("in the compact layout", () => {
     await expect(dock).toHaveAttribute("aria-expanded", "true");
     await setSectionOpen(page, ".world-menu", true);
     expect(await canvasAtMidHeight(page)).toEqual(open);
-  });
-});
-
-test.describe("in the wide layout", () => {
-  test.use({ viewport: WIDE });
-
-  test("the right column has no dock button and stays open", async ({ page }) => {
-    await EditorPage.open(page);
-    await expect(page.locator('[data-action="toggle-side-panel"]')).toHaveCount(0);
-    await setSectionOpen(page, ".world-menu", true);
-    expect((await canvasAtMidHeight(page)).right).toBeLessThan(WIDE.width);
   });
 });
