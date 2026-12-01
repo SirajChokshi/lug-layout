@@ -1078,6 +1078,92 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   expect(labels()).toEqual([whole]);
 }, 240_000);
 
+const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
+
+it("lists every vehicle of a train under Rolling stock, a set's locomotive and the user's own two-wagon log train coupled behind it alike: in the world, in a selection of the train and in a plan it stands in, whose Rebrickable export then matches the world's, and not in a plan away from it", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const show = plans.createPlan({
+    name: "Show",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -4,
+    originChunkZ: -4,
+  });
+  const elsewhere = plans.createPlan({
+    name: "Elsewhere",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 40,
+    originChunkZ: 40,
+  });
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({ name: "my-log-train.ldr", bytes: await readFile(MY_LOG_TRAIN) });
+  const logTrain = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await chosen(editor, logTrain);
+  backend.aim(-700, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const partsOf = (item: string) =>
+    editor.snapshot().catalog.find((offered) => offered.id === item)?.parts;
+  const boms = container.get(BOM_SERVICE);
+  const listed = async (scope: BomScope) => {
+    const bom = await boms.billOfMaterials(editor, scope);
+    return {
+      parts: bom.parts,
+      rollingStock: shoppingLines(bom.shopping?.asSets)?.find(
+        ([section]) => section === "rollingStock",
+      ),
+      rebrickable: bom.files.rebrickableCsv,
+    };
+  };
+
+  const world = await listed({ kind: "world" });
+  const inShow = await listed({ kind: "plan", planId: show });
+  const awayFromIt = await listed({ kind: "plan", planId: elsewhere });
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection?.primary.kind;
+  const selection = await listed({ kind: "selection" });
+
+  const rollingStock = [
+    "rollingStock",
+    [
+      [LOCOMOTIVE_LABEL, 1, partsOf(LOCOMOTIVE)],
+      ["my-log-train.ldr", 1, partsOf(logTrain)],
+    ],
+  ];
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
+    `${LOCOMOTIVE_LABEL} + my-log-train.ldr`,
+  ]);
+  expect(world.parts).toBe(
+    (editor.snapshot().track?.pieces ?? 0) + (partsOf(LOCOMOTIVE) ?? 0) + (partsOf(logTrain) ?? 0),
+  );
+  expect(world.rollingStock).toEqual(rollingStock);
+  expect({ selected, rollingStock: selection.rollingStock }).toEqual({
+    selected: "train",
+    rollingStock,
+  });
+  expect(inShow).toEqual(world);
+  expect(awayFromIt.rollingStock).toBeUndefined();
+}, 240_000);
+
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
   const pivot = gear.snapshot().view?.pivots[0];
