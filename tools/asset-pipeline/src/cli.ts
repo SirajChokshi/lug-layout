@@ -49,6 +49,7 @@ import {
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import {
   deriveLibraryParts,
   readInventoryColorCounts,
@@ -964,6 +965,7 @@ interface SharedBuild {
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
   readonly elementExistence: DerivedElementExistence;
+  readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -1025,6 +1027,7 @@ async function compileLod(
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await addVerifiedFacts(out);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachRealSets(out, shared.realSets);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
@@ -1150,11 +1153,24 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
   reportLibraryParts(libraryParts);
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
   const elementExistence = deriveElementExistence(
-    { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+    { crosswalk, inventoryColors, ...elementsAndRelationships },
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
+  const realSetData = realSets({
+    crosswalk,
+    ldrawParts,
+    relationships: elementsAndRelationships.relationships,
+    tables: await readInventoryTables(catalog, catalogRoot),
+    setOf: new Map(
+      palette.models.flatMap((model) => {
+        const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+        return set === null ? [] : [[model.name, set] as const];
+      }),
+    ),
+  });
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
@@ -1173,6 +1189,7 @@ async function bundleCommand(): Promise<void> {
     categories,
     libraryParts,
     elementExistence,
+    realSets: realSetData,
     omrSets,
     outlines,
   };

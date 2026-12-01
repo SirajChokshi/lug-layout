@@ -21,6 +21,7 @@ const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
 const ELEMENTS_FILE = "elements.csv.gz";
 const INVENTORIES_FILE = "inventories.csv.gz";
 const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
+const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
@@ -72,16 +73,18 @@ export async function readInventoryTables(
   readonly inventories: ReadonlyArray<CsvRecord>;
   readonly inventoryParts: ReadonlyArray<CsvRecord>;
   readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
+  readonly inventorySets: ReadonlyArray<CsvRecord>;
 }> {
-  const [inventories, inventoryParts, inventoryMinifigs] = await Promise.all(
-    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE].map((file) =>
-      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+  const [inventories, inventoryParts, inventoryMinifigs, inventorySets] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE, INVENTORY_SETS_FILE].map(
+      (file) => readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
     ),
   );
   return {
     inventories: inventories ?? [],
     inventoryParts: inventoryParts ?? [],
     inventoryMinifigs: inventoryMinifigs ?? [],
+    inventorySets: inventorySets ?? [],
   };
 }
 

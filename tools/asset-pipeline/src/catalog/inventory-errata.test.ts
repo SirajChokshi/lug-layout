@@ -176,6 +176,7 @@ function errataFor(set: ReadonlyArray<InventoryLine> = SET) {
       is_spare: "False",
     })),
     inventoryMinifigs: [],
+    inventorySets: [],
   });
 }
 
