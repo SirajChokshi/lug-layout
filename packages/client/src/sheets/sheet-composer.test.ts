@@ -1,8 +1,10 @@
 import {
   mmRectInWorld,
   studsInside,
+  tableName,
   type LduRect,
   type PlanRegion,
+  type PlanTable,
   type TableTop,
 } from "@brr/domain";
 import { lduFromMm, STUD_LDU } from "@brr/math";
@@ -26,8 +28,9 @@ import {
   type SheetPage,
   type SheetSelection,
 } from "./sheet-document.ts";
+import { DrawBounds } from "./draw-bounds.ts";
 import { SMALL_MM } from "./sheet-paints.ts";
-import { TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
+import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 
 const container = new Container();
 container.load(
@@ -543,7 +546,7 @@ describe("a table's notes on the plan", () => {
         (box) => box.y >= table.y && box.y + box.height <= table.y + table.height,
       ),
     }).toEqual({
-      notes: [2, 2],
+      notes: [1, 1],
       coveredAtTheBottom: true,
       coveredWhenNumbered: false,
       lifted: true,
@@ -805,5 +808,209 @@ describe("sheet sets", () => {
     expect(badges).toEqual(["2"]);
     expect(key.slice(4, 7)).toEqual(["2", "1", "Train Track 9V Straight #1"]);
     expect(key).not.toContain(COTTAGE.label);
+  });
+});
+
+const CLUB_TABLE_LONG_MM = 1800;
+const CLUB_TABLE_SHORT_MM = 750;
+const CLUB_TABLE_HIGH_MM = 750;
+
+function clubTable(number: number, x: number, z: number, turned: boolean): PlanTable {
+  return {
+    id: `table-${number}`,
+    number,
+    name: tableName(number),
+    rect: {
+      x,
+      z,
+      width: turned ? CLUB_TABLE_SHORT_MM : CLUB_TABLE_LONG_MM,
+      depth: turned ? CLUB_TABLE_LONG_MM : CLUB_TABLE_SHORT_MM,
+    },
+    heightMm: CLUB_TABLE_HIGH_MM,
+  };
+}
+
+const HALL: PlanRegion = {
+  id: "plan-1",
+  name: "Plan 1",
+  originChunkX: 0,
+  originChunkZ: 0,
+  footprint: {
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    rooms: [],
+    tables: [
+      clubTable(1, 1472, 1472, false),
+      clubTable(2, 3272, 1472, false),
+      clubTable(3, 5072, 1472, false),
+      clubTable(4, 1472, 2222, true),
+      clubTable(5, 1472, 4022, true),
+      clubTable(6, 6144, 2222, true),
+      clubTable(7, 6144, 4022, true),
+    ],
+    obstacles: [
+      {
+        id: "o1",
+        name: "Obstacle 1",
+        rect: { x: 4100, z: 3900, width: 400, depth: 400 },
+        kind: "pillar",
+      },
+      {
+        id: "o2",
+        name: "Obstacle 2",
+        rect: { x: 8200, z: 3000, width: 400, depth: 400 },
+        kind: "pillar",
+      },
+      {
+        id: "o3",
+        name: "Obstacle 3",
+        rect: { x: 3800, z: 6850, width: 1200, depth: 150 },
+        kind: "door",
+      },
+    ],
+    aisles: [
+      {
+        id: "a1",
+        name: "Aisle 1",
+        rect: { x: 2222, z: 2222, width: 3922, depth: 3600 },
+        side: "crew",
+      },
+      {
+        id: "a2",
+        name: "Aisle 2",
+        rect: { x: 1472, z: 472, width: 5422, depth: 1000 },
+        side: "public",
+      },
+      {
+        id: "a3",
+        name: "Aisle 3",
+        rect: { x: 472, z: 472, width: 1000, depth: 5350 },
+        side: "public",
+      },
+      {
+        id: "a4",
+        name: "Aisle 4",
+        rect: { x: 6894, z: 472, width: 1000, depth: 5350 },
+        side: "public",
+      },
+      {
+        id: "a5",
+        name: "Aisle 5",
+        rect: { x: 472, z: 5822, width: 7422, depth: 900 },
+        side: "public",
+      },
+    ],
+  },
+  maxOverhangMm: 0,
+  maxReachMm: 700,
+};
+
+function modelAt(
+  number: number,
+  label: string,
+  centreMm: Point,
+  widthMm: number,
+  depthMm: number,
+): SheetPlacement {
+  const [x, z] = [lduFromMm(centreMm[0] - widthMm / 2), lduFromMm(centreMm[1] - depthMm / 2)];
+  const [right, bottom] = [x + lduFromMm(widthMm), z + lduFromMm(depthMm)];
+  return {
+    number,
+    label,
+    parts: 1,
+    segment: "model",
+    rings: [
+      [
+        [x, z],
+        [right, z],
+        [right, bottom],
+        [x, bottom],
+      ],
+    ],
+    flagged: false,
+  };
+}
+
+const HALL_SHEET: PlanSheet = {
+  ...sheetWith([
+    modelAt(1, "2150-1 Train Station", [4200, 1850], 512, 256),
+    modelAt(2, "10185-1 Green Grocer", [1850, 4950], 256, 256),
+    modelAt(3, "my-track-module-fixed.ldr", [6525, 3150], 256, 640),
+  ]),
+  name: HALL.name,
+  room: mmRectInWorld(HALL, { x: 0, z: 0, width: 9000, depth: 7000 }),
+  tables: tableTops(HALL),
+  obstacles: HALL.footprint.obstacles.map(({ name, rect, kind }) => ({
+    name,
+    rect: mmRectInWorld(HALL, rect),
+    kind,
+  })),
+  aisles: HALL.footprint.aisles.map(({ name, rect, side }) => ({
+    name,
+    rect: mmRectInWorld(HALL, rect),
+    side,
+  })),
+};
+
+interface MeasuredText {
+  readonly text: string;
+  readonly box: Box;
+}
+
+function clashes(
+  a: ReadonlyArray<MeasuredText>,
+  b: ReadonlyArray<MeasuredText>,
+  same: boolean,
+): string[] {
+  return a.flatMap((one, i) =>
+    b
+      .filter((other, j) => (!same || j > i) && boxesOverlap(one.box, other.box))
+      .map((other) => `${one.text} / ${other.text}`),
+  );
+}
+
+const MAIN_PLAN: SheetSelection = {
+  name: "Main plan",
+  content: "placements",
+  layers: MAIN_PLAN_LAYERS,
+};
+
+describe("the labels on a club hall's main plan at 1:100", () => {
+  it("never overlap each other or a placement number, and name every table whole", () => {
+    const [page] = composer.compose(
+      HALL_SHEET,
+      { kind: "fit", paper: "a4", orientation: "landscape" },
+      MAIN_PLAN,
+    ).pages;
+    if (!page) throw new Error("a fitted sheet has a page");
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const drawn = walk(page.items);
+    const boxed = (wanted: (item: DrawItem, roles: ReadonlyArray<string>) => boolean) =>
+      drawn.flatMap(({ item, transform, roles }) => {
+        const box = wanted(item, roles) ? bounds.boxOf(item, transform) : null;
+        return box ? [{ text: item.kind === "text" ? item.text : item.role, box }] : [];
+      });
+    const labels = boxed(
+      (item, roles) => item.kind === "text" && roles.includes("layer-dimensions"),
+    );
+    const numbers = boxed(
+      (item, roles) => item.kind === "circle" && roles.includes("layer-numbers"),
+    );
+
+    expect({
+      scale: titleLines(page).some((line) => line.includes("drawn at 1:100")),
+      overlapping: clashes(labels, labels, true),
+      onNumbers: clashes(labels, numbers, false),
+      cut: labels.filter(({ text }) => text.includes("…")).map(({ text }) => text),
+      named: HALL.footprint.tables.filter(({ name }) =>
+        labels.some(({ text }) => text === name || text.startsWith(`${name} · `)),
+      ).length,
+    }).toEqual({
+      scale: true,
+      overlapping: [],
+      onNumbers: [],
+      cut: [],
+      named: HALL.footprint.tables.length,
+    });
   });
 });

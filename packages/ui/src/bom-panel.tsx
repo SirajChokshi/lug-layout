@@ -92,6 +92,33 @@ function scopeOf(
   }
 }
 
+function scopeKeyOf(
+  kind: BomScope["kind"],
+  draft: RegionDraft,
+  plan: PlanRegion | null,
+  selectionLabel: string | null,
+): string {
+  switch (kind) {
+    case "world":
+      return kind;
+    case "selection":
+      return `${kind}:${selectionLabel ?? ""}`;
+    case "region":
+      return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
+    case "plan":
+      return `${kind}:${plan?.id ?? ""}`;
+    default: {
+      const unhandled: never = kind;
+      throw new Error(`unhandled scope ${String(unhandled)}`);
+    }
+  }
+}
+
+interface BuiltList {
+  readonly scopeKey: string;
+  readonly bom: BillOfMaterials;
+}
+
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
   if (catalog.unmapped.length === 0) return null;
   return (
@@ -124,8 +151,10 @@ export function BomPanel({
   const [chosenKind, setScopeKind] = useState<BomScope["kind"]>(region ? "region" : "world");
   const scopeKind = chosenKind === "plan" && !plan ? "world" : chosenKind;
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
-  const [bom, setBom] = useState<BillOfMaterials | null>(null);
+  const [built, setBuilt] = useState<BuiltList | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
+  const bom = built?.scopeKey === scopeKey ? built.bom : null;
 
   const build = (): void => {
     setError(null);
@@ -134,7 +163,10 @@ export function BomPanel({
       setError(scope);
       return;
     }
-    service.billOfMaterials(source, scope).then(setBom, (e: unknown) => setError(String(e)));
+    service.billOfMaterials(source, scope).then(
+      (list) => setBuilt({ scopeKey, bom: list }),
+      (e: unknown) => setError(String(e)),
+    );
   };
 
   return (

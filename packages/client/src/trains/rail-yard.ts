@@ -356,6 +356,7 @@ export class RailYard implements IRailYard {
     const network = rails.network;
     if (!network.nearest(x, z, this.spot)) return { kind: "off" };
     if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return { kind: "off" };
+    rails.preferSetLeg(x, z, this.spot);
     const forward = this.spot[SPOT_EDGE] ?? 0;
     const edge = reversed ? forward ^ 1 : forward;
     const along = this.spot[SPOT_OFFSET] ?? 0;

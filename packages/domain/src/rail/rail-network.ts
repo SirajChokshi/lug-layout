@@ -58,34 +58,40 @@ export class RailNetwork {
   }
 
   nearest(x: number, z: number, out: Float64Array): boolean {
-    let best = Number.POSITIVE_INFINITY;
+    out[SPOT_DISTANCE] = Number.POSITIVE_INFINITY;
+    for (let edge = 0; edge < this.track.edgeCount; edge += 2) this.closerOn(edge, x, z, out);
+    return (out[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) < Number.POSITIVE_INFINITY;
+  }
+
+  nearestOnRoute(edge: number, x: number, z: number, out: Float64Array): void {
+    out[SPOT_DISTANCE] = Number.POSITIVE_INFINITY;
+    this.closerOn(edge & ~1, x, z, out);
+  }
+
+  private closerOn(edge: number, x: number, z: number, out: Float64Array): void {
     const track = this.track;
-    for (let edge = 0; edge < track.edgeCount; edge += 2) {
-      const first = track.segmentStart[edge] ?? 0;
-      const end = track.segmentStart[edge + 1] ?? first;
-      let along = 0;
-      for (let i = first; i < end; i++) {
-        const length = track.segmentLength[i] ?? 0;
-        const s = nearestOnSegment(
-          track.segmentX[i] ?? 0,
-          track.segmentZ[i] ?? 0,
-          track.segmentHeading[i] ?? 0,
-          track.segmentCurvature[i] ?? 0,
-          length,
-          x,
-          z,
-        );
-        const distance = segmentDistance(track, i, s, x, z);
-        if (distance < best) {
-          best = distance;
-          out[SPOT_EDGE] = edge;
-          out[SPOT_OFFSET] = along + s;
-          out[SPOT_DISTANCE] = distance;
-        }
-        along += length;
+    const first = track.segmentStart[edge] ?? 0;
+    const end = track.segmentStart[edge + 1] ?? first;
+    let along = 0;
+    for (let i = first; i < end; i++) {
+      const length = track.segmentLength[i] ?? 0;
+      const s = nearestOnSegment(
+        track.segmentX[i] ?? 0,
+        track.segmentZ[i] ?? 0,
+        track.segmentHeading[i] ?? 0,
+        track.segmentCurvature[i] ?? 0,
+        length,
+        x,
+        z,
+      );
+      const distance = segmentDistance(track, i, s, x, z);
+      if (distance < (out[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY)) {
+        out[SPOT_EDGE] = edge;
+        out[SPOT_OFFSET] = along + s;
+        out[SPOT_DISTANCE] = distance;
       }
+      along += length;
     }
-    return best < Number.POSITIVE_INFINITY;
   }
 
   nearDisk(x: number, z: number, radius: number, gap: number): boolean {

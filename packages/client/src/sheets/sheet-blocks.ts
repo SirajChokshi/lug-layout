@@ -69,16 +69,15 @@ export interface TitleContent {
 export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unchecked !== null) return `Plan rules couldn't be checked: ${verdict.unchecked}`;
   if (verdict.buildable) return "Buildable as planned";
-  const reasons = [verdict.issues === 0 ? "no errors" : plural(verdict.issues, "error", "errors")];
+  const reasons: string[] = [];
+  if (verdict.issues > 0) reasons.push(plural(verdict.issues, "error", "errors"));
   if (verdict.unmeasured > 0) {
     reasons.push(`${plural(verdict.unmeasured, "placement", "placements")} not measured yet`);
   }
   if (verdict.notChecked.length > 0) {
-    reasons.push(
-      `${plural(verdict.notChecked.length, "check", "checks")} not made yet (see the key)`,
-    );
+    reasons.push(`${plural(verdict.notChecked.length, "check", "checks")} not made yet`);
   }
-  return `Not buildable as planned yet: ${reasons.join(", ")}`;
+  return reasons.length > 0 ? reasons.join(" · ") : "Not buildable as planned yet";
 }
 
 export function partsListText({ partsList }: PlanSheet): string {

@@ -175,9 +175,10 @@ import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
+import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
-import type { TrackRouteView } from "./track-drawing.ts";
+import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
@@ -911,6 +912,98 @@ it("seats a held train on the rails of a hand-drawn oval where the cursor points
   ]);
 }, 120_000);
 
+const PAST_THE_POINTS_LDU = 8 * STUD;
+const NEARER_THE_BRANCH_LDU = 12;
+const NEARER_THE_STRAIGHT_LDU = 4;
+const SHORT_OF_A_LEG_END_LDU = STUD;
+
+function sameSpot(
+  end: { readonly xLdu: number; readonly zLdu: number },
+  view: TrackEndView,
+): boolean {
+  return view.xLdu === end.xLdu && view.zLdu === end.zLdu;
+}
+
+function switchLegEnds(editor: IEditor) {
+  const ends = editor.dump().trackEnds;
+  const branch = ends.find((end) => end.heading % (ZETA16_ORDER / 2) !== 0);
+  const straight = ends.find((end) => end.heading === 0);
+  if (!branch || !straight)
+    throw new Error(`a laid switch has two leg ends: ${JSON.stringify(ends)}`);
+  const diverging = editor
+    .trackRoutes()
+    .find((route) => sameSpot(branch, route.to) || sameSpot(branch, route.from));
+  if (!diverging) throw new Error("the switch's branch end has no route");
+  const points = sameSpot(branch, diverging.to) ? diverging.from : diverging.to;
+  return { points, branch, straight, side: Math.sign(branch.zLdu - points.zLdu) };
+}
+
+function standingLeg(container: Container): string {
+  const yard = container.get(RAIL_YARD);
+  const rails = yard.rails();
+  const [train] = yard.trains();
+  if (!rails || !train) throw new Error("no train stands on the rails");
+  const { graph, play } = rails;
+  const placement = graph.edgePlacement[train.head.edge] ?? -1;
+  const route =
+    play.pieces[play.layout.piece(placement)]?.routes[graph.edgeRoute[train.head.edge] ?? 0];
+  return route?.segments.every((segment) => segment.kind === "straight") ? "straight" : "branching";
+}
+
+it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
+  const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const place = placer(editor, backend);
+  const { points, branch, straight, side } = switchLegEnds(editor);
+  const betweenTheLegs = points.xLdu + PAST_THE_POINTS_LDU;
+  const legSetAt = async (x: number, z: number) => {
+    const placed = await place(LOCOMOTIVE, x, z);
+    if (placed.placements !== 0 || placed.refusedClicks !== 0) {
+      throw new Error(`the train didn't stand on the rails at ${x}, ${z}: ${placed.reason}`);
+    }
+    const leg = standingLeg(container);
+    editor.undo(0);
+    return leg;
+  };
+  const legsWith = async (farAway: { readonly x: number; readonly z: number }) => ({
+    lever: editor.snapshot().track?.switches[0]?.lever,
+    nearerTheBranch: await legSetAt(betweenTheLegs, points.zLdu + side * NEARER_THE_BRANCH_LDU),
+    nearerTheStraight: await legSetAt(betweenTheLegs, points.zLdu + side * NEARER_THE_STRAIGHT_LDU),
+    farFromTheOtherLeg: await legSetAt(farAway.x, farAway.z),
+  });
+
+  const setStraight = await legsWith({ x: branch.xLdu - SHORT_OF_A_LEG_END_LDU, z: branch.zLdu });
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  const setBranching = await legsWith({
+    x: straight.xLdu - SHORT_OF_A_LEG_END_LDU,
+    z: straight.zLdu,
+  });
+
+  expect({ setStraight, setBranching }).toEqual({
+    setStraight: {
+      lever: "straight",
+      nearerTheBranch: "straight",
+      nearerTheStraight: "straight",
+      farFromTheOtherLeg: "branching",
+    },
+    setBranching: {
+      lever: "branching",
+      nearerTheBranch: "branching",
+      nearerTheStraight: "branching",
+      farFromTheOtherLeg: "straight",
+    },
+  });
+}, 120_000);
+
 interface DrawnVehicle {
   readonly instances: number;
   readonly pose: ReadonlyArray<number>;
@@ -1172,6 +1265,78 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
   await gear.save();
   return gear.snapshot().error;
 }
+
+const SWITCH_IN_OVAL_X = 0;
+const HOLD_TICKS = 60 * 60;
+
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(SWITCH_IN_OVAL_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the switch wasn't dropped into the oval");
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({
+    name: "my-container-and-tank-wagons.ldr",
+    bytes: await readFile(MY_WAGONS),
+  });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(wagons, lever.xLdu, lever.zLdu);
+  const curve = curveFarthestFrom(editor, [{ x: lever.xLdu, z: lever.zLdu }]);
+  await place(LOCOMOTIVE, curve.x, curve.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+
+  await play.start();
+  const labels = play.snapshot().trains.map((train) => train.label);
+  const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  const approaching = labels.indexOf(LOCOMOTIVE_LABEL);
+  play.chooseDriven(onTheSwitch);
+  play.drive(0);
+  play.chooseDriven(approaching);
+  sim.advance(HOLD_TICKS);
+  play.chooseDriven(approaching);
+  const held = play.snapshot();
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
+  const { notice, switches } = play.snapshot();
+  play.stop();
+
+  expect(labels.toSorted()).toEqual([LOCOMOTIVE_LABEL, "my-container-and-tank-wagons.ldr"]);
+  expect({
+    readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
+    trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
+    notice,
+  }).toEqual({
+    readout: [0, TRAIN_SPEED_LDU_PER_S, "my-container-and-tank-wagons.ldr"],
+    trains: expect.arrayContaining([
+      [LOCOMOTIVE_LABEL, 0, "my-container-and-tank-wagons.ldr"],
+      ["my-container-and-tank-wagons.ldr", 0, null],
+    ]),
+    notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
+  });
+}, 240_000);
 
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each setting off forward at 10 studs/s with the throttle untouched, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
@@ -12522,7 +12687,9 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       "32 studs · 25.6 cm",
       "room 96 studs · 76.8 cm",
       "Parts list: 15 parts in 5 part and colour lines, from 5 placements",
-      expect.stringMatching(/^Not buildable as planned yet: /u),
+      expect.stringMatching(
+        new RegExp(`^\\d+ errors? · ${UNCHECKED_PLAN_RULES.length} checks not made yet$`, "u"),
+      ),
     ]),
   );
   expect(rows).toEqual([
