@@ -20,6 +20,7 @@ import {
   RoadFit,
   World,
   addShards,
+  withoutUnresolved,
   shardPoses,
   ConsistLayout,
   consistPoseProblem,
@@ -118,6 +119,7 @@ import {
   type GroupRecordV2,
   type ImportedFile,
   type KitLibrary,
+  type PlacementRecordV2,
   type TrackRecordV1,
   type TrackRecordV2,
   type WorldShardV2,
@@ -348,6 +350,7 @@ import type {
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { consistLabel } from "../catalog/model-label.ts";
+import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
@@ -628,6 +631,7 @@ export interface EditorSnapshot
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
   readonly loadNote: string | null;
+  readonly unloadedNote: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -1587,6 +1591,7 @@ interface RestoredWorld {
   readonly consists: ReadonlyArray<ConsistPose>;
   readonly world: World;
   readonly handles: ReadonlyArray<PlacementHandle>;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
 }
 
 function sameModels(a: ReadonlyArray<PlacedModel>, b: ReadonlyArray<PlacedModel>): boolean {
@@ -1718,6 +1723,7 @@ export class Editor implements IEditor, IEditedWorld {
     catalogError: null,
     frameRefusal: null,
     loadNote: null,
+    unloadedNote: null,
     coldStartMs: null,
     modelImport: null,
     studChecks: 0,
@@ -1741,6 +1747,7 @@ export class Editor implements IEditor, IEditedWorld {
   private consists = new ConsistLayout();
   private history: EditHistory;
   private groupTable = GroupTable.empty;
+  private unresolved: ReadonlyArray<PlacementRecordV2> = [];
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
   private lockedInBox = 0;
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
@@ -7298,6 +7305,7 @@ export class Editor implements IEditor, IEditedWorld {
       consists: this.consistRecords(),
       notes: this.annotations.records(),
       groups: this.groupTable,
+      unresolved: this.unresolved,
     };
   }
 
@@ -7511,6 +7519,7 @@ export class Editor implements IEditor, IEditedWorld {
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
     this.replaceWorld(restored.value);
+    this.unresolved = restored.value.unresolved;
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: stored.notes,
@@ -7526,6 +7535,7 @@ export class Editor implements IEditor, IEditedWorld {
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),
       loadNote: this.movedNote(stored.shards),
+      unloadedNote: this.unloadedNote(restored.value.unresolved),
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
@@ -7553,7 +7563,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private restore({ shards, consists, notes, document }: StoredContents): Decoded<RestoredWorld> {
     const world = new World();
-    const handles = addShards(world, shards, (ref, color) => this.catalog.resolveRef(ref, color));
+    const resolve = (ref: string, color: number) => this.catalog.resolveRef(ref, color);
+    const { shards: resolvable, unresolved } = withoutUnresolved(shards, resolve);
+    const handles = addShards(world, resolvable, resolve);
     if (!handles.ok) return handles;
     const noteIssues = this.annotations.check({ notes, document, world });
     if (noteIssues.length > 0) return { ok: false, issues: noteIssues };
@@ -7594,7 +7606,33 @@ export class Editor implements IEditor, IEditedWorld {
       else poses.push(pose);
     });
     if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { world, handles: handles.value, consists: poses } };
+    return { ok: true, value: { world, handles: handles.value, consists: poses, unresolved } };
+  }
+
+  private unloadedNote(unresolved: ReadonlyArray<PlacementRecordV2>): string | null {
+    if (unresolved.length === 0) return null;
+    const counts = new Map<string, number>();
+    for (const { ref, color } of unresolved) {
+      const what = `${partNumber(ref)} in ${this.colorName(color)}`;
+      counts.set(what, (counts.get(what) ?? 0) + 1);
+    }
+    const listed = [...counts]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([what, count]) => (count === 1 ? what : `${what} ×${count}`))
+      .join(", ");
+    const one = unresolved.length === 1;
+    const lead = one
+      ? "1 placement couldn't be loaded"
+      : `${unresolved.length} placements couldn't be loaded`;
+    const kept = one
+      ? "It isn't drawn or counted in plans or parts lists, and saving keeps it in the world file unchanged."
+      : "They aren't drawn or counted in plans or parts lists, and saving keeps them in the world file unchanged.";
+    return `${lead}, because this app's catalog doesn't have ${one ? "it" : "them"}: ${listed}. ${kept}`;
+  }
+
+  private colorName(code: number): string {
+    const color = this.bundleColors?.find((entry) => entry.code === code);
+    return color ? colorDisplayName(color.name) : `colour ${code}`;
   }
 
   private movedNote(shards: StoredContents["shards"]): string | null {

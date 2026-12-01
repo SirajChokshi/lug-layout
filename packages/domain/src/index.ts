@@ -408,8 +408,10 @@ export {
   DirtyShards,
   addShards,
   shardPoses,
+  withoutUnresolved,
   worldPlacements,
   type PlacementTarget,
+  type ResolvableShards,
   type ShardChange,
 } from "./world-shards.ts";
 export {

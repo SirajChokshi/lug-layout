@@ -13651,6 +13651,80 @@ it("opens a world saved when the baseplate and the 9V straight had their older L
   });
 }, 120_000);
 
+it("opens the rest of a world whose part or colour the catalog lacks, lists what it couldn't load, and keeps those placements in the world file through an edit, a save and an export", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 640, 0);
+  await place(BASEPLATE, 1280, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const unknownPart = { ref: "ldraw:3811m", color: 2 };
+  const unknownColor = { ref: "ldraw:3811", color: 14 };
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === 640
+        ? { ...placement, ...unknownPart }
+        : placement.x === 1280
+          ? { ...placement, ...unknownColor }
+          : placement,
+    ),
+  }));
+  const kept = shards
+    .flatMap((shard) => shard.placements)
+    .filter((placement) => placement.x !== 0)
+    .toSorted((a, b) => a.x - b.x);
+
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const opened = { placed: posesOf(editor), note: editor.snapshot().unloadedNote };
+  await place(BASEPLATE, 0, 640);
+  const id = editor.snapshot().world?.id ?? "";
+  const storedPlacements = async () => {
+    const stored = await repository.read(id);
+    return stored.ok
+      ? stored.value.shards
+          .flatMap((shard) => shard.placements)
+          .filter((placement) => placement.x !== 0)
+          .toSorted((a, b) => a.x - b.x)
+      : [];
+  };
+  await vi.waitFor(async () => expect(await storedPlacements()).toHaveLength(kept.length));
+  const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!exported.ok) throw new Error(issueText(exported.issues));
+
+  expect({
+    reopened,
+    opened,
+    saved: await storedPlacements(),
+    exported: exported.value.shards
+      .flatMap((shard) => shard.placements)
+      .filter((placement) => placement.x !== 0)
+      .toSorted((a, b) => a.x - b.x),
+    placedAfterEdit: posesOf(editor),
+  }).toEqual({
+    reopened: true,
+    opened: {
+      placed: [`${BASEPLATE} 0,0 y0`],
+      note: "2 placements couldn't be loaded, because this app's catalog doesn't have them: 3811 in Yellow, 3811m in Green. They aren't drawn or counted in plans or parts lists, and saving keeps them in the world file unchanged.",
+    },
+    saved: kept,
+    exported: kept,
+    placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],
