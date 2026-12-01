@@ -1,3 +1,4 @@
+import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { canPin, type Hotbar } from "./hotbar.ts";
 
@@ -12,6 +13,7 @@ export interface HotbarSlotView {
   readonly item: string;
   readonly label: string;
   readonly caption: string;
+  readonly captionNumber: number | null;
   readonly footprint: HotbarFootprint | null;
   readonly color: string | null;
   readonly pinned: boolean;
@@ -21,15 +23,30 @@ export interface HotbarSlotView {
 interface SlotItem {
   readonly label: string;
   readonly caption: string;
+  readonly captionNumber: number | null;
   readonly studsWide: number;
   readonly studsDeep: number;
   readonly color: string | null;
 }
 
+export interface ItemCaption {
+  readonly text: string;
+  readonly number: number | null;
+}
+
+export function itemCaption(item: Pick<CatalogItemView, "shortLabel" | "numbered">): ItemCaption {
+  const { numbered } = item;
+  return numbered
+    ? { text: withoutYear(numbered.name), number: numbered.number }
+    : { text: item.shortLabel, number: null };
+}
+
 function catalogSlot(item: CatalogItemView): SlotItem {
+  const caption = itemCaption(item);
   return {
     label: item.label,
-    caption: item.shortLabel,
+    caption: caption.text,
+    captionNumber: caption.number,
     studsWide: item.studsWide,
     studsDeep: item.studsDeep,
     color: item.color?.rgb ?? null,
@@ -60,6 +77,7 @@ export function hotbarView(
       item: id,
       label: (item?.label ?? id).replaceAll("_", " "),
       caption: item?.caption ?? id,
+      captionNumber: item?.captionNumber ?? null,
       footprint:
         item && longestSide(item) > 0
           ? {

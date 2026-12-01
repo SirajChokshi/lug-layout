@@ -394,7 +394,14 @@ export {
   type Notice,
   type NoticeTone,
 } from "./edit/notices.ts";
-export { hotbarView, type HotbarFootprint, type HotbarSlotView } from "./commands/hotbar-view.ts";
+export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export {
+  hotbarView,
+  itemCaption,
+  type HotbarFootprint,
+  type HotbarSlotView,
+  type ItemCaption,
+} from "./commands/hotbar-view.ts";
 export { trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {

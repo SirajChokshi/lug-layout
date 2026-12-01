@@ -1,6 +1,7 @@
 import {
   modelImportText,
   modelImportWarns,
+  numberedText,
   type EditorSnapshot,
   type IEditor,
   type IStarterWorlds,
@@ -77,7 +78,10 @@ function WorldRow({
   return (
     <li className={current ? "world-row current" : "world-row"} data-world-row={item.id}>
       <span className="world-row-name">
-        {item.name} <span>({integer.format(item.placements)})</span>
+        {item.name}{" "}
+        <span title={plural(item.placements, "placement", "placements")}>
+          · {integer.format(item.placements)}
+        </span>
       </span>
       <button
         type="button"
@@ -107,7 +111,17 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       {view.report && (
         <details className="model-import-report">
           <summary>Import report</summary>
-          <ImportReportDetails report={view.report} studio={view.studio} />
+          <ImportReportDetails report={view.report} studio={view.studio}>
+            {view.numbered && (
+              <div>
+                <dt>Listed as</dt>
+                <dd>
+                  {numberedText(view.numbered)}: the library already has a different{" "}
+                  {view.numbered.name}
+                </dd>
+              </div>
+            )}
+          </ImportReportDetails>
         </details>
       )}
     </section>

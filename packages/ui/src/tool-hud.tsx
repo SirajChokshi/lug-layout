@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
+import { NumberedCaption } from "./numbered-caption.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolHudProps {
@@ -150,7 +151,9 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       <span className="hotbar-size">
         {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
       </span>
-      <span className="hotbar-caption">{slot.caption}</span>
+      <span className="hotbar-caption">
+        <NumberedCaption text={slot.caption} number={slot.captionNumber} />
+      </span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );

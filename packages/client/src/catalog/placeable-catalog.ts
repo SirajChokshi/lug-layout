@@ -40,6 +40,7 @@ import { inject, injectable } from "inversify";
 import type { FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
+import { freeName, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
 import {
   IDENTITY_MATRIX,
@@ -97,6 +98,7 @@ export interface CatalogItemView {
   readonly shelf: LibraryShelf | null;
   readonly thirdPartyVendor?: string;
   readonly unverified?: true;
+  readonly numbered?: NumberedName;
 }
 
 export interface SkippedCatalogModel {
@@ -866,9 +868,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const placeable = this.importedPlaceable(importRef(file.sha256), label, remapped, credit);
+    const numbered = freeName(label, new Set(this.slots.map((slot) => slot.view.label)));
+    const listed = numbered === null ? label : numberedText(numbered);
+    const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {
-      const identity = { name: file.name, label, sha256: file.sha256 };
+      const identity = { name: file.name, label: listed, sha256: file.sha256 };
       this.playModels.set(
         placeable.id,
         playModel(identity, model, set, palette, this.colors(), this.studBoxes),
@@ -883,6 +887,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
       shelf: YOUR_MODELS,
+      ...(numbered === null ? {} : { numbered }),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);

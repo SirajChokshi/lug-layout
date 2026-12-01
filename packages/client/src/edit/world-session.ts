@@ -91,6 +91,7 @@ import {
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
+import { freeName, numberedText } from "./numbered-name.ts";
 import { creditsForPlan, creditsForWorld, exportFileName, planFileName } from "./world-credits.ts";
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
@@ -1208,10 +1209,20 @@ export class WorldSession implements IWorldSession {
         await this.loadShards(null, archive.value, stored, started);
         return;
       }
-      const summary = await this.repository.create(worldHeader(manifest), shards, notes);
+      const summary = await this.repository.create(
+        await this.unclashedHeader(worldHeader(manifest)),
+        shards,
+        notes,
+      );
       await this.openStored(summary.id);
       await this.refreshWorlds();
     });
+  }
+
+  private async unclashedHeader(header: WorldHeader): Promise<WorldHeader> {
+    const taken = new Set((await this.repository.list()).map((world) => world.name));
+    const free = freeName(header.name, taken, WORLD_NAME_MAX_LENGTH);
+    return free === null ? header : { ...header, name: numberedText(free, WORLD_NAME_MAX_LENGTH) };
   }
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {

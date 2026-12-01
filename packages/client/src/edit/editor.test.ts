@@ -1392,6 +1392,7 @@ describe("notes", () => {
     expect(await editor.openWorld(id)).toBe(true);
     const reopened = annotations.records();
     const exported = (await editor.exportWorld()).bytes;
+    expect(await editor.deleteWorld(id)).toBe(true);
     expect(await editor.importWorld(exported)).toBe(true);
     const imported = annotations.records();
     const exportedAgain = (await editor.exportWorld()).bytes;
@@ -2513,7 +2514,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2): its height isn't a whole number of plates from brick-layout.ldr's.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -5270,6 +5271,31 @@ it("stops showing a builder's import as in progress once it fails, as when the p
     first: [["progress", "Importing my-tree.ldr…"]],
     modelImport: null,
     shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
+  });
+}, 120_000);
+
+const MY_TRACK_MODULE = "my-track-module.ldr";
+
+it("lists each different file a builder imports under one name as that name with the next free number, and says in the import notice which name it took and why", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const items: string[] = [];
+  for (const color of [2, 4, 1]) {
+    const edited = moduleFile(MY_TRACK_MODULE, [`1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`]);
+    items.push(await importUserFile(editor, MY_TRACK_MODULE, edited));
+  }
+  const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
+
+  expect({
+    distinct: new Set(items).size,
+    labels: items.map(listed),
+    notices: notices.notices().map((notice) => notice.text),
+  }).toEqual({
+    distinct: 3,
+    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
+    notices: [
+      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
+    ],
   });
 }, 120_000);
 

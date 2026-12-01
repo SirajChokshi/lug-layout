@@ -22,6 +22,7 @@ import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   DEFAULT_WORLD_DOCUMENT,
+  WORLD_NAME_MAX_LENGTH,
   noteShardEntry,
   noteShards,
   shardEntry,
@@ -535,10 +536,14 @@ const LABELS = noteShards([
 ]);
 const PLATE: PlacementRecordV2 = { ref: BASEPLATE, color: 2, x: 0, z: 0, yPlates: 0, rot: 0 };
 
-function showArchive(repository: IWorldRepository, placements: ReadonlyArray<PlacementRecordV2>) {
+function showArchive(
+  repository: IWorldRepository,
+  placements: ReadonlyArray<PlacementRecordV2>,
+  header: WorldHeader = SHOW,
+) {
   const shards = worldShards(placements, []);
   return repository.packArchive({
-    manifest: worldManifest(SHOW, shards.map(shardEntry), LABELS.map(noteShardEntry)),
+    manifest: worldManifest(header, shards.map(shardEntry), LABELS.map(noteShardEntry)),
     shards,
     notes: LABELS,
     credits: "credits",
@@ -761,6 +766,33 @@ describe("schema v2 document data", () => {
       "import failed: shard 0_0.placements.0: is owned by a contributor, which this editor can't keep yet",
     );
     expect(await repository.list()).toEqual(before);
+  });
+});
+
+describe("imported world names", () => {
+  it("names an imported world whose name a stored world already has with the next free number, cut to fit the longest name, and keeps a free name as the archive has it", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    const longest = "L".repeat(WORLD_NAME_MAX_LENGTH);
+    for (const name of ["Show", "Show", "World 1", longest, longest]) {
+      const archive = showArchive(repository, [PLATE], { ...SHOW, name });
+      expect(await session.importWorld(archive)).toBe(true);
+    }
+
+    expect(
+      session
+        .view()
+        .worlds.map((world) => world.name)
+        .toSorted(),
+    ).toEqual(
+      [
+        "World 1",
+        "Show",
+        "Show (2)",
+        "World 1 (2)",
+        longest,
+        `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
+      ].toSorted(),
+    );
   });
 });
 
