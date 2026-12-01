@@ -323,11 +323,21 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
-export function refusalText(heldLabel: string, hit: HoverRefusalHit | null): string {
+export function refusalText(
+  heldLabel: string,
+  hit: HoverRefusalHit | null,
+  liftWithheld: string | null = null,
+): string {
   if (!hit) return `${heldLabel}: nothing to rest on`;
   const part = hit.partLabel || hit.part;
   const model = hit.placed.label || hit.placed.item;
-  return `${heldLabel} overlaps ${part} in ${model}`;
+  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
+  return liftWithheld === null ? overlap : `${overlap}; ${liftWithheld}`;
+}
+
+export function liftWithheldText(plates: number, piece: string): string {
+  const under = plates === 1 ? "the plate" : `the ${plates} plates`;
+  return `lifting ${under} under it would leave ${piece} unsupported`;
 }
 
 export function blockRefusalText(label: string, block: TrackBlockView): string {

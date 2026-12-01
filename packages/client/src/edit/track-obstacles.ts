@@ -1,13 +1,35 @@
 import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import { BOX_FLOATS } from "./local-box.ts";
-import type { PlacedModel } from "./placed-chunks.ts";
+import { posedBox, posedPartBoxes, posedSeatsStudAt, type PlacedModel } from "./placed-chunks.ts";
+import type { Placeable } from "./placeable.ts";
 
 const CELL_KEY_STRIDE = 2 ** 26;
 const CELL_KEY_OFFSET = 2 ** 25;
 const HALF_STUD_LDU = STUD_LDU / 2;
 const SEATED_TOP = 1;
-const NO_MODELS: ReadonlyArray<PlacedModel> = [];
+const NO_MODELS: ReadonlyArray<SupportModel> = [];
 export const OBSTACLE_RECT_FLOATS = 4;
+
+export type SupportModel = Pick<
+  PlacedModel,
+  "placeable" | "box" | "seatsStudAt" | "worldPartBoxes"
+>;
+
+export function supportModelAt(
+  placeable: Placeable,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+): SupportModel {
+  return {
+    placeable,
+    box: posedBox(placeable.box, x, z, yLdu, rot),
+    seatsStudAt: (cellX, cellZ, baseLdu) =>
+      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
+    worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
+  };
+}
 
 export interface StudSeats {
   has(cellKey: number): boolean;
@@ -103,11 +125,11 @@ export function cellKey(cellX: number, cellZ: number): number {
 }
 
 class LayoutSeats implements StudSeats {
-  private readonly byChunk = new Map<number, PlacedModel[]>();
-  private readonly models: PlacedModel[] = [];
+  private readonly byChunk = new Map<number, SupportModel[]>();
+  private readonly models: SupportModel[] = [];
 
   constructor(
-    models: ReadonlyArray<PlacedModel>,
+    models: ReadonlyArray<SupportModel>,
     private readonly baseLdu: number,
   ) {
     for (const model of models) {
@@ -147,7 +169,7 @@ class LayoutSeats implements StudSeats {
   }
 }
 
-export function studSeats(models: ReadonlyArray<PlacedModel>, baseLdu: number): StudSeats {
+export function studSeats(models: ReadonlyArray<SupportModel>, baseLdu: number): StudSeats {
   return new LayoutSeats(models, baseLdu);
 }
 
@@ -218,7 +240,7 @@ class ObstacleList {
 }
 
 export function seatsPending(
-  models: ReadonlyArray<PlacedModel>,
+  models: ReadonlyArray<SupportModel>,
   trackRange: readonly [number, number],
 ): boolean {
   const [bottom] = trackRange;
@@ -234,7 +256,7 @@ export function seatsPending(
 
 export type ModelReach = (model: PlacedModel) => boolean;
 
-export type TrackPartsOf = (model: PlacedModel) => ReadonlySet<number>;
+export type TrackPartsOf<M extends SupportModel = PlacedModel> = (model: M) => ReadonlySet<number>;
 
 export const EVERY_MODEL: ModelReach = () => true;
 
@@ -254,10 +276,10 @@ export function trackObstacles(
   return obstaclesOver(models, trackRange, trackParts, reaching);
 }
 
-export function obstaclesOver(
-  models: ReadonlyArray<PlacedModel>,
+export function obstaclesOver<M extends SupportModel>(
+  models: ReadonlyArray<M>,
   trackRange: readonly [number, number],
-  trackParts: TrackPartsOf,
+  trackParts: TrackPartsOf<M>,
   reaching: Uint8Array,
 ): TrackObstacles {
   const [bottom, top] = trackRange;

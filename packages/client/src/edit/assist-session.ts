@@ -36,17 +36,18 @@ export interface AssistTarget {
   readonly mode: PlacementMode;
 }
 
+export interface LiftOffer {
+  readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly withheld: string | null;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
-  lifts(
-    placeable: Placeable,
-    connected: Connected,
-    pose: LatticePose,
-  ): ReadonlyArray<PlacedModelView>;
+  lifts(placeable: Placeable, connected: Connected, pose: LatticePose): LiftOffer;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -64,7 +65,7 @@ const ASSIST_MIN_FRAME_SLICE_MS = 3;
 const NEXT_TURN = 1;
 const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
-const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
+const NO_LIFT_OFFER: LiftOffer = { lifts: [], withheld: null };
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
 
 class HoverCell {
@@ -368,8 +369,9 @@ export class AssistSession {
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
     const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
-    const lifts =
-      hit && stage !== "provisional" ? this.host.lifts(placeable, connected, pose) : NO_LIFTS;
+    const offer =
+      hit && stage !== "provisional" ? this.host.lifts(placeable, connected, pose) : NO_LIFT_OFFER;
+    const { lifts } = offer;
     const lifting = lifts.length > 0;
     const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
@@ -393,7 +395,7 @@ export class AssistSession {
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
     };
-    this.shownRefusal = lifting ? null : this.refusalOf(placeable, blocked, hit);
+    this.shownRefusal = lifting ? null : this.refusalOf(placeable, blocked, hit, offer.withheld);
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
@@ -402,7 +404,8 @@ export class AssistSession {
     placeable: Placeable,
     blocked: string | null,
     hit: HoverRefusalHit | null,
+    liftWithheld: string | null,
   ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit);
+    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
   }
 }

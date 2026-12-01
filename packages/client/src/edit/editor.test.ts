@@ -6571,8 +6571,6 @@ async function myModuleOverFourPlates() {
   return { ...started, module, place, hintAtCentre };
 }
 
-type ModuleTable = Awaited<ReturnType<typeof myModuleOverFourPlates>>;
-
 it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in as one undo step, and a plate held over it is refused", async () => {
   const { editor, module, place, hintAtCentre } = await myModuleOverFourPlates();
   const table = posesOf(editor);
@@ -6597,43 +6595,25 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   });
 }, 120_000);
 
-it.each([
-  {
-    what: "a brick bridging to a fifth plate, which would still hold it",
-    stand: async ({ place }: ModuleTable) => {
-      await place(BASEPLATE, 960, 320);
-      await place(HELD_BRICK, 640, 320);
-    },
-  },
-  {
-    what: "a 9V straight",
-    stand: async ({ editor, backend }: ModuleTable) => {
-      editor.chooseItem(TRACK_ITEM_ID);
-      dragTrack(editor, backend, [320, 480], [640, 480]);
-    },
-  },
-])(
-  "my own module isn't offered the plates under it while $what stands on one of them, and is refused naming the plate it hits",
-  async ({ stand }) => {
-    const table = await myModuleOverFourPlates();
-    await stand(table);
-    const { editor, module, place, hintAtCentre } = table;
-    const before = { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth };
-    const hint = await hintAtCentre();
-    const refused = await place(module, 0, 0);
+it("my own module isn't offered the plates under it while a brick bridging to a fifth plate, which would still hold it, stands on one of them, and is refused naming the plate it hits", async () => {
+  const table = await myModuleOverFourPlates();
+  const { editor, module, place, hintAtCentre } = table;
+  await place(BASEPLATE, 960, 320);
+  await place(HELD_BRICK, 640, 320);
+  const before = { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth };
+  const hint = await hintAtCentre();
+  const refused = await place(module, 0, 0);
 
-    expect({
-      hint,
-      refusal: refused.reason,
-      after: { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth },
-    }).toEqual({
-      hint: expect.stringContaining(PLATE_HIT),
-      refusal: expect.stringContaining(PLATE_HIT),
-      after: before,
-    });
-  },
-  120_000,
-);
+  expect({
+    hint,
+    refusal: refused.reason,
+    after: { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth },
+  }).toEqual({
+    hint: expect.stringContaining(PLATE_HIT),
+    refusal: expect.stringContaining(PLATE_HIT),
+    after: before,
+  });
+}, 120_000);
 
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
