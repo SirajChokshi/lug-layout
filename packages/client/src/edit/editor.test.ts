@@ -59,6 +59,7 @@ import {
   RoadNetwork,
   levelCrossings,
   type CrossingTrack,
+  type LduRect,
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
@@ -437,10 +438,12 @@ class HeadlessBackend implements ISceneBackend {
   }
   setNeededMeshListener(): void {}
   ghostInstances = 0;
+  ghostColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(model: ChunkInstances | null): void {
     this.ghostInstances = model?.count ?? 0;
+    this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -10463,7 +10466,7 @@ const ONE_STRAIGHT_LDU = 320;
 type PlanPoint = readonly [number, number];
 
 function trackDrawer(editor: IEditor, backend: AimedBackend) {
-  return (from: PlanPoint, to: PlanPoint) => {
+  return (from: PlanPoint, to: PlanPoint, beforeRelease: () => void = () => undefined) => {
     editor.chooseItem(TRACK_ITEM_ID);
     backend.aim(from[0], from[1]);
     editor.pointerMove(0, 0);
@@ -10476,6 +10479,7 @@ function trackDrawer(editor: IEditor, backend: AimedBackend) {
       );
       editor.dragMove(0, 0);
     }
+    beforeRelease();
     editor.dragEnd(0, 0, 0);
     const { track } = editor.snapshot();
     return {
@@ -11239,6 +11243,97 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
     undo: "lay 4 pieces in place of 4",
   });
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
+const STROKE_STRAIGHTS = 8;
+const TABLE_BACK_LDU = -1280;
+const DEEP_TABLE: LduRect = { minX: -640, minZ: TABLE_BACK_LDU, maxX: 1280, maxZ: 120 };
+const SHALLOW_TABLE: LduRect = { minX: 1280, minZ: TABLE_BACK_LDU, maxX: 4480, maxZ: 40 };
+const OUT_OF_THE_ROOM: PlanPoint = [3840, 960];
+
+it("warns while track is drawn on from a user's own track file, extended or held over a table edge that the pieces the plan would hold would overhang the tables, wherever the cursor ends, marks them in the ghost, still lays them, and the plan then lists exactly those pieces", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runEnd = ONE_STRAIGHT_LDU;
+  const strokeEnd = runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU;
+  const ownColor = trackColor(catalog);
+  const shown = () => {
+    const { title, detail } = toolHints(editor.snapshot());
+    const colors = backend.ghostColors.map((index) => catalog.colors().codeAt(index));
+    return { title, detail, marked: colors.filter((code) => code !== ownColor).length };
+  };
+  const drawn = (to: PlanPoint = [strokeEnd, 0]) => {
+    let preview = shown();
+    trackDrawer(editor, backend)([runEnd, 0], to, () => {
+      preview = shown();
+    });
+    return { ...preview, laid: editor.dump().laidTrack.length };
+  };
+  const overhanging = (planId: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackOffTable" && issue.message.startsWith("Train Track"))
+      .map((issue) => issue.message.split(" overhangs")[0]);
+
+  const offPlan = drawn();
+  editor.undo(0);
+  const { planId } = plans.drawTable(DEEP_TABLE);
+  plans.drawTable(SHALLOW_TABLE);
+  const roomFront = plans.regionView(planId).room.maxZ;
+  const leftTheRoom = drawn(OUT_OF_THE_ROOM);
+  const listedLeavingTheRoom = overhanging(planId);
+  editor.undo(0);
+  const onPlan = drawn();
+  const listedAfterDrag = overhanging(planId);
+  const nextPiece = shown();
+  editor.extendTrack(null, 0);
+  const extended = editor.dump().laidTrack.length;
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  const newEnd = runEnd + (STROKE_STRAIGHTS + 1) * ONE_STRAIGHT_LDU;
+  backend.aim(newEnd, 0);
+  editor.pointerMove(0, 0);
+  const held = shown();
+  editor.click(0, 0, 0);
+
+  expect(offPlan).toEqual({
+    title: `Laying ${STROKE_STRAIGHTS} pieces`,
+    detail: null,
+    marked: 0,
+    laid: STROKE_STRAIGHTS,
+  });
+  const { title, detail, marked, laid } = onPlan;
+  expect({ title, laid }).toEqual({ title: offPlan.title, laid: offPlan.laid });
+  expect(marked).toBeGreaterThan(0);
+  expect(marked).toBeLessThan(laid);
+  expect(detail).toBe(`${marked} pieces would overhang the tables`);
+  expect(listedAfterDrag).toHaveLength(marked);
+  expect(OUT_OF_THE_ROOM[1]).toBeGreaterThan(roomFront);
+  expect(leftTheRoom.marked).toBeGreaterThan(0);
+  expect(leftTheRoom.marked).toBeLessThan(leftTheRoom.laid);
+  expect(leftTheRoom.detail).toBe(`${leftTheRoom.marked} pieces would overhang the tables`);
+  expect(listedLeavingTheRoom).toHaveLength(leftTheRoom.marked);
+  expect({ nextPiece, held }).toEqual({
+    nextPiece: {
+      title: "Next piece: straight",
+      detail: "1 piece would overhang the tables",
+      marked: 1,
+    },
+    held: {
+      title: expect.stringMatching(/^Holding /u),
+      detail: "attaches exactly; 1 piece would overhang the tables",
+      marked: 1,
+    },
+  });
+  expect(extended).toBe(laid + 1);
+  expect(editor.dump().laidTrack).toHaveLength(laid + 2);
+  expect(overhanging(planId)).toHaveLength(marked + 2);
 }, 120_000);
 
 const TABLE_BASEPLATES_ACROSS = 9;

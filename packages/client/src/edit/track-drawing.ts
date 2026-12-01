@@ -86,6 +86,7 @@ import {
   type LayerTable,
   type PlacementPose,
   type PlacementRegion,
+  type PlanRegionContext,
   type TrackChange,
   type TrackEnd,
   type TrackFrame,
@@ -168,6 +169,7 @@ import {
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
+import { TableOverhang } from "./table-overhang.ts";
 
 export type {
   ClosureState,
@@ -211,6 +213,7 @@ const DEFAULT_RAMP_PLATES = 1;
 const NO_PIECE = -1;
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
+const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
@@ -539,6 +542,7 @@ export interface PreviewGhost {
   readonly instances: ChunkInstances;
   readonly x: number;
   readonly z: number;
+  readonly overhangs: number;
 }
 
 type LaidRun = ReturnType<typeof layMoves>;
@@ -849,6 +853,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
+  private readonly overhangColor: number;
+  private readonly overhang = new TableOverhang((catalogIndex, pose) =>
+    this.outlineAt(catalogIndex, pose),
+  );
+  private overhangStart: Pose16 | null = null;
+  private overhangMoves: ReadonlyArray<TrackMove> = [];
+  private overhangTables = -1;
+  private overhangVerdicts = new Uint8Array(0);
   private drag: TrackDrag | null = null;
   private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
@@ -875,6 +887,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private pieceGhostPlacement: Pose16 | null = null;
   private pieceGhostPlates = GROUND_PLATES;
   private pieceGhostRefused = false;
+  private pieceGhostTables = -1;
   private bandsChanges = 0;
   private readonly seatedRampOwners: number[] = [];
   private rampRows: ReadonlyArray<RampEndRow> = [];
@@ -894,6 +907,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private lastPreviewLaid: LaidPreview | null = null;
   private ghostComputed = false;
   private ghostSource: LaidPreview | null = null;
+  private ghostTables = -1;
   private lastGhost: PreviewGhost | null = null;
   private previewLabelsComputed = false;
   private previewLabelsSource: LaidPreview | null = null;
@@ -966,6 +980,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (!active) throw new Error("the track catalog has no system to draw: no straight and curve");
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
+    this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
       outline: (p) => this.framed[p] ?? null,
@@ -2158,11 +2173,64 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   ghost(): PreviewGhost | null {
     const preview = this.previewLaid();
-    if (this.ghostComputed && preview === this.ghostSource) return this.lastGhost;
+    const tables = this.overhang.version;
+    if (this.ghostComputed && preview === this.ghostSource && tables === this.ghostTables) {
+      return this.lastGhost;
+    }
     this.ghostComputed = true;
     this.ghostSource = preview;
+    this.ghostTables = tables;
     this.lastGhost = preview ? this.buildGhost(preview) : null;
     return this.lastGhost;
+  }
+
+  aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
+    return this.overhang.aim(regions);
+  }
+
+  get tablesVersion(): number {
+    return this.overhang.version;
+  }
+
+  private overhangsAlong(
+    { start, moves: laying, heights }: PreviewRun,
+    moves: ReadonlyArray<TrackMove>,
+    placed: ReadonlyArray<PlacedPiece>,
+  ): Uint8Array {
+    const tables = this.overhang.version;
+    const count = laying.length;
+    let kept = 0;
+    if (start === this.overhangStart && tables === this.overhangTables) {
+      const known = this.overhangMoves;
+      const most = Math.min(known.length, count);
+      while (kept < most && known[kept] === moves[kept]) kept++;
+    }
+    if (this.overhangVerdicts.length < count) {
+      const grown = new Uint8Array(Math.max(count, this.overhangVerdicts.length * 2));
+      grown.set(this.overhangVerdicts.subarray(0, kept));
+      this.overhangVerdicts = grown;
+    }
+    const verdicts = this.overhangVerdicts;
+    for (let i = kept; i < count; i++) {
+      const move = moves[i];
+      const piece = placed[i];
+      if (!move || !piece || !this.overhang.active) {
+        verdicts[i] = 0;
+        continue;
+      }
+      const part = this.movePart(move);
+      const box = partBox({
+        part,
+        placement: piece.placement,
+        yPlates: heights.yPlates[i] ?? GROUND_PLATES,
+        rise: heights.rise[i] ?? 0,
+      });
+      verdicts[i] = this.overhang.overhangs(box, part.catalogIndex, piece.placement) ? 1 : 0;
+    }
+    this.overhangStart = start;
+    this.overhangMoves = laying;
+    this.overhangTables = tables;
+    return verdicts;
   }
 
   private previewLaid(): LaidPreview | null {
@@ -2224,13 +2292,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const origin = zeta16ToStuds(start.position);
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
+    const overhanging = this.overhangsAlong(route, moves, placed);
+    let overhangs = 0;
     for (let i = 0; i < count; i++) {
       const move = moves[i];
       const piece = placed[i];
       if (!move || !piece) continue;
       const part = this.movePart(move);
       partIndex[i] = part.partIndex;
-      colorIndex[i] = i < route.moves.length ? part.color : this.refusedColor;
+      const laying = i < route.moves.length;
+      const over = laying && overhanging[i] === 1;
+      if (over) overhangs++;
+      colorIndex[i] = !laying ? this.refusedColor : over ? this.overhangColor : part.color;
       const yPlates = route.heights.yPlates[i] ?? GROUND_PLATES;
       const rise = route.heights.rise[i] ?? 0;
       const lifted = { part, placement: piece.placement, yPlates, rise };
@@ -2244,6 +2317,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       instances: withStuds(base, this.parts, this.colors),
       x: originX,
       z: originZ,
+      overhangs,
     };
   }
 
@@ -2774,12 +2848,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     refused: boolean,
   ): PreviewGhost {
     const last = this.lastPieceGhost;
+    const tables = this.overhang.version;
     if (
       last &&
       arrangement === this.pieceGhostArrangement &&
       placement === this.pieceGhostPlacement &&
       yPlates === this.pieceGhostPlates &&
-      refused === this.pieceGhostRefused
+      refused === this.pieceGhostRefused &&
+      tables === this.pieceGhostTables
     ) {
       return last;
     }
@@ -2790,12 +2866,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const partIndex = new Uint16Array(pieces.length);
     const colorIndex = new Uint16Array(pieces.length);
     const matrices = new Float32Array(pieces.length * INSTANCE_MATRIX_FLOATS);
+    let overhangs = 0;
     pieces.forEach(({ piece, placement: local }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
-      colorIndex[slot] = refused ? this.refusedColor : part.color;
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
       const pose = composePose16(placement, local);
+      const over =
+        !refused &&
+        this.overhang.active &&
+        this.overhang.overhangs(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose);
+      if (over) overhangs++;
+      colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
     });
     const base: ChunkPartInstances = {
@@ -2810,12 +2892,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       instances: withStuds(base, this.parts, this.colors),
       x: originX,
       z: originZ,
+      overhangs,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
     this.pieceGhostPlacement = placement;
     this.pieceGhostPlates = yPlates;
     this.pieceGhostRefused = refused;
+    this.pieceGhostTables = tables;
     return ghost;
   }
 

@@ -13,9 +13,11 @@ import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/ren
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IPlanService } from "../plan/plan-service.ts";
 import {
   LAYER_SERVICE,
   PLACEABLE_CATALOG,
+  PLAN_SERVICE,
   RAIL_YARD,
   TRACK_WORLD,
   WORLD_SESSION,
@@ -35,6 +37,7 @@ import {
   type TrackGapView,
   type TrackLoopsView,
   type KitPart,
+  type PreviewGhost,
   type TrackBlueprint,
   type TrackSystemView,
 } from "./track-drawing.ts";
@@ -100,6 +103,7 @@ export interface TrackView {
   readonly held: TrackPieceView | null;
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
+  readonly overhangs: number;
   readonly loops: TrackLoopsView;
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlockView | null;
@@ -447,6 +451,8 @@ export class TrackEditSession implements ITrackEditSession {
   private trackPress: { readonly x: number; readonly z: number } | null = null;
   private previewVersion: number | null = null;
   private loopsVersion: number | null = null;
+  private previewTables: number | null = null;
+  private shownOverhangs = 0;
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlockView | null = null;
   private lastWithheld: JoinWithheld | null = null;
@@ -475,6 +481,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
+  private trackOverhangs = 0;
   private trackLoops: TrackLoopsView | null = null;
   private trackSolve: TrackSolveStats | null = null;
   private trackPiers = false;
@@ -498,6 +505,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(WORLD_SESSION) private readonly worldSession: Pick<IWorldSession, "view">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingOn">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
+    @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tableRegions">,
   ) {}
 
   start(): ReadonlyArray<CatalogItemView> {
@@ -582,7 +590,7 @@ export class TrackEditSession implements ITrackEditSession {
             blocked: null,
             aim: null,
           };
-    this.backend.setGhost(null);
+    this.showGhost(null);
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
     this.lastBlock = null;
@@ -594,7 +602,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.held = null;
     track?.cancelDrag();
     track?.extension.drop();
-    this.backend.setGhost(null);
+    this.showGhost(null);
     this.targetTrackEnds(NO_ENDS);
   }
 
@@ -617,22 +625,18 @@ export class TrackEditSession implements ITrackEditSession {
     const held = this.held;
     if (!track || !held) return null;
     if (!hovering) {
-      this.backend.setGhost(null);
+      this.showGhost(null);
       return null;
     }
+    this.aimTables(track);
     const snap = this.snapHeld(track, held, hitX, hitZ, latticeX, latticeZ);
     const blocked = this.heldBlock(track, held, snap);
     if (snap !== held.snap || blocked !== held.blocked) {
       this.held = { ...held, snap, blocked, aim: { hitX, hitZ, latticeX, latticeZ } };
     }
-    const ghost = track.arrangementGhost(
-      held.arrangement,
-      snap.placement,
-      snap.yPlates,
-      blocked !== null,
+    this.showGhost(
+      track.arrangementGhost(held.arrangement, snap.placement, snap.yPlates, blocked !== null),
     );
-    this.backend.setGhost(ghost.instances);
-    this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
     this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses);
     return this.view();
   }
@@ -650,12 +654,14 @@ export class TrackEditSession implements ITrackEditSession {
     if (readOnly) extension.drop();
     const hovered = hovering ? track.endNear(hitX, hitZ, null) : null;
     extension.focusOn(readOnly ? null : hovered);
+    this.aimTables(track);
     return this.paint(track);
   }
 
   repaint(trackMode: boolean, hovering: boolean, hitX: number, hitZ: number): TrackEditView | null {
     this.previewVersion = null;
     this.loopsVersion = null;
+    this.previewTables = null;
     return this.refreshPreview(trackMode, hovering, hitX, hitZ);
   }
 
@@ -670,7 +676,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastWithheld = null;
     this.lastUnsupported = null;
     this.lastLow = null;
-    this.backend.setGhost(null);
+    this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
 
@@ -678,6 +684,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return this.view();
     track.moveDrag(hitX, hitZ);
+    this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
     if (target !== this.dragEndsFor) {
@@ -704,7 +711,7 @@ export class TrackEditSession implements ITrackEditSession {
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
     const outcome = track.endDrag();
-    this.backend.setGhost(null);
+    this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
     if (hit && stayed && clicked) return { kind: "click" };
@@ -1027,7 +1034,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track?.isDragging()) return;
     track.cancelDrag();
-    this.backend.setGhost(null);
+    this.showGhost(null);
   }
 
   clearEnds(): void {
@@ -1161,19 +1168,32 @@ export class TrackEditSession implements ITrackEditSession {
 
   private paint(track: TrackDrawing): TrackEditView | null {
     const { extension, closer } = track;
-    if (extension.version === this.previewVersion && closer.version === this.loopsVersion) {
+    if (
+      extension.version === this.previewVersion &&
+      closer.version === this.loopsVersion &&
+      track.tablesVersion === this.previewTables
+    ) {
       return null;
     }
     this.previewVersion = extension.version;
     this.loopsVersion = closer.version;
-    this.showTrackGhost(track);
+    this.previewTables = track.tablesVersion;
     const loop = closer.previewed();
+    this.showGhost(track.ghost(), loop === null);
     this.targetTrackEnds(loop ? [loop.from, loop.to] : extension.highlighted());
     return this.view();
   }
 
+  private aimTables(track: TrackDrawing): void {
+    track.aimTables(this.plans.tableRegions());
+  }
+
   private showTrackGhost(track: TrackDrawing): void {
-    const ghost = track.ghost();
+    this.showGhost(track.ghost());
+  }
+
+  private showGhost(ghost: PreviewGhost | null, hinted = true): void {
+    this.shownOverhangs = hinted ? (ghost?.overhangs ?? 0) : 0;
     this.backend.setGhost(ghost ? ghost.instances : null);
     if (ghost) this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
   }
@@ -1414,6 +1434,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastUnsupported === this.trackLastUnsupported &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
+      this.shownOverhangs === this.trackOverhangs &&
       loops === this.trackLoops &&
       solve === this.trackSolve &&
       this.placingPiers === this.trackPiers &&
@@ -1441,6 +1462,7 @@ export class TrackEditSession implements ITrackEditSession {
       held: this.heldView(track),
       drag,
       extend,
+      overhangs: this.shownOverhangs,
       loops,
       lastCommit: this.lastCommit,
       lastBlock: this.lastBlock,
@@ -1473,6 +1495,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackDrag = drag;
     this.trackExtend = extend;
+    this.trackOverhangs = this.shownOverhangs;
     this.trackLoops = loops;
     this.trackSolve = solve;
     this.trackPiers = this.placingPiers;

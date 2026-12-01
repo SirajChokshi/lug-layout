@@ -273,6 +273,7 @@ export {
   placementKeyText,
   regionContext,
   regionOf,
+  trackOffTables,
   uncheckedPlan,
   uncoveredPieces,
   UNDECIDED,
