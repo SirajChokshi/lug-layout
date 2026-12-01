@@ -9,7 +9,11 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-brick-layout = { path = "../brick-layout" }
+brick-layout.workspace = true
+lug-engine.workspace = true
+
+[dev-dependencies]
+brick-plugin.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

@@ -1,9 +1,10 @@
-mod registered;
 mod state;
 
 use std::cell::RefCell;
 
-use state::State;
+use brick_layout::LayoutPlugins;
+use brick_layout::Region;
+use state::{lattice_pose, part_key, State};
 
 pub use state::{
     BAD_ID, FORMAT_MISMATCH, LOADED, NO_SUCH_PLUGIN, PROTOCOL, REFUSED, REGISTRY_BROKEN,
@@ -11,7 +12,8 @@ pub use state::{
 };
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::new(registered::plugins()));
+    static STATE: RefCell<State> =
+        RefCell::new(State::new(lug_engine::layout_plugins().ok().map(LayoutPlugins::new)));
 }
 
 #[allow(unsafe_code)]
@@ -72,4 +74,66 @@ pub extern "C" fn brr_layout_plugin_load(
 #[no_mangle]
 pub extern "C" fn brr_layout_plugin_unload(id_length: usize, part_low: u32, part_high: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.plugin_unload(id_length, part_low, part_high))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_out() -> usize {
+    STATE.with_borrow_mut(State::out)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.part_load(part_low, part_high, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_part_unload(part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.part_unload(part_low, part_high))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_place(
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.place(
+            placement,
+            part_key(part_low, part_high),
+            lattice_pose(x, z, y_plates, turn),
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_unplace(placement: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.unplace(placement))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_propose(
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    max_x: i32,
+    max_y: i32,
+    max_z: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.propose(Region {
+            min: [min_x, min_y, min_z],
+            max: [max_x, max_y, max_z],
+        })
+    })
 }
