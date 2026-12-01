@@ -16708,3 +16708,98 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const MY_SIDING = [
+  "0 My siding, one 9V straight",
+  "0 Name: my-siding.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "",
+].join("\n");
+const MY_PLATFORM = [
+  "0 My platform",
+  "0 Name: my-platform.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+
+it("offers and places a user's platform seated one plate up on the sleeper studs of a user's own 9V straight, outside its rails, where the track's height is its own sleepers, studs and rails", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const encoder = new TextEncoder();
+  const siding = await importUserFile(editor, "my-siding.ldr", encoder.encode(MY_SIDING));
+  const platform = await importUserFile(editor, "my-platform.ldr", encoder.encode(MY_PLATFORM));
+  await placer(editor, backend)(siding, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(80, 80);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+
+  expect({
+    offered: hover?.placement && {
+      accepted: hover.placement.accepted,
+      pose: hover.placement.pose,
+      refusal: hover.refusal,
+    },
+    placed: posesOf(editor),
+  }).toEqual({
+    offered: { accepted: true, pose: { x: 80, z: 80, yPlates: 1, rot: 0 }, refusal: null },
+    placed: [`${platform} 80,80 y1`, `${siding} 0,0 y0`].toSorted(),
+  });
+}, 120_000);
+
+const MY_POST = "my-post.ldr";
+const JUST_INSIDE_THE_ARC: Ground = [400, 120];
+const IN_THE_HULL_INSIDE_THE_ARC: Ground = [480, 120];
+
+it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and inside the curve's convex hull where no part of the curve is, refused only where the curve's own outline is", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const post = await importUserFile(
+    editor,
+    MY_POST,
+    userRoadFile(MY_POST, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat"]),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
+  backend.aim(16 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  editor.setPlacementModeOverride(true);
+  const refusalAt = async ([x, z]: Ground) => {
+    await chosen(editor, post);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().hover?.refusal ?? null;
+  };
+
+  expect({
+    justInside: await refusalAt(JUST_INSIDE_THE_ARC),
+    inTheHull: await refusalAt(IN_THE_HULL_INSIDE_THE_ARC),
+    onTheSleepers: await refusalAt([400, 40]),
+  }).toEqual({
+    justInside: null,
+    inTheHull: null,
+    onTheSleepers: `${MY_POST} would cross the track laid there`,
+  });
+}, 120_000);

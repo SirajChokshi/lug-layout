@@ -9,6 +9,7 @@ import {
   TablePlane,
   TrackCatalog,
   type PlanOutline,
+  type TrackStudSurface,
   type CatalogSourceUse,
   type CrosswalkFile,
   type Palette,
@@ -54,6 +55,7 @@ import {
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
 import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
+import { studSurface } from "./crossing/stud-surface.ts";
 import {
   derivePartRoles,
   readPartRoles,
@@ -114,7 +116,7 @@ import {
   MANIFEST_FILE,
   publishBundle,
 } from "./publish.ts";
-import { attachRecords } from "./records.ts";
+import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
 import {
   extractShadowArchive,
@@ -794,7 +796,7 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
   return { part: entry.slice(0, at), wheelset };
 }
 
-async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> {
+async function catalogPlanOutlines(): Promise<CatalogOutlines> {
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
   const catalog = decodedOrThrow(
@@ -821,7 +823,18 @@ async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> 
     );
     outlines.set(part, rings);
   }
-  return outlines;
+  const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
+  const studSurfaces = new Map<string, TrackStudSurface>();
+  for (const part of new Set(catalog.pieces.map((piece) => piece.part))) {
+    const surface = studSurface(libraries.library(part), libraries.file(part), studs);
+    process.stdout.write(
+      surface
+        ? `stud surface ${part}: y ${surface.yLdu} LDU, ${surface.above.rings.length} rings above, largest rounding ${surface.above.roundedLdu} LDU\n`
+        : `stud surface ${part}: no upward stud\n`,
+    );
+    if (surface) studSurfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
+  }
+  return { plan: outlines, studSurfaces };
 }
 
 const BYTES_PER_KB = 1024;
@@ -876,7 +889,7 @@ interface SharedBuild {
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
   readonly omrSets: DerivedOmrSets;
-  readonly outlines: ReadonlyMap<string, PlanOutline>;
+  readonly outlines: CatalogOutlines;
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";

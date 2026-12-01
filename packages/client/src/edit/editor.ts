@@ -223,12 +223,14 @@ import {
   thirdPartyRefusal,
   type RaisedPiece,
   type SolidRects,
+  type StudTakeProbe,
   type SupportAfter,
   type TrackBlockView,
   type MovedTrackPiece,
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
+import { takesStudAt } from "./track-studs.ts";
 import { PlanReach } from "./plan-reach.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { BOX_FLOATS } from "./local-box.ts";
@@ -1887,6 +1889,12 @@ export class Editor implements IEditor, IEditedWorld {
       posedSeatsStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu)
     );
   };
+  private readonly probeTakesStud: StudTakeProbe = (x16, z16, y16, maleShape) => {
+    const { placeable } = this.solidProbe;
+    if (placeable === null) return false;
+    const { model } = this.connectedOf(placeable);
+    return takesStudAt(model, this.mating, this.solidProbe, x16, z16, y16, maleShape);
+  };
   private readonly solidSpan: [number, number] = [0, 0];
   private readonly trainReach: ReachBox = {
     minX: 0,
@@ -1972,7 +1980,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
-    @inject(SNAP_MATING) mating: SnapMating,
+    @inject(SNAP_MATING) private readonly mating: SnapMating,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -4652,6 +4660,7 @@ export class Editor implements IEditor, IEditedWorld {
       skip.moving,
       skip.owners,
       this.probeSeatsStud,
+      this.probeTakesStud,
     );
   }
 

@@ -56,6 +56,8 @@ import {
   TrackDrawing,
   type ClosureState,
   type LoopClosureView,
+  type SolidRects,
+  type StudTakeProbe,
   type TrackBlockView,
   type TrackCarrier,
   type TrackDragView,
@@ -89,7 +91,7 @@ import {
 import { DragField } from "./track-drag.ts";
 import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import { TrackSupport, antiStudsOf, surfaceStudsOf, type TrackStuds } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -2022,8 +2024,9 @@ const TILED_PLAZA = "Tiled plaza";
 async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
-  const { parts } = await trackAndRoadBundle();
+  const { parts, trackShapes } = await trackAndRoadBundle();
   const antiStuds = new Map<number, Int32Array>();
+  const studs = new Map<number, TrackStuds>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
@@ -2031,8 +2034,10 @@ async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
     antiStuds.set(kit.catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+    const surface = trackShapes.find((shape) => shape.piece === kit.piece.id)?.studSurface;
+    if (surface) studs.set(kit.catalogIndex, surfaceStudsOf(table, surface.y, shapes));
   }
-  return new TrackSupport(antiStuds);
+  return new TrackSupport(antiStuds, studs);
 }
 
 async function roadPlateGround() {
@@ -2616,6 +2621,50 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   });
 });
 
+const STUD_TAKEN: StudTakeProbe = () => true;
+const STUD_NOT_TAKEN: StudTakeProbe = () => false;
+
+function solidBox(
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  bottom: number,
+  top: number,
+) {
+  const rects = Float64Array.of(minX, minZ, maxX, maxZ);
+  return (bandBottomLdu: number, bandTopLdu: number) => ({
+    rects,
+    floats: bottom < bandTopLdu && bandBottomLdu < top ? rects.length : 0,
+  });
+}
+
+it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails or clear above the rails passes, and one in its sleepers, on studs it doesn't take, or across a rail is refused", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside, railTop] = layout.verticalRange();
+  const onStuds = underside + PLATE_LDU;
+  const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
+    layout.modelBlocker(solid, [], new Set(), new Set(), null, takes);
+  const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
+
+  expect({
+    seated: blocker(outsideRails(onStuds), STUD_TAKEN),
+    clearAbove: blocker(outsideRails(railTop), STUD_NOT_TAKEN),
+    inSleepers: blocker(outsideRails(underside), STUD_TAKEN),
+    onStudsNotTaken: blocker(outsideRails(onStuds), STUD_NOT_TAKEN),
+    acrossRail: blocker(solidBox(60, 40, 100, 80, onStuds, onStuds + PLATE_LDU), STUD_TAKEN),
+  }).toEqual({
+    seated: null,
+    clearAbove: null,
+    inSleepers: { kind: "track" },
+    onStudsNotTaken: { kind: "track" },
+    acrossRail: { kind: "track" },
+  });
+});
+
 it("draws a ramp piece sheared between its two end heights, and keeps both heights through a save and reload", async () => {
   const layout = await bareDrawing();
   const halfLength = Number(layout.kit.straightStuds) / 2;
@@ -2755,6 +2804,8 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
     outline: (placement) => Float64Array.from(pieceAt(placement).outline),
     bottomLdu: (placement) => (pieceAt(placement).shares ? range[0] : range[1]),
     topLdu: () => range[1],
+    surfaceLdu: () => Number.NaN,
+    raised: () => null,
   };
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
