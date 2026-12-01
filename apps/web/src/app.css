@@ -185,6 +185,14 @@ footer {
   border-color: var(--border-control);
 }
 
+.tool-button[aria-pressed="true"],
+.tool-button[aria-pressed="true"]:not(:disabled):hover,
+.view-controls button[aria-pressed="true"],
+.view-controls button[aria-pressed="true"]:not(:disabled):hover {
+  border-color: var(--accent);
+  background: var(--accent-soft-strong);
+}
+
 .tool-button {
   anchor-name: --tool-button;
   anchor-scope: --tool-button;
@@ -1903,7 +1911,7 @@ footer a {
 }
 
 .switch-lever:focus-visible .switch-lever-base {
-  stroke: var(--accent);
+  stroke: var(--focus-visible);
 }
 
 .play-follow {
@@ -1951,7 +1959,6 @@ footer a {
 }
 
 .starter:hover:not(:disabled),
-.starter:focus-visible,
 .starter[aria-busy="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
