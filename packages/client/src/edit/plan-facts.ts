@@ -1,5 +1,6 @@
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
+  FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
@@ -19,6 +20,7 @@ import {
   type BomLine,
   type CatalogSystem,
   type Crosswalk,
+  type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -73,6 +75,14 @@ export class PlanFacts {
 
   get unsupported(): ReadonlySet<number> {
     return this.unsupportedIds;
+  }
+
+  keepsConnections(key: PlacementKey, dxLdu: number, dzLdu: number): boolean {
+    const model = this.placed
+      .models()
+      .find(({ handle }) => handle.chunkKey === key.chunkKey && handle.slot === key.slot);
+    const id = model === undefined ? NOT_PLACED : this.placedIdOf(model);
+    return id === NOT_PLACED || this.search.keepsConnectionsMoved(id, dxLdu, dzLdu);
   }
 
   mapWith(crosswalk: Crosswalk): void {
@@ -184,7 +194,16 @@ export class PlanFacts {
     const changed =
       rewalk || this.partnerRemoved(model.facts) ? this.writePartner(model, id) : false;
     this.writeHeld(model, id);
-    return changed;
+    const reconnected = this.writeConnections(model, id);
+    return changed || reconnected;
+  }
+
+  private writeConnections(model: PlacedModel, id: number): boolean {
+    const facts = model.facts;
+    const connections = model.carried === null ? 0 : this.search.connections(id);
+    if (facts[FACT_CONNECTIONS] === connections) return false;
+    facts[FACT_CONNECTIONS] = connections;
+    return true;
   }
 
   private partnerRemoved(facts: Int32Array): boolean {
@@ -224,10 +243,12 @@ export class PlanFacts {
       this.walked.add(model.id);
       this.writePartner(model, id);
       this.writeHeld(model, id);
+      this.writeConnections(model, id);
     } else {
       this.walked.delete(model.id);
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
+      facts[FACT_CONNECTIONS] = 0;
       this.unsupportedIds.delete(model.id);
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;

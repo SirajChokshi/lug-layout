@@ -188,7 +188,10 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
-const TEST_DATA_DIRECTORIES = [join("packages", "import", "test-data")];
+const TEST_DATA_DIRECTORIES = [
+  join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "mils"),
+];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
 const inferredConnectorsPath = join(toolRoot, "inferred-connectors.json");
