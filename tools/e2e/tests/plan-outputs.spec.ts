@@ -144,3 +144,38 @@ test("the hall's Main plan sheet states, in one title line, the errors the plan 
     `${counted(errors, "error", "errors")} · ${counted(notMadeYet, "check", "checks")} not made yet`,
   );
 });
+
+for (const viewport of [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+]) {
+  test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const editor = await EditorPage.open(page);
+    await editor.zoom(500);
+    await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
+    await editor.escape();
+    const sheets = page.getByRole("region", { name: "Print sheets" });
+    await sheets.scrollIntoViewIfNeeded();
+
+    const cut = await sheets.locator("select").evaluateAll((selects) =>
+      selects.flatMap((select) => {
+        const element = select as HTMLSelectElement;
+        const shown = element.getBoundingClientRect().width;
+        const width = element.style.width;
+        element.style.width = "max-content";
+        const needed = element.getBoundingClientRect().width;
+        element.style.width = width;
+        return shown < needed
+          ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
+          : [];
+      }),
+    );
+    const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
+
+    expect(cut).toEqual([]);
+    expect(spill).toBe(0);
+  });
+}

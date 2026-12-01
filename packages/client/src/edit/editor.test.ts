@@ -2897,8 +2897,6 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   const partsList = await saving.container
     .get(BOM_SERVICE)
     .billOfMaterials(saving.editor, { kind: "plan", planId });
-  const reopenedOnItself = await saving.editor.openPlan(saved.bytes);
-
   const fresh = await startImportingEditor();
   const opened = await fresh.editor.openPlan(saved.bytes);
   const errorAfterOpen = fresh.editor.snapshot().fileError;
@@ -2939,8 +2937,6 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect(archive.ok && archive.value.credits).toContain(
     `my-brick.dat: My brick, the user's own part, by lug-layout test [James Jessiman], ${CC_BY_4}`,
   );
-  expect(reopenedOnItself).toBe(false);
-  expect(saving.editor.snapshot().fileError).toContain(OVERLAP);
   expect(opened).toBe(true);
   expect(errorAfterOpen).toBeNull();
   expect(reopened).toEqual({ ...inPlan, plan: savedPlan });
@@ -2997,6 +2993,55 @@ it("names every export after the world, filesystem-safe: the world file, the pla
     selectionParts: `${world}.selection-ldraw-3811-2`,
     planParts: `${world}.plan-1`,
   });
+}, 240_000);
+
+function editedWorld(editor: IEditor) {
+  return {
+    poses: posesOf(editor),
+    track: editor.dump().laidTrack,
+    undo: editor.snapshot().history.undo,
+  };
+}
+
+it("says a plan file is already in the world it was saved from, and still names a different model it would overlap where it opens", async () => {
+  const saving = await startImportingEditor();
+  const cottage = await importUserFile(
+    saving.editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  drawOval(saving.editor, saving.backend);
+  await placer(saving.editor, saving.backend)(cottage, 1600, 1600);
+  saving.editor.chooseItem(null);
+  const plans = saving.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -2560, maxX: 2560, maxZ: 2560 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await saving.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const before = { ...editedWorld(saving.editor), plans: plans.plans().length };
+  const reopened = await saving.editor.openPlan(saved.bytes);
+  const after = { ...editedWorld(saving.editor), plans: plans.plans().length };
+
+  const blocked = await startImportingEditor();
+  const shed = await importUserFile(
+    blocked.editor,
+    "my-shed.mpd",
+    userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+  );
+  await placer(blocked.editor, blocked.backend)(shed, 1600, 1600);
+  blocked.editor.chooseItem(null);
+  const openedOverShed = await blocked.editor.openPlan(saved.bytes);
+
+  expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
+    reopened: false,
+    error: "opening the plan failed: Plan 1 is already in this world",
+    after: before,
+  });
+  expect(before.poses.length + before.track.length).toBeGreaterThan(1);
+  expect(openedOverShed).toBe(false);
+  expect(blocked.editor.snapshot().fileError).toMatch(
+    /^opening the plan failed: Plan 1: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
+  );
 }, 240_000);
 
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {
@@ -7198,26 +7243,34 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   });
 }, 120_000);
 
+const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}, Green`;
+
 it.each([
   {
-    what: "a brick bridging to a fifth plate, which would still hold it",
+    what: "a brick stands only on one of them, outside its own footprint",
     stand: async ({ place }: ModuleTable) => {
-      await place(BASEPLATE, 960, 320);
-      await place(HELD_BRICK, 640, 320);
+      await place(HELD_BRICK, 480, 320);
     },
-    refusedFor: "",
+    refusal: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
   },
   {
-    what: "a 9V straight the module wouldn't seat once the plate is lifted",
+    what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
     stand: async ({ editor, backend }: ModuleTable) => {
       editor.chooseItem(TRACK_ITEM_ID);
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
-    refusedFor: ", Green · lift strands Train Track 9V Straight #1",
+    refusal: `${PLATE_REFUSAL} · lift strands Train Track 9V Straight #1`,
+  },
+  {
+    what: "a brick stands on one of them where the module's own bricks would go",
+    stand: async ({ place }: ModuleTable) => {
+      await place(HELD_BRICK, 40, -60);
+    },
+    refusal: PLATE_REFUSAL,
   },
 ])(
-  "my own module isn't offered the plates under it while $what stands on one of them, and is refused naming the plate it hits",
-  async ({ stand, refusedFor }) => {
+  "my own module isn't offered the plates under it while $what, and is refused naming the plate it hits and any part a lift would strand",
+  async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
     const { editor, module, place, hintAtCentre } = table;
@@ -7229,14 +7282,113 @@ it.each([
       hint,
       refusal: refused.reason,
       after: { ...layoutState(editor), undoDepth: editor.snapshot().history.undoDepth },
-    }).toEqual({
-      hint: expect.stringContaining(PLATE_HIT),
-      refusal: expect.stringContaining(`${PLATE_HIT}${refusedFor}`),
-      after: before,
+    }).toEqual({ hint: `Magnetic · 0° · ${refusal}`, refusal, after: before });
+  },
+  120_000,
+);
+
+it.each([
+  {
+    what: "a brick bridging to a fifth plate, still seated on that plate's studs",
+    stand: async ({ place }: ModuleTable) => {
+      await place(BASEPLATE, 960, 320);
+      await place(HELD_BRICK, 640, 320);
+    },
+    kept: [`${BASEPLATE} 960,320 y0`, `${HELD_BRICK} 640,320 y0`],
+  },
+  {
+    what: "a brick over its own bare baseplate, seated on the module's own studs once the plate is lifted",
+    stand: async ({ place }: ModuleTable) => {
+      await place(HELD_BRICK, 40, 60);
+    },
+    kept: [`${HELD_BRICK} 40,60 y0`],
+  },
+])(
+  "my own module lifts the 4 plates under it while $what stands on one of them, and the brick stays",
+  async ({ stand, kept }) => {
+    const table = await myModuleOverFourPlates();
+    await stand(table);
+    const { editor, module, place, hintAtCentre } = table;
+    const offered = await hintAtCentre();
+    const lifted = await place(module, 0, 0);
+
+    expect({ offered, lifted, placed: posesOf(editor) }).toEqual({
+      offered: "Magnetic · 0° · Click lifts 4 plates",
+      lifted: { placements: kept.length + 1, refusedClicks: 0, reason: null },
+      placed: [`${module} 0,0 y0`, ...kept].toSorted(),
     });
   },
   120_000,
 );
+
+const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
+const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const MY_MILS_CORNER = "my-mils-corner.ldr";
+const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
+
+async function milsModule(editor: IEditor, file: string): Promise<string> {
+  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+}
+
+function startMilsEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+}
+const CHAIN_ROW_Z = 320;
+const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
+
+it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  const place = placer(editor, backend);
+  for (const x of CHAIN_PLATE_XS) await place(BASEPLATE, x, CHAIN_ROW_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  const offered = async (x: number) => {
+    await chosen(editor, module);
+    backend.aim(x, CHAIN_ROW_Z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+
+  const first = await offered(1600);
+  const firstPlaced = await place(module, 1600, CHAIN_ROW_Z);
+  const second = await offered(2240);
+  const secondPlaced = await place(module, 2240, CHAIN_ROW_Z);
+
+  expect({
+    first,
+    firstPlaced,
+    second,
+    secondPlaced,
+    ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
+    poses: posesOf(editor),
+  }).toEqual({
+    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click lifts 1 plate" },
+    firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
+    second: {
+      at: [2240, CHAIN_ROW_Z],
+      hint: expect.stringMatching(/^Magnetic · 0° · Click lifts 1 plate · 2 pin holes /u),
+    },
+    secondPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
+    ends: [
+      [0, CHAIN_ROW_Z],
+      [2560, CHAIN_ROW_Z],
+    ],
+    poses: [
+      `${BASEPLATE} 320,${CHAIN_ROW_Z} y0`,
+      `${BASEPLATE} 960,${CHAIN_ROW_Z} y0`,
+      `${BASEPLATE} 2880,${CHAIN_ROW_Z} y0`,
+      `${module} 1600,${CHAIN_ROW_Z} y0`,
+      `${module} 2240,${CHAIN_ROW_Z} y0`,
+    ].toSorted(),
+  });
+}, 120_000);
 
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
@@ -7290,24 +7442,6 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
 }, 120_000);
 
 const GREEN_GROCER = "omr:10185-1";
-const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
-const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
-const MY_MILS_CORNER = "my-mils-corner.ldr";
-const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
-
-async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
-}
-
-function startMilsEditor() {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-  });
-}
-
 const FILLED_TABLE = [-640, 0, 640].flatMap((x) => [-640, 0, 640].map((z) => [x, z] as const));
 
 it.each([
