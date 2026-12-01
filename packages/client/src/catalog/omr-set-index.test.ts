@@ -78,6 +78,22 @@ describe("OmrSetIndex", () => {
     expect(numbers(index, "60197")).toEqual(["60197-1"]);
   });
 
+  it("ranks an exact set number or name word above a set whose number only starts with it", () => {
+    const numbered = new OmrSetIndex({
+      ...FILE,
+      sets: {
+        number: ["20001-1", "2250-1", "45652-1", "4565-1"],
+        name: ["BrickMaster", "Advent Calendar 2000", "Controller", "Freight and Crane Railway"],
+        year: [2004, 2000, 2016, 1983],
+        theme: [2, 2, 2, 0],
+        parts: [1, 24, 1, 434],
+      },
+      models: { file: [], variant: [], sha256: [], bytes: [], set: [] },
+    });
+    expect(numbers(numbered, "2000")).toEqual(["2250-1", "20001-1"]);
+    expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);
+  });
+
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);
