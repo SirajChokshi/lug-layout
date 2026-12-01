@@ -177,7 +177,7 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
-import type { TrackRouteView } from "./track-drawing.ts";
+import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
@@ -909,6 +909,98 @@ it("seats a held train on the rails of a hand-drawn oval where the cursor points
     [`${CABOOSE_LABEL} + ${LOCOMOTIVE_LABEL}`, true],
     [CABOOSE_LABEL, true],
   ]);
+}, 120_000);
+
+const PAST_THE_POINTS_LDU = 8 * STUD;
+const NEARER_THE_BRANCH_LDU = 12;
+const NEARER_THE_STRAIGHT_LDU = 4;
+const SHORT_OF_A_LEG_END_LDU = STUD;
+
+function sameSpot(
+  end: { readonly xLdu: number; readonly zLdu: number },
+  view: TrackEndView,
+): boolean {
+  return view.xLdu === end.xLdu && view.zLdu === end.zLdu;
+}
+
+function switchLegEnds(editor: IEditor) {
+  const ends = editor.dump().trackEnds;
+  const branch = ends.find((end) => end.heading % (ZETA16_ORDER / 2) !== 0);
+  const straight = ends.find((end) => end.heading === 0);
+  if (!branch || !straight)
+    throw new Error(`a laid switch has two leg ends: ${JSON.stringify(ends)}`);
+  const diverging = editor
+    .trackRoutes()
+    .find((route) => sameSpot(branch, route.to) || sameSpot(branch, route.from));
+  if (!diverging) throw new Error("the switch's branch end has no route");
+  const points = sameSpot(branch, diverging.to) ? diverging.from : diverging.to;
+  return { points, branch, straight, side: Math.sign(branch.zLdu - points.zLdu) };
+}
+
+function standingLeg(container: Container): string {
+  const yard = container.get(RAIL_YARD);
+  const rails = yard.rails();
+  const [train] = yard.trains();
+  if (!rails || !train) throw new Error("no train stands on the rails");
+  const { graph, play } = rails;
+  const placement = graph.edgePlacement[train.head.edge] ?? -1;
+  const route =
+    play.pieces[play.layout.piece(placement)]?.routes[graph.edgeRoute[train.head.edge] ?? 0];
+  return route?.segments.every((segment) => segment.kind === "straight") ? "straight" : "branching";
+}
+
+it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
+  const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const place = placer(editor, backend);
+  const { points, branch, straight, side } = switchLegEnds(editor);
+  const betweenTheLegs = points.xLdu + PAST_THE_POINTS_LDU;
+  const legSetAt = async (x: number, z: number) => {
+    const placed = await place(LOCOMOTIVE, x, z);
+    if (placed.placements !== 0 || placed.refusedClicks !== 0) {
+      throw new Error(`the train didn't stand on the rails at ${x}, ${z}: ${placed.reason}`);
+    }
+    const leg = standingLeg(container);
+    editor.undo(0);
+    return leg;
+  };
+  const legsWith = async (farAway: { readonly x: number; readonly z: number }) => ({
+    lever: editor.snapshot().track?.switches[0]?.lever,
+    nearerTheBranch: await legSetAt(betweenTheLegs, points.zLdu + side * NEARER_THE_BRANCH_LDU),
+    nearerTheStraight: await legSetAt(betweenTheLegs, points.zLdu + side * NEARER_THE_STRAIGHT_LDU),
+    farFromTheOtherLeg: await legSetAt(farAway.x, farAway.z),
+  });
+
+  const setStraight = await legsWith({ x: branch.xLdu - SHORT_OF_A_LEG_END_LDU, z: branch.zLdu });
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  const setBranching = await legsWith({
+    x: straight.xLdu - SHORT_OF_A_LEG_END_LDU,
+    z: straight.zLdu,
+  });
+
+  expect({ setStraight, setBranching }).toEqual({
+    setStraight: {
+      lever: "straight",
+      nearerTheBranch: "straight",
+      nearerTheStraight: "straight",
+      farFromTheOtherLeg: "branching",
+    },
+    setBranching: {
+      lever: "branching",
+      nearerTheBranch: "branching",
+      nearerTheStraight: "branching",
+      farFromTheOtherLeg: "straight",
+    },
+  });
 }, 120_000);
 
 interface DrawnVehicle {

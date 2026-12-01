@@ -1,5 +1,9 @@
 import {
+  NO_SWITCH,
+  RAIL_SPOT_FLOATS,
   RailNetwork,
+  SPOT_DISTANCE,
+  SPOT_EDGE,
   WORLD_TRACK_FRAME,
   sameCarrier,
   simTrackFromGraph,
@@ -47,6 +51,10 @@ function keyText(key: PieceKey): string {
   ].join(" ");
 }
 
+function outerRailEdges(play: PlayTrack): ReadonlyMap<string, number> {
+  return new Map(play.railHeads.map(({ railPart, outer }) => [railPart, Number(outer)]));
+}
+
 export class RailTrack {
   readonly graph: TrackGraph;
   readonly network: RailNetwork;
@@ -54,6 +62,9 @@ export class RailTrack {
   readonly sites: ReadonlyArray<SwitchSite>;
   private readonly placements = new Map<string, number>();
   private readonly firstEdge: Int32Array;
+  private readonly switchOfEnd: Int32Array;
+  private readonly legRailReach: Float64Array;
+  private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
 
   constructor(
     readonly play: PlayTrack,
@@ -75,10 +86,17 @@ export class RailTrack {
       if (!this.placements.has(text)) this.placements.set(text, p);
     }
     const sites: SwitchSite[] = [];
+    const outerRail = outerRailEdges(play);
     this.switchStates = new Uint8Array(graph.switchCount);
+    this.switchOfEnd = new Int32Array(graph.endCount).fill(NO_SWITCH);
+    this.legRailReach = new Float64Array(graph.switchCount).fill(Number.NaN);
     for (let s = 0; s < graph.switchCount; s++) {
-      const placement = graph.endPlacement[graph.switchEnd[s] ?? 0] ?? 0;
+      const points = graph.switchEnd[s] ?? 0;
+      const placement = graph.endPlacement[points] ?? 0;
       const piece = pieces[layout.piece(placement)];
+      const railPart = piece?.connectors[graph.endConnector[points] ?? 0]?.railPart;
+      this.switchOfEnd[points] = s;
+      this.legRailReach[s] = (railPart ? outerRail.get(railPart) : undefined) ?? Number.NaN;
       let x = 0;
       let z = 0;
       let ends = 0;
@@ -107,6 +125,35 @@ export class RailTrack {
 
   get railTopY(): number {
     return this.play.railTopY;
+  }
+
+  preferSetLeg(x: number, z: number, spot: Float64Array): void {
+    const route = (spot[SPOT_EDGE] ?? 0) & ~1;
+    for (let edge = route; edge <= route + 1; edge++) {
+      const points = this.graph.edgeFromEnd[edge] ?? 0;
+      const s = this.switchOfEnd[points] ?? NO_SWITCH;
+      if (s !== NO_SWITCH) {
+        this.setLegAt(s, points, x, z, spot);
+        return;
+      }
+    }
+  }
+
+  private setLegAt(s: number, points: number, x: number, z: number, spot: Float64Array): void {
+    const reach = this.legRailReach[s] ?? Number.NaN;
+    const first = this.graph.outStart[points] ?? 0;
+    const legs = (this.graph.outStart[points + 1] ?? first) - first;
+    const set = this.graph.outEdges[first + Math.min(this.switchStates[s] ?? 0, legs - 1)] ?? 0;
+    let reached = 0;
+    let setReached = false;
+    for (let k = 0; k < legs; k++) {
+      const leg = this.graph.outEdges[first + k] ?? 0;
+      this.network.nearestOnRoute(leg, x, z, this.legSpot);
+      if (!((this.legSpot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) <= reach)) continue;
+      reached++;
+      if (leg === set) setReached = true;
+    }
+    if (reached > 1 && setReached) this.network.nearestOnRoute(set, x, z, spot);
   }
 
   get railPart(): string {
