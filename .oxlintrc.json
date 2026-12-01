@@ -13,7 +13,8 @@
     "typescript/consistent-type-imports": "error",
     "import/no-default-export": "error",
     "no-console": "error",
-    "react/react-in-jsx-scope": "off"
+    "react/react-in-jsx-scope": "off",
+    "typescript/no-namespace": "error"
   },
   "overrides": [
     {
@@ -26,6 +27,37 @@
       "files": ["**/*.test.ts"],
       "rules": {
         "brr/no-math-hypot": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/math/src/**/*.ts",
+        "packages/schema/src/**/*.ts",
+        "packages/domain/src/plan/degenerate-outline.ts",
+        "packages/domain/src/track/heading-footprints.ts",
+        "packages/domain/src/track/piece-outline.ts",
+        "packages/catalog/src/connector-license.ts",
+        "packages/catalog/src/glb.ts",
+        "packages/catalog/src/part-bundle.ts",
+        "tools/asset-pipeline/src/**/*.ts",
+        "tools/e2e/src/export-parts-lists.ts",
+        "tools/e2e/src/import-models.ts",
+        "tools/e2e/src/measure-layout.ts",
+        "tools/e2e/src/measure-library-pick.ts",
+        "tools/e2e/src/measure-startup.ts",
+        "tools/rust-comment-check/src/**/*.ts",
+        "tools/wasi-test-runner/src/**/*.ts",
+        "apps/catalog-api/scripts/**/*.ts",
+        "apps/catalog-api/src/release-schema.ts"
+      ],
+      "rules": {
+        "typescript/parameter-properties": "error"
+      }
+    },
+    {
+      "files": ["**/*.test.ts"],
+      "rules": {
+        "typescript/parameter-properties": "off"
       }
     },
     {
