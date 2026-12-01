@@ -75,6 +75,7 @@ test("in the 2D plan a translucent brick standing on an opaque plate in a user's
   if (!box) throw new Error("the placed file has no footprint");
   await page.locator('.view-controls [data-action="view-plan"]').click();
   await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+  await editor.zoom(ZOOM_STEP);
   await zoomUntilReadable(editor, box);
   await page.mouse.move(0, 0);
   await page.addStyleTag({ content: OVERLAY_HIDDEN });
