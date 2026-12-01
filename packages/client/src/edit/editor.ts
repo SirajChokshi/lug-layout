@@ -421,6 +421,11 @@ export type GestureView =
       readonly refusal: string | null;
     } & SelectionTally);
 
+export interface ItemUse {
+  readonly item: string;
+  readonly serial: number;
+}
+
 export interface RailTrainView {
   readonly item: string;
   readonly label: string;
@@ -582,6 +587,7 @@ export interface EditorSnapshot
   readonly placements: number;
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
+  readonly lastUse: ItemUse | null;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
@@ -1059,6 +1065,7 @@ interface GroupPlacement extends GroupTargets {
 type GroupAction = "turn" | "move" | "delete";
 
 const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>(["place", "rotate", "move", "remove"]);
+const ITEM_USES: ReadonlySet<EditKind> = new Set<EditKind>(["place", "fill", "lay-track"]);
 
 interface BoxDrag {
   readonly kind: "box";
@@ -1582,6 +1589,7 @@ export class Editor implements IEditor, IEditedWorld {
       redoDepth: 0,
     },
     lastLatency: null,
+    lastUse: null,
     latencies: [],
     stats: null,
     studs: null,
@@ -1647,6 +1655,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
   private activeTrain: PlayModel | null = null;
   private trainAim: RailAim | null = null;
+  private appendingItem: string | null = null;
   private ghostOnRails = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private readonly tileRay = new Float64Array(RAY_FLOATS);
@@ -2816,7 +2825,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private appendTrackPiece(id: string): boolean {
     if (this.state.mode !== "track") return false;
-    return this.layExtension(this.tracks.appendPiece(id), performance.now());
+    this.appendingItem = id;
+    try {
+      return this.layExtension(this.tracks.appendPiece(id), performance.now());
+    } finally {
+      this.appendingItem = null;
+    }
   }
 
   private layExtension(attempt: ExtensionAttempt, eventTimeMs: number): boolean {
@@ -4722,6 +4736,12 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private noteUse(edit: AppliedEdit): void {
+    const item = this.appendingItem ?? this.state.activeItem;
+    if (item === null || edit.step !== "do" || !ITEM_USES.has(edit.kind)) return;
+    this.update({ lastUse: { item, serial: (this.state.lastUse?.serial ?? 0) + 1 } });
+  }
+
   private show(
     edit: AppliedEdit,
     eventTimeMs: number,
@@ -4753,6 +4773,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestFarModel(placeable);
     }
     const track = this.applyTrackChange(edit.track);
+    this.noteUse(edit);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     if (worldChanged) this.session.placementsEdited(edit);
     if (trackChanged) this.session.trackEdited(edit.track.lift);

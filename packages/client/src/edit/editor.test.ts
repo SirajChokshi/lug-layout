@@ -137,6 +137,7 @@ import {
   CONNECTOR_TABLES,
   EDITOR,
   EDITOR_CAMERA,
+  HOTBAR,
   MODEL_IMPORTER,
   NOTICES,
   PLACEABLE_CATALOG,
@@ -5291,6 +5292,32 @@ it("gives A to the placement mode wherever its switch is enabled, except at an o
     placing: toggles,
     trainRunning: { does: null, switchEnabled: false, extends: false },
   });
+}, 120_000);
+
+it("counts laying a switch from its hotbar slot onto an open end as using it, so a model imported after it takes the least recently used slot and the switch keeps its own", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const hotbar = container.get(HOTBAR);
+  const slots = () => hotbar.snapshot().slots.map((slot) => slot.item);
+  const rightSwitch = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+  editor.chooseItem(rightSwitch);
+  editor.chooseItem(BASEPLATE);
+  editor.chooseItem(ROAD_STRAIGHT);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const laidBefore = editor.dump().laidTrack.length;
+  const before = slots();
+  hotbar.pick(before.indexOf(rightSwitch));
+  const laidAfter = editor.dump().laidTrack.length;
+  const held = editor.snapshot().activeItem;
+  const imported = await importUserFile(
+    editor,
+    "my-signal-box.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+
+  expect(before).toEqual([rightSwitch, BASEPLATE, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+  expect({ laid: laidAfter - laidBefore, held }).toEqual({ laid: 1, held: TRACK_ITEM_ID });
+  expect(slots()).toEqual([rightSwitch, imported, ROAD_STRAIGHT, TRACK_ITEM_ID]);
 }, 120_000);
 
 it("lets go of a held switch on Esc and keeps drawing track from its open end, and leaves the tool on the next Esc", async () => {
