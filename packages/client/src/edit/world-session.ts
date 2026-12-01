@@ -237,8 +237,6 @@ export type ModelFileOutcome =
 const CAMERA_SAVE_DELAY_MS = 500;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
-const REPLACES_UNTOUCHED_FIRST_WORLD = true;
-const KEEPS_OPEN_WORLD = false;
 const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
@@ -1021,14 +1019,11 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorld(bytes: Uint8Array): Promise<boolean> {
-    return this.importArchive(
-      () => this.repository.readArchive(bytes),
-      REPLACES_UNTOUCHED_FIRST_WORLD,
-    );
+    return this.importArchive(() => this.repository.readArchive(bytes));
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
+    return this.importArchive(() => this.repository.readWorldFiles(files));
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
@@ -1286,10 +1281,7 @@ export class WorldSession implements IWorldSession {
     return this.creditsView;
   }
 
-  private importArchive(
-    read: () => Promise<Decoded<WorldFiles>>,
-    replacesUntouchedFirstWorld: boolean,
-  ): Promise<boolean> {
+  private importArchive(read: () => Promise<Decoded<WorldFiles>>): Promise<boolean> {
     return this.fileAction("import", async () => {
       const started = performance.now();
       const archive = await read();
@@ -1311,7 +1303,7 @@ export class WorldSession implements IWorldSession {
         await this.loadShards(null, archive.value, stored, started);
         return;
       }
-      const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
+      const replaced = await this.untouchedFirstWorld();
       const kept = (await this.repository.list()).filter((world) => world.id !== replaced);
       const header = worldHeader(manifest);
       const summary = await this.repository.create(

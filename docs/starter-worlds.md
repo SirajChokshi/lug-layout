@@ -1,6 +1,6 @@
 # Starter worlds
 
-When a world opens empty (a fresh profile's first world, or a new one), the editor shows a welcome card with a few starter worlds and a "Start with an empty table" button. The world menu's **Starter worlds** button shows the card at any time. Picking a starter opens it as a new world of the user's own; the world that was open stays in the list.
+When a world opens empty (a fresh profile's first world, or a new one), the editor shows a welcome card with a few starter worlds and a "Start with an empty table" button. The world menu's **Starter worlds** button shows the card at any time. Picking a starter opens it as a new world of the user's own; the world that was open stays in the list, unless it's a fresh profile's untouched first world (the only world, open in this tab, still named "World 1" and holding nothing), which the starter takes the place of, as opening a `.brr.zip` does.
 
 ## Starters are data
 

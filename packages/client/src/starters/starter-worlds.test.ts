@@ -451,7 +451,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
+it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const offered = starters.view();
@@ -496,7 +496,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed,
     trackPieces: authored.trackPieces,
     openEnds: authored.openEnds,
