@@ -1,10 +1,19 @@
-export const LAYOUT_PROTOCOL = 1;
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
 const REFUSED = -3;
 const BAD_ID = -4;
 const REGISTRY_BROKEN = -5;
+const WORDS_REFUSED = -7;
+const PART_PLACED = -8;
+const UNKNOWN_PART = -9;
+const PLACED_TWICE = -10;
+const UNKNOWN_PLACEMENT = -11;
+const BAD_POSE = -12;
+const PROPOSAL_HEADER_WORDS = 2;
+const COMPLETION_WORDS = 18;
+const UNMET_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
 const PLUGIN_ID = /^[a-z0-9-]{1,32}$/u;
 
@@ -21,6 +30,12 @@ export interface LayoutExports {
   readonly brr_layout_plugin_format: Call;
   readonly brr_layout_plugin_load: Call;
   readonly brr_layout_plugin_unload: Call;
+  readonly brr_layout_out: Call;
+  readonly brr_layout_part_load: Call;
+  readonly brr_layout_part_unload: Call;
+  readonly brr_layout_place: Call;
+  readonly brr_layout_unplace: Call;
+  readonly brr_layout_propose: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -35,6 +50,12 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_plugin_format",
   "brr_layout_plugin_load",
   "brr_layout_plugin_unload",
+  "brr_layout_out",
+  "brr_layout_part_load",
+  "brr_layout_part_unload",
+  "brr_layout_place",
+  "brr_layout_unplace",
+  "brr_layout_propose",
 ];
 
 export interface LayoutPluginInfo {
@@ -46,7 +67,44 @@ export type PluginLoad =
   | { readonly kind: "loaded" }
   | { readonly kind: "unknown" }
   | { readonly kind: "format"; readonly speaks: number }
-  | { readonly kind: "refused"; readonly code: number };
+  | { readonly kind: "refused"; readonly code: number }
+  | { readonly kind: "words"; readonly code: number }
+  | { readonly kind: "placed" };
+
+export type PartLoad =
+  | { readonly kind: "loaded"; readonly faces: number }
+  | { readonly kind: "words"; readonly code: number }
+  | { readonly kind: "placed" };
+
+export type Placing = "placed" | "unknown-part" | "placed-twice";
+
+export interface KernelPose {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}
+
+export interface KernelRegion {
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
+export type KernelJoin = readonly [placement: number, connector: number];
+
+export interface KernelCompletion {
+  readonly part: number;
+  readonly pose: KernelPose;
+  readonly orientation: number;
+  readonly offset: readonly [number, number, number];
+  readonly joins: readonly [KernelJoin, KernelJoin];
+  readonly rank: readonly [number, number, number, number];
+}
+
+export interface KernelProposals {
+  readonly completions: ReadonlyArray<KernelCompletion>;
+  readonly unmet: ReadonlyArray<readonly [KernelJoin, KernelJoin]>;
+}
 
 const LOADED_RESULT: PluginLoad = { kind: "loaded" };
 const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
@@ -66,8 +124,7 @@ export class LayoutKernel {
 
   pluginLoad(id: string, part: number, words: Uint32Array, format: number): PluginLoad {
     const length = this.stageId(id);
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+    this.stageWords(words);
     const status = this.exports.brr_layout_plugin_load(
       length,
       ...partHalves(part),
@@ -79,6 +136,10 @@ export class LayoutKernel {
         return LOADED_RESULT;
       case UNKNOWN_PLUGIN:
         return UNKNOWN_RESULT;
+      case WORDS_REFUSED:
+        return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
+      case PART_PLACED:
+        return { kind: "placed" };
       case FORMAT_MISMATCH:
         return { kind: "format", speaks: this.exports.brr_layout_detail() >>> 0 };
       case REFUSED:
@@ -93,6 +154,85 @@ export class LayoutKernel {
     if (status === LOADED) return true;
     if (status === UNKNOWN_PLUGIN) return false;
     throw this.failure(status);
+  }
+
+  partLoad(part: number, words: Uint32Array): PartLoad {
+    this.stageWords(words);
+    const status = this.exports.brr_layout_part_load(...partHalves(part), words.length);
+    if (status >= 0) return { kind: "loaded", faces: status };
+    if (status === WORDS_REFUSED) {
+      return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
+    }
+    if (status === PART_PLACED) return { kind: "placed" };
+    throw this.failure(status);
+  }
+
+  partUnload(part: number): "unloaded" | "placed" | "unknown" {
+    const status = this.exports.brr_layout_part_unload(...partHalves(part));
+    if (status === LOADED) return "unloaded";
+    if (status === PART_PLACED) return "placed";
+    if (status === UNKNOWN_PART) return "unknown";
+    throw this.failure(status);
+  }
+
+  place(placement: number, part: number, pose: KernelPose): Placing {
+    const status = this.exports.brr_layout_place(
+      placement,
+      ...partHalves(part),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+    );
+    if (status === LOADED) return "placed";
+    if (status === UNKNOWN_PART) return "unknown-part";
+    if (status === PLACED_TWICE) return "placed-twice";
+    throw this.failure(status);
+  }
+
+  unplace(placement: number): boolean {
+    const status = this.exports.brr_layout_unplace(placement);
+    if (status === LOADED) return true;
+    if (status === UNKNOWN_PLACEMENT) return false;
+    throw this.failure(status);
+  }
+
+  propose(near: KernelRegion): KernelProposals {
+    const completions = this.exports.brr_layout_propose(...near.min, ...near.max);
+    if (completions < 0) throw this.failure(completions);
+    const at = this.exports.brr_layout_out() >>> 0;
+    const head = new Uint32Array(this.exports.memory.buffer, at, PROPOSAL_HEADER_WORDS);
+    const unmetCount = head[1] ?? 0;
+    const words = new Int32Array(
+      this.exports.memory.buffer,
+      at,
+      PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + unmetCount * UNMET_WORDS,
+    );
+    const word = (index: number): number => words[index] ?? 0;
+    const join = (index: number): KernelJoin => [word(index) >>> 0, word(index + 1) >>> 0];
+    const found: KernelCompletion[] = [];
+    for (let c = 0; c < completions; c++) {
+      const k = PROPOSAL_HEADER_WORDS + c * COMPLETION_WORDS;
+      found.push({
+        part: (word(k) >>> 0) + (word(k + 1) >>> 0) * HIGH_WORD,
+        pose: { x: word(k + 2), z: word(k + 3), yPlates: word(k + 4), rot: word(k + 5) },
+        orientation: word(k + 6),
+        offset: [word(k + 7), word(k + 8), word(k + 9)],
+        joins: [join(k + 10), join(k + 12)],
+        rank: [word(k + 14), word(k + 15), word(k + 16), word(k + 17)],
+      });
+    }
+    const unmet: Array<readonly [KernelJoin, KernelJoin]> = [];
+    for (let u = 0; u < unmetCount; u++) {
+      const k = PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + u * UNMET_WORDS;
+      unmet.push([join(k), join(k + 2)]);
+    }
+    return { completions: found, unmet };
+  }
+
+  private stageWords(words: Uint32Array): void {
+    const at = this.exports.brr_layout_words(words.length) >>> 0;
+    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -124,7 +264,9 @@ export class LayoutKernel {
       case BAD_ID:
         return new Error("the layout module could not read the staged plugin id or words");
       case REGISTRY_BROKEN:
-        return new Error("the layout module registers two plugins under one id");
+        return new Error("the layout module's plugin profile did not seal");
+      case BAD_POSE:
+        return new RangeError("the layout module refused a pose that isn't a quarter turn");
       default:
         return new Error(`the layout module answered ${status}`);
     }

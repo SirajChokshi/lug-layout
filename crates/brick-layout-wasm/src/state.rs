@@ -1,6 +1,9 @@
-use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
+use brick_layout::{
+    LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes, Proposals,
+    QuarterTurn, Region, World, WorldError,
+};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -8,16 +11,34 @@ pub const REFUSED: i32 = -3;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
+pub const WORDS_REFUSED: i32 = -7;
+pub const PART_PLACED: i32 = -8;
+pub const UNKNOWN_PART: i32 = -9;
+pub const PLACED_TWICE: i32 = -10;
+pub const UNKNOWN_PLACEMENT: i32 = -11;
+pub const BAD_POSE: i32 = -12;
+const PROPOSAL_HEADER_WORDS: usize = 2;
+const COMPLETION_WORDS: usize = 18;
+const UNMET_WORDS: usize = 4;
 
 pub struct State {
     plugins: Option<LayoutPlugins>,
     words: Vec<u32>,
     text: Vec<u8>,
+    out: Vec<u32>,
     detail: u32,
+    world: World,
+    proposals: Proposals,
+    probes: Probes,
 }
 
-fn part_key(low: u32, high: u32) -> PartKey {
+pub fn part_key(low: u32, high: u32) -> PartKey {
     PartKey(u64::from(high) << 32 | u64::from(low))
+}
+
+pub fn lattice_pose(x: i32, z: i32, y_plates: i32, turn: u32) -> Option<LatticePose> {
+    let turn = QuarterTurn::from_index(u8::try_from(turn).ok()?)?;
+    Some(LatticePose::new(x, z, y_plates, turn))
 }
 
 impl State {
@@ -26,8 +47,116 @@ impl State {
             plugins,
             words: Vec::new(),
             text: Vec::new(),
+            out: Vec::new(),
             detail: 0,
+            world: World::default(),
+            proposals: Proposals::default(),
+            probes: Probes::default(),
         }
+    }
+
+    pub fn out(&mut self) -> usize {
+        self.out.as_mut_ptr() as usize
+    }
+
+    fn world_refusal(&mut self, error: WorldError) -> i32 {
+        match error {
+            WorldError::Words(words) => {
+                self.detail = words.code();
+                WORDS_REFUSED
+            }
+            WorldError::PartPlaced(_) => PART_PLACED,
+            WorldError::UnknownPart(_) => UNKNOWN_PART,
+            WorldError::PlacedTwice(_) => PLACED_TWICE,
+            WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+        }
+    }
+
+    pub fn part_load(&mut self, part_low: u32, part_high: u32, words: usize) -> i32 {
+        let Some(staged) = self.words.get(..words) else {
+            return BAD_ID;
+        };
+        match self.world.load_part(part_key(part_low, part_high), staged) {
+            Ok(faces) => faces as i32,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn part_unload(&mut self, part_low: u32, part_high: u32) -> i32 {
+        let part = part_key(part_low, part_high);
+        if self.world.faces(part).is_none() {
+            return UNKNOWN_PART;
+        }
+        if self.world.unload_part(part) {
+            LOADED
+        } else {
+            PART_PLACED
+        }
+    }
+
+    pub fn place(&mut self, placement: u32, part: PartKey, pose: Option<LatticePose>) -> i32 {
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        match self.world.place(PlacementId(placement), part, pose) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn unplace(&mut self, placement: u32) -> i32 {
+        match self.world.unplace(PlacementId(placement)) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn propose(&mut self, near: Region) -> i32 {
+        let Some(plugins) = &self.plugins else {
+            return REGISTRY_BROKEN;
+        };
+        self.world
+            .propose(plugins, near, &mut self.proposals, &mut self.probes);
+        let Proposals { completions, unmet } = &self.proposals;
+        self.out.clear();
+        self.out.reserve(
+            PROPOSAL_HEADER_WORDS
+                + completions.len() * COMPLETION_WORDS
+                + unmet.len() * UNMET_WORDS,
+        );
+        self.out
+            .extend_from_slice(&[completions.len() as u32, unmet.len() as u32]);
+        for completion in completions {
+            let [ox, oy, oz] = completion.frame.offset;
+            let [first, second] = completion.joins;
+            let [r0, r1, r2, r3] = completion.rank;
+            self.out.extend_from_slice(&[
+                completion.part.0 as u32,
+                (completion.part.0 >> 32) as u32,
+                completion.pose.x as u32,
+                completion.pose.z as u32,
+                completion.pose.y_plates as u32,
+                u32::from(completion.pose.turn.index()),
+                u32::from(completion.frame.orientation.index()),
+                ox as u32,
+                oy as u32,
+                oz as u32,
+                first.0 .0,
+                first.1 .0,
+                second.0 .0,
+                second.1 .0,
+                r0 as u32,
+                r1 as u32,
+                r2 as u32,
+                r3 as u32,
+            ]);
+        }
+        for join in unmet {
+            let [first, second] = join.joins;
+            self.out
+                .extend_from_slice(&[first.0 .0, first.1 .0, second.0 .0, second.1 .0]);
+        }
+        completions.len() as i32
     }
 
     pub fn words(&mut self, length: usize) -> usize {
@@ -97,7 +226,25 @@ impl State {
         let Some(words) = self.words.get(..words) else {
             return BAD_ID;
         };
-        match plugins.load(id, format, part_key(part_low, part_high), words) {
+        let part = part_key(part_low, part_high);
+        match plugins.admits(id, format) {
+            Err(PluginLoadError::Unknown) => return UNKNOWN_PLUGIN,
+            Err(PluginLoadError::Format { speaks }) => {
+                self.detail = speaks;
+                return FORMAT_MISMATCH;
+            }
+            Err(PluginLoadError::Refused(_)) | Ok(()) => {}
+        }
+        if let Err(error) = self.world.load_part(part, words) {
+            return match error {
+                WorldError::Words(refusal) => {
+                    self.detail = refusal.code();
+                    WORDS_REFUSED
+                }
+                _ => PART_PLACED,
+            };
+        }
+        match plugins.load(id, format, part, words) {
             Ok(()) => LOADED,
             Err(PluginLoadError::Unknown) => UNKNOWN_PLUGIN,
             Err(PluginLoadError::Format { speaks }) => {
@@ -132,7 +279,9 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::{LayoutPlugin, PluginRefusal};
+    use brick_layout::connector_words::encode;
+    use brick_layout::face::RecordFace;
+    use brick_layout::{Axis, ConnectorId, Gender, LayoutPlugin, PluginRefusal, Section, Shape};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
@@ -145,7 +294,7 @@ mod tests {
 
     impl LayoutPlugin for Keeps {
         fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
-            if words.first() == Some(&0) {
+            if words.get(1) == Some(&0) {
                 return Err(PluginRefusal(11));
             }
             self.0.push((part.0, words.to_vec()));
@@ -163,6 +312,28 @@ mod tests {
         State::new(Some(LayoutPlugins::new(registry.seal().unwrap())))
     }
 
+    fn record(holes: u32) -> Vec<u32> {
+        let faces: Vec<RecordFace> = (0..holes)
+            .map(|n| RecordFace {
+                connector: ConnectorId(n),
+                gender: Gender::Female,
+                axis: Axis::PosX,
+                origin: [n as i32 * 320, 0, 0],
+                shape: Shape {
+                    caps: 0,
+                    slide: true,
+                    group: None,
+                    sections: Box::new([Section {
+                        code: 0,
+                        size: 6.0,
+                        length: 16.0,
+                    }]),
+                },
+            })
+            .collect();
+        encode(&faces)
+    }
+
     fn stage(state: &mut State, id: &str, words: &[u32]) {
         state.text(id.len());
         state.text[..id.len()].copy_from_slice(id.as_bytes());
@@ -178,16 +349,21 @@ mod tests {
         assert_eq!(&state.text[..5], b"keeps");
         assert_eq!(state.plugin_format(0), 2);
         assert_eq!(state.plugin_id(1), NO_SUCH_PLUGIN);
-        stage(&mut state, "keeps", &[4, 5, 6]);
-        assert_eq!(state.plugin_load(5, 7, 1, 3, 2), LOADED);
-        stage(&mut state, "keeps", &[0]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), REFUSED);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 1, two.len(), 2), LOADED);
+        assert_eq!(state.world.faces(part_key(7, 1)).map(<[_]>::len), Some(2));
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
         assert_eq!(state.detail(), 11);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 3), FORMAT_MISMATCH);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 3), FORMAT_MISMATCH);
         assert_eq!(state.detail(), 2);
-        stage(&mut state, "other", &[1]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), UNKNOWN_PLUGIN);
-        assert_eq!(state.plugin_load(9, 8, 0, 1, 2), BAD_ID);
+        stage(&mut state, "other", &two);
+        assert_eq!(state.plugin_load(5, 8, 0, two.len(), 2), UNKNOWN_PLUGIN);
+        assert_eq!(state.plugin_load(9, 8, 0, two.len(), 2), BAD_ID);
+        stage(&mut state, "keeps", &[9, 9]);
+        assert_eq!(state.plugin_load(5, 8, 0, 2, 2), WORDS_REFUSED);
         assert_eq!(part_key(7, 1), PartKey((1 << 32) | 7));
     }
 
@@ -196,8 +372,54 @@ mod tests {
         let mut state = State::new(None);
         assert_eq!(state.plugins(), REGISTRY_BROKEN);
         assert_eq!(state.plugin_id(0), REGISTRY_BROKEN);
-        stage(&mut state, "keeps", &[1]);
-        assert_eq!(state.plugin_load(5, 0, 0, 1, 2), REGISTRY_BROKEN);
+        let one = record(1);
+        stage(&mut state, "keeps", &one);
+        assert_eq!(state.plugin_load(5, 0, 0, one.len(), 2), REGISTRY_BROKEN);
+        assert_eq!(
+            state.propose(Region {
+                min: [0; 3],
+                max: [0; 3]
+            }),
+            REGISTRY_BROKEN
+        );
+    }
+
+    #[test]
+    fn places_loaded_parts_and_writes_proposals_behind_a_two_word_header() {
+        let mut state = keeping();
+        let two = record(2);
+        state.words(two.len());
+        state.words[..two.len()].copy_from_slice(&two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place(1, part_key(5, 0), lattice_pose(0, 0, 0, 0)),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 4)),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 1)),
+            LOADED
+        );
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(20, 0, 0, 0)),
+            PLACED_TWICE
+        );
+        assert_eq!(state.part_unload(4, 0), PART_PLACED);
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+        assert_eq!(&state.out[..2], &[0, 0]);
+        assert_eq!(state.unplace(1), LOADED);
+        assert_eq!(state.unplace(1), UNKNOWN_PLACEMENT);
+        assert_eq!(state.part_unload(4, 0), LOADED);
+        assert_eq!(state.part_unload(4, 0), UNKNOWN_PART);
     }
 
     #[test]

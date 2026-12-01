@@ -41,6 +41,12 @@ export async function layoutKernelOf(module: WebAssembly.Module): Promise<Layout
     brr_layout_plugin_format: take("brr_layout_plugin_format"),
     brr_layout_plugin_load: take("brr_layout_plugin_load"),
     brr_layout_plugin_unload: take("brr_layout_plugin_unload"),
+    brr_layout_out: take("brr_layout_out"),
+    brr_layout_part_load: take("brr_layout_part_load"),
+    brr_layout_part_unload: take("brr_layout_part_unload"),
+    brr_layout_place: take("brr_layout_place"),
+    brr_layout_unplace: take("brr_layout_unplace"),
+    brr_layout_propose: take("brr_layout_propose"),
   };
   return new LayoutKernel(exports);
 }

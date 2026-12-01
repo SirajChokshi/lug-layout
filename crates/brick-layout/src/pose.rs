@@ -1,7 +1,7 @@
 use crate::turn::QuarterTurn;
 use crate::units::{sixteenths, PLATE_SIXTEENTHS};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LatticePose {
     pub x: i32,
     pub z: i32,

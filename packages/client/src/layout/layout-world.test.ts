@@ -1,0 +1,107 @@
+import { partConnectors } from "@brr/catalog/connector-records";
+import {
+  AXIS_FREE,
+  CONNECTOR_WORDS_FORMAT,
+  ConnectorTable,
+  ModelConnectors,
+  SnapMating,
+  SnapShapes,
+  connectorWords,
+  type FaceColumns,
+} from "@brr/domain";
+import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import { layoutKernelOf } from "./layout-kernel-instance.ts";
+
+const builtModule = new URL("../../../layout-wasm/dist/brick-layout.wasm", import.meta.url);
+const bundle = new URL("../../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
+const TECHNIC_BRICK = "ldraw:3701";
+const TECHNIC_BRICK_SHORT = "ldraw:3700";
+const GENDER_OUT_OF_RANGE = 2;
+const WORDS_GENDER_REFUSAL = 4;
+const FIRST_FACE_GENDER = 5;
+const MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const STUD_LDU = 20;
+
+async function json(file: string): Promise<unknown> {
+  return JSON.parse(await readFile(new URL(file, bundle), "utf8"));
+}
+
+async function table(part: string, shapes: SnapShapes): Promise<ConnectorTable> {
+  const manifest = await json("manifest.json");
+  const indexFile = (manifest as { connectors: { file: string } }).connectors.file;
+  const index = decodedOrThrow(decode(ConnectorIndexFile, await json(indexFile)), indexFile);
+  const entry = index.parts[part];
+  if (!entry) throw new Error(`the bundle ships no connector record for ${part}`);
+  const record = decodedOrThrow(decode(ConnectorRecordFile, await json(entry.file)), entry.file);
+  return ConnectorTable.fromColumns(partConnectors([record]), shapes, part);
+}
+
+function withOrigin(faces: FaceColumns): number {
+  let count = 0;
+  for (let i = 0; i < faces.count; i++) if ((faces.axis[i] ?? AXIS_FREE) !== AXIS_FREE) count++;
+  return count;
+}
+
+async function kernel() {
+  return layoutKernelOf(new WebAssembly.Module(await readFile(builtModule)));
+}
+
+describe("connector words through the brick-layout module's world", () => {
+  it("loads the faces with an origin of official parts and of a model built from them", async () => {
+    const layout = await kernel();
+    const shapes = new SnapShapes();
+    const brick = await table(TECHNIC_BRICK, shapes);
+    const short = await table(TECHNIC_BRICK_SHORT, shapes);
+    const pair = ModelConnectors.fromParts(
+      [brick],
+      {
+        count: 2,
+        partIndex: [0, 0],
+        matrices: Float64Array.from([
+          ...MATRIX,
+          ...MATRIX.map((v, k) => (k === 11 ? STUD_LDU : v)),
+        ]),
+      },
+      new SnapMating(shapes),
+    );
+    for (const [part, faces] of [
+      [1, brick],
+      [2, short],
+      [3, pair],
+    ] as const) {
+      const words = connectorWords(faces, shapes);
+      expect(words[0]).toBe(CONNECTOR_WORDS_FORMAT);
+      expect(withOrigin(faces)).toBeGreaterThan(0);
+      expect(layout.partLoad(part, words)).toEqual({ kind: "loaded", faces: withOrigin(faces) });
+    }
+    expect(withOrigin(pair)).toBe(2 * withOrigin(brick));
+  });
+
+  it("places and unplaces loaded parts, refuses what the world can't hold, and proposes nothing with no bridge", async () => {
+    const layout = await kernel();
+    const shapes = new SnapShapes();
+    const brick = connectorWords(await table(TECHNIC_BRICK, shapes), shapes);
+    const short = connectorWords(await table(TECHNIC_BRICK_SHORT, shapes), shapes);
+    layout.partLoad(1, brick);
+    expect(layout.place(10, 1, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("placed");
+    expect(layout.place(11, 1, { x: 80, z: 0, yPlates: 0, rot: 1 })).toBe("placed");
+    expect(layout.place(11, 1, { x: 0, z: 0, yPlates: 3, rot: 0 })).toBe("placed-twice");
+    expect(layout.place(12, 2, { x: 0, z: 0, yPlates: 0, rot: 0 })).toBe("unknown-part");
+    expect(layout.partLoad(1, short)).toEqual({ kind: "placed" });
+    expect(layout.partUnload(1)).toBe("placed");
+    expect(layout.propose({ min: [-4000, -4000, -4000], max: [4000, 4000, 4000] })).toEqual({
+      completions: [],
+      unmet: [],
+    });
+    expect(layout.unplace(10)).toBe(true);
+    expect(layout.unplace(10)).toBe(false);
+    expect(layout.unplace(11)).toBe(true);
+    expect(layout.partUnload(1)).toBe("unloaded");
+    const broken = Uint32Array.from(short);
+    broken[FIRST_FACE_GENDER] = GENDER_OUT_OF_RANGE;
+    expect(layout.partLoad(2, broken)).toEqual({ kind: "words", code: WORDS_GENDER_REFUSAL });
+  });
+});
