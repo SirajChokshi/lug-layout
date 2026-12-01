@@ -169,7 +169,16 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...selecting,
-        gesture: { kind: "move", dx: 0, dz: 0, refusal: null, models: 1, pieces: 0, trains: 0 },
+        gesture: {
+          kind: "move",
+          dx: 0,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+          models: 1,
+          pieces: 0,
+          trains: 0,
+        },
       },
       "idle",
     ),
@@ -201,7 +210,16 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...grouped,
-        gesture: { kind: "move", dx: 0, dz: 0, refusal: null, models: 2, pieces: 0, trains: 0 },
+        gesture: {
+          kind: "move",
+          dx: 0,
+          dz: 0,
+          refusal: null,
+          opensJoins: 0,
+          models: 2,
+          pieces: 0,
+          trains: 0,
+        },
       },
       "idle",
     ),

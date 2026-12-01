@@ -208,6 +208,7 @@ describe("play commands", () => {
       "raise-track-brick",
       "lower-track-brick",
       "delete",
+      "throw-switch",
       "duplicate",
       "copy",
       "paste",
