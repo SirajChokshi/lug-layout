@@ -6886,7 +6886,7 @@ it.each([
   { name: "a 3811 flush beside the first", held: BASEPLATE, at: [640, 0], expected: PLACED_BESIDE },
   { name: "a set on the 3811", held: SET, at: [0, 0], expected: SEATED_ON_STUDS },
 ] as const)(
-  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the part it hits, unless it rises above its own plates in the 3811's place and so lifts the 3811, and the ghost and tool hint say which before the click",
+  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the part it hits, unless it takes the 3811's place, rising above its own plates or covering all of the 3811 with its underside, and so lifts it, and the ghost and tool hint say which before the click",
   async ({ held, at, expected }) => {
     const { editor, backend, catalog, frame } = await startEditor([
       PLAIN_MODULE_MODEL,
@@ -7076,29 +7076,29 @@ async function heldOverA3811(model: string, userModels: ReadonlyArray<string>) {
   return { editor, held, place };
 }
 
-it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, lies in the baseplate layer: refused across a 3811 and taken flush beside it", async () => {
-  const { editor, held, place } = await heldOverA3811("baseplate-row", ["baseplate-row"]);
-  const across = await place(held, 0, 0);
-  const beside = await place(held, 640, 0);
-
-  expect({ across, placements: beside.placements, poses: posesOf(editor) }).toEqual({
-    across: OVERLAP_REFUSED.outcome,
-    placements: 2,
-    poses: [`${BASEPLATE} 0,0 y0`, `${held} 640,0 y0`],
-  });
-}, 120_000);
-
 it.each([
-  { name: "a set built on its own baseplates, 10185-1", model: "10185-1", besideX: 640 },
+  {
+    name: "a user's model of a 3811 beside a road baseplate, plates with nothing on them, whose first plate's underside covers the 3811,",
+    model: "baseplate-row",
+    userModels: ["baseplate-row"],
+    besideX: 640,
+  },
+  {
+    name: "a set built on its own baseplates, 10185-1",
+    model: "10185-1",
+    userModels: [],
+    besideX: 640,
+  },
   {
     name: "10190-1, its one-stud overhang and tilted hinge reaching over the 3811 from beside it,",
     model: "10190-1",
+    userModels: [],
     besideX: -640,
   },
 ] as const)(
   "$name lies in the baseplate layer: across a bare 3811 it lifts the 3811 in one undo step, and it is taken flush beside it",
-  async ({ model, besideX }) => {
-    const { editor, held, place } = await heldOverA3811(model, []);
+  async ({ model, userModels, besideX }) => {
+    const { editor, held, place } = await heldOverA3811(model, userModels);
     const across = await place(held, 0, 0);
     const acrossPoses = posesOf(editor);
     editor.undo(0);
@@ -7369,6 +7369,68 @@ it.each([
   },
   120_000,
 );
+
+const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
+
+async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) {
+  const { editor, backend, frame } = await startImportingEditor();
+  const held = await hold(editor);
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  const table = posesOf(editor);
+  await chosen(editor, held);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+  const lifts = (hover?.placement?.lifts ?? []).map(
+    ({ item, pose }) => `${item} ${pose.x},${pose.z}`,
+  );
+  return { editor, held, place, table, hint: { tone, detail }, lifts };
+}
+
+it.each([
+  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "my own one-plate file, a white 3811 in an .ldr,",
+    hold: (editor: IEditor) =>
+      importUserFile(
+        editor,
+        MY_ONE_PLATE_FILE,
+        new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
+      ),
+  },
+])(
+  "$name held exactly over a filled table's 3811 lifts that plate, its own underside covering all of it, and the click swaps it in with one undo step",
+  async ({ hold }) => {
+    const { editor, held, place, table, hint, lifts } = await heldOverAFilledTable(hold);
+    const clicked = await place(held, 0, 0);
+    const swapped = posesOf(editor);
+    editor.undo(0);
+
+    const neighbours = table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`);
+    expect({ hint, lifts, clicked, swapped, undone: posesOf(editor) }).toEqual({
+      hint: { tone: "place", detail: "Magnetic · 0° · Click lifts 1 plate" },
+      lifts: [`${BASEPLATE} 0,0`],
+      clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
+      swapped: [`${held} 0,0 y0`, ...neighbours].toSorted(),
+      undone: table,
+    });
+  },
+  120_000,
+);
+
+it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside covering only half of that plate, lifts nothing, and its click leaves every table plate in place", async () => {
+  const held = "ldraw:3857@2";
+  const { editor, place, table, lifts } = await heldOverAFilledTable(() => Promise.resolve(held));
+  await place(held, 0, 0);
+
+  const after = posesOf(editor);
+  expect({ lifts, gone: table.filter((pose) => !after.includes(pose)) }).toEqual({
+    lifts: [],
+    gone: [],
+  });
+}, 120_000);
 
 it("measures in studs and cm: a user's model reads its size held and selected, a drag lays a ruler, a click lays none, and Delete or Escape drops a ruler mid-drag before lifting a laid one", async () => {
   const { editor, backend, catalog } = await startEditor(

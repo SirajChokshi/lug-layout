@@ -1720,6 +1720,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftChoice = placementChoice();
   private readonly liftNeighbours: PlacedModel[] = [];
   private readonly liftCover = new LiftCover();
+  private readonly flatCover = new LiftCover();
   private readonly liftNearby: PlacedModel[] = [];
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
@@ -3500,7 +3501,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): LiftUnder {
     const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
-    if (topLdu <= baseTopLdu) return NO_LIFT;
+    const flat = topLdu <= baseTopLdu;
     const lifted = new Map<number, PlacedModel>();
     const choice = this.liftChoice;
     for (;;) {
@@ -3525,6 +3526,7 @@ export class Editor implements IEditor, IEditedWorld {
     const free =
       choice.accepted &&
       models.size > 0 &&
+      (!flat || this.swapsForCoveredPlates(placeable, volumes, pose, models)) &&
       this.groupBlock([...models], NO_PIECES, "delete") === null &&
       ![...models].some((lift) => this.layers.isLocked(lift.handle.layer)) &&
       ![...lifted].some(([owner, blocker]) => this.bearsLoad(owner, blocker, models)) &&
@@ -3545,6 +3547,23 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
       }
     }
+  }
+
+  private swapsForCoveredPlates(
+    placeable: Placeable,
+    held: FrozenVolumes,
+    pose: LatticePose,
+    lifted: ReadonlySet<PlacedModel>,
+  ): boolean {
+    const cover = this.flatCover;
+    cover.coverWith(held, pose.x, pose.z, pose.rot);
+    for (const model of lifted) {
+      if (model.placeable.id === placeable.id && sameLatticePose(poseOf(model), pose)) return false;
+      const { x, z, rot } = model.handle;
+      const footprint = cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
+      if (cover.verdict(footprint, 0, 0) !== "covered") return false;
+    }
+    return true;
   }
 
   private bearsLoad(owner: number, model: PlacedModel, lifted: ReadonlySet<PlacedModel>): boolean {
