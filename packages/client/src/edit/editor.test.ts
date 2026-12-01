@@ -728,8 +728,9 @@ it("starts with a stud-less set in the bundle, leaving it out of the catalog and
 
 const LOCOMOTIVE = "omr:10133-1";
 const LOCOMOTIVE_LABEL = "10133-1 Burlington Northern Santa Fe Locomotive (2004)";
+const LOCOMOTIVE_NAME = "10133-1 Burlington Northern Santa Fe Locomotive";
 const CABOOSE = "omr:10014-1";
-const CABOOSE_LABEL = "10014-1 Caboose (2001)";
+const CABOOSE_NAME = "10014-1 Caboose";
 const MY_OWN_TRAIN = "omr:10205-1";
 const DRAG_STEPS = 8;
 const TRAIN_SPEED_LDU_PER_S = 200;
@@ -906,8 +907,8 @@ it("seats a held train on the rails of a hand-drawn oval where the cursor points
   expect(farSide).toMatchObject({ placements: 0, refusedClicks: 0 });
   expect(awayFromRails).toMatchObject({ placements: 1, refusedClicks: 0 });
   expect(editor.snapshot().trains.map((train) => [train.label, train.onRails])).toEqual([
-    [`${CABOOSE_LABEL} + ${LOCOMOTIVE_LABEL}`, true],
-    [CABOOSE_LABEL, true],
+    [`${CABOOSE_NAME} + 1`, true],
+    [CABOOSE_NAME, true],
   ]);
 }, 120_000);
 
@@ -1051,19 +1052,19 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   await editor.newWorld("Second");
   await editor.openWorld(first);
 
-  const whole = `${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd + my-container-and-tank-wagons.ldr`;
+  const whole = `${LOCOMOTIVE_NAME} + 2`;
   expect({ behindLoco, behindCaboose }).toEqual({
-    behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_LABEL }, refused: null },
+    behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_NAME }, refused: null },
     behindCaboose: {
-      couples: { end: "rear", train: `${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd` },
+      couples: { end: "rear", train: `${LOCOMOTIVE_NAME} + 1` },
       refused: null,
     },
   });
   expect({ coupled, running, undoneOnce, undoneTwice, redone }).toEqual({
     coupled: [whole],
     running: [[whole, 4]],
-    undoneOnce: [`${LOCOMOTIVE_LABEL} + my-blue-caboose.mpd`],
-    undoneTwice: [LOCOMOTIVE_LABEL],
+    undoneOnce: [`${LOCOMOTIVE_NAME} + 1`],
+    undoneTwice: [LOCOMOTIVE_NAME],
     redone: [whole],
   });
   expect(saved()).toEqual([
@@ -1166,7 +1167,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
     targetLduPerS: TRAIN_SPEED_LDU_PER_S,
   });
   expect(started.trains.map((train) => [train.label, train.vehicles])).toEqual([
-    ["10133-1 Burlington Northern Santa Fe Locomotive (2004)", 1],
+    [LOCOMOTIVE_NAME, 1],
     ["my-blue-caboose.mpd", 1],
     ["my-container-and-tank-wagons.ldr", 2],
   ]);
@@ -12765,7 +12766,6 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   editor.raiseTrack(1);
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const overTrain = clearanceOutcome(editor, ground);
-  const caboose = editor.snapshot().catalog.find((item) => item.id === CABOOSE)?.label ?? CABOOSE;
   const tooLow = `too low: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, has ${BRIDGE_PLATES - 1}`;
 
   expect(tallest?.model).toBe(TALLEST_TRAIN);
@@ -12794,7 +12794,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
   expect(throughTrain).toMatchObject({
     commit: "laid",
-    block: { kind: "model", label: caboose, unseated: false },
+    block: { kind: "model", label: CABOOSE_NAME, unseated: false },
     raised: 1,
   });
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
@@ -13446,7 +13446,7 @@ it("refuses a train set where its body meets a model over the track and a model 
     trains: editor.snapshot().trains.length,
   }).toEqual({
     standing: { placements: 0, refusedClicks: 0, reason: null },
-    lowOverTrain: `my-low-tunnel.ldr would cut through ${LOCOMOTIVE_LABEL} standing there.`,
+    lowOverTrain: `my-low-tunnel.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
     tallOverTrain: null,
     tunnelsAfterTall: 1,
     underLowTunnel: {
@@ -13502,7 +13502,7 @@ it("takes a station platform beside the track under a train body's overhang, set
   expect({ byPlatform, lowByTrain, highByTrain, trains: editor.snapshot().trains.length }).toEqual({
     byPlatform: { placements: 1, refusedClicks: 0, reason: null },
     lowByTrain: null,
-    highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_LABEL} standing there.`,
+    highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
     trains: 2,
   });
 }, 180_000);
@@ -13558,7 +13558,7 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 4,
-    notice: `${LOCOMOTIVE_LABEL} stopped at my-low-tunnel.ldr`,
+    notice: `${LOCOMOTIVE_NAME} stopped at my-low-tunnel.ldr`,
   });
   expect(underLow).toMatchObject({ blockedBy: "my-low-tunnel.ldr", speedLduPerS: 0 });
   expect(Math.abs(underLow?.xLdu ?? 0)).toBeGreaterThan(0);
@@ -13630,7 +13630,7 @@ it("stops a running train under a user's own long model reaching over the track 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 2,
-    notice: `${LOCOMOTIVE_LABEL} stopped at my-cantilever.ldr`,
+    notice: `${LOCOMOTIVE_NAME} stopped at my-cantilever.ldr`,
   });
   expect(train).toMatchObject({ blockedBy: "my-cantilever.ldr", speedLduPerS: 0 });
   expect(Math.abs(train?.xLdu ?? 0) + (train?.lengthLdu ?? 0) / 2).toBeLessThan(TUNNEL_ALONG_LDU);
@@ -14557,7 +14557,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       seen.platformBlocks++;
     if (
       observed.aboveGroundTrack.some(
-        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_LABEL,
+        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_NAME,
       )
     ) {
       seen.trainBlocks++;

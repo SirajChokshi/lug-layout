@@ -24,6 +24,7 @@ import type { PartVehicle } from "@brr/catalog";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { consistLabel } from "../catalog/model-label.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
@@ -193,7 +194,7 @@ function studs(ldu: number): number {
 }
 
 export function trainLabel(members: ReadonlyArray<TrainMember>): string {
-  return members.map((member) => member.model.label).join(" + ");
+  return consistLabel(members.map((member) => member.model.label));
 }
 
 function joinedBoxes(parts: ReadonlyArray<Float64Array>): Float64Array {

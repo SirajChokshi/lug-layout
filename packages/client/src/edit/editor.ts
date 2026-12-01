@@ -344,6 +344,7 @@ import type {
   VehicleFootprint,
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
+import { consistLabel } from "../catalog/model-label.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
@@ -4719,9 +4720,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trainLabelOf({ refId, coupled }: ConsistPose): string {
-    return [refId, ...coupled.map((vehicle) => vehicle.refId)]
-      .map((ref) => this.placeableAt(ref).label)
-      .join(" + ");
+    return consistLabel(
+      [refId, ...coupled.map((vehicle) => vehicle.refId)].map((ref) => this.placeableAt(ref).label),
+    );
   }
 
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
