@@ -116,6 +116,7 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
             report={view.report}
             studio={view.studio}
             offLattice={view.offLattice}
+            restTie={view.restTie}
           >
             {view.numbered && (
               <div>

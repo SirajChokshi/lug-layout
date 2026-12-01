@@ -244,7 +244,7 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { NO_OFF_LATTICE_PARTS, offLatticeParts, type OffLatticePart } from "./off-lattice-parts.ts";
-import type { Placeable } from "./placeable.ts";
+import type { Placeable, RestTie } from "./placeable.ts";
 import {
   AssistSession,
   type AssistHost,
@@ -568,6 +568,7 @@ export interface ModelImportView {
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
   readonly offLattice: ReadonlyArray<OffLatticePart>;
+  readonly restTie: RestTie | null;
   readonly numbered?: NumberedName;
 }
 
@@ -2210,6 +2211,7 @@ export class Editor implements IEditor, IEditedWorld {
       report: null,
       studio: null,
       offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: null,
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
@@ -2245,6 +2247,7 @@ export class Editor implements IEditor, IEditedWorld {
           report: outcome.report,
           studio: outcome.studio,
           offLattice: this.offLatticeOf(imported, outcome.report),
+          restTie: imported?.restTie ?? null,
         };
         this.addImportedItem(
           outcome.item,
@@ -2303,8 +2306,9 @@ export class Editor implements IEditor, IEditedWorld {
         if (ours) {
           const { report, studio } = checked;
           const offLattice = this.offLatticeOf(checked.placeable, report);
+          const { restTie } = checked.placeable;
           this.update({
-            modelImport: { ...current, status: "placeable", report, studio, offLattice },
+            modelImport: { ...current, status: "placeable", report, studio, offLattice, restTie },
           });
         }
         break;
@@ -2570,6 +2574,7 @@ export class Editor implements IEditor, IEditedWorld {
       report: null,
       studio: null,
       offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: null,
     } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);

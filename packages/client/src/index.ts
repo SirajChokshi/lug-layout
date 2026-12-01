@@ -95,6 +95,7 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
+export type { RestTie } from "./edit/placeable.ts";
 export type {
   CatalogPartView,
   TrackCommitResult,

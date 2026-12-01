@@ -2,6 +2,7 @@ import type {
   ImportReport,
   OffLatticePart,
   PartResolution,
+  RestTie,
   StudioPart,
   StudioReport,
 } from "@brr/client";
@@ -322,6 +323,18 @@ function OffLatticeParts({ parts }: { readonly parts: ReadonlyArray<OffLatticePa
   );
 }
 
+function RestTieRow({ tie }: { readonly tie: RestTie }) {
+  return (
+    <div data-kind="restTie">
+      <dt>Rest height</dt>
+      <dd>
+        Tie: {integer.format(tie.offsets)} offsets from the 1/16 LDU grid,{" "}
+        {integer.format(tie.studs)} upright studs each; it rests on the nearest 1/16 LDU
+      </dd>
+    </div>
+  );
+}
+
 function uniqueText(values: ReadonlyArray<string | null>): string {
   return [...new Set(values.filter((v): v is string => v !== null && v !== ""))].join("; ");
 }
@@ -330,11 +343,13 @@ export function ImportReportDetails({
   report,
   studio,
   offLattice = [],
+  restTie = null,
   children,
 }: {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
   readonly offLattice?: ReadonlyArray<OffLatticePart>;
+  readonly restTie?: RestTie | null;
   readonly children?: ReactNode;
 }) {
   const custom = report.parts.filter((p): p is CustomPart => p.kind === "custom");
@@ -378,6 +393,7 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
         {report.refusedConnectorRecords.length > 0 && (
           <div data-kind="refusedConnectorRecords">
