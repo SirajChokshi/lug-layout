@@ -35,7 +35,9 @@ import { HELD, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
 import {
   ALONG_X,
+  ALONG_Z,
   EDGE_AXIS,
+  EDGE_FLOATS,
   EDGE_FROM,
   EDGE_LINE,
   EDGE_TO,
@@ -595,8 +597,64 @@ function crossesSeam(
 const outlineBox = new Float64Array(BOX_STRIDE);
 const seamSides = new Float64Array(2 * RECT_STRIDE);
 
+const tableEdge = new Float64Array(EDGE_FLOATS);
+const tabClip = new Float64Array(RECT_STRIDE);
+const clippedPiece = new Float64Array(RECT_STRIDE);
+const TAB_MIN_X = 0;
+const TAB_MIN_Z = 1;
+const TAB_MAX_X = 2;
+const TAB_MAX_Z = 3;
+
+function excuseTabs(
+  outline: TrackOutline,
+  axis: number,
+  line: number,
+  from: number,
+  to: number,
+): void {
+  const alongX = axis === ALONG_X;
+  const acrossMin = alongX ? outline.minZ : outline.minX;
+  const acrossMax = alongX ? outline.maxZ : outline.maxX;
+  const alongMin = alongX ? outline.minX : outline.minZ;
+  const alongMax = alongX ? outline.maxX : outline.maxZ;
+  if (!(acrossMin < line && line < acrossMax && alongMin < to && from < alongMax)) return;
+  tableEdge[EDGE_AXIS] = axis;
+  tableEdge[EDGE_LINE] = line;
+  tableEdge[EDGE_FROM] = from;
+  tableEdge[EDGE_TO] = to;
+  const facing = outline.endFacingOff(tableEdge, 0);
+  if (facing === 0) return;
+  const slot = alongX ? (facing > 0 ? TAB_MAX_Z : TAB_MIN_Z) : facing > 0 ? TAB_MAX_X : TAB_MIN_X;
+  const bound = tabClip[slot] ?? Number.NaN;
+  tabClip[slot] = facing > 0 ? Math.min(bound, line) : Math.max(bound, line);
+}
+
+function clipTabs(coverage: CoverageContext, outline: TrackOutline): void {
+  tabClip[TAB_MIN_X] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MIN_Z] = Number.NEGATIVE_INFINITY;
+  tabClip[TAB_MAX_X] = Number.POSITIVE_INFINITY;
+  tabClip[TAB_MAX_Z] = Number.POSITIVE_INFINITY;
+  const tables = coverage.surfaceEdges;
+  for (let t = 0; t < tables.length; t += RECT_STRIDE) {
+    const minX = tables[t] ?? Number.NaN;
+    const minZ = tables[t + 1] ?? Number.NaN;
+    const maxX = tables[t + 2] ?? Number.NaN;
+    const maxZ = tables[t + 3] ?? Number.NaN;
+    excuseTabs(outline, ALONG_X, minZ, minX, maxX);
+    excuseTabs(outline, ALONG_X, maxZ, minX, maxX);
+    excuseTabs(outline, ALONG_Z, minX, minZ, maxZ);
+    excuseTabs(outline, ALONG_Z, maxX, minZ, maxZ);
+  }
+}
+
 function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline): boolean {
-  const box = { minX: outline.minX, minZ: outline.minZ, maxX: outline.maxX, maxZ: outline.maxZ };
+  const box = {
+    minX: Math.max(outline.minX, tabClip[TAB_MIN_X] ?? Number.NaN),
+    minZ: Math.max(outline.minZ, tabClip[TAB_MIN_Z] ?? Number.NaN),
+    maxX: Math.min(outline.maxX, tabClip[TAB_MAX_X] ?? Number.NaN),
+    maxZ: Math.min(outline.maxZ, tabClip[TAB_MAX_Z] ?? Number.NaN),
+  };
+  if (!(box.minX < box.maxX && box.minZ < box.maxZ)) return false;
   const frame = frameFor(box, coverage.surfaces, coverage.reachLdu);
   const grow = frame.of(coverage.reachLdu);
   const pieces = exactUncovered(
@@ -616,11 +674,17 @@ function outlineOffTable(
   outlineBox[BOX_MAX_X] = outline.maxX;
   outlineBox[BOX_MAX_Z] = outline.maxZ;
   const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
+  if (pieces === 0) return false;
+  clipTabs(coverage, outline);
   if (pieces === UNDECIDED) return outlineOffTableExactly(coverage, outline);
   const rects = scratch.pieces;
   for (let p = 0; p < pieces; p++) {
     const at = p * RECT_STRIDE;
-    if (outline.meetsOpenRect(rects, at)) return true;
+    clippedPiece[0] = Math.max(rects[at] ?? Number.NaN, tabClip[TAB_MIN_X] ?? Number.NaN);
+    clippedPiece[1] = Math.max(rects[at + 1] ?? Number.NaN, tabClip[TAB_MIN_Z] ?? Number.NaN);
+    clippedPiece[2] = Math.min(rects[at + 2] ?? Number.NaN, tabClip[TAB_MAX_X] ?? Number.NaN);
+    clippedPiece[3] = Math.min(rects[at + 3] ?? Number.NaN, tabClip[TAB_MAX_Z] ?? Number.NaN);
+    if (outline.meetsOpenRect(clippedPiece, 0)) return true;
   }
   return false;
 }
