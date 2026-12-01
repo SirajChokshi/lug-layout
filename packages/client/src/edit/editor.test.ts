@@ -4731,7 +4731,7 @@ async function besideMyRoadAmongGrass() {
   return started;
 }
 
-it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, or a cursor on the user's road, leaves it refused at the cursor", async () => {
+it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off leaves it at the cursor, and a cursor on the user's road rests it free on that baseplate's stud tops one plate up", async () => {
   const { editor, backend, frame } = await besideMyRoadAmongGrass();
   const hovered = [];
   for (const [x, z] of OFF_THE_GRID_IN_THE_GAP) {
@@ -4745,6 +4745,7 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   };
   editor.undo(0);
   const onMyRoad = await settledAt(editor, backend, frame, ...ON_MY_ROAD);
+  const onMyRoadPlates = editor.snapshot().hover?.placement?.pose.yPlates ?? null;
   const [offX = 0, offZ = 0] = OFF_THE_GRID_IN_THE_GAP[0] ?? [];
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
@@ -4754,14 +4755,15 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
-  expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
+  expect({ hovered, clicked, onMyRoad, onMyRoadPlates, snapOff }).toEqual({
     hovered: OFF_THE_GRID_IN_THE_GAP.map(() => ({ pose: [...THE_GAP], snap: "snapped" })),
     clicked: {
       placed: [GAP_ON_THE_GRID],
       refusedClicks: 0,
       roads: expect.objectContaining({ joinedCells: 32, mismatchedCells: 0, overlaps: 0 }),
     },
-    onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
+    onMyRoad: { pose: [...ON_MY_ROAD], snap: "free" },
+    onMyRoadPlates: 1,
     snapOff: { pose: [offX, offZ], snap: null },
   });
   expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
@@ -4826,11 +4828,30 @@ it("reads a road plate held over a placed road plate of another thickness as ref
 }, 120_000);
 
 it.each([
-  { held: "ldraw:44336p04@72", refused: true },
-  { held: "ldraw:69958@72", refused: false },
+  {
+    held: "ldraw:44336p04@72",
+    contract:
+      "hover and click, which take their height from the cursor, rest it on the baseplate's stud tops one plate up as they would offer a lift, while fill and move keep its own height, where its road would rest in the baseplate's road cells, and stay refused",
+    expected: {
+      hovered: true,
+      clicked: ["y0", "y1"],
+      filled: 1,
+      moved: [320, 1600],
+    },
+  },
+  {
+    held: "ldraw:69958@72",
+    contract: "click, fill and move agree: it stacks above the baseplate's road cells",
+    expected: {
+      hovered: true,
+      clicked: ["y0", "y0"],
+      filled: 2,
+      moved: [320, 320],
+    },
+  },
 ] as const)(
-  "with $held held over a road baseplate, click, fill and move agree: refused when its road would rest in the baseplate's road cells at the same height, accepted when it stacks above them",
-  async ({ held, refused }) => {
+  "with $held held over a road baseplate, $contract",
+  async ({ held, expected }) => {
     const baseplate = "ldraw:44336p04@72";
     const withBaseplate = async () => {
       const started = await startEditor([]);
@@ -4839,7 +4860,7 @@ it.each([
     };
 
     const clicking = await withBaseplate();
-    const clicked = await placer(clicking.editor, clicking.backend)(held, 320, 320);
+    await placer(clicking.editor, clicking.backend)(held, 320, 320);
 
     const hovering = await withBaseplate();
     await chosen(hovering.editor, held);
@@ -4861,14 +4882,10 @@ it.each([
 
     expect({
       hovered,
-      clicked: clicked.placements,
+      clicked: posesOf(clicking.editor).map((pose) => pose.slice(pose.lastIndexOf(" ") + 1)),
       filled: filling.editor.snapshot().placements,
       moved: placedXs(moving.editor),
-    }).toEqual(
-      refused
-        ? { hovered: false, clicked: 1, filled: 1, moved: [320, 1600] }
-        : { hovered: true, clicked: 2, filled: 2, moved: [320, 320] },
-    );
+    }).toEqual(expected);
   },
   120_000,
 );
@@ -7238,10 +7255,17 @@ it("A switches to precise placement and back, the hold override flips the mode w
   });
 }, 120_000);
 
+const MY_BIG_TILE = "my-big-tile.ldr";
+
 it("settles the ghost to neutral after a click's drop until the pointer leaves the cell, a click there is refused or the mode changes, never after a redo, while the hover keeps the solver's verdict", async () => {
-  const { editor, backend, frame } = await startEditor([]);
+  const { editor, backend, frame } = await startImportingEditor();
+  const tile = await importUserFile(
+    editor,
+    MY_BIG_TILE,
+    userRoadFile(MY_BIG_TILE, ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 90498.dat"]),
+  );
   const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
+  await place(tile, 0, 0);
   const shown = () => ({
     accepted: editor.snapshot().hover?.placement?.accepted ?? null,
     ghost: backend.verdict?.tone ?? null,
@@ -7262,7 +7286,7 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
   const undone = shown();
   editor.redo(0);
   const redone = shown();
-  await place(BASEPLATE, 640, 0);
+  await place(tile, 640, 0);
   const droppedBeside = shown();
   editor.setPlacementModeOverride(true);
   const heldPrecise = shown();
@@ -7279,7 +7303,7 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
     heldPrecise,
   }).toEqual({
     dropped: { accepted: false, ghost: null, hint: "place" },
-    droppedSaid: expect.stringMatching(/^Placed .*3811/u),
+    droppedSaid: expect.stringMatching(/^Placed .*my-big-tile/u),
     sameCell: { accepted: false, ghost: null, hint: "place" },
     clickedAgain: { accepted: false, ghost: "refused", hint: "warn" },
     moved: { accepted: false, ghost: "refused", hint: "warn" },
