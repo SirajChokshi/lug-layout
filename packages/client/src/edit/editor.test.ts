@@ -735,13 +735,21 @@ const DRAG_STEPS = 8;
 const TRAIN_SPEED_LDU_PER_S = 200;
 const RUN_TICKS = 180;
 const SAME_POSE_LDU = 1e-9;
+const SHIFT_SLACK_LDU = 1e-6;
+const MOVE_OVAL_HALF_STRAIGHT_LDU = 1600;
+const MOVE_OVAL_FAR_STRAIGHT_Z = 1600;
 const PIVOT_SHIFT_LDU = 8;
 
 function onLattice(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU;
 }
 
-function drawOval(editor: IEditor, backend: AimedBackend, tool = TRACK_ITEM_ID): void {
+function drawOval(
+  editor: IEditor,
+  backend: AimedBackend,
+  tool = TRACK_ITEM_ID,
+  halfStraightLdu = 400,
+): void {
   editor.chooseItem(tool);
   const drag = (from: { x: number; z: number }, to: { x: number; z: number }) => {
     backend.aim(from.x, from.z);
@@ -753,7 +761,7 @@ function drawOval(editor: IEditor, backend: AimedBackend, tool = TRACK_ITEM_ID):
     }
     editor.dragEnd(0, 0, 0);
   };
-  drag({ x: -400, z: 0 }, { x: 400, z: 0 });
+  drag({ x: -halfStraightLdu, z: 0 }, { x: halfStraightLdu, z: 0 });
   const ends = editor.dump().trackEnds;
   const east = ends.find((end) => end.heading === 0);
   const west = ends.find((end) => end.heading === ZETA16_ORDER / 2);
@@ -2895,25 +2903,201 @@ it("keeps the trains on the rails in the one undo history and in the saved world
   expect(backend.vehicles.size).toBeGreaterThan(0);
 }, 120_000);
 
-it("selects a train rather than the track it stands on, and refuses to delete a track piece a train stands on", async () => {
-  const { editor, backend, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
-  drawOval(editor, backend);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
-  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+function drawnPartCentres(
+  backend: HeadlessBackend,
+  parts: ReadonlyArray<PartShapeAsset>,
+  groundLdu: number,
+): ReadonlyArray<{ readonly x: number; readonly z: number }> {
+  const centres = new Map<string, { readonly x: number; readonly z: number }>();
+  for (const [id, model] of backend.vehicleModels) {
+    const [x = 0, y = 0, z = 0, yaw = 0] = backend.vehicles.get(id) ?? [];
+    if (lowestPointOf(model, y, parts) === groundLdu) continue;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    for (let k = 0; k < model.count; k++) {
+      const part = parts[model.partIndex[k] ?? 0];
+      if (!part) continue;
+      const o = k * INSTANCE_MATRIX_FLOATS;
+      const m = model.matrices;
+      const local = [0, 1, 2].map(
+        (axis) => ((part.boundsMin[axis] ?? 0) + (part.boundsMax[axis] ?? 0)) / 2,
+      );
+      const row = (r: number) =>
+        (m[o + 4 * r] ?? 0) * (local[0] ?? 0) +
+        (m[o + 4 * r + 1] ?? 0) * (local[1] ?? 0) +
+        (m[o + 4 * r + 2] ?? 0) * (local[2] ?? 0) +
+        (m[o + 4 * r + 3] ?? 0);
+      const lx = row(0);
+      const lz = row(2);
+      const centre = { x: x + cos * lx - sin * lz, z: z + sin * lx + cos * lz };
+      centres.set(`${Math.round(centre.x)},${Math.round(centre.z)}`, centre);
+    }
+  }
+  return [...centres.values()];
+}
+
+async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu = 400) {
+  const started = await startEditor(
+    trains.map((item) => item.slice(4)),
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const { editor, backend, catalog } = started;
+  drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
+  for (const item of trains) await loadCatalogItem(catalog, item);
+  const wagons = await importUserFile(
+    editor,
+    "my-container-and-tank-wagons.ldr",
+    await readFile(MY_WAGONS),
+  );
+  return { ...started, wagons };
+}
+
+const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_LABEL} + my-container-and-tank-wagons.ldr`;
+
+it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, and refuses to delete a track piece a train stands on", async () => {
+  const { editor, backend, catalog, wagons } = await startTrainEditor([LOCOMOTIVE]);
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(wagons, -500, 0);
   const laid = editor.snapshot().track?.pieces;
-  const train = selectAt(editor, backend, 0, 0);
+  const groundLdu = Math.min(...editor.dump().laidTrack.map((piece) => piece.yPlates)) * PLATE_LDU;
+  const centres = drawnPartCentres(backend, catalog.parts(), groundLdu);
+  const missed = centres.filter(({ x, z }) => selectAt(editor, backend, x, z)?.kind !== "train");
   let refusal: string | null = null;
-  for (let x = -600; x <= 600 && refusal === null; x += STUD_LDU) {
+  for (let x = -2000; x <= 600 && refusal === null; x += STUD_LDU) {
     if (selectAt(editor, backend, x, 0)?.kind !== "track") continue;
     editor.deleteSelection(0);
     refusal = editor.snapshot().selectionRefusal;
     if (refusal === null) editor.undo(0);
   }
 
-  expect(train?.kind).toBe("train");
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([LOCOMOTIVE_AND_MY_WAGONS]);
+  expect(centres.length).toBeGreaterThan(0);
+  expect(missed).toEqual([]);
   expect(refusal).toContain("stands on this track piece");
   expect(editor.snapshot().track?.pieces).toBe(laid);
-  expect(trainsOf(editor)).toEqual([[LOCOMOTIVE, true]]);
+}, 120_000);
+
+function dragTrain(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  from: { readonly x: number; readonly z: number },
+  to: { readonly x: number; readonly z: number },
+  release: "drop" | "escape",
+) {
+  selectAt(editor, backend, from.x, from.z);
+  backend.aim(from.x, from.z);
+  const drag = editor.selectDragStart(0, 0, false);
+  backend.aim(to.x, to.z);
+  editor.selectDragMove(0, 0);
+  const held = editor.snapshot().gesture;
+  if (release === "escape") editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  const { selection, selectionRefusal, history } = editor.snapshot();
+  return {
+    drag,
+    held,
+    selected: selection?.primary.kind === "train" ? selection.primary.vehicles : null,
+    refusal: selectionRefusal,
+    undoDepth: history.undoDepth,
+    poses: standingPoses(backend),
+  };
+}
+
+function onNearStraight(
+  poses: ReadonlyArray<ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<number>> {
+  return poses.filter(([, , z = 0]) => z < MOVE_OVAL_FAR_STRAIGHT_Z / 2);
+}
+
+function shiftedAlike(
+  before: ReadonlyArray<ReadonlyArray<number>>,
+  after: ReadonlyArray<ReadonlyArray<number>>,
+): boolean {
+  const [x0 = 0, , z0 = 0] = after[0] ?? [];
+  const [bx0 = 0, , bz0 = 0] = before[0] ?? [];
+  const dx = x0 - bx0;
+  const dz = z0 - bz0;
+  return (
+    before.length === after.length &&
+    Math.hypot(dx, dz) > 0 &&
+    before.every((pose, i) => {
+      const [x = 0, y = 0, z = 0, yaw = 0] = pose;
+      const [ax = NaN, ay = NaN, az = NaN, ayaw = NaN] = after[i] ?? [];
+      return (
+        Math.abs(ax - x - dx) < SHIFT_SLACK_LDU &&
+        Math.abs(az - z - dz) < SHIFT_SLACK_LDU &&
+        ay === y &&
+        Math.abs(Math.sin(ayaw - yaw)) < SHIFT_SLACK_LDU &&
+        Math.cos(ayaw - yaw) > 0
+      );
+    })
+  );
+}
+
+it("moves a selected train, a builder's own wagons coupled behind included, by dragging it along the rails with its vehicles in order and facing the same way, refuses track another train stands on, puts it back on Escape, and undo and redo restore each pose", async () => {
+  const { editor, backend, wagons } = await startTrainEditor(
+    [LOCOMOTIVE, CABOOSE],
+    MOVE_OVAL_HALF_STRAIGHT_LDU,
+  );
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(wagons, -500, 0);
+  await place(CABOOSE, 0, MOVE_OVAL_FAR_STRAIGHT_Z);
+  editor.chooseItem(null);
+  const labels = () =>
+    editor
+      .snapshot()
+      .trains.map((train) => train.label)
+      .toSorted();
+  const placed = labels();
+  const stood = standingPoses(backend);
+  const depth = editor.snapshot().history.undoDepth;
+
+  const escaped = dragTrain(editor, backend, { x: -500, z: 0 }, { x: -180, z: 0 }, "escape");
+  const refused = dragTrain(
+    editor,
+    backend,
+    { x: -500, z: 0 },
+    { x: 0, z: MOVE_OVAL_FAR_STRAIGHT_Z },
+    "drop",
+  );
+  const moved = dragTrain(editor, backend, { x: -500, z: 0 }, { x: -180, z: 0 }, "drop");
+  const undoLabel = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  const undone = standingPoses(backend);
+  editor.redo(0);
+  const redone = standingPoses(backend);
+
+  expect(placed).toEqual([CABOOSE_LABEL, LOCOMOTIVE_AND_MY_WAGONS]);
+  expect(escaped).toMatchObject({
+    drag: "move",
+    held: { kind: "train", onRails: true, refusal: null, trains: 1 },
+    undoDepth: depth,
+  });
+  expect(sameStanding(escaped.poses, stood)).toBe(true);
+  expect(refused).toMatchObject({
+    drag: "move",
+    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_LABEL} already stands on.`,
+    undoDepth: depth,
+  });
+  expect(sameStanding(refused.poses, stood)).toBe(true);
+  expect(moved).toMatchObject({ drag: "move", selected: 3, refusal: null, undoDepth: depth + 1 });
+  expect(shiftedAlike(onNearStraight(stood), onNearStraight(moved.poses))).toBe(true);
+  expect(labels()).toEqual(placed);
+  expect(undoLabel).toBe("move");
+  expect(sameStanding(undone, stood)).toBe(true);
+  expect(sameStanding(redone, moved.poses)).toBe(true);
 }, 120_000);
 
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;

@@ -26,7 +26,7 @@ import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox }
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { PlacedModel } from "../edit/placed-chunks.ts";
+import { rayBoxDistance, type PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import type { PlayTrack } from "../edit/track-drawing.ts";
 import type { PlayModel } from "../play/play-models.ts";
@@ -93,6 +93,10 @@ export type RailAim =
   | { readonly kind: "refused"; readonly reason: string; readonly seat: RailSeat | null }
   | { readonly kind: "waiting"; readonly reason: string; readonly seat: RailSeat };
 
+type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
+
+const OFF_THE_RAILS = { kind: "off" } as const;
+
 export interface RailTrain {
   readonly handle: ConsistHandle;
   readonly members: ReadonlyArray<TrainMember>;
@@ -134,6 +138,9 @@ export interface IRailYard {
   obstacleModels(): ObstacleModels | null;
   rails(): RailTrack | null;
   aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim;
+  aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim;
+  seatOf(handle: ConsistHandle): RailSeat | null;
+  runsSameWay(held: RailSeat, standing: RailSeat): boolean | null;
   ghost(seat: RailSeat): RailGhost;
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
@@ -183,6 +190,7 @@ interface Parked {
 
 const RAY_ORIGIN = 0;
 const RAY_DIRECTION = 3;
+const RAY_FLOATS = 6;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -190,6 +198,47 @@ function errorText(error: unknown): string {
 
 function studs(ldu: number): number {
   return Math.round(ldu / STUD_LDU);
+}
+
+function rayInPartFrame(
+  m: Float64Array,
+  at: number,
+  ray: Float64Array,
+  out: Float64Array,
+): boolean {
+  const a = m[at] ?? 0;
+  const b = m[at + 1] ?? 0;
+  const c = m[at + 2] ?? 0;
+  const d = m[at + 4] ?? 0;
+  const e = m[at + 5] ?? 0;
+  const f = m[at + 6] ?? 0;
+  const g = m[at + 8] ?? 0;
+  const h = m[at + 9] ?? 0;
+  const i = m[at + 10] ?? 0;
+  const r00 = e * i - f * h;
+  const r01 = c * h - b * i;
+  const r02 = b * f - c * e;
+  const r10 = f * g - d * i;
+  const r11 = a * i - c * g;
+  const r12 = c * d - a * f;
+  const r20 = d * h - e * g;
+  const r21 = b * g - a * h;
+  const r22 = a * e - b * d;
+  const det = a * r00 + b * r10 + c * r20;
+  if (det === 0) return false;
+  const px = (ray[RAY_ORIGIN] ?? 0) - (m[at + 3] ?? 0);
+  const py = (ray[RAY_ORIGIN + 1] ?? 0) - (m[at + 7] ?? 0);
+  const pz = (ray[RAY_ORIGIN + 2] ?? 0) - (m[at + 11] ?? 0);
+  const dx = ray[RAY_DIRECTION] ?? 0;
+  const dy = ray[RAY_DIRECTION + 1] ?? 0;
+  const dz = ray[RAY_DIRECTION + 2] ?? 0;
+  out[RAY_ORIGIN] = (r00 * px + r01 * py + r02 * pz) / det;
+  out[RAY_ORIGIN + 1] = (r10 * px + r11 * py + r12 * pz) / det;
+  out[RAY_ORIGIN + 2] = (r20 * px + r21 * py + r22 * pz) / det;
+  out[RAY_DIRECTION] = (r00 * dx + r01 * dy + r02 * dz) / det;
+  out[RAY_DIRECTION + 1] = (r10 * dx + r11 * dy + r12 * dz) / det;
+  out[RAY_DIRECTION + 2] = (r20 * dx + r21 * dy + r22 * dz) / det;
+  return true;
 }
 
 export function trainLabel(members: ReadonlyArray<TrainMember>): string {
@@ -281,7 +330,7 @@ export class RailYard implements IRailYard {
   private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly lengths = new Float64Array(1);
   private readonly vehicleFrame = new Float64Array(SOLID_MATRIX_FLOATS);
-  private readonly vehicleBase = new Float64Array(1);
+  private readonly partRay = new Float64Array(RAY_FLOATS);
   private readonly trainClash = clashOut();
   private readonly endPoints = new Float64Array(6);
   private readonly prepared = new Map<string, Prepared | string>();
@@ -347,45 +396,69 @@ export class RailYard implements IRailYard {
 
   aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
     const rails = this.track;
-    if (!rails) return { kind: "off" };
+    if (!rails) return OFF_THE_RAILS;
+    const aimed = this.seatAt([{ model, reversed: false }], model.label, ray, reversed, rails);
+    if (aimed.kind !== "seat") return aimed;
+    const holder = this.holderOf(aimed.seat.pieces, null);
+    return holder ? this.couple(model, aimed.seat, holder, rails) : aimed;
+  }
+
+  aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim {
+    const rails = this.track;
+    const parked = this.parked.find((candidate) => candidate.handle === handle);
+    if (!rails || !parked) return OFF_THE_RAILS;
+    const label = trainLabel(parked.members);
+    const aimed = this.seatAt(parked.members, label, ray, reversed, rails);
+    if (aimed.kind !== "seat") return aimed;
+    const other = this.holderOf(aimed.seat.pieces, parked);
+    if (!other) return aimed;
+    const reason = `${label} would stand on track that ${trainLabel(other.members)} already stands on.`;
+    return { kind: "refused", reason, seat: aimed.seat };
+  }
+
+  seatOf(handle: ConsistHandle): RailSeat | null {
+    return this.parked.find((candidate) => candidate.handle === handle)?.seat ?? null;
+  }
+
+  private seatAt(
+    members: ReadonlyArray<TrainMember>,
+    label: string,
+    ray: Float64Array,
+    reversed: boolean,
+    rails: RailTrack,
+  ): SeatAim {
     const directionY = ray[RAY_DIRECTION + 1] ?? 0;
-    if (directionY >= 0) return { kind: "off" };
+    if (directionY >= 0) return OFF_THE_RAILS;
     const t = (rails.railTopY - (ray[RAY_ORIGIN + 1] ?? 0)) / directionY;
     const x = (ray[RAY_ORIGIN] ?? 0) + (ray[RAY_DIRECTION] ?? 0) * t;
     const z = (ray[RAY_ORIGIN + 2] ?? 0) + (ray[RAY_DIRECTION + 2] ?? 0) * t;
     const network = rails.network;
-    if (!network.nearest(x, z, this.spot)) return { kind: "off" };
-    if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return { kind: "off" };
+    if (!network.nearest(x, z, this.spot)) return OFF_THE_RAILS;
+    if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return OFF_THE_RAILS;
     const forward = this.spot[SPOT_EDGE] ?? 0;
     const edge = reversed ? forward ^ 1 : forward;
     const along = this.spot[SPOT_OFFSET] ?? 0;
     const offset = reversed ? network.edgeLength(forward) - along : along;
-    const members = [{ model, reversed: false }];
     const prepared = this.prepare(members, rails);
     if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: null };
     if (!network.seat(edge, offset, prepared.straightLdu, this.spot)) {
-      return {
-        kind: "refused",
-        reason: this.tooLong(model.label, prepared.straightLdu),
-        seat: null,
-      };
+      return { kind: "refused", reason: this.tooLong(label, prepared.straightLdu), seat: null };
     }
     const head = { edge: this.spot[SPOT_EDGE] ?? edge, offsetLdu: this.spot[SPOT_OFFSET] ?? 0 };
-    let stood = this.stand(model.label, prepared, rails, head);
+    let stood = this.stand(label, prepared, rails, head);
     if (typeof stood === "string") return { kind: "refused", reason: stood, seat: null };
     if (stood.lengthLdu > prepared.straightLdu) {
       if (!network.seat(edge, offset, stood.lengthLdu, this.spot)) {
-        return { kind: "refused", reason: this.tooLong(model.label, stood.lengthLdu), seat: null };
+        return { kind: "refused", reason: this.tooLong(label, stood.lengthLdu), seat: null };
       }
       const reseated = {
         edge: this.spot[SPOT_EDGE] ?? edge,
         offsetLdu: this.spot[SPOT_OFFSET] ?? 0,
       };
-      stood = this.stand(model.label, prepared, rails, reseated);
+      stood = this.stand(label, prepared, rails, reseated);
       if (typeof stood === "string") return { kind: "refused", reason: stood, seat: null };
     }
-    const holder = this.holderOf(stood.pieces, null);
-    return holder ? this.couple(model, stood, holder, rails) : { kind: "seat", seat: stood };
+    return { kind: "seat", seat: stood };
   }
 
   private couple(model: PlayModel, stood: RailSeat, holder: Parked, rails: RailTrack): RailAim {
@@ -421,7 +494,7 @@ export class RailYard implements IRailYard {
     return { kind: "couple", seat: coupled, holder: holder.handle, end, reversed };
   }
 
-  private runsSameWay(held: RailSeat, standing: RailSeat): boolean | null {
+  runsSameWay(held: RailSeat, standing: RailSeat): boolean | null {
     const run = this.run;
     const other = this.otherRun;
     if (!run || !other) return null;
@@ -510,47 +583,55 @@ export class RailYard implements IRailYard {
     for (const parked of this.parked) {
       const seat = parked.seat;
       if (!seat) continue;
-      for (let v = 0; v < seat.consist.vehicles.length; v++) {
-        const t = this.vehicleHit(seat, seat.boxes, v, ray);
-        if (t < (best?.t ?? Number.POSITIVE_INFINITY)) best = { handle: parked.handle, t };
-      }
+      const t = this.partsHit(seat.solids, ray);
+      if (t < (best?.t ?? Number.POSITIVE_INFINITY)) best = { handle: parked.handle, t };
     }
     return best;
   }
 
-  box(handle: ConsistHandle): WorldBox | null {
-    const parked = this.parked.find((candidate) => candidate.handle === handle);
-    const seat = parked?.seat;
-    if (!parked || !seat) return null;
-    const { boxes } = seat;
-    const out = {
-      minX: Number.POSITIVE_INFINITY,
-      minY: Number.POSITIVE_INFINITY,
-      minZ: Number.POSITIVE_INFINITY,
-      maxX: Number.NEGATIVE_INFINITY,
-      maxY: Number.NEGATIVE_INFINITY,
-      maxZ: Number.NEGATIVE_INFINITY,
-    };
-    for (let v = 0; v < seat.consist.vehicles.length; v++) {
-      const o = v * BOX_FLOATS;
-      const at = v * VEHICLE_POSE_FLOATS;
-      const x = seat.poses[at] ?? 0;
-      const z = seat.poses[at + 1] ?? 0;
-      const c = Math.cos(seat.poses[at + 2] ?? 0);
-      const s = Math.sin(seat.poses[at + 2] ?? 0);
-      const y = this.vehicleY(seat, v);
-      for (let corner = 0; corner < 4; corner++) {
-        const u = boxes[o + (corner & 1 ? 3 : 0)] ?? 0;
-        const w = boxes[o + (corner & 2 ? 5 : 2)] ?? 0;
-        out.minX = Math.min(out.minX, x + c * u - s * w);
-        out.maxX = Math.max(out.maxX, x + c * u - s * w);
-        out.minZ = Math.min(out.minZ, z + s * u + c * w);
-        out.maxZ = Math.max(out.maxZ, z + s * u + c * w);
-      }
-      out.minY = Math.min(out.minY, y + (boxes[o + 1] ?? 0));
-      out.maxY = Math.max(out.maxY, y + (boxes[o + 4] ?? 0));
+  private partsHit(parts: PosedParts, ray: Float64Array): number {
+    const { bounds } = parts;
+    const reach = rayBoxDistance(
+      ray,
+      bounds[0] ?? 0,
+      bounds[1] ?? 0,
+      bounds[2] ?? 0,
+      bounds[3] ?? 0,
+      bounds[4] ?? 0,
+      bounds[5] ?? 0,
+    );
+    if (reach === Number.POSITIVE_INFINITY) return reach;
+    const solids = this.catalog.partSolids();
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let e = 0; e < parts.count; e++) {
+      const at = e * SOLID_MATRIX_FLOATS;
+      if (!rayInPartFrame(parts.matrices, at, ray, this.partRay)) continue;
+      const box = solids.box(parts.partIndex[e] ?? 0);
+      const t = rayBoxDistance(
+        this.partRay,
+        box[0] ?? 0,
+        box[1] ?? 0,
+        box[2] ?? 0,
+        box[3] ?? 0,
+        box[4] ?? 0,
+        box[5] ?? 0,
+      );
+      nearest = Math.min(nearest, t);
     }
-    return out;
+    return nearest;
+  }
+
+  box(handle: ConsistHandle): WorldBox | null {
+    const bounds = this.seatOf(handle)?.solids.bounds;
+    if (!bounds) return null;
+    return {
+      minX: bounds[0] ?? 0,
+      minY: bounds[1] ?? 0,
+      minZ: bounds[2] ?? 0,
+      maxX: bounds[3] ?? 0,
+      maxY: bounds[4] ?? 0,
+      maxZ: bounds[5] ?? 0,
+    };
   }
 
   standingFootprints(): ReadonlyArray<VehicleFootprint> {
@@ -867,39 +948,5 @@ export class RailYard implements IRailYard {
 
   private vehicleY(seat: RailSeat, v: number): number {
     return (this.track?.railTopY ?? 0) - (seat.consist.vehicles[v]?.railTopY ?? 0);
-  }
-
-  private vehicleHit(seat: RailSeat, boxes: Float64Array, v: number, ray: Float64Array): number {
-    const o = v * BOX_FLOATS;
-    const frame = this.vehicleFrame;
-    this.vehicleBase[0] = this.vehicleY(seat, v);
-    writeRigidFrame(seat.poses, v * VEHICLE_POSE_FLOATS, BODY, this.vehicleBase, 0, frame, 0);
-    const px = (ray[RAY_ORIGIN] ?? 0) - (frame[3] ?? 0);
-    const py = (ray[RAY_ORIGIN + 1] ?? 0) - (frame[7] ?? 0);
-    const pz = (ray[RAY_ORIGIN + 2] ?? 0) - (frame[11] ?? 0);
-    const dx = ray[RAY_DIRECTION] ?? 0;
-    const dy = ray[RAY_DIRECTION + 1] ?? 0;
-    const dz = ray[RAY_DIRECTION + 2] ?? 0;
-    const local = (axis: number, x: number, y: number, z: number): number =>
-      (frame[axis] ?? 0) * x + (frame[4 + axis] ?? 0) * y + (frame[8 + axis] ?? 0) * z;
-    const origin = [local(0, px, py, pz), local(1, px, py, pz), local(2, px, py, pz)];
-    const direction = [local(0, dx, dy, dz), local(1, dx, dy, dz), local(2, dx, dy, dz)];
-    let near = 0;
-    let far = Number.POSITIVE_INFINITY;
-    for (let axis = 0; axis < 3; axis++) {
-      const p = origin[axis] ?? 0;
-      const d = direction[axis] ?? 0;
-      const lo = boxes[o + axis] ?? 0;
-      const hi = boxes[o + 3 + axis] ?? 0;
-      if (d === 0) {
-        if (p < lo || p > hi) return Number.POSITIVE_INFINITY;
-        continue;
-      }
-      const a = (lo - p) / d;
-      const b = (hi - p) / d;
-      near = Math.max(near, Math.min(a, b));
-      far = Math.min(far, Math.max(a, b));
-    }
-    return near <= far ? near : Number.POSITIVE_INFINITY;
   }
 }
