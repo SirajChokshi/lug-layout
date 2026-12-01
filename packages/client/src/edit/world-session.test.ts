@@ -800,7 +800,7 @@ describe("imported world names", () => {
     );
   });
 
-  it("names a new world by the same rule, so New after a delete or with a name already used never repeats a stored world's name", async () => {
+  it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
     const { session, repository } = await sessionOnIndexedDb();
     expect(await session.newWorld("")).toBe(true);
     expect(await session.newWorld("")).toBe(true);
@@ -814,7 +814,7 @@ describe("imported world names", () => {
         .view()
         .worlds.map((world) => world.name)
         .toSorted(),
-    ).toEqual(["World 2", "World 3", "World 3 (2)", "World 2 (2)"].toSorted());
+    ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
   });
 });
 

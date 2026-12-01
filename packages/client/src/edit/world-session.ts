@@ -245,12 +245,20 @@ function unusedWorldName(
   return unusedName(name, new Set(worlds.map((world) => world.name)), WORLD_NAME_MAX_LENGTH);
 }
 
+function firstFreeWorldName(worlds: ReadonlyArray<Pick<WorldIndexEntry, "name">>): string {
+  const taken = new Set(worlds.map((world) => world.name));
+  for (let number = 1; ; number++) {
+    const name = `World ${number}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
 export function newWorldName(
   typed: string,
   worlds: ReadonlyArray<Pick<WorldIndexEntry, "name">>,
 ): string {
   const trimmed = typed.trim();
-  return unusedWorldName(trimmed === "" ? `World ${worlds.length + 1}` : trimmed, worlds);
+  return trimmed === "" ? firstFreeWorldName(worlds) : unusedWorldName(trimmed, worlds);
 }
 
 function groupTable(document: WorldDocument): GroupTable {
