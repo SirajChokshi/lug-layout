@@ -290,6 +290,8 @@ export {
   type PlanPlacement,
   type CarriedTrack,
   type ConnectionCheck,
+  type ElementsDescriber,
+  type RealElementsDescription,
   type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,
@@ -312,6 +314,8 @@ export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export {
   FACT_CONNECTIONS,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

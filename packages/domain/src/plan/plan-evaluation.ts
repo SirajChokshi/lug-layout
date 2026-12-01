@@ -3,6 +3,7 @@ import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
+  FACT_NEVER_PRODUCED,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -10,6 +11,7 @@ import {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FACT_UNVERIFIABLE_ELEMENTS,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -28,6 +30,7 @@ import {
   placementIssues,
   regionContext,
   type ConnectionCheck,
+  type ElementsDescriber,
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
@@ -143,12 +146,13 @@ class RegionState {
     track: TrackIssueRows,
     runOf: RunOf,
     connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
   ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion) return this.cached;
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
+      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
     }
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
@@ -172,6 +176,8 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     roadMismatchedCells: facts[at + FACT_ROAD_MISMATCHED] ?? 0,
     unmappedRebrickable: facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0,
+    neverProduced: facts[at + FACT_NEVER_PRODUCED] ?? 0,
+    unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
 }
 
@@ -194,13 +200,15 @@ function placementOf(
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
   connections: ConnectionCheck | null,
+  describe: ElementsDescriber | null,
 ): PlanPlacement {
   const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
+  const ref = rows.refOf(row);
   return {
     key,
-    ref: rows.refOf(row),
+    ref,
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
     carriedTrackUnsupported: rows.unsupported[row] === CARRIED_TRACK_NOT_HELD,
@@ -215,6 +223,7 @@ function placementOf(
         : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
+    realElements: describe === null ? null : describe(ref),
     box: {
       minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
       minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
@@ -267,6 +276,7 @@ export class PlanEvaluation {
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, TrackOutline[]> | null = null;
   private connections: ConnectionCheck | null = null;
+  private describe: ElementsDescriber | null = null;
 
   constructor() {
     this.fit();
@@ -274,6 +284,12 @@ export class PlanEvaluation {
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.connections = connections;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.describe = describe;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
   }
@@ -325,7 +341,13 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf, this.connections);
+    return this.state(region).issueList(
+      this.rows,
+      this.trackIssues,
+      this.runOf,
+      this.connections,
+      this.describe,
+    );
   }
 
   private readonly runOf: RunOf = (row) => {

@@ -80,6 +80,8 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
       roadMismatchedCells: 0,
       unmappedRebrickable: 0,
       unmappedBrickLink: 0,
+      neverProduced: 0,
+      unverifiableElements: 0,
       ...shaped.facts,
     },
   };

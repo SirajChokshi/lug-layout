@@ -25,9 +25,11 @@ import {
   type StudRect,
 } from "./plan-region.ts";
 import {
+  FACT_NEVER_PRODUCED,
   FACT_OVERLAP_SEGMENT,
   FACT_ROAD_MISMATCHED,
   FACT_STRIDE,
+  FACT_UNVERIFIABLE_ELEMENTS,
   type PlacementFacts,
 } from "./plan-facts.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
@@ -62,6 +64,8 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | "realElements"
+  | "realElementsUnverifiable"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"
@@ -102,6 +106,7 @@ export interface PlanPlacement {
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
+  readonly realElements?: RealElementsDescription | null;
 }
 
 export interface CarriedTrack {
@@ -110,6 +115,13 @@ export interface CarriedTrack {
 }
 
 export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
+
+export interface RealElementsDescription {
+  readonly neverProduced: ReadonlyArray<string>;
+  readonly unverifiable: ReadonlyArray<string>;
+}
+
+export type ElementsDescriber = (ref: string) => RealElementsDescription | null;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
@@ -925,6 +937,8 @@ export function placementIssueCount(
   const at = row * FACT_STRIDE;
   if ((facts[at + FACT_OVERLAP_SEGMENT] ?? -1) >= 0) count++;
   if ((facts[at + FACT_ROAD_MISMATCHED] ?? 0) > 0) count++;
+  if ((facts[at + FACT_NEVER_PRODUCED] ?? 0) > 0) count++;
+  if ((facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0) > 0) count++;
   return count;
 }
 
@@ -1454,6 +1468,42 @@ export function placementIssues(
         `${label}'s road doesn't continue into its neighbour on ${cellsText(mismatched)}: the lanes or curbs differ.`,
       ),
     );
+  }
+  realElementsIssues(placement, out);
+}
+
+function pairsText(count: number, was: string, were: string): string {
+  return count === 1
+    ? `1 part and colour pair that ${was}`
+    : `${count} part and colour pairs that ${were}`;
+}
+
+function listedText(pairs: ReadonlyArray<string> | undefined): string {
+  return pairs && pairs.length > 0 ? `: ${pairs.join("; ")}` : "";
+}
+
+function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): void {
+  const { key, label, facts } = placement;
+  const never = facts?.neverProduced ?? 0;
+  if (never > 0) {
+    out.push(
+      issue(
+        "realElements",
+        [key],
+        `${label} uses ${pairsText(never, "was never produced", "were never produced")}${listedText(placement.realElements?.neverProduced)}.`,
+      ),
+    );
+  }
+  const unverifiable = facts?.unverifiableElements ?? 0;
+  if (unverifiable > 0) {
+    out.push({
+      ...issue(
+        "realElementsUnverifiable",
+        [key],
+        `${label} has ${pairsText(unverifiable, "can't be checked against real elements", "can't be checked against real elements")}${listedText(placement.realElements?.unverifiable)}.`,
+      ),
+      severity: "warning",
+    });
   }
 }
 

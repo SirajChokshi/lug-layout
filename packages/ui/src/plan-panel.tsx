@@ -5,9 +5,11 @@ import {
   MM_PER_STUD,
   OBSTACLE_KINDS,
   UNSTATED_OBSTACLE_KIND,
+  REAL_SET_TITLE,
   buildableAsPlanned,
   cmText,
   issueTally,
+  realSetsText,
   issueTallyText,
   lduFromMm,
   lowestFreeTableNumber,
@@ -823,6 +825,8 @@ const PLAN_CHECKS = {
   overlap: "No overlaps",
   roadJoin: "Roads join",
   bomMapping: "Parts have catalog ids",
+  realElements: "Real elements",
+  realElementsUnverifiable: "Real elements checked",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
   trackUnverified: "Track poses verified",
@@ -902,6 +906,7 @@ function PlanChecks({
   const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
+  const realSets = realSetsText(plans.realSets(planId));
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
   const show = (issue: PlanIssue): void => {
     editor.selectPlacements(issue.placements);
@@ -941,6 +946,11 @@ function PlanChecks({
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
+        {realSets !== null && (
+          <li className="plan-note" data-real-sets={plans.realSets(planId).length}>
+            {REAL_SET_TITLE}: {realSets}
           </li>
         )}
       </ul>

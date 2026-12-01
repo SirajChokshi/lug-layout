@@ -1,3 +1,4 @@
+import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -26,6 +27,7 @@ import {
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type ElementsDescriber,
   type LduRect,
   type PlacementKey,
   type PlanChange,
@@ -78,6 +80,14 @@ export interface PlanView {
 
 export type PlanRowSegment = "model" | "track";
 
+export interface PlanRealSet {
+  readonly key: PlacementKey;
+  readonly label: string;
+  readonly realSet: RealSetMatch;
+}
+
+export type RealSetLookup = (ref: string) => RealSetMatch | null;
+
 export interface PlanPlacementsView {
   first(): number;
   next(row: number): number;
@@ -129,6 +139,7 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
@@ -149,6 +160,8 @@ export interface IPlanService {
     train: string,
   ): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
+  describeElementsWith(describe: ElementsDescriber | null): void;
+  realSetsWith(lookup: RealSetLookup | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
   removePlan(planId: string): void;
@@ -321,6 +334,7 @@ export class PlanService implements IPlanService {
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
+  private realSetOf: RealSetLookup | null = null;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -424,6 +438,20 @@ export class PlanService implements IPlanService {
   customParts(planId: string): number {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
+  }
+
+  realSets(planId: string): ReadonlyArray<PlanRealSet> {
+    const lookup = this.realSetOf;
+    if (lookup === null || this.evaluation.unchecked()) return [];
+    const index = this.indexOf(planId);
+    const rows = this.evaluation.rows;
+    const sets: PlanRealSet[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      if (!this.evaluation.isInside(index, row)) continue;
+      const realSet = lookup(rows.refOf(row));
+      if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
+    }
+    return sets;
   }
 
   contains(planId: string, row: number): boolean {
@@ -572,6 +600,18 @@ export class PlanService implements IPlanService {
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.evaluation.resetChanges();
     this.evaluation.checkConnectionsWith(connections);
+    this.afterChange(false);
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.evaluation.resetChanges();
+    this.evaluation.describeElementsWith(describe);
+    this.afterChange(false);
+  }
+
+  realSetsWith(lookup: RealSetLookup | null): void {
+    this.realSetOf = lookup;
+    this.evaluation.resetChanges();
     this.afterChange(false);
   }
 

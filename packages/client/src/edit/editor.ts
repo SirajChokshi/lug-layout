@@ -72,6 +72,7 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  type RealElementsDescription,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -260,6 +261,7 @@ import {
 } from "./cursor-pick.ts";
 import { PlanFacts } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
+import { describeRealElements } from "../plan/real-elements-text.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -5574,10 +5576,26 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       this.facts.mapWith(await this.loader.loadCrosswalk(EDITOR_LOD));
       this.queueFactFlush();
+      if (!(await this.realElements.load())) return;
+      this.facts.checkElementsWith((placeable) => this.realElements.checked(placeable));
+      this.plans.describeElementsWith((ref) => this.describeElements(ref));
+      this.plans.realSetsWith((ref) => this.catalog.realSetOf(ref));
+      this.queueFactFlush();
     } catch (error) {
       this.mappingRequested = false;
       this.update({ catalogError: `part mappings can't be read: ${errorText(error)}` });
     }
+  }
+
+  private describeElements(ref: string): RealElementsDescription | null {
+    const placeable = this.catalog.placeables()[this.catalog.refs().indexOf(ref)];
+    const result = placeable ? this.realElements.checked(placeable) : null;
+    if (!result) return null;
+    return describeRealElements(
+      result,
+      (code) => this.realElements.colorName(code),
+      this.catalog.realSetOf(ref),
+    );
   }
 
   private showGuides(): void {
