@@ -19,6 +19,7 @@ import type {
   LdrawHeader,
   LibraryFiles,
   LooseGeometry,
+  ModelLsynth,
   ModelRead,
   PartOutcome,
   PlacementBakeRequest,
@@ -56,7 +57,6 @@ import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirr
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
-import { lsynthElementLines, lsynthInstances, type LsynthElementLine } from "./lsynth.ts";
 import { TimeSpent } from "./time-spent.ts";
 import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import {
@@ -619,7 +619,7 @@ export class ModelImportEngine {
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
     const lsynth = lsynthElementLines(
-      lsynthInstances(job.text, read),
+      read.lsynth,
       (instance) => drawnPartId(read, custom.parts, assembled.drawn, instance),
       read.instanceColor,
     );
@@ -1412,6 +1412,63 @@ function isDrawable(
   part: PartResolution,
 ): part is Extract<PartResolution, { kind: "bundle" | "compiled" | "custom" }> {
   return part.kind === "bundle" || part.kind === "compiled" || part.kind === "custom";
+}
+
+export interface LsynthSegment {
+  readonly partId: string;
+  readonly ldrawColor: number;
+  readonly instances: number;
+}
+
+export interface LsynthElementLine {
+  readonly label: string;
+  readonly ldrawColor: number;
+  readonly count: number;
+  readonly segments: ReadonlyArray<LsynthSegment>;
+}
+
+const NO_LSYNTH_ELEMENT = -1;
+const INHERIT_COLOR = 16;
+
+function lsynthElementLines(
+  read: ModelLsynth,
+  partIdOf: (instance: number) => string | null,
+  colors: ArrayLike<number>,
+): ReadonlyArray<LsynthElementLine> {
+  const segments = read.labels.map(() => new Map<string, LsynthSegment>());
+  read.instanceElement.forEach((element, instance) => {
+    const partId = element === NO_LSYNTH_ELEMENT ? null : partIdOf(instance);
+    const tally = segments[element];
+    if (partId === null || tally === undefined) return;
+    const ldrawColor = colors[instance] ?? INHERIT_COLOR;
+    const key = `${partId}\u0000${ldrawColor}`;
+    tally.set(key, { partId, ldrawColor, instances: (tally.get(key)?.instances ?? 0) + 1 });
+  });
+  const lines = new Map<string, LsynthElementLine>();
+  read.labels.forEach((label, element) => {
+    const drawn = [...(segments[element]?.values() ?? [])];
+    const ldrawColor = read.colors[element] ?? INHERIT_COLOR;
+    if (drawn.length === 0) return;
+    const key = `${label}\u0000${ldrawColor}`;
+    const merged = new Map(
+      (lines.get(key)?.segments ?? []).map((segment) => [
+        `${segment.partId}\u0000${segment.ldrawColor}`,
+        segment,
+      ]),
+    );
+    for (const segment of drawn) {
+      const at = `${segment.partId}\u0000${segment.ldrawColor}`;
+      const before = merged.get(at)?.instances ?? 0;
+      merged.set(at, { ...segment, instances: before + segment.instances });
+    }
+    lines.set(key, {
+      label,
+      ldrawColor,
+      count: (lines.get(key)?.count ?? 0) + 1,
+      segments: [...merged.values()],
+    });
+  });
+  return [...lines.values()];
 }
 
 function drawnPartId(

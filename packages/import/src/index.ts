@@ -61,7 +61,6 @@ export {
 } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 export { layoutParts, type LayoutPart } from "./layout-parts.ts";
-export type { LsynthElementLine, LsynthSegment } from "./lsynth.ts";
 export {
   bundlePartId,
   ModelImportEngine,
@@ -73,6 +72,8 @@ export {
   type ImportJob,
   type ImportReport,
   type ImportTimings,
+  type LsynthElementLine,
+  type LsynthSegment,
   type ModelBake,
   type PlacedImport,
   type PlacementBake,
