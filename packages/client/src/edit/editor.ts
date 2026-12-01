@@ -225,6 +225,7 @@ import {
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
+  type MovedTrackPiece,
   type TrackDrawing,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -419,6 +420,7 @@ export type GestureView =
       readonly dx: number;
       readonly dz: number;
       readonly refusal: string | null;
+      readonly opensJoins: number;
     } & SelectionTally);
 
 export interface RailTrainView {
@@ -6174,7 +6176,32 @@ export class Editor implements IEditor, IEditedWorld {
       trains: 0,
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
+      opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
     };
+  }
+
+  private opensJoins(held: HeldGroup, placement: GroupPlacement): number {
+    const track = this.trackWorld.drawing();
+    if (!track || placement.refusal !== null) return 0;
+    const moved: MovedTrackPiece[] = [];
+    held.pieces.forEach(({ index, piece, yPlates, rise }, member) => {
+      const pose = placement.piecePoses[member];
+      if (index !== null && pose) moved.push({ catalogIndex: piece, pose, yPlates, rise });
+    });
+    held.models.forEach(({ model, placeable }, member) => {
+      const target = placement.modelPoses[member];
+      const carried = model === null ? null : this.trackWorld.modelTrack(placeable);
+      const frame = target && carried ? latticeFrame(target.x, target.z, target.rot) : null;
+      if (!target || !carried || !frame) return;
+      for (const { catalogIndex, placement: pose, yPlates } of heldPieces(
+        carried,
+        frame,
+        target.yPlates,
+      )) {
+        moved.push({ catalogIndex, pose, yPlates, rise: 0 });
+      }
+    });
+    return track.opensJoins(held.trackSkip.moving, moved);
   }
 
   private moves(held: HeldGroup, placement: GroupPlacement): boolean {
