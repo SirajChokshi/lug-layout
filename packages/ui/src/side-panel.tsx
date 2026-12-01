@@ -44,13 +44,16 @@ export function SidePanel({
   const open = !compact || side !== false;
   useEffect(() => {
     if (body === null || open) return;
-    const unfoldOnOpen = (event: Event) => {
-      if (event.target instanceof HTMLDetailsElement && event.target.open) {
-        panels.setOpen("side", true);
-      }
+    const unfoldFromHeading = (event: MouseEvent) => {
+      const heading = event.target instanceof Element ? event.target.closest("summary") : null;
+      const section = heading?.parentElement;
+      if (!(section instanceof HTMLDetailsElement)) return;
+      event.preventDefault();
+      section.open = true;
+      panels.setOpen("side", true);
     };
-    body.addEventListener("toggle", unfoldOnOpen, true);
-    return () => body.removeEventListener("toggle", unfoldOnOpen, true);
+    body.addEventListener("click", unfoldFromHeading, true);
+    return () => body.removeEventListener("click", unfoldFromHeading, true);
   }, [body, open, panels]);
   return (
     <div
