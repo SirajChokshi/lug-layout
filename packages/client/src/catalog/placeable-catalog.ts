@@ -20,6 +20,7 @@ import type {
   LayoutPart,
   ModelBake,
   PlacedImport,
+  PlacementBake,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -175,6 +176,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
+  vehicleIssue(placeable: Placeable): string | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null;
@@ -392,6 +394,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
+  private readonly vehicleIssues = new Map<string, string>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
@@ -789,6 +792,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     const added = await this.addPlaceable(file, placedModel(first), first, await label);
+    this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
       item: added.slot.view,
@@ -832,6 +836,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
     const added = await this.addPlaceable(file, model, result, label);
+    this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.customPartsById.set(added.placeable.id, customPartCredits(result.report));
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
@@ -965,6 +970,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   playModel(placeable: Placeable): PlayModel | null {
     return this.playModels.get(placeable.id) ?? null;
+  }
+
+  vehicleIssue(placeable: Placeable): string | null {
+    return this.vehicleIssues.get(placeable.id) ?? null;
+  }
+
+  private noteVehicleIssue(placeable: Placeable, bake: Pick<PlacementBake, "vehicleIssue">): void {
+    if (bake.vehicleIssue !== null) this.vehicleIssues.set(placeable.id, bake.vehicleIssue);
   }
 
   partSolids(): IPartSolids {

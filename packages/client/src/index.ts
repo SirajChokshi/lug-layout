@@ -78,6 +78,7 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
+  NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,

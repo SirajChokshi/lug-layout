@@ -525,6 +525,13 @@ export type ModelImportStatus =
   | "refused"
   | "held";
 
+export interface NotRunningModelView {
+  readonly item: string;
+  readonly label: string;
+  readonly reason: string;
+  readonly placed: number;
+}
+
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
@@ -579,6 +586,8 @@ export interface EditorSnapshot
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
   readonly queuedPlacement: QueuedPlacement | null;
   readonly trains: ReadonlyArray<RailTrainView>;
+  readonly notRunning: ReadonlyArray<NotRunningModelView>;
+  readonly heldVehicleIssue: string | null;
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
@@ -1563,6 +1572,8 @@ export class Editor implements IEditor, IEditedWorld {
     connectorGaps: [],
     queuedPlacement: null,
     trains: [],
+    notRunning: [],
+    heldVehicleIssue: null,
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
@@ -1769,6 +1780,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
     built: (variant, held) => {
@@ -2836,14 +2848,25 @@ export class Editor implements IEditor, IEditedWorld {
       this.active = null;
       this.select([]);
       if (this.state.mode !== "track") this.trackWorld.setObstacles();
-      this.update({ mode: "track", activeItem: id, pendingItem: null, ...this.tracks.view() });
+      this.update({
+        mode: "track",
+        activeItem: id,
+        pendingItem: null,
+        heldVehicleIssue: null,
+        ...this.tracks.view(),
+      });
       this.showHeldPiece();
       this.repaintTrackPreview();
       return;
     }
     if (this.state.mode === "track") {
       this.tracks.drop();
-      this.update({ mode: "select", activeItem: null, ...this.tracks.view() });
+      this.update({
+        mode: "select",
+        activeItem: null,
+        heldVehicleIssue: null,
+        ...this.tracks.view(),
+      });
       if (id === null) return;
     }
     const refId = id === null ? null : this.catalog.itemRefId(id);
@@ -2853,7 +2876,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (id === null && this.state.pendingItem !== null) {
-      this.update({ mode: "select", activeItem: null, pendingItem: null });
+      this.update({ mode: "select", activeItem: null, pendingItem: null, heldVehicleIssue: null });
     }
     if (id === null && !this.active) {
       this.select([]);
@@ -2881,6 +2904,7 @@ export class Editor implements IEditor, IEditedWorld {
       mode: placeable ? "place" : "select",
       activeItem: placeable?.id ?? null,
       pendingItem: null,
+      heldVehicleIssue: placeable ? this.catalog.vehicleIssue(placeable) : null,
       snap,
       ghostRot: this.placeRot,
       connectorGaps: placeable
@@ -2899,6 +2923,7 @@ export class Editor implements IEditor, IEditedWorld {
       mode: "place",
       activeItem: id,
       pendingItem: id,
+      heldVehicleIssue: null,
       snap: null,
       ghostRot: this.placeRot,
       connectorGaps: [],
@@ -4707,7 +4732,26 @@ export class Editor implements IEditor, IEditedWorld {
         label: this.trainLabelOf(handle.pose),
         onRails: onRails.has(handle),
       })),
+      notRunning: this.notRunningModels(),
     });
+  }
+
+  private notRunningModels(): ReadonlyArray<NotRunningModelView> {
+    if (this.notRunningAt === this.placed.version) return this.state.notRunning;
+    this.notRunningAt = this.placed.version;
+    const byItem = new Map<string, NotRunningModelView>();
+    for (const { placeable } of this.placed.models()) {
+      const reason = this.catalog.vehicleIssue(placeable);
+      if (reason === null) continue;
+      const known = byItem.get(placeable.id);
+      byItem.set(placeable.id, {
+        item: placeable.id,
+        label: placeable.label,
+        reason,
+        placed: (known?.placed ?? 0) + 1,
+      });
+    }
+    return [...byItem.values()];
   }
 
   private showMarkers(): void {
@@ -4741,7 +4785,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.status !== "ready") return;
     this.chooseItem(null);
     this.select([]);
-    this.update({ mode: "measure", activeItem: null });
+    this.update({ mode: "measure", activeItem: null, heldVehicleIssue: null });
   }
 
   setTableTool(on: boolean): void {
@@ -4756,7 +4800,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.chooseItem(null);
     this.select([]);
     this.tables?.planChanged();
-    this.update({ mode: "table", activeItem: null });
+    this.update({ mode: "table", activeItem: null, heldVehicleIssue: null });
     this.showGuides();
   }
 
@@ -4803,7 +4847,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.select([]);
     }
     this.notes.setTool(tool);
-    this.update({ mode: tool, activeItem: null });
+    this.update({ mode: tool, activeItem: null, heldVehicleIssue: null });
     if (this.hovering) this.notes.hover(this.notePointer(this.pointerNdcX, this.pointerNdcY));
   }
 
