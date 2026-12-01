@@ -889,7 +889,7 @@ describe("kits", () => {
     expect({ withNotes, notesError }).toEqual({
       withNotes: false,
       notesError:
-        "adding the kit failed: a kit holds parts and track only, and the file also holds trains or notes",
+        "adding the kit failed: a kit holds parts and track only, and the file also holds notes",
     });
     expect(added.map(({ name, library }) => [name, library])).toEqual([
       ["Show", "club"],
