@@ -787,6 +787,25 @@ export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
 
+function runRoot(runs: Int32Array, piece: number): number {
+  let root = piece;
+  while ((runs[root] ?? root) !== root) root = runs[root] ?? root;
+  let at = piece;
+  while (at !== root) {
+    const next = runs[at] ?? root;
+    runs[at] = root;
+    at = next;
+  }
+  return root;
+}
+
+function joinRuns(runs: Int32Array, a: number, b: number): void {
+  const first = runRoot(runs, a);
+  const second = runRoot(runs, b);
+  if (first < second) runs[second] = first;
+  else if (second < first) runs[first] = second;
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -3602,6 +3621,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.addPartRows(rows, TRACK_UNIDENTIFIED, carrier.unidentified, carrier.model);
     }
     this.addLaidUnverifiedRows(rows);
+    this.writeRuns(delta);
+  }
+
+  private writeRuns(delta: PlanDelta): void {
+    const laid = this.layout.count;
+    const runs = delta.writeTrackRuns(laid);
+    for (let p = 0; p < laid; p++) runs[p] = p;
+    const { endStart, endPlacement, endPartner } = this.graph;
+    for (let p = 0; p < laid; p++) {
+      const last = endStart[p + 1] ?? 0;
+      for (let end = endStart[p] ?? 0; end < last; end++) {
+        const partner = endPartner[end] ?? NO_END;
+        const other = partner === NO_END ? p : (endPlacement[partner] ?? p);
+        if (other < laid) joinRuns(runs, p, other);
+      }
+    }
+    for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
   }
 
   private addReversingRows(rows: TrackIssueRows): void {

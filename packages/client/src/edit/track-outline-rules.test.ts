@@ -97,17 +97,22 @@ function planOf(
   return { plans, planId };
 }
 
-function laidIn(
+interface LaidPlan {
+  readonly plans: IPlanService;
+  readonly planId: string;
+  readonly drawing: TrackDrawing;
+}
+
+function piecesLaidIn(
   tables: ReadonlyArray<LduTable>,
-  start: Pose16,
-  partIds: ReadonlyArray<string>,
+  pieces: ReadonlyArray<readonly [string, Pose16]>,
   overhangMm = 0,
-): { readonly plans: IPlanService; readonly planId: string; readonly drawing: TrackDrawing } {
+): LaidPlan {
   const { plans, planId } = planOf(tables, overhangMm);
   const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
   const change = {
     lift: [],
-    lay: chainedPoses(bundle, start, partIds).map(([partId, pose], index) => ({
+    lay: pieces.map(([partId, pose], index) => ({
       index,
       piece: bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)),
       pose,
@@ -122,6 +127,15 @@ function laidIn(
   writeTrackChange(delta, drawing, change);
   plans.apply(delta);
   return { plans, planId, drawing };
+}
+
+function laidIn(
+  tables: ReadonlyArray<LduTable>,
+  start: Pose16,
+  partIds: ReadonlyArray<string>,
+  overhangMm = 0,
+): LaidPlan {
+  return piecesLaidIn(tables, chainedPoses(bundle, start, partIds), overhangMm);
 }
 
 function outlineRows(plan: { plans: IPlanService; planId: string }): ReadonlyArray<string> {
@@ -139,8 +153,12 @@ const EIGHT_EITHER_WAY = 'Move it 8 studs toward "A" or 8 toward "B" to put a jo
 const NO_END_FACES_ACROSS =
   "None of its ends faces across the seam, so no move puts a joint on it.";
 
+function acrossTables(label: string, tables: string, move: string): string {
+  return `trackSeam: ${label} stands across the seam between tables ${tables}; a seam must fall between placements. ${move}`;
+}
+
 function across(label: string, move: string): string {
-  return `trackSeam: ${label} stands across the seam ${ACROSS_THE_SEAM} ${move}`;
+  return acrossTables(label, '"A" and "B"', move);
 }
 
 describe("track across the seam between two abutting tables, from each piece's outline and its exact ends", () => {
@@ -179,6 +197,19 @@ describe("track across the seam between two abutting tables, from each piece's o
 
 function straightsFrom(x: bigint): ReadonlyArray<string> {
   return outlineRows(laidIn(ABUTTING, studPose(x, 50n, EAST), [STRAIGHT, STRAIGHT, STRAIGHT]));
+}
+
+const ELEVEN_STRAIGHTS: ReadonlyArray<string> = Array.from({ length: 11 }, () => STRAIGHT);
+
+function threeTablesFrom(widthLdu: number, x: bigint): ReadonlyArray<string> {
+  const tables = ["A", "B", "C"].map((name, i) => ({
+    name,
+    minX: i * widthLdu,
+    minZ: 0,
+    maxX: (i + 1) * widthLdu,
+    maxZ: 2000,
+  }));
+  return outlineRows(laidIn(tables, studPose(x, 50n, EAST), ELEVEN_STRAIGHTS));
 }
 
 describe("how far track across a seam must move to put a joint on it, from its ends' exact poses", () => {
@@ -221,6 +252,65 @@ describe("how far track across a seam must move to put a joint on it, from its e
         across(
           "Train Track 9V Straight #6",
           "Its ends are off the stud grid, so no move puts a joint on the seam.",
+        ),
+      ],
+    ]);
+  });
+
+  it("one run across two seams 150 studs apart: no single move puts its 16-stud joints on both, so neither row offers a move", () => {
+    const apart =
+      "No single move puts a joint on both seams it crosses: they are 150 studs apart, and its joints are 16 studs apart.";
+    expect(threeTablesFrom(3000, 141n)).toEqual([
+      acrossTables("Train Track 9V Straight #1", '"A" and "B"', apart),
+      acrossTables("Train Track 9V Straight #10", '"B" and "C"', apart),
+    ]);
+  });
+
+  it("one run across two seams 160 studs apart: both rows offer the same move, and laid either distance over it is clear of both", () => {
+    expect([
+      threeTablesFrom(3200, 157n),
+      threeTablesFrom(3200, 160n),
+      threeTablesFrom(3200, 144n),
+    ]).toEqual([
+      [
+        acrossTables(
+          "Train Track 9V Straight #1",
+          '"A" and "B"',
+          'Move it 3 studs toward "B" or 13 toward "A" to put a joint on the seam.',
+        ),
+        acrossTables(
+          "Train Track 9V Straight #11",
+          '"B" and "C"',
+          'Move it 3 studs toward "C" or 13 toward "B" to put a joint on the seam.',
+        ),
+      ],
+      [],
+      [],
+    ]);
+  });
+
+  it("a run that takes in track it wasn't joined to is judged again, though none of its rows changed", () => {
+    const plan = piecesLaidIn(
+      [
+        { name: "A", minX: 0, minZ: 0, maxX: SEAM_LDU, maxZ: 2000 },
+        { name: "B", minX: SEAM_LDU, minZ: 0, maxX: 2900, maxZ: 2000 },
+        { name: "C", minX: 2900, minZ: 0, maxX: 4000, maxZ: 2000 },
+      ],
+      [
+        [STRAIGHT, studPose(SEAM_STUDS - 8n, 50n, EAST)],
+        [STRAIGHT, studPose(SEAM_STUDS + 24n, 50n, EAST)],
+      ],
+    );
+    const apart = outlineRows(plan);
+    const joined = new PlanDelta();
+    joined.writeTrackRuns(2).set([0, 0]);
+    plan.plans.apply(joined);
+    expect([apart, outlineRows(plan)]).toEqual([
+      [across("Train Track 9V Straight #1", EIGHT_EITHER_WAY)],
+      [
+        across(
+          "Train Track 9V Straight #1",
+          'Move it 8 studs toward "A" to put a joint on the seam.',
         ),
       ],
     ]);
@@ -385,7 +475,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     expect(outlineRows(plan)).toEqual([carriedAcross(EIGHT_EITHER_WAY)]);
   });
 
-  it("the model moves as a whole: with a second run's joints in step it can move either way, and with them 4 studs out of step no move puts a joint of both on the seam", () => {
+  it("the model moves as a whole: with a second run's joints in step it can move 8 either way, and with them 4 studs out of step only far enough to take one run wholly off the seam", () => {
     const track = [STRAIGHT, STRAIGHT, STRAIGHT];
     const model = { label: "my-run.ldr", start: studPose(SEAM_STUDS - 24n, 50n, EAST), track };
     const besideFrom = (x: bigint) =>
@@ -394,7 +484,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       );
     expect([besideFrom(SEAM_STUDS - 24n), besideFrom(SEAM_STUDS - 28n)]).toEqual([
       [carriedAcross(EIGHT_EITHER_WAY)],
-      [carriedAcross("No move puts a joint on the seam.")],
+      [carriedAcross('Move it 24 studs toward "A" or 28 toward "B" to put a joint on the seam.')],
     ]);
   });
 
