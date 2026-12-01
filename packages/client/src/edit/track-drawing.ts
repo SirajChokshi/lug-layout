@@ -26,12 +26,14 @@ import {
   TRACK_OPEN_END,
   TRACK_REVERSING,
   TRACK_SEGMENT,
+  TRACK_SIDING_END,
   TRACK_UNIDENTIFIED,
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TRACK_LAID_UNVERIFIED,
   NO_REVERSING_SECTIONS,
   ReversingSectionFinder,
+  SidingEndFinder,
   type PlanDelta,
   type ReversingSections,
   type TrackIssueRows,
@@ -855,6 +857,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly reversing = new ReversingSectionFinder();
   private reversingGraph: TrackGraph | null = null;
   private reversingSections: ReversingSections = NO_REVERSING_SECTIONS;
+  private readonly sidings = new SidingEndFinder();
+  private sidingsGraph: TrackGraph | null = null;
+  private sidingEnds: Uint8Array = new Uint8Array(0);
   private laidStart: Pose16 | null = null;
   private laidMoves: ReadonlyArray<TrackMove> | null = null;
   private lastLaid: LaidRunEnd | null = null;
@@ -3344,10 +3349,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const rows = delta.writeTrackIssues();
     const graph = this.graph;
     const failed = this.markFailedEnds();
+    const sidings = this.sidingEndsOfGraph();
     for (let k = 0; k < graph.openEnds.length; k++) {
       const end = graph.openEnds[k] ?? 0;
       if (failed[end] === 1) continue;
-      const issue = rows.add(TRACK_OPEN_END, "", "");
+      const issue = rows.add(sidings[end] === 1 ? TRACK_SIDING_END : TRACK_OPEN_END, "", "");
       rows.x[issue] = graph.endXLdu[end] ?? 0;
       rows.z[issue] = graph.endZLdu[end] ?? 0;
       this.addEndOwner(rows, issue, graph.endPlacement[end] ?? 0);
@@ -3395,6 +3401,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.addEndOwner(rows, issue, sections.placements[k] ?? 0);
       }
     }
+  }
+
+  private sidingEndsOfGraph(): Uint8Array {
+    if (this.sidingsGraph !== this.graph) {
+      this.sidingsGraph = this.graph;
+      this.sidingEnds = this.sidings.find(this.graph);
+    }
+    return this.sidingEnds;
   }
 
   private reversingSectionsOfGraph(): ReversingSections {

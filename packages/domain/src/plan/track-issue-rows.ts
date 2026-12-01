@@ -9,6 +9,7 @@ export const TRACK_UNVERIFIED = 2;
 export const TRACK_UNIDENTIFIED = 3;
 export const TRACK_LAID_UNVERIFIED = 4;
 export const TRACK_REVERSING = 5;
+export const TRACK_SIDING_END = 6;
 
 const NO_HEADING_OFFSET = -1;
 const INITIAL_ISSUES = 8;
@@ -250,6 +251,14 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         severity: "error",
         placements,
         message: `Open end at ${at} on ${listed(names)}`,
+        ...fit,
+      };
+    case TRACK_SIDING_END:
+      return {
+        rule: "trackOpenEnd",
+        severity: "warning",
+        placements,
+        message: `Dead-end siding at ${at} on ${listed(names)}`,
         ...fit,
       };
     case TRACK_UNJOINED_ENDS:

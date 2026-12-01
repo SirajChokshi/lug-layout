@@ -614,3 +614,90 @@ it("warns once about a user's own model that holds a whole balloon loop, naming 
     },
   ]);
 });
+
+function connectorEnd(partId: string, pose: Pose16, connector: number): Pose16 {
+  const local = catalogPieceOf(bundle, partId).connectors[connector]?.pose;
+  if (!local) throw new Error(`${partId} has no connector ${connector}`);
+  return composePose16(pose, local);
+}
+
+function planAtEnd(end: Pose16): string {
+  const studs = zeta16ToStuds(end.position);
+  return planAt(MODEL_AT.x + studs.x * STUD_LDU, MODEL_AT.z + studs.z * STUD_LDU);
+}
+
+it("warns, rather than errs, at the end of a dead-end siding a train can run into from a user's own loop, and keeps an open end an error where a train only reaches it by reversing or the loop has a gap", () => {
+  const BRANCH = 2;
+  const loopOf = (straights: number) =>
+    chainedPoses(bundle, studPose(0n, 0n, 0), [
+      RIGHT_SWITCH,
+      ...Array<string>(HALF_TURN_CURVES).fill(CURVE),
+      ...Array<string>(straights).fill(STRAIGHT),
+      ...Array<string>(HALF_TURN_CURVES).fill(CURVE),
+    ]);
+  const checked = (label: string, loop: ReadonlyArray<readonly [string, Pose16]>) => {
+    const [, switchPose] = loop[0] ?? [RIGHT_SWITCH, studPose(0n, 0n, 0)];
+    const stub = entryOnto(connectorEnd(RIGHT_SWITCH, switchPose, BRANCH), STRAIGHT);
+    const at = room();
+    place(at, userModel(label, [...loop, [STRAIGHT, stub]]));
+    return {
+      issues: at.plans
+        .issues(at.planId)
+        .filter((issue) => issue.rule === "trackOpenEnd")
+        .map((issue) => [issue.severity, issue.message])
+        .toSorted(),
+      stubEnd: planAtEnd(connectorEnd(STRAIGHT, stub, 1)),
+    };
+  };
+  const yard = checked("My loop with a siding", loopOf(2));
+  const loop = loopOf(2);
+  const [, switchPose] = loop[0] ?? [RIGHT_SWITCH, studPose(0n, 0n, 0)];
+  const turned = catalogPieceOf(bundle, RIGHT_SWITCH).connectors[1]?.pose;
+  if (!turned) throw new Error(`${RIGHT_SWITCH} has no straight leg`);
+  const second = attachPose16(turned, connectorEnd(RIGHT_SWITCH, switchPose, BRANCH));
+  const forward = entryOnto(connectorEnd(RIGHT_SWITCH, second, 0), STRAIGHT);
+  const reversing = entryOnto(connectorEnd(RIGHT_SWITCH, second, BRANCH), STRAIGHT);
+  const kickbackAt = room();
+  place(
+    kickbackAt,
+    userModel("My loop with a kickback", [
+      ...loop,
+      [RIGHT_SWITCH, second],
+      [STRAIGHT, forward],
+      [STRAIGHT, reversing],
+    ]),
+  );
+  const kickback = kickbackAt.plans
+    .issues(kickbackAt.planId)
+    .filter((issue) => issue.rule === "trackOpenEnd")
+    .map((issue) => [issue.severity, issue.message])
+    .toSorted();
+  const kickbackOn = `on My loop with a kickback ${MODEL_LABEL_AT}`;
+  const brokenLoop = loopOf(1);
+  const broken = checked("My broken loop with a siding", brokenLoop);
+  const [lastPart, lastPose] = brokenLoop.at(-1) ?? [CURVE, studPose(0n, 0n, 0)];
+  const brokenOn = `on My broken loop with a siding ${MODEL_LABEL_AT}`;
+
+  expect(yard.issues).toEqual([
+    ["warning", `Dead-end siding at ${yard.stubEnd} on My loop with a siding ${MODEL_LABEL_AT}`],
+  ]);
+  expect(kickback).toEqual(
+    [
+      [
+        "warning",
+        `Dead-end siding at ${planAtEnd(connectorEnd(STRAIGHT, forward, 1))} ${kickbackOn}`,
+      ],
+      ["error", `Open end at ${planAtEnd(connectorEnd(STRAIGHT, reversing, 1))} ${kickbackOn}`],
+    ].toSorted(),
+  );
+  expect(broken.issues).toEqual(
+    [
+      ["error", `Open end at ${planAtEnd(connectorEnd(lastPart, lastPose, 1))} ${brokenOn}`],
+      [
+        "error",
+        `Open end at ${planAtEnd(connectorEnd(RIGHT_SWITCH, studPose(0n, 0n, 0), 0))} ${brokenOn}`,
+      ],
+      ["error", `Open end at ${broken.stubEnd} ${brokenOn}`],
+    ].toSorted(),
+  );
+});
