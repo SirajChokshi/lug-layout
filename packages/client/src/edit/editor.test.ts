@@ -188,6 +188,7 @@ import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
+import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -995,7 +996,7 @@ it("sets a train held where both legs of a switch still reach under the cursor, 
   const setStraight = await legsWith({ x: branch.xLdu - SHORT_OF_A_LEG_END_LDU, z: branch.zLdu });
   const lever = editor.snapshot().track?.switches[0];
   if (!lever) throw new Error("the laid switch has no lever");
-  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
   const setBranching = await legsWith({
     x: straight.xLdu - SHORT_OF_A_LEG_END_LDU,
     z: straight.zLdu,
@@ -1338,7 +1339,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
 
   expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
-    `10017-1 Hopper Wagon (2001) + ${LOCOMOTIVE_LABEL}`,
+    "10017-1 Hopper Wagon + 1",
   ]);
   const expected = {
     models: [LOCOMOTIVE_LABEL, "10017-1 Hopper Wagon (2001)"],
@@ -4996,6 +4997,56 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   return editor.snapshot().selection?.primary ?? null;
 }
 
+function throwSwitchAt(editor: IEditor, backend: AimedBackend, x: number, z: number): void {
+  selectAt(editor, backend, x, z);
+  editor.throwSelectedSwitches(0);
+}
+
+it("selects a switch's run on a double-click in select mode without throwing it or adding an undo step, and throws the selected switch from the Throw action, one undo step that undo sets back", async () => {
+  const { editor, backend } = await startEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  const state = () => {
+    const { track, history, selection } = editor.snapshot();
+    return {
+      lever: track?.switches[0]?.lever,
+      undoLabel: history.undoLabel,
+      undoDepth: history.undoDepth,
+      selected: selection?.members.length ?? 0,
+    };
+  };
+
+  const laid = state();
+  backend.aim(lever.xLdu, lever.zLdu);
+  editor.click(0, 0, 0);
+  editor.click(0, 0, 0);
+  editor.selectTrackPath(0, 0, "run");
+  const doubleClicked = state();
+  expect(doubleClicked).toEqual({ ...laid, selected: editor.snapshot().track?.pieces });
+  editor.throwSelectedSwitches(0);
+  const thrown = state();
+  editor.undo(0);
+  const undone = state();
+
+  expect({ thrown, undone }).toEqual({
+    thrown: {
+      lever: "branching",
+      undoLabel: "throw switch",
+      undoDepth: laid.undoDepth + 1,
+      selected: doubleClicked.selected,
+    },
+    undone: doubleClicked,
+  });
+}, 120_000);
+
 function turnOutcome(editor: IEditor, direction: 1 | -1) {
   editor.rotate(0, direction);
   const { selection, selectionRefusal, lastRefusal } = editor.snapshot();
@@ -5287,7 +5338,7 @@ it("undoes and redoes model and track edits in the order they happened, each tra
   const lever = editor.snapshot().track?.switches[0];
   if (!lever) throw new Error("the laid switch has no lever");
   const drawnBeforeThrow = drawnChunks(backend);
-  selectAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
   const drawnAfterThrow = drawnChunks(backend);
   record();
   await place(BASEPLATE, 64 * STUD, 0);
@@ -5422,7 +5473,7 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
     () => {
       const lever = editor.snapshot().track?.switches[0];
       if (!lever) throw new Error("the laid switch has no lever");
-      selectAt(editor, backend, lever.xLdu, lever.zLdu);
+      throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
     },
   ];
   const committed = gestures.map((gesture, i) => {
@@ -5862,6 +5913,7 @@ function importReport(
     refusedConnectorRecords: [],
     bakeRounds: 1,
     bakeIssue,
+    vehicleIssue: null,
     bakeHelpersFailed: 0,
     glyphFromCache: false,
     fetched: { requests: 0, found: 0, notFound: 0, bytes: 0 },
@@ -6641,6 +6693,40 @@ it("marks the held model's plan outline where its own exposed level connectors r
       "pin at 340, 120 facing 1, 0",
     ],
     inner: [],
+  });
+}, 120_000);
+
+const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
+  "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+  ...[-200, 0, 200].flatMap((x) => [
+    `1 0 ${x} -63 0 1 0 0 0 1 0 0 0 1 4092a.dat`,
+    `1 0 ${x - 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+    `1 0 ${x + 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+  ]),
+]);
+const THREE_BOGIES_REFUSED =
+  "a vehicle in it rides on 3 bogies and no fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies";
+
+it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const wagon = await importUserFile(editor, "my-three-bogie-wagon.ldr", MY_THREE_BOGIE_WAGON);
+  const reported = editor.snapshot().modelImport?.report?.vehicleIssue;
+  await chosen(editor, wagon);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const held = (placementFeedback(editor.snapshot())?.lines ?? [])
+    .filter((placementLine) => placementLine.kind === "rails")
+    .map(lineText);
+  editor.click(0, 0, 0);
+  await chosen(editor, null);
+
+  expect({ reported, held, notRunning: editor.snapshot().notRunning }).toEqual({
+    reported: THREE_BOGIES_REFUSED,
+    held: [`Won't run on the rails: ${THREE_BOGIES_REFUSED}`],
+    notRunning: [
+      { item: wagon, label: "my-three-bogie-wagon.ldr", reason: THREE_BOGIES_REFUSED, placed: 1 },
+    ],
   });
 }, 120_000);
 

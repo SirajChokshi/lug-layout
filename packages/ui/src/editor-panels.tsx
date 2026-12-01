@@ -767,6 +767,11 @@ export function SelectionPanel({
         <button type="button" {...action("focus")}>
           Frame <kbd>{shortcutText("focus")}</kbd>
         </button>
+        {members.some((member) => member.kind === "track" && member.lever !== null) && (
+          <button type="button" data-action="throw-switch" {...action("throw-switch")}>
+            Throw
+          </button>
+        )}
         <button type="button" className="selection-delete" {...action("delete")}>
           Delete
         </button>
