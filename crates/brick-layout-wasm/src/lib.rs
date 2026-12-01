@@ -1,8 +1,8 @@
-mod registered;
 mod state;
 
 use std::cell::RefCell;
 
+use brick_layout::LayoutPlugins;
 use state::State;
 
 pub use state::{
@@ -11,7 +11,8 @@ pub use state::{
 };
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::new(registered::plugins()));
+    static STATE: RefCell<State> =
+        RefCell::new(State::new(lug_engine::layout_plugins().ok().map(LayoutPlugins::new)));
 }
 
 #[allow(unsafe_code)]
