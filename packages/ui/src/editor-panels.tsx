@@ -208,6 +208,7 @@ function ToolButton({
     <button
       type="button"
       className="tool-button"
+      aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
       {...button}
@@ -219,6 +220,10 @@ function ToolButton({
       </span>
     </button>
   );
+}
+
+function clearRulersText(rulers: number): string {
+  return `Clear ${rulers} ${rulers === 1 ? "ruler" : "rulers"}`;
 }
 
 const NOTE_TOOL_BUTTONS: ReadonlyArray<{
@@ -294,12 +299,11 @@ export function PlacementToolbar({
               type="button"
               className="tool-button"
               data-action="clear-rulers"
+              aria-label={clearRulersText(snapshot.rulers)}
               onClick={() => editor.clearRulers()}
             >
               <Icon name="ruler" />
-              <span className="tool-label">
-                Clear {snapshot.rulers} {snapshot.rulers === 1 ? "ruler" : "rulers"}
-              </span>
+              <span className="tool-label">{clearRulersText(snapshot.rulers)}</span>
             </button>
           )}
           <span className="toolbar-divider" />
@@ -763,6 +767,11 @@ export function SelectionPanel({
         <button type="button" {...action("focus")}>
           Frame <kbd>{shortcutText("focus")}</kbd>
         </button>
+        {members.some((member) => member.kind === "track" && member.lever !== null) && (
+          <button type="button" data-action="throw-switch" {...action("throw-switch")}>
+            Throw
+          </button>
+        )}
         <button type="button" className="selection-delete" {...action("delete")}>
           Delete
         </button>
