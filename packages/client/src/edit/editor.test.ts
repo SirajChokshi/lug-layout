@@ -3212,7 +3212,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
   return { ...started, wagons };
 }
 
-const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_LABEL} + my-container-and-tank-wagons.ldr`;
+const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_NAME} + 1`;
 
 it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, and refuses to delete a track piece a train stands on", async () => {
   const { editor, backend, catalog, wagons } = await startTrainEditor([LOCOMOTIVE]);
@@ -3329,7 +3329,7 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   editor.redo(0);
   const redone = standingPoses(backend);
 
-  expect(placed).toEqual([CABOOSE_LABEL, LOCOMOTIVE_AND_MY_WAGONS]);
+  expect(placed).toEqual([CABOOSE_NAME, LOCOMOTIVE_AND_MY_WAGONS]);
   expect(escaped).toMatchObject({
     drag: "move",
     held: { kind: "train", onRails: true, refusal: null, trains: 1 },
@@ -3338,7 +3338,7 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(sameStanding(escaped.poses, stood)).toBe(true);
   expect(refused).toMatchObject({
     drag: "move",
-    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_LABEL} already stands on.`,
+    refusal: `Can't move it there. ${LOCOMOTIVE_AND_MY_WAGONS} would stand on track that ${CABOOSE_NAME} already stands on.`,
     undoDepth: depth,
   });
   expect(sameStanding(refused.poses, stood)).toBe(true);
