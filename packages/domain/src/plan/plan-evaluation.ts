@@ -80,6 +80,18 @@ function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<A
   return array.length >= length ? array : new Uint8Array(Math.max(length, array.length * 2));
 }
 
+interface RowIssues {
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly written: number;
+}
+
+interface IssueInputs {
+  readonly rows: PlanRows;
+  readonly track: TrackIssueRows;
+  readonly runOf: RunOf;
+  readonly rowWrites: Uint32Array;
+}
+
 class RegionState {
   inside: Uint8Array<ArrayBuffer>;
   issues: Uint32Array<ArrayBuffer>;
@@ -99,6 +111,8 @@ class RegionState {
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
+  private rowIssues = new Map<number, RowIssues>();
+  private rowIssuesCtx: PlanRegionContext | null = null;
 
   constructor(ctx: PlanRegionContext, capacity: number) {
     this.ctx = ctx;
@@ -137,13 +151,26 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(rows: PlanRows, track: TrackIssueRows, runOf: RunOf): ReadonlyArray<PlanIssue> {
+  issueList(inputs: IssueInputs): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion) return this.cached;
+    const { rows, track } = inputs;
+    if (this.rowIssuesCtx !== this.ctx) {
+      this.rowIssues = new Map();
+      this.rowIssuesCtx = this.ctx;
+    }
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
+    const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row)), issues);
+      if (dependsOnOtherRows(rows, row)) {
+        placementIssues(this.ctx, placementOf(rows, row, inputs.runOf(row)), issues);
+        continue;
+      }
+      const entry = this.issuesOfRow(inputs, row);
+      kept.set(row, entry);
+      for (const rowIssue of entry.issues) issues.push(rowIssue);
     }
+    this.rowIssues = kept;
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
     }
@@ -151,6 +178,22 @@ class RegionState {
     this.cachedAt = this.issueVersion;
     return issues;
   }
+
+  private issuesOfRow(inputs: IssueInputs, row: number): RowIssues {
+    const written = inputs.rowWrites[row] ?? 0;
+    const known = this.rowIssues.get(row);
+    if (known?.written === written) return known;
+    const issues: PlanIssue[] = [];
+    placementIssues(this.ctx, placementOf(inputs.rows, row, null), issues);
+    return { issues, written };
+  }
+}
+
+function dependsOnOtherRows(rows: PlanRows, row: number): boolean {
+  return (
+    rows.segment[row] === TRACK_SEGMENT ||
+    (rows.facts[row * FACT_STRIDE + FACT_OVERLAP_SEGMENT] ?? -1) >= 0
+  );
 }
 
 function factsOf(rows: PlanRows, row: number): PlacementFacts {
@@ -253,6 +296,7 @@ export class PlanEvaluation {
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private rowWrites = new Uint32Array(0);
 
   constructor() {
     this.fit();
@@ -305,7 +349,12 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf);
+    return this.state(region).issueList({
+      rows: this.rows,
+      track: this.trackIssues,
+      runOf: this.runOf,
+      rowWrites: this.rowWrites,
+    });
   }
 
   private readonly runOf: RunOf = (row) => {
@@ -675,6 +724,7 @@ export class PlanEvaluation {
     if (capacity === this.capacity) return;
     this.regionsIn = grownUint32(this.regionsIn, capacity);
     this.flagged = grownUint32(this.flagged, capacity);
+    this.rowWrites = grownUint32(this.rowWrites, capacity);
     this.flaggedRows.grow(capacity);
     for (let r = 0; r < this.regions.length; r++) this.regions[r]?.grow(capacity);
     this.capacity = capacity;
@@ -700,6 +750,7 @@ export class PlanEvaluation {
   }
 
   private copyRow(delta: PlanDelta, entry: number, row: number): void {
+    this.noteWritten(row);
     const rows = this.rows;
     rows.write(
       row,
@@ -762,6 +813,7 @@ export class PlanEvaluation {
   }
 
   private removeRow(row: number): void {
+    this.noteWritten(row);
     this.lowClearanceRows.delete(row);
     if (this.rows.boxState[row] === BOX_PLAN_UNREADABLE) {
       this.planUnreadableCount--;
@@ -790,7 +842,12 @@ export class PlanEvaluation {
     this.endRewrite(row, wasUnreadable);
   }
 
+  private noteWritten(row: number): void {
+    this.rowWrites[row] = (this.rowWrites[row] ?? 0) + 1;
+  }
+
   private beginRewrite(row: number): boolean {
+    this.noteWritten(row);
     const wasUnreadable = this.rows.boxState[row] === BOX_PLAN_UNREADABLE;
     for (let r = 0; r < this.regions.length; r++) {
       this.before[r] = this.regions[r]?.issues[row] ?? 0;
