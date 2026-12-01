@@ -7131,7 +7131,7 @@ const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0° · Click lifts 1 plate" },
+  hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
@@ -7469,7 +7469,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   editor.undo(0);
 
   expect({ offered, lifted, settled, placed, plateOverIt, undone: posesOf(editor) }).toEqual({
-    offered: "Magnetic · 0° · Click lifts 4 plates",
+    offered: "Magnetic · 0° · Click replaces 4 plates",
     lifted: { placements: 1, refusedClicks: 0, reason: null },
     settled: true,
     placed: [`${module} 0,0 y0`],
@@ -7552,7 +7552,7 @@ it.each([
     const lifted = await place(module, 0, 0);
 
     expect({ offered, lifted, placed: posesOf(editor) }).toEqual({
-      offered: "Magnetic · 0° · Click lifts 4 plates",
+      offered: "Magnetic · 0° · Click replaces 4 plates",
       lifted: { placements: kept.length + 1, refusedClicks: 0, reason: null },
       placed: [`${module} 0,0 y0`, ...kept].toSorted(),
     });
@@ -7608,11 +7608,11 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
     poses: posesOf(editor),
   }).toEqual({
-    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click lifts 1 plate" },
+    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click replaces 1 plate" },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
       at: [2240, CHAIN_ROW_Z],
-      hint: expect.stringMatching(/^Magnetic · 0° · Click lifts 1 plate · 2 pin holes /u),
+      hint: expect.stringMatching(/^Magnetic · 0° · Click replaces 1 plate · 2 pin holes /u),
     },
     secondPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     ends: [
@@ -7673,7 +7673,7 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
       refusedClicks: 2,
       reason: 'Layer "Modules" is locked, so nothing can be added to it.',
     },
-    unlockedHint: "Magnetic · 0° · Click lifts 4 plates",
+    unlockedHint: "Magnetic · 0° · Click replaces 4 plates",
     lifted: 1,
     placed: [`${module} on ${modules}`],
     undone: table,
@@ -7725,8 +7725,8 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click lifts 2 plates" },
-      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click lifts 1 plate" },
+      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click replaces 2 plates" },
+      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click replaces 1 plate" },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,
