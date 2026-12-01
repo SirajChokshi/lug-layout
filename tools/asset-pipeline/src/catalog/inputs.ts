@@ -156,12 +156,7 @@ export function ldconfigColors(
   });
 }
 
-export async function readCrosswalkInputs(
-  lock: CatalogLock,
-  catalogRoot: string,
-  pin: LdrawPin,
-  ldrawDirectory: string,
-): Promise<CrosswalkInputs> {
+export function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
   const archive = lock[LDRAW_ARCHIVE_SOURCE];
   if (archive?.source.repo !== pin.repo || archive.source.commit !== pin.commit) {
     throw new Error(
@@ -170,6 +165,16 @@ export async function readCrosswalkInputs(
   }
   const [archiveFile] = Object.keys(archive.files);
   if (archiveFile === undefined) throw new Error(`catalog ${LDRAW_ARCHIVE_SOURCE} pins no file`);
+  return sourceFile(lock, catalogRoot, LDRAW_ARCHIVE_SOURCE, archiveFile);
+}
+
+export async function readCrosswalkInputs(
+  lock: CatalogLock,
+  catalogRoot: string,
+  pin: LdrawPin,
+  ldrawDirectory: string,
+): Promise<CrosswalkInputs> {
+  const archivePath = ldrawArchivePath(lock, catalogRoot, pin);
   const apiParts = JSON.parse(
     await readFile(sourceFile(lock, catalogRoot, "rebrickable-parts-api", "partList.json"), "utf8"),
   ) as ReadonlyArray<ApiPart>;
@@ -188,10 +193,7 @@ export async function readCrosswalkInputs(
     apiParts,
     apiColors,
     rebrickableParts: new Set(parts.map((part) => part["part_num"] ?? "")),
-    ldrawParts: await ldrawPartFacts(
-      sourceFile(lock, catalogRoot, LDRAW_ARCHIVE_SOURCE, archiveFile),
-      pin,
-    ),
+    ldrawParts: await ldrawPartFacts(archivePath, pin),
     ldrawColors: ldconfigColors(await readFile(join(ldrawDirectory, LDCONFIG), "utf8")),
   };
 }

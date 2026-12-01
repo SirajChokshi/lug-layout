@@ -1,9 +1,10 @@
-import type { IPartBundleLoader } from "@brr/catalog";
+import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
   BundleThenLibraryConnectors,
   LdrawMirror,
   LibraryConnectorStore,
+  LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
@@ -47,6 +48,14 @@ export function pinnedOmrModel(file: string): Promise<string> {
 
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
+const BUNDLE_URL = "https://bundle.test/";
+
+const bundleFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(BUNDLE_URL.length), bundleRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
+
 const libraryConnectorsRoot = new URL(
   "../../../../tools/asset-pipeline/dist/library-connectors/",
   import.meta.url,
@@ -88,11 +97,24 @@ export function servedConnectors(
 export class InThreadModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
+  private readonly listings = new Map<string, LibraryListing>();
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
+    private readonly listedFiles: FetchFunction = bundleFiles,
   ) {}
+
+  private listing({ libraryFiles }: ImportContext): LibraryListing | null {
+    if (libraryFiles === null) return null;
+    let listing = this.listings.get(libraryFiles.sha256);
+    if (listing === undefined) {
+      listing = new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE);
+      this.listings.set(libraryFiles.sha256, listing);
+    }
+    return listing;
+  }
 
   async importText(
     fileName: string,
@@ -102,7 +124,7 @@ export class InThreadModelImporter implements IModelImporter {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
       await this.compiler(lod),
-      new LdrawMirror(context.source, this.mirror),
+      new LdrawMirror(context.source, this.mirror, undefined, this.listing(context)),
       this.connectors,
       null,
       () => 0,

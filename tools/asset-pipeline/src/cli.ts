@@ -11,10 +11,12 @@ import {
   type PlanOutline,
   type CatalogSourceUse,
   type CrosswalkFile,
+  type LibraryFilesFile,
   type Palette,
   type PaletteModel,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -37,6 +39,7 @@ import {
   catalogSources,
   crosswalkSources,
   inventoryPartsPath,
+  ldrawArchivePath,
   readCrosswalkInputs,
   readSetCatalog,
 } from "./catalog/inputs.ts";
@@ -107,6 +110,7 @@ import {
   attachLibraryBake,
   attachLibraryConnectors,
   attachShadowLibrary,
+  attachLibraryFiles,
   attachLibraryParts,
   attachOmrSets,
   attachRollingDiagnostics,
@@ -872,6 +876,7 @@ interface SharedBuild {
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
+  readonly libraryFiles: LibraryFilesFile;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -942,6 +947,7 @@ async function compileLod(
   await attachLibraryBake(out, join(repoRoot, BUNDLE_DATA_FILES.libraryBakePin));
   await attachLibraryConnectors(out, join(repoRoot, BUNDLE_DATA_FILES.libraryConnectorsPin));
   await attachShadowLibrary(out, join(repoRoot, BUNDLE_DATA_FILES.shadowLibraryPin));
+  await attachLibraryFiles(out, shared.libraryFiles);
   await attachRollingDiagnostics(out);
   const started = performance.now();
   reportThumbnails(lod, await attachThumbnails(out, lod, () => performance.now()), started);
@@ -1059,6 +1065,11 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["sets"]),
   );
   reportOmrSets(omrSets);
+  const libraryFiles = await readLibraryFiles(
+    ldrawArchivePath(catalog, catalogRoot, lock.source),
+    lock.source,
+  );
+  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
   const outlines = await catalogPlanOutlines();
   const shared = {
     inputs,
@@ -1067,6 +1078,7 @@ async function bundleCommand(): Promise<void> {
     ldrawParts,
     categories,
     libraryParts,
+    libraryFiles,
     omrSets,
     outlines,
   };

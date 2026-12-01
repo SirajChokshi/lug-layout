@@ -5964,7 +5964,14 @@ it("stops showing a builder's import as in progress once it fails, as when the p
     imported: false,
     first: [["progress", "Importing my-tree.ldr…"]],
     modelImport: null,
-    shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
+    shown: [
+      [
+        "error",
+        expect.stringMatching(
+          /^Couldn't import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+        ),
+      ],
+    ],
   });
 }, 120_000);
 
@@ -6001,6 +6008,60 @@ it("says which part the part library didn't answer for when a builder's import c
     onceReachable: true,
     fileError: null,
     errors: [],
+  });
+}, 120_000);
+
+it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
+  let serving = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!serving && url.endsWith("/parts/3001.dat")) return new Response(null, { status: 404 });
+    return pinnedMirror(url);
+  };
+  const { editor } = await startImportingEditor(undefined, [], mirror);
+  const file = {
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode(
+      [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 my-own-window.dat",
+        "",
+      ].join("\n"),
+    ),
+  };
+  const listed = () =>
+    editor.snapshot().catalog.filter((item) => item.label.startsWith("my-signal-box")).length;
+
+  const whileUnserved = await editor.importModelFile(file);
+  const refused = {
+    fileError: editor.snapshot().fileError,
+    modelImport: editor.snapshot().modelImport,
+    listed: listed(),
+  };
+  serving = true;
+  const onceServed = await editor.importModelFile(file);
+  const report = editor.snapshot().modelImport?.report;
+
+  expect({ whileUnserved, refused }).toEqual({
+    whileUnserved: false,
+    refused: {
+      fileError:
+        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat. Try again.",
+      modelImport: null,
+      listed: 0,
+    },
+  });
+  expect({
+    onceServed,
+    fileError: editor.snapshot().fileError,
+    listed: listed(),
+    drawn: [report?.drawnInstanceCount, report?.instanceCount],
+    notDrawn: report?.parts.filter((part) => part.kind !== "bundle").map((part) => part.kind),
+  }).toEqual({
+    onceServed: true,
+    fileError: null,
+    listed: 1,
+    drawn: [1, 2],
+    notDrawn: ["notInLibrary"],
   });
 }, 120_000);
 

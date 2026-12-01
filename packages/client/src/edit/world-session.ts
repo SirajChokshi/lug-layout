@@ -11,7 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -100,6 +100,13 @@ import { creditsForPlan, creditsForWorld } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
+
+function modelImportFailure(file: string, error: unknown): string {
+  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
+    return `Couldn't import ${file}: ${error.message}. Try again.`;
+  }
+  return `model import failed: ${errorText(error)}`;
+}
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
 
@@ -1362,10 +1369,7 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
-      (error) =>
-        error instanceof PartLibraryUnanswered
-          ? `Couldn't import ${input.name}: the part library didn't answer for ${error.part}. Try again.`
-          : `model import failed: ${errorText(error)}`,
+      (error) => modelImportFailure(input.name, error),
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }

@@ -15,6 +15,7 @@ import {
   type CompilerVehicles,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
+  type LibraryFilesRef,
   type LibraryPartsFile,
   type OmrSetsFile,
   type ShadowLibraryIndexRef,
@@ -234,6 +235,7 @@ export interface ImportContext {
   readonly libraryBake: LibraryBakeIndexRef | null;
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
+  readonly libraryFiles: LibraryFilesRef | null;
 }
 
 export interface CompiledPartGlb {
