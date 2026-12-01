@@ -78,6 +78,7 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
+  NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,
@@ -134,6 +135,7 @@ export type {
   StudioReport,
 } from "@brr/import";
 export type {
+  CouplerEnd,
   GearBox,
   GearCoupler,
   GearModelView,
@@ -196,6 +198,9 @@ export {
   NOT_YET_ASSIGNED,
   UNCHECKED_PLAN_RULES,
   buildableAsPlanned,
+  issueTally,
+  issueTallyText,
+  type IssueTally,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";
 export type {
