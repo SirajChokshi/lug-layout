@@ -78,7 +78,7 @@ const PLAYING: ReadonlyArray<ShellMode> = ["play"];
 function selectionLabel(selection: SelectionView | null): string | null {
   if (!selection) return null;
   const { members, primary } = selection;
-  return members.length === 1 ? primary.item : tallyText(selection.tally);
+  return members.length === 1 ? primary.label : tallyText(selection.tally);
 }
 
 interface EditorAppProps {

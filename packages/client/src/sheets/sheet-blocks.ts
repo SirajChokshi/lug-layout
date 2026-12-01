@@ -1,6 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
+import { issueTallyText } from "../plan/plan-verdict.ts";
 import {
   group,
   translation,
@@ -70,7 +71,9 @@ export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unchecked !== null) return `Plan rules couldn't be checked: ${verdict.unchecked}`;
   if (verdict.buildable) return "Buildable as planned";
   const reasons: string[] = [];
-  if (verdict.issues > 0) reasons.push(plural(verdict.issues, "error", "errors"));
+  if (verdict.issues.errors + verdict.issues.warnings > 0) {
+    reasons.push(issueTallyText(verdict.issues));
+  }
   if (verdict.unmeasured > 0) {
     reasons.push(`${plural(verdict.unmeasured, "placement", "placements")} not measured yet`);
   }
