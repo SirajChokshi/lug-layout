@@ -88,6 +88,7 @@ export class ShoppingListBuilder {
   private readonly asSets = new LineTally();
   private readonly asParts = new LineTally();
   private readonly thumbnails: ReadonlyMap<string, string | null>;
+  private readonly officialSets: ReadonlySet<string>;
   private readonly colorNames: ReadonlyMap<number, string>;
 
   constructor(
@@ -97,6 +98,7 @@ export class ShoppingListBuilder {
     items: ReadonlyArray<CatalogItemView>,
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
+    this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
     this.colorNames = new Map(bundleColors.map(({ code, name }) => [code, colorDisplayName(name)]));
   }
 
@@ -114,7 +116,7 @@ export class ShoppingListBuilder {
       partsEach: parts.count,
       quantity,
     };
-    if (importedSha256(id) !== null) {
+    if (importedSha256(id) !== null && !this.officialSets.has(id)) {
       this.addToBoth(["models", model]);
       return;
     }

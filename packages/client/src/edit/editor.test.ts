@@ -3065,6 +3065,84 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 120_000);
 
+class MoreSetsLoader extends ModelSubsetLoader {
+  constructor(
+    private readonly palette: IPartBundleLoader,
+    private readonly served: string,
+    private readonly fileBytes: number,
+  ) {
+    super(palette, []);
+  }
+
+  override async loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
+    const [sets, index] = await Promise.all([super.loadOmrSets(lod), this.palette.loadIndex(lod)]);
+    const entry = index.models.find((model) => model.name === this.served);
+    if (!sets || !entry?.set?.theme) throw new Error(`the palette carries no set ${this.served}`);
+    const theme = sets.themes.length;
+    const set = sets.sets.number.length;
+    return {
+      ...sets,
+      themes: [...sets.themes, entry.set.theme],
+      sets: {
+        number: [...sets.sets.number, entry.name],
+        name: [...sets.sets.name, entry.set.name],
+        year: [...sets.sets.year, entry.set.year],
+        theme: [...sets.sets.theme, theme],
+        parts: [...sets.sets.parts, entry.instances],
+      },
+      models: {
+        file: [...sets.models.file, `${entry.name}.mpd`],
+        variant: [...sets.models.variant, ""],
+        sha256: [...sets.models.sha256, entry.sha256],
+        bytes: [...sets.models.bytes, this.fileBytes],
+        set: [...sets.models.set, set],
+      },
+    };
+  }
+}
+
+function moreSetsEditor(served: string, fileBytes: number) {
+  return startEditor([served], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = new MoreSetsLoader(bound.get(PART_BUNDLE_LOADER), served, fileBytes);
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+  });
+}
+
+it("lists an official set whose file the More sets index pins, imported as that exact file, under Sets by its number and name and as its parts on request, and keeps a builder's edited copy under My models", async () => {
+  const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
+  const bytes = new TextEncoder().encode(official);
+  const { editor, backend, container } = await moreSetsEditor(PLACEABLE_SET, bytes.length);
+  const set = await importUserFile(editor, `${PLACEABLE_SET}.mpd`, bytes);
+  const edited = await importUserFile(
+    editor,
+    "my-level-crossing.mpd",
+    new TextEncoder().encode(official.replace(/^1 4 /mu, "1 1 ")),
+  );
+  const place = placer(editor, backend);
+  await place(set, 0, 0);
+  await place(edited, 3_200, 0);
+  editor.chooseItem(null);
+  const partsOf = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.parts;
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  const mine = ["models", [["my-level-crossing.mpd", 1, partsOf(edited)]]];
+  expect(shoppingLines(bom.shopping?.asSets)).toEqual([
+    ["sets", [["7936-1 Level Crossing (2010)", 1, partsOf(set)]]],
+    mine,
+  ]);
+  expect(
+    shoppingLines(bom.shopping?.asParts)?.filter(
+      ([section]) => section === "sets" || section === "models",
+    ),
+  ).toEqual([mine]);
+  expect({
+    asSets: shoppedParts(bom.shopping?.asSets),
+    asParts: shoppedParts(bom.shopping?.asParts),
+  }).toEqual({ asSets: bom.parts, asParts: bom.parts });
+}, 180_000);
+
 it("offers every baseplate and road plate in exactly the produced colours the bundle lists, placed as the kind its derived role names", async () => {
   const { editor, manifest } = await startEditor();
 
