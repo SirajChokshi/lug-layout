@@ -92,6 +92,7 @@ import {
   type WorldArchive,
   type WorldHeader,
   type WorldIndexEntry,
+  type WorldManifestV2,
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
@@ -13650,6 +13651,96 @@ it("opens a world saved when the baseplate and the 9V straight had their older L
     note: "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
   });
 }, 120_000);
+
+function olderStraight(ref: string): string {
+  return ref === "ldraw:74746" ? "ldraw:2865" : ref;
+}
+
+function consistAnchors(manifest: WorldManifestV2): ReadonlyArray<string> {
+  return (manifest.consists ?? []).map((consist) => consist.track.ref);
+}
+
+it("opens a world saved when the 9V straight a user's own train stands on had its older LDraw number, with the train standing where it stood, and exports it under the current number", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  trackDrawer(editor, backend)([-960, 0], [960, 0]);
+  const wagons = await importUserFile(
+    editor,
+    "my-container-and-tank-wagons.ldr",
+    await readFile(MY_WAGONS),
+  );
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const trains = trainsOf(editor);
+  const standing = standingPoses(backend);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    track: shard.track.map((record) => ({ ...record, ref: olderStraight(record.ref) })),
+  }));
+  const consists = (archive.value.manifest.consists ?? []).map((consist) => ({
+    ...consist,
+    track: { ...consist.track, ref: olderStraight(consist.track.ref) },
+  }));
+  const manifest = { ...archive.value.manifest, consists };
+
+  const reopened = await editor.importWorld(
+    repository.packArchive({ ...archive.value, manifest, shards }),
+  );
+  const opened = {
+    reopened,
+    trains: trainsOf(editor),
+    standsWhereItStood: sameStanding(standingPoses(backend), standing),
+    note: editor.snapshot().loadNote,
+  };
+  const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!exported.ok) throw new Error(issueText(exported.issues));
+  const roundTripped = await editor.importWorld(repository.packArchive(exported.value));
+
+  expect({
+    older: consistAnchors(manifest),
+    opened,
+    exported: {
+      anchors: consistAnchors(exported.value.manifest),
+      track: [
+        ...new Set(exported.value.shards.flatMap((shard) => shard.track.map(({ ref }) => ref))),
+      ],
+    },
+    roundTripped: {
+      reopened: roundTripped,
+      trains: trainsOf(editor),
+      standsWhereItStood: sameStanding(standingPoses(backend), standing),
+      note: editor.snapshot().loadNote,
+    },
+  }).toEqual({
+    older: ["ldraw:2865"],
+    opened: {
+      reopened: true,
+      trains,
+      standsWhereItStood: true,
+      note: "2865 is now 74746 (moved in the LDraw library)",
+    },
+    exported: { anchors: ["ldraw:74746"], track: ["ldraw:74746"] },
+    roundTripped: { reopened: true, trains, standsWhereItStood: true, note: null },
+  });
+  expect(trains).toEqual([[wagons, true]]);
+}, 180_000);
 
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
