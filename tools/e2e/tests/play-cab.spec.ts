@@ -52,9 +52,11 @@ test("Play's HUD shows only Play until the trains run, and the Play cab throws a
   const hints = hud.locator(".tool-hints li");
   await expect(hud.locator(".tool-title")).toHaveText("Play");
   await expect(hints).toHaveCount(0);
+  await page.locator(":focus").blur();
   await editor.startPlay();
   await expect(hints.and(page.locator('[data-hint="play"]'))).toHaveCount(1);
   const panel = page.locator("section.play-panel");
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   const lever = page.locator(".switch-lever");
