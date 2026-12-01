@@ -1,5 +1,11 @@
 import { isCustomPartId } from "@brr/schema/bundle";
-import type { CatalogLine, Crosswalk, PartCrosswalkEntry, ResolvedLine } from "./catalog-ids.ts";
+import {
+  catalogColor,
+  type CatalogLine,
+  type Crosswalk,
+  type PartCrosswalkEntry,
+  type ResolvedLine,
+} from "./catalog-ids.ts";
 
 const CSV_SPECIAL = /[",\r\n]/u;
 const BRICKLINK_PART_ITEM_TYPE = "P";
@@ -103,15 +109,14 @@ export function plainBomCsv(
     ],
     ...resolved.map((line) => {
       const part = crosswalk.parts.get(line.part);
-      const color = crosswalk.colors.get(line.ldrawColor);
       return [
         line.part,
         line.ldrawColor,
         line.quantity,
         part?.rebrickable ?? null,
-        color?.rebrickable ?? null,
+        catalogColor(crosswalk, part, line.ldrawColor, "rebrickable"),
         part?.bricklink ?? null,
-        color?.bricklink ?? null,
+        catalogColor(crosswalk, part, line.ldrawColor, "bricklink"),
         line.expandedFrom,
         lineNote(line.part, part, crosswalk.thirdParty?.get(line.part)),
       ];

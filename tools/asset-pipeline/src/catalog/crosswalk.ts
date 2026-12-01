@@ -477,6 +477,17 @@ export function deriveCrosswalk(
   const colors = deriveColors(inputs);
   const reverse = reverseBrickLinkParts(inputs, assemblyIds);
   const stickerSheetColor = sheetColor(Object.values(parts), inputs);
+  const sheets = Object.values(parts).filter((part) => part.stickerSheet === true).length;
+  if (
+    sheets > 0 &&
+    (stickerSheetColor === null ||
+      stickerSheetColor.rebrickable === null ||
+      stickerSheetColor.bricklink === null)
+  ) {
+    throw new Error(
+      `${sheets} parts are marked as sticker sheets, but the pinned inventories give no sheet colour for ${stickerSheetColor === null ? "either catalog" : stickerSheetColor.rebrickable === null ? "Rebrickable" : "BrickLink"}`,
+    );
+  }
   return {
     format: CROSSWALK_FORMAT,
     sources,

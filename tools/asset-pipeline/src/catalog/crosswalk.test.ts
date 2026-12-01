@@ -131,6 +131,12 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.stickerSheetColor).toEqual({ rebrickable: 9999, bricklink: 0 });
   });
 
+  it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
+    expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
+      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+    );
+  });
+
   it("expands an unmapped shortcut into the parts its own file names", () => {
     expect(crosswalk.parts["ldraw:2495c01"]?.components).toEqual([
       { part: "ldraw:2495", color: 16 },

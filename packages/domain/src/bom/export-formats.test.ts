@@ -116,3 +116,39 @@ it("asks BrickLink and Rebrickable for one sticker sheet, at each catalog's shee
   ]);
   expect(csv).toBe("Part,Color,Quantity\r\n3001,4,5\r\n43822,9999,1\r\n973pb0278,4,2\r\n");
 });
+
+it("reports a sticker sheet unmapped in the plain CSV, the Rebrickable CSV and the BrickLink XML alike when the crosswalk gives no sheet colour, never at a sticker's own colour", () => {
+  const sheet = { rebrickable: "43822", bricklink: "10020stk01", bricklinkFromKeywordOnly: true };
+  const noSheetColour: Crosswalk = {
+    parts: new Map<string, PartCrosswalkEntry>([
+      ["ldraw:4174735a", { ...sheet, stickerSheet: true }],
+      ["ldraw:3001", { rebrickable: "3001", bricklink: "3001" }],
+    ]),
+    colors: new Map([
+      [0, { rebrickable: 0, bricklink: 11 }],
+      [4, { rebrickable: 4, bricklink: 5 }],
+    ]),
+  };
+  const counter = new BomCounter(["ldraw:4174735a", "ldraw:3001"], [0, 4]);
+  counter.add(0, 0, 3);
+  counter.add(1, 4, 5);
+  const rebrickable = toCatalog(counter.lines(), noSheetColour, "rebrickable");
+  const brickLink = toCatalog(counter.lines(), noSheetColour, "bricklink");
+  const unmappedSticker = {
+    part: "ldraw:4174735a",
+    ldrawColor: 0,
+    quantity: 3,
+    expandedFrom: null,
+    missing: "color",
+  };
+
+  expect(rebrickable.unmapped).toEqual([unmappedSticker]);
+  expect(brickLink.unmapped).toEqual([unmappedSticker]);
+  expect(rebrickableCsv(rebrickable.lines)).toBe("Part,Color,Quantity\r\n3001,4,5\r\n");
+  expect(brickLinkWantedListXml(brickLink.lines, DISCLAIMER)).not.toContain("10020stk01");
+  expect(
+    plainBomCsv(resolveLines(counter.lines(), noSheetColour), noSheetColour, [], DISCLAIMER).split(
+      "\r\n",
+    ),
+  ).toContain("ldraw:4174735a,0,3,43822,,10020stk01,,,BrickLink id from an LDraw keyword only");
+});

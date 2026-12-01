@@ -38,8 +38,8 @@ export function catalogColor(
   ldrawColor: number,
   system: CatalogSystem,
 ): number | null {
-  const sheet = part?.stickerSheet === true ? crosswalk.stickerSheetColor?.[system] : undefined;
-  return sheet ?? crosswalk.colors.get(ldrawColor)?.[system] ?? null;
+  if (part?.stickerSheet === true) return crosswalk.stickerSheetColor?.[system] ?? null;
+  return crosswalk.colors.get(ldrawColor)?.[system] ?? null;
 }
 
 export interface CatalogLine {
