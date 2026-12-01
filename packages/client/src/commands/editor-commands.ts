@@ -37,6 +37,7 @@ export type EditorActionId =
   | "raise-track-brick"
   | "lower-track-brick"
   | "delete"
+  | "throw-switch"
   | "duplicate"
   | "copy"
   | "paste"
@@ -297,6 +298,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "Delete" }, { key: "Backspace" }],
     keywords: "remove erase",
+  },
+  {
+    id: "throw-switch",
+    title: "Throw switch",
+    group: "Edit",
+    keys: [],
+    keywords: "lever points turnout branch",
   },
   {
     id: "duplicate",
@@ -560,7 +568,7 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
   { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
-  { gesture: "Click a switch", action: "Throw it" },
+  { gesture: "Click a switch in Play or Draw track", action: "Throw it" },
 ];
 
 const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
@@ -794,6 +802,16 @@ export function commandEnabled(
         return snapshot.noteTool.selected !== null || snapshot.noteTool.draft === "polygon";
       }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
+    case "throw-switch":
+      return (
+        snapshot.mode === "select" &&
+        snapshot.gesture === null &&
+        !snapshot.readOnly &&
+        (snapshot.selection?.members.some(
+          (member) => member.kind === "track" && member.lever !== null,
+        ) ??
+          false)
+      );
     case "duplicate":
       return snapshot.selection?.members.length === 1 && !snapshot.readOnly;
     case "pick-slot":
@@ -972,6 +990,9 @@ export function runEditorAction(
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);
+      return;
+    case "throw-switch":
+      editor.throwSelectedSwitches(eventTimeMs);
       return;
     case "duplicate":
       placeMoreLikeSelection(editor, eventTimeMs);

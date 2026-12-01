@@ -228,7 +228,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     throw new Error(`no model in the ${lod} bundle places a part with a rolling surface`);
   });
 
-  it("give every ground, road, track and ramp part a shape file of its own", async () => {
+  it("give every ground, road, track and ramp part a shape file of its own, with the cells its model bake gives it", async () => {
     const manifest = manifestOf(lod);
     const ramps = new Set(manifest.levelCrossing.ramps.map((ramp) => ramp.part));
     const ids = manifest.catalogParts.map((part) => part.id).toSorted();
@@ -245,14 +245,19 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
         .toSorted(),
     );
     for (const part of manifest.catalogParts) {
-      const { outline, ...shape } = decodedOrThrow(
+      const { outline, cells, ...shape } = decodedOrThrow(
         decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
         part.shape.file,
       );
       expect(shape).toEqual(await shapeInBundle(lod, part, undefined));
-      expect({ part: part.id, outlined: outline !== undefined }).toEqual({
+      expect({
+        part: part.id,
+        outlined: outline !== undefined,
+        baked: cells !== undefined,
+      }).toEqual({
         part: part.id,
         outlined: part.role === "track" || ramps.has(part.id),
+        baked: true,
       });
     }
   });
