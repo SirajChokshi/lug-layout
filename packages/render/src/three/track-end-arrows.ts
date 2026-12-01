@@ -1,5 +1,6 @@
 import { attribute, select, vec3 } from "three/tsl";
 import {
+  Box3,
   BoxGeometry,
   Color,
   ConeGeometry,
@@ -68,6 +69,7 @@ interface ArrowTemplate {
   readonly vertexParts: Float32Array;
   readonly indices: Uint32Array;
   readonly partSpheres: readonly [Sphere, Sphere];
+  readonly planExtentLdu: number;
 }
 
 function headGeometry(): ConeGeometry {
@@ -96,6 +98,16 @@ function boundingSphereOf(geometry: BufferGeometry): Sphere {
   return sphere.clone();
 }
 
+function planExtentOf(positions: Float32Array): number {
+  const box = new Box3();
+  const point = new Vector3();
+  for (let vertex = 0; vertex < positions.length / XYZ_FLOATS; vertex++) {
+    box.expandByPoint(point.fromArray(positions, vertex * XYZ_FLOATS));
+  }
+  const size = box.getSize(point);
+  return Math.max(size.x, size.z);
+}
+
 function arrowTemplate(): ArrowTemplate {
   const head = headGeometry();
   const post = postGeometry();
@@ -119,7 +131,14 @@ function arrowTemplate(): ArrowTemplate {
   const partSpheres = [boundingSphereOf(head), boundingSphereOf(post)] as const;
   head.dispose();
   post.dispose();
-  return { positions, normals, vertexParts, indices, partSpheres };
+  return {
+    positions,
+    normals,
+    vertexParts,
+    indices,
+    partSpheres,
+    planExtentLdu: planExtentOf(positions),
+  };
 }
 
 function markerAt(markers: ReadonlyArray<TrackEndMarker>, arrow: number): TrackEndMarker {
@@ -163,6 +182,10 @@ export class TrackEndArrows {
   private readonly arrowWorld = new Matrix4();
   private readonly partWorld = new Matrix4();
   private readonly partNormal = new Matrix3();
+
+  get planExtentLdu(): number {
+    return this.template.planExtentLdu;
+  }
 
   constructor(private readonly scaleOf: TrackEndScale) {
     this.group.renderOrder = TRACK_END_GROUP_ORDER;

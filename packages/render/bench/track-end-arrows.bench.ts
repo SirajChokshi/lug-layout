@@ -36,6 +36,7 @@ function markers(count: number): TrackEndMarker[] {
     zLdu: Math.round((next() - 0.5) * SPREAD_LDU),
     headingRadians: next() * 2 * Math.PI,
     kind: KINDS[index % KINDS.length] ?? "open",
+    widthLdu: null,
   }));
 }
 

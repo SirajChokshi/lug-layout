@@ -241,7 +241,11 @@ it("draws every marker in one item after every part, nearer or farther, before t
   ]);
   markerMesh(edgeMarkers).name = "edge markers";
   const arrows = new TrackEndArrows(() => 1);
-  arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
+  arrows.set(
+    [{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: null }],
+    0,
+    0,
+  );
   arrows.group.children.forEach((child) => (child.name = "arrows"));
   scene.add(ground, parts, edgeMarkers.group, outline, arrows.group);
   scene.updateMatrixWorld();

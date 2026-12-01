@@ -12581,7 +12581,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
-it("marks every open end, a user's own track file's among them, while a straight is held, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
   const { editor, backend } = await startImportingEditor();
   const run = await importUserFile(
     editor,
@@ -12608,6 +12608,7 @@ it("marks every open end, a user's own track file's among them, while a straight
       joinable: backend.trackEnds
         .filter(({ kind }) => kind === "joinable")
         .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
+      widths: [...new Set(backend.trackEnds.map(({ widthLdu }) => widthLdu))],
     };
   };
 
@@ -12621,10 +12622,12 @@ it("marks every open end, a user's own track file's among them, while a straight
   editor.chooseItem(straight);
   const blocked = shown();
 
+  const [width] = onTheFile.widths;
+  expect(width).toBeGreaterThan(0);
   expect({ onTheFile, afterLaying, blocked }).toEqual({
-    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]] },
-    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]] },
-    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]] },
+    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]], widths: [width] },
+    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
+    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
   });
 }, 120_000);
 

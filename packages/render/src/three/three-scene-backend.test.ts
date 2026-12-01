@@ -4,7 +4,7 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
   Box3,
   DirectionalLight,
@@ -41,6 +41,7 @@ import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
+import { CAMERA_FOV_DEGREES } from "../scene-backend.ts";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
@@ -285,7 +286,7 @@ function frameDrawn(backend: ThreeSceneBackend): void {
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
-  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open" };
+  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open", widthLdu: null };
 }
 
 const VIEW_WIDTH_PX = 640;
@@ -375,6 +376,74 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
+});
+
+const LARGE_LAYOUT_LDU = 100 * CHUNK_LDU;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
+
+function drawnArrowBox(geometry: InstancedBufferGeometry): Box3 {
+  const head = drawnHeadBox(geometry);
+  const slotPart = geometry.getAttribute("slotPart");
+  let slot = 0;
+  while (slot < geometry.instanceCount && slotPart.getX(slot) !== ARROW_HEAD_PART) slot++;
+  const world = new Matrix4().fromArray(
+    [0, 1, 2, 3].flatMap((column) => {
+      const attribute = geometry.getAttribute(`slotWorld${column}`);
+      return [
+        attribute.getX(slot),
+        attribute.getY(slot),
+        attribute.getZ(slot),
+        attribute.getW(slot),
+      ];
+    }),
+  );
+  const positions = geometry.getAttribute("position");
+  const box = head.clone();
+  for (let vertex = 0; vertex < positions.count; vertex++) {
+    box.expandByPoint(new Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(world));
+  }
+  return box;
+}
+
+function screenLengthPx(camera: Camera, from: Vector3, to: Vector3): number {
+  const a = from.clone().project(camera);
+  const b = to.clone().project(camera);
+  return Math.hypot(((b.x - a.x) * VIEW_WIDTH_PX) / 2, ((b.y - a.y) * VIEW_HEIGHT_PX) / 2);
+}
+
+it("keeps a track end's arrow no larger on screen than the track end it marks when a large layout is fitted in 3D or in the 2D plan, and at its own size up close", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend.setTrackEnds([{ ...trackEnd(0), widthLdu: TRACK_WIDTH_LDU }]);
+  const fittedEyeHeightLdu = LARGE_LAYOUT_LDU / 2 / Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
+  const onScreen = (look: () => void) => {
+    look();
+    const camera = backend["camera"];
+    const box = drawnArrowBox(drawnArrows(backend, camera));
+    const size = box.getSize(new Vector3());
+    const at = new Vector3(box.min.x, box.min.y, (box.min.z + box.max.z) / 2);
+    const arrowPx = Math.max(
+      screenLengthPx(camera, at, at.clone().setX(at.x + size.x)),
+      screenLengthPx(camera, at, at.clone().setZ(at.z + size.z)),
+    );
+    const endPx = screenLengthPx(camera, at, at.clone().setZ(at.z + TRACK_WIDTH_LDU));
+    return { arrowPx: Math.round(arrowPx), endPx: Math.round(endPx) };
+  };
+
+  const fitted3d = onScreen(() => backend.setView(0, fittedEyeHeightLdu, 0, 0, 0, 1));
+  const fittedPlan = onScreen(() =>
+    backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, LARGE_LAYOUT_LDU / 2),
+  );
+  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const closeUp = trackEndArrowPx(backend);
+  backend.setTrackEnds([trackEnd(0)]);
+  const closeUpWithoutWidth = trackEndArrowPx(backend);
+
+  for (const fitted of [fitted3d, fittedPlan]) {
+    expect(fitted.arrowPx).toBeGreaterThan(0);
+    expect(fitted.arrowPx).toBeLessThanOrEqual(fitted.endPx);
+  }
+  expect(closeUp).toBe(closeUpWithoutWidth);
 });
 
 function edgeMarker(minX: number, minZ = 0): EdgeMarker {
