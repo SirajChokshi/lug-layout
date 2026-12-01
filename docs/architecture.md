@@ -123,7 +123,13 @@ The browser import worker and the OMR ingest share the same code.
 
   A print standing in for a plain part, which would change part and colour together, gets no erratum.
 
-  **Provenance and checks.** Each entry names the inventory's id and version and the `inventory_parts` rows it reads. `pnpm --filter @brr/asset-pipeline inventory-errata` generates the entries from the pinned inventories, the crosswalk, the LDraw part headers and the element-existence table. They're committed as reviewed entries like the geometry errata, never applied as a rule at load. `--check` fails when the committed file differs from what the inventories give, and CI and `pnpm check` run it. The command prints each never-produced pair it leaves without an erratum, and why. `fetch-ldraw` pins the closure of the model sources with their errata applied, as the bake compiles them.
+  **Provenance and checks.** Each entry names the inventory's id and version and the `inventory_parts` rows it reads. `pnpm --filter @brr/asset-pipeline inventory-errata` generates the entries from the pinned inventories, the crosswalk, the LDraw part headers and the element-existence table. They're committed as reviewed entries like the geometry errata, never applied as a rule at load. `--check` fails when the committed file differs from what the inventories give, and CI and `pnpm check` run it. The command prints each never-produced pair it leaves without an erratum, and why.
+
+  Everything that reads LDraw runs in two native bins in `crates/brick-compile-cli`, and the TypeScript command keeps only the Rebrickable side:
+  - **`omr-errata`** writes each palette model's text with an errata file applied through the bake's own `apply_omr_errata`. The generator hands it only the errata it keeps, the geometry ones, so it analyses each file without its own earlier output.
+  - **`omr-part-uses`** walks those texts with the bake's submodel resolution (`brick_compile::model::model_part_uses`). It reports every part and colour each model places, with the lines that give their own colour and whether any instance inherits colour 16. It groups the pinned library's top-level parts whose component parts sit at exactly the same placements (`brick_compile::shortcut`, comparing the parsed decimals exactly). It also writes each entry's replacement line, changing only the colour or the part token.
+
+  `fetch-ldraw` pins the closure of the model sources with all their errata applied, as the bake compiles them, from `omr-errata`'s output.
 - The connectivity package carries its own CC BY-SA 4.0 notice and an attribution to Roland Melkert.
 - The trademark disclaimer appears in the footer, the about page and every export.
 
