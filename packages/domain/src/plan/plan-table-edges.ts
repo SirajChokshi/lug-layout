@@ -82,7 +82,8 @@ function merged(intervals: ReadonlyArray<Interval>): Interval[] {
   const joined: Interval[] = [];
   for (const [from, to] of sorted) {
     const last = joined.at(-1);
-    if (last !== undefined && from <= last[1]) joined[joined.length - 1] = [last[0], Math.max(last[1], to)];
+    if (last !== undefined && from <= last[1])
+      joined[joined.length - 1] = [last[0], Math.max(last[1], to)];
     else joined.push([from, to]);
   }
   return joined;
