@@ -5,6 +5,7 @@ import { group, IDENTITY, translation, type Box, type DrawItem } from "./draw-li
 import type { PageSize } from "./paper.ts";
 import {
   IMAGE_PIXELS_PER_MM,
+  MAX_IMAGE_PX,
   packedSheetFile,
   type ISheetWriter,
   type SheetDocument,
@@ -18,7 +19,6 @@ import type { ISheetTypeface } from "./sheet-typeface.ts";
 import type { ISvgSheetWriter } from "./svg-sheet-writer.ts";
 import { TileGrid } from "./tile-grid.ts";
 
-const MAX_TILE_PX = 4096;
 const TILE_FOOTER_MM = 2 * SMALL_MM;
 const TILE_FOOTER_INSET_MM = SMALL_MM / 2;
 
@@ -31,7 +31,7 @@ function tilesAlong(
   reservedPx: number,
 ): { readonly count: number; readonly px: number } {
   const total = Math.ceil(pixels(mm));
-  const count = Math.ceil(total / (MAX_TILE_PX - reservedPx));
+  const count = Math.ceil(total / (MAX_IMAGE_PX - reservedPx));
   return { count, px: Math.ceil(total / count) };
 }
 
@@ -51,7 +51,7 @@ function pixelGrid(size: PageSize): TileGrid {
 
 function tilingNote(name: string, grid: TileGrid): string {
   const { widthMm, heightMm } = grid.windowSize;
-  return `Page ${name} is split into ${plural(grid.columns, "column", "columns")} and ${plural(grid.rows, "row", "rows")} of ${pixels(widthMm)} × ${pixels(heightMm + TILE_FOOTER_MM)} px tiles, ${name}-A1 to ${name}-${grid.name(grid.columns - 1, grid.rows - 1)}, each with ${pixels(heightMm)} px of the page above a ${pixels(TILE_FOOTER_MM)} px footer, so no tile is over ${MAX_TILE_PX} px a side.`;
+  return `Page ${name} is split into ${plural(grid.columns, "column", "columns")} and ${plural(grid.rows, "row", "rows")} of ${pixels(widthMm)} × ${pixels(heightMm + TILE_FOOTER_MM)} px tiles, ${name}-A1 to ${name}-${grid.name(grid.columns - 1, grid.rows - 1)}, each with ${pixels(heightMm)} px of the page above a ${pixels(TILE_FOOTER_MM)} px footer, so no tile is over ${MAX_IMAGE_PX} px a side.`;
 }
 
 async function rasterized(svg: string): Promise<Uint8Array> {

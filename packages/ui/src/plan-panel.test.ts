@@ -64,6 +64,18 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
   );
 }
 
+it("opens the Plan section in a world with no plan yet, so New plan here and the table library are in view", () => {
+  renderPanel(clientContainer());
+
+  const section = document.querySelector("details.plan-panel");
+  if (!(section instanceof HTMLDetailsElement)) throw new Error("the Plan section isn't a details");
+  expect({
+    open: section.open,
+    newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
+    tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
+  }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
