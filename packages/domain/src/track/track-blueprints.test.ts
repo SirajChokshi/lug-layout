@@ -1,7 +1,12 @@
 import {
+  HALF_TURN_16,
   POSE16_IDENTITY,
+  QUARTER_TURN_16,
   composePose16,
+  isLatticePose16,
+  normalizeHeading16,
   pose16,
+  rotateZeta16,
   zeta16,
   zeta16ToStuds,
   type Pose16,
@@ -15,16 +20,18 @@ import { drawingKit } from "./drawing-kit.ts";
 import { arranged, type TrackArrangement } from "./track-arrangement.ts";
 import {
   crossoverBlueprint,
+  doubleOvalBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
   type Turnout,
 } from "./track-blueprints.ts";
+import type { DrawingKit } from "./drawing-kit.ts";
 import { TrackGraph } from "./track-graph.ts";
 import { trackInsertions, type TrackInsertion } from "./track-insertion.ts";
-import { TrackLayout } from "./track-layout.ts";
-import type { TrackPieceDef } from "./track-pose.ts";
+import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
+import { connectorPose, layMoves, type TrackPieceDef } from "./track-pose.ts";
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -82,12 +89,12 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
   for (const { piece, placement } of arrangement.pieces) {
     layout.place(piece, composePose16(frame, placement), 0);
   }
-  return new TrackGraph(layout);
+  return TrackGraph.of(layout);
 }
 
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
-  const graph = new TrackGraph(run);
+  const graph = TrackGraph.of(run);
   const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
@@ -184,7 +191,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const layout = doubleTrack(apart);
     const insertion = trackInsertions(
-      new TrackGraph(layout),
+      TrackGraph.of(layout),
       layout,
       layout.count,
       RUN / 2,
@@ -206,7 +213,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
-      trackInsertions(new TrackGraph(closer), closer, closer.count, RUN / 2, crossover).filter(
+      trackInsertions(TrackGraph.of(closer), closer, closer.count, RUN / 2, crossover).filter(
         reachesBesideLine,
       ),
     ).toEqual([]);
@@ -221,5 +228,150 @@ it("closes a reversing loop from a switch's straight exit back into its branch, 
     expect(loop.ends).toHaveLength(1);
     expect(graph.openEnds.length).toBe(1);
     expect(graph.issues).toEqual([]);
+  }
+});
+
+interface KitUnderTest {
+  readonly kit: DrawingKit;
+  readonly specs: ReadonlyArray<TrackPieceSpec>;
+  readonly indexOf: (piece: TrackPieceDef) => number;
+  readonly straight: number;
+}
+
+const NINE_VOLT: KitUnderTest = { kit, specs, indexOf, straight: STRAIGHT };
+const CROSSOVER_ROOM = 8;
+
+function fusedStraights(count: number): TrackPieceDef {
+  const { placed } = layMoves(
+    POSE16_IDENTITY,
+    Array.from({ length: count }, () => kit.straight),
+  );
+  const first = placed[0];
+  const last = placed.at(-1);
+  if (!first || !last) throw new Error(`no run of ${count} straights`);
+  return {
+    id: `${count} fused 9V straights`,
+    connectors: [connectorPose(first, kit.straight.from), connectorPose(last, kit.straight.to)],
+  };
+}
+
+function kitWithStraight(straight: TrackPieceDef): KitUnderTest {
+  const rebuilt = drawingKit([straight, ...defs.filter((_, index) => index !== STRAIGHT)]);
+  if (rebuilt.kind !== "kit") throw new Error(rebuilt.reason);
+  const added = specs.length;
+  return {
+    kit: rebuilt.kit,
+    specs: [...specs, { connectors: straight.connectors, routes: specs[STRAIGHT]?.routes ?? [] }],
+    indexOf: (piece) => (piece.id === straight.id ? added : indexOf(piece)),
+    straight: added,
+  };
+}
+
+function crossoverSpacing({ kit: drawing, indexOf: index }: KitUnderTest): bigint {
+  const apart = linesApart(arranged(crossoverBlueprint(drawing, RIGHT), index));
+  return apart < 0n ? -apart : apart;
+}
+
+function sidesFacing(layout: TrackLayout, drawing: DrawingKit, heading: number) {
+  const joints: Pose16[] = [];
+  for (let placement = 0; placement < layout.count; placement++) {
+    joints.push(layout.connectorPose(placement, ENTRY), layout.connectorPose(placement, EXIT));
+  }
+  const along = joints
+    .filter((joint) => normalizeHeading16(joint.heading - heading) % HALF_TURN_16 === 0)
+    .map((joint) => pose16(rotateZeta16(joint.position, -heading), joint.heading - heading));
+  const lines = [...new Set(along.map((joint) => joint.position[4]))].toSorted((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const length = drawing.straightStuds;
+  return {
+    lattice: along.every(isLatticePose16),
+    lines: lines.length,
+    nearGap: (lines[1] ?? 0n) - (lines[0] ?? 0n),
+    farGap: (lines[3] ?? 0n) - (lines[2] ?? 0n),
+    phases: new Set(along.map((joint) => ((joint.position[0] % length) + length) % length)).size,
+  };
+}
+
+it("closes a double oval of the 9V kit, and of a kit whose straight is two 9V straights fused, at every size: every end joined, its outer loop exactly the crossover's spacing outside the inner one along both long sides and beyond both ends, on the stud lattice, with every joint along them in step", () => {
+  for (const tested of [NINE_VOLT, kitWithStraight(fusedStraights(2))]) {
+    const apart = crossoverSpacing(tested);
+    const offset = Number(apart / tested.kit.straightStuds);
+    for (let size = 0; size < SIZES; size++) {
+      const doubleOval = arranged(
+        doubleOvalBlueprint(tested.kit, RIGHT, LEFT, size),
+        tested.indexOf,
+      );
+      const layout = new TrackLayout(tested.specs);
+      const graph = laid(doubleOval, POSE16_IDENTITY, layout);
+
+      expect(doubleOval.ends).toEqual([]);
+      expect(graph.openEnds.length).toBe(0);
+      expect(graph.issues).toEqual([]);
+      expect(doubleOval.pieces.filter((p) => p.piece === tested.straight)).toHaveLength(
+        4 * size + 8 * offset,
+      );
+      for (const heading of [0, QUARTER_TURN_16]) {
+        expect(sidesFacing(layout, tested.kit, heading)).toEqual({
+          lattice: true,
+          lines: 4,
+          nearGap: apart,
+          farGap: apart,
+          phases: 1,
+        });
+      }
+    }
+  }
+});
+
+function shiftedFrom(arrangement: TrackArrangement, first: number, shift: Pose16): TrackLayout {
+  const layout = new TrackLayout(specs);
+  arrangement.pieces.forEach(({ piece, placement }, index) => {
+    layout.place(piece, index < first ? placement : composePose16(shift, placement), 0);
+  });
+  return layout;
+}
+
+function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
+  const graph = TrackGraph.of(layout);
+  return [RIGHT, LEFT].map((hand) => {
+    const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
+    for (let through = 0; through < innerPieces; through++) {
+      const insertion = trackInsertions(graph, layout, layout.count, through, crossover).find(
+        (found) => [...found.replaces].some((placement) => placement >= innerPieces),
+      );
+      if (!insertion) continue;
+      const after = new TrackLayout(specs);
+      for (let p = 0; p < layout.count; p++) {
+        if (!insertion.replaces.has(p)) after.place(layout.piece(p), layout.pose(p), 0);
+      }
+      const dropped = laid(crossover, insertion.placement, after);
+      return { joins: insertion.joins, openEnds: dropped.openEnds.length, issues: dropped.issues };
+    }
+    return null;
+  });
+}
+
+it("drops a crossover of either hand between the double oval's two loops in place of a stretch of each, joining all four ends, and none once its outer loop is half a straight out of step", () => {
+  const doubleOval = arranged(doubleOvalBlueprint(kit, RIGHT, LEFT, CROSSOVER_ROOM), indexOf);
+  const innerPieces = ovalBlueprint(kit, CROSSOVER_ROOM).length;
+  const halfStraight = pose16(zeta16([kit.straightStuds / 2n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
+  const dropped = { joins: 4, openEnds: 0, issues: [] };
+
+  expect(
+    crossoversBetweenLoops(shiftedFrom(doubleOval, innerPieces, POSE16_IDENTITY), innerPieces),
+  ).toEqual([dropped, dropped]);
+  expect(
+    crossoversBetweenLoops(shiftedFrom(doubleOval, innerPieces, halfStraight), innerPieces),
+  ).toEqual([null, null]);
+});
+
+it("builds no double oval from a kit whose straight doesn't divide the crossover's spacing, though that kit still builds the crossover", () => {
+  const tripled = kitWithStraight(fusedStraights(3));
+
+  expect(crossoverSpacing(tripled) % tripled.kit.straightStuds).not.toBe(0n);
+  expect(crossoverBlueprint(tripled.kit, RIGHT)).not.toEqual([]);
+  for (let size = 0; size < SIZES; size++) {
+    expect(doubleOvalBlueprint(tripled.kit, RIGHT, LEFT, size)).toEqual([]);
   }
 });

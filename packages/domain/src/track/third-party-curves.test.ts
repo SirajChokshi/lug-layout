@@ -33,7 +33,7 @@ function oval(firstHalf: number, secondHalf: number, straights: number): TrackGr
   lay(firstHalf, HALF_CIRCLE);
   lay(STRAIGHT_9V, straights);
   lay(secondHalf, HALF_CIRCLE);
-  return new TrackGraph(layout);
+  return TrackGraph.of(layout);
 }
 
 it("a wide third-party curve closes an oval with LEGO 9V straights on itself at any length, every end joined exactly", () => {

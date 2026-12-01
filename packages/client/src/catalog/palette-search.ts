@@ -67,6 +67,7 @@ export interface PaletteSearchSnapshot {
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
+  readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly status: CatalogSearchStatus;
   readonly library: LibrarySearchView | null;
   readonly omrSets: OmrSetSearchView | null;
@@ -82,6 +83,19 @@ export interface IPaletteSearch {
 }
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
+
+const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [...PALETTE_CATEGORIES, "favorites", "all"];
+
+function tabsMatching(
+  counts: ReadonlyMap<PaletteTab, number>,
+  open: PaletteTab,
+): ReadonlyArray<PaletteTab> {
+  return NARROWEST_TAB_FIRST.filter((option) => option !== open && (counts.get(option) ?? 0) > 0);
+}
+
+function listsOnDemandSets(tab: PaletteTab): boolean {
+  return tab === "all" || tab === "sets";
+}
 
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
@@ -251,10 +265,25 @@ export class PaletteSearch implements IPaletteSearch {
       return searching ? found : [];
     };
     const hits = listed(results.hits);
+    const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
+      skipped.filter((model) => model.item.id === entry.key),
+    );
+    const onDemandSets = this.omrSets.view();
     const shownCounts = new Map<PaletteTab, number>([
-      ...results.counts,
+      ...[...results.counts].map(
+        ([option, count]) =>
+          [option, listsOnDemandSets(option) ? count + onDemandSets.total : count] as const,
+      ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
+    const countsForThisQuery = scope === "shared";
+    const counts = countsForThisQuery
+      ? shownCounts
+      : this.perTabCounts(index, shownCounts, isFavorite);
+    const listsNothing =
+      hits.length === 0 &&
+      unplaceableHere.length === 0 &&
+      !(listsOnDemandSets(tab) && onDemandSets.total > 0);
     return {
       query,
       searching,
@@ -269,13 +298,12 @@ export class PaletteSearch implements IPaletteSearch {
         const chosen = index.defaultItem(items, color);
         return { entry, items, chosen, preview: chosen };
       }),
-      unplaceable: listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
-        skipped.filter((model) => model.item.id === entry.key),
-      ),
-      counts: scope === "shared" ? shownCounts : this.perTabCounts(index, shownCounts, isFavorite),
+      unplaceable: unplaceableHere,
+      counts,
+      elsewhere: searching && countsForThisQuery && listsNothing ? tabsMatching(counts, tab) : [],
       status: results.status,
       library: tab === "all" ? this.library.view() : null,
-      omrSets: tab === "all" || tab === "sets" ? this.omrSets.view() : null,
+      omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
     };
   }
 

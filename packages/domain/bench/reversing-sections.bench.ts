@@ -74,7 +74,7 @@ for (let b = 0; b < BALLOONS; b++) {
     layout.place(indexOf(piece.piece.id), shifted(piece.placement, offset), 0);
   }
 }
-const graph = new TrackGraph(layout);
+const graph = TrackGraph.of(layout);
 const finder = new ReversingSectionFinder();
 const found = finder.find(graph);
 if (found.count !== BALLOONS) throw new Error(`${BALLOONS} balloons gave ${found.count} sections`);

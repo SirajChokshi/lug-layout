@@ -56,7 +56,7 @@ function inserted(layout: TrackLayout, piece: number, insertion: TrackInsertion)
     after.place(layout.piece(p), layout.pose(p), layout.yPlates(p), layout.rise(p));
   }
   after.place(piece, insertion.placement, insertion.yPlates);
-  return new TrackGraph(after);
+  return TrackGraph.of(after);
 }
 
 function joinsOfLast(graph: TrackGraph): number {
@@ -70,7 +70,7 @@ function joinsOfLast(graph: TrackGraph): number {
 
 it("drops a 9V switch into a run of straights, either way along it, in place of the two straights its route covers, keeping both outer joins", () => {
   const straights = run(RUN);
-  const before = new TrackGraph(straights);
+  const before = TrackGraph.of(straights);
 
   for (let through = 0; through < RUN; through++) {
     const found = trackInsertions(before, straights, straights.count, through, single(SWITCH));
@@ -91,7 +91,7 @@ it("drops a 9V switch into a run of straights, either way along it, in place of 
 
 it("drops a crossing in place of one straight, joining both neighbours, and offers nothing for a straight held over a straight", () => {
   const straights = run(RUN);
-  const before = new TrackGraph(straights);
+  const before = TrackGraph.of(straights);
   const middle = (RUN - 1) / 2;
 
   const crossings = trackInsertions(before, straights, straights.count, middle, single(CROSSING));
@@ -115,7 +115,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   ).turn;
   const circle = run(ZETA16_ORDER / curveTurn, CURVE);
   const straights = run(RUN);
-  const graph = new TrackGraph(straights);
+  const graph = TrackGraph.of(straights);
   const ramped = run(LAID_BEFORE_THE_MODEL);
   const entry = specs[STRAIGHT]?.connectors[ENTRY];
   if (!entry) throw new Error("the straight has no entry connector");
@@ -127,7 +127,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   );
   ramped.attach(STRAIGHT, ENTRY, { placement: ramp, connector: EXIT });
 
-  expect(trackInsertions(new TrackGraph(circle), circle, circle.count, 0, single(SWITCH))).toEqual(
+  expect(trackInsertions(TrackGraph.of(circle), circle, circle.count, 0, single(SWITCH))).toEqual(
     [],
   );
   expect(trackInsertions(graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH))).toEqual(
@@ -143,7 +143,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
     expect([...insertion.replaces].every((p) => p < LAID_BEFORE_THE_MODEL)).toBe(true);
   }
   for (const insertion of trackInsertions(
-    new TrackGraph(ramped),
+    TrackGraph.of(ramped),
     ramped,
     ramped.count,
     LAID_BEFORE_THE_MODEL - 1,

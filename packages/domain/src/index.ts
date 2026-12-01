@@ -177,6 +177,7 @@ export {
   type CoincidentEndsIssue,
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
+export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   trackInsertions,
@@ -191,6 +192,7 @@ export {
 } from "./track/track-arrangement.ts";
 export {
   crossoverBlueprint,
+  doubleOvalBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,

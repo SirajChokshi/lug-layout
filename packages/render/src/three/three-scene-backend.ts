@@ -3,7 +3,6 @@ import {
   BoxGeometry,
   BufferGeometry as LineGeometry,
   Color,
-  ConeGeometry,
   DataTexture,
   Float32BufferAttribute,
   FloatType,
@@ -42,7 +41,6 @@ import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
-  MARKER_COLORS,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
@@ -50,7 +48,6 @@ import {
   type BufferMemory,
   type ChunkInstances,
   type EdgeMarker,
-  type MarkerKind,
   type ChunkTier,
   type FarModelPlacement,
   type GeometrySet,
@@ -71,7 +68,6 @@ import {
   type RebaseEvent,
   type SceneBackendConfig,
   type IThumbnailRenderer,
-  type TrackEndKind,
   type TrackEndMarker,
   type ThumbnailRequest,
   type WorldBox,
@@ -110,7 +106,15 @@ import {
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
+import {
+  GHOST_HIT_RENDER_ORDER,
+  GHOST_OUTLINE_RENDER_ORDER,
+  ISSUE_RENDER_ORDER,
+  SELECTION_RENDER_ORDER,
+} from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
+import { EdgeMarkers } from "./edge-markers.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
   MESH_KIND_BODY,
@@ -201,20 +205,7 @@ const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
 const SELECTION_COLOR = 0xff8c00;
-const SELECTION_RENDER_ORDER = 1;
-const ISSUE_RENDER_ORDER = 2;
 const QUARTER_TURN_RADIANS = Math.PI / 2;
-const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
-  open: 0xffb000,
-  gap: 0xe0202a,
-  target: 0x1fbf4a,
-};
-const TRACK_END_ARROW_RADIUS_LDU = 16;
-const TRACK_END_ARROW_LENGTH_LDU = 30;
-const TRACK_END_ARROW_LIFT_LDU = 44;
-const TRACK_END_ARROW_SEGMENTS = 12;
-const TRACK_END_POST_WIDTH_LDU = 8;
-const TRACK_END_POST_HEIGHT_LDU = 96;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -237,31 +228,6 @@ interface Anchored {
   readonly object: Group | LineSegments | Mesh;
   readonly x: number;
   readonly z: number;
-}
-
-function trackEndArrowGeometry(): ConeGeometry {
-  const cone = new ConeGeometry(
-    TRACK_END_ARROW_RADIUS_LDU,
-    TRACK_END_ARROW_LENGTH_LDU,
-    TRACK_END_ARROW_SEGMENTS,
-  );
-  cone.rotateZ(-Math.PI / 2);
-  cone.translate(TRACK_END_ARROW_LENGTH_LDU / 2, TRACK_END_ARROW_LIFT_LDU, 0);
-  return cone;
-}
-
-function trackEndMaterial(color: number): MeshBasicNodeMaterial {
-  return new MeshBasicNodeMaterial({ color, depthTest: false, transparent: true });
-}
-
-function trackEndPostGeometry(): BoxGeometry {
-  const post = new BoxGeometry(
-    TRACK_END_POST_WIDTH_LDU,
-    TRACK_END_POST_HEIGHT_LDU,
-    TRACK_END_POST_WIDTH_LDU,
-  );
-  post.translate(0, TRACK_END_POST_HEIGHT_LDU / 2, 0);
-  return post;
 }
 
 function lineSegments(positions: number[], color: number): LineSegments {
@@ -779,22 +745,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   );
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
-  private readonly markerBox = new BoxGeometry(1, 1, 1);
-  private readonly markerMaterials: Readonly<Record<MarkerKind, MeshBasicNodeMaterial>> = {
-    joined: new MeshBasicNodeMaterial({ color: MARKER_COLORS.joined }),
-    open: new MeshBasicNodeMaterial({ color: MARKER_COLORS.open }),
-    mismatch: new MeshBasicNodeMaterial({ color: MARKER_COLORS.mismatch }),
-  };
-  private readonly markerGroup = new Group();
+  private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
-  private readonly trackEndArrow = trackEndArrowGeometry();
-  private readonly trackEndPost = trackEndPostGeometry();
-  private readonly trackEndMaterials: Readonly<Record<TrackEndKind, MeshBasicNodeMaterial>> = {
-    open: trackEndMaterial(TRACK_END_COLORS.open),
-    gap: trackEndMaterial(TRACK_END_COLORS.gap),
-    target: trackEndMaterial(TRACK_END_COLORS.target),
-  };
-  private readonly trackEndGroup = new Group();
+  private readonly trackEndArrows = new TrackEndArrows((marker) => this.trackEndScale(marker));
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
   private issueObjects: Anchored[] = [];
@@ -849,7 +802,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly rebases: RebaseEvent[] = [];
   private rebaseCount = 0;
   private eyeMovedAt = 0;
-  private settledEyeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly scratchColor = new Color();
   private readonly readbackPixel = new Uint8Array(4);
   private failure: string | undefined;
@@ -901,12 +853,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     }
     this.ghostHit.visible = false;
     this.ghostHit.matrixAutoUpdate = false;
-    this.ghostHit.renderOrder = 3;
+    this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
     this.scene.add(this.ghostHit);
-    this.markerGroup.matrixAutoUpdate = false;
-    this.scene.add(this.markerGroup);
-    this.trackEndGroup.matrixAutoUpdate = false;
-    this.scene.add(this.trackEndGroup);
+    this.scene.add(this.edgeMarkers.group);
+    this.scene.add(this.trackEndArrows.group);
     this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
     this.scene.add(this.plan.root);
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
@@ -1517,7 +1467,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const z1 = box[5] ?? 0;
     const outline = this.ghostOutline;
     outline.matrixAutoUpdate = false;
-    outline.renderOrder = 2;
+    outline.renderOrder = GHOST_OUTLINE_RENDER_ORDER;
     outline.visible = this.ghostPrecise;
     outline.scale.set(x1 - x0, y1 - y0, z1 - z0);
     outline.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
@@ -1544,71 +1494,20 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     if (markers === this.markers) return;
     this.changed = true;
-    this.markerGroup.clear();
     this.markers = markers;
-    for (const marker of markers) {
-      const mesh = new Mesh(this.markerBox, this.markerMaterials[marker.kind]);
-      mesh.matrixAutoUpdate = false;
-      this.markerGroup.add(mesh);
-    }
-    this.positionMarkers();
+    this.edgeMarkers.set(markers, this.renderOriginX, this.renderOriginZ);
     this.plan.setMarkers(markers);
-  }
-
-  private positionMarkers(): void {
-    const meshes = this.markerGroup.children;
-    for (let i = 0; i < meshes.length; i++) {
-      const mesh = meshes[i];
-      const marker = this.markers[i];
-      if (!mesh || !marker) continue;
-      const { box } = marker;
-      mesh.position.set(
-        (box.minX + box.maxX) / 2 - this.renderOriginX,
-        (box.minY + box.maxY) / 2,
-        (box.minZ + box.maxZ) / 2 - this.renderOriginZ,
-      );
-      mesh.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
-      mesh.updateMatrix();
-    }
-    this.markerGroup.updateMatrixWorld(true);
   }
 
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     if (markers === this.trackEnds) return;
     this.changed = true;
-    this.trackEndGroup.clear();
     this.trackEnds = markers;
-    for (const marker of markers) {
-      const material = this.trackEndMaterials[marker.kind];
-      const arrow = new Group();
-      arrow.matrixAutoUpdate = false;
-      arrow.renderOrder = 3;
-      const head = new Mesh(this.trackEndArrow, material);
-      const post = new Mesh(this.trackEndPost, material);
-      head.renderOrder = 3;
-      post.renderOrder = 3;
-      arrow.add(head, post);
-      this.trackEndGroup.add(arrow);
-    }
-    this.positionTrackEnds();
+    this.trackEndArrows.set(markers, this.renderOriginX, this.renderOriginZ);
   }
 
   private positionTrackEnds(): void {
-    const arrows = this.trackEndGroup.children;
-    for (let i = 0; i < arrows.length; i++) {
-      const arrow = arrows[i];
-      const marker = this.trackEnds[i];
-      if (!arrow || !marker) continue;
-      arrow.position.set(
-        marker.xLdu - this.renderOriginX,
-        marker.yLdu,
-        marker.zLdu - this.renderOriginZ,
-      );
-      arrow.rotation.set(0, -marker.headingRadians, 0);
-      arrow.scale.setScalar(this.trackEndScale(marker));
-      arrow.updateMatrix();
-    }
-    this.trackEndGroup.updateMatrixWorld(true);
+    this.trackEndArrows.place(this.renderOriginX, this.renderOriginZ);
   }
 
   private trackEndScale(marker: TrackEndMarker): number {
@@ -1789,8 +1688,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.changed = true;
-    this.guides.set(segments);
-    this.guides.place(this.renderOriginX, this.renderOriginZ);
+    this.guides.set(segments, this.renderOriginX, this.renderOriginZ);
   }
 
   setNoteShapes(shapes: NoteShapes): void {
@@ -2328,17 +2226,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const chunkZ = chunkOf(this.eyeZ);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
-    const atEye = chunkX === originChunkX && chunkZ === originChunkZ;
     const far =
       Math.abs(chunkX - originChunkX) > REBASE_DISTANCE_CHUNKS ||
       Math.abs(chunkZ - originChunkZ) > REBASE_DISTANCE_CHUNKS;
-    if (this.rebaseCount > 0 && !far) {
-      if (atEye) return;
-      if (performance.now() - this.eyeMovedAt < SETTLED_EYE_MS) {
-        this.scheduleSettledEye();
-        return;
-      }
-    }
+    if (this.rebaseCount > 0 && !far && !this.settleDue()) return;
     const started = performance.now();
     this.renderOriginX = chunkX * CHUNK_LDU;
     this.renderOriginZ = chunkZ * CHUNK_LDU;
@@ -2370,7 +2261,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
-    this.positionMarkers();
+    this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
     this.positionTrackEnds();
     for (const anchored of this.planObjects) this.positionAnchored(anchored);
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
@@ -2388,29 +2279,24 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     });
   }
 
-  private scheduleSettledEye(): void {
-    if (this.settledEyeTimer !== null) return;
-    this.settledEyeTimer = setTimeout(
-      this.followSettledEye,
-      this.eyeMovedAt + SETTLED_EYE_MS - performance.now(),
+  private eyeInOriginChunk(): boolean {
+    return (
+      chunkOf(this.eyeX) === this.renderOriginX / CHUNK_LDU &&
+      chunkOf(this.eyeZ) === this.renderOriginZ / CHUNK_LDU
     );
   }
 
-  private readonly followSettledEye = (): void => {
-    this.settledEyeTimer = null;
-    const remainingMs = this.eyeMovedAt + SETTLED_EYE_MS - performance.now();
-    if (remainingMs > 0) {
-      this.settledEyeTimer = setTimeout(this.followSettledEye, remainingMs);
-      return;
-    }
-    const rebases = this.rebaseCount;
+  private settleDue(): boolean {
+    return !this.eyeInOriginChunk() && performance.now() - this.eyeMovedAt >= SETTLED_EYE_MS;
+  }
+
+  private settleIfDue(): void {
+    if (!this.settleDue()) return;
     this.followEye();
-    if (this.rebaseCount === rebases) return;
     this.aim(this.perspective, this.eyeX, this.eyeY, this.eyeZ, this.atX, this.atY, this.atZ);
     this.aim(this.orthographic, this.eyeX, this.eyeY, this.eyeZ, this.atX, this.atY, this.atZ);
     this.aimGround();
-    this.changed = true;
-  };
+  }
 
   rebaseLog(): ReadonlyArray<RebaseEvent> {
     return this.rebases;
@@ -2623,13 +2509,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const renderer = this.renderer;
     if (!renderer) throw new Error("ThreeSceneBackend.renderFrame called before init");
     this.throwIfFailed();
+    this.settleIfDue();
     this.fitShadowRange();
     this.readTierStats(out);
     this.showFarModels();
     const flat = this.camera === this.orthographic;
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
-    this.markerGroup.visible = !flat;
+    this.edgeMarkers.group.visible = !flat;
     this.plan.root.visible = flat;
     if (flat) this.plan.prepare(this.orthoStudPitchPx());
     renderer.info.reset();
@@ -2647,7 +2534,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   needsFrame(): boolean {
-    return this.changed;
+    return this.changed || this.settleDue();
   }
 
   async waitForGpu(): Promise<void> {

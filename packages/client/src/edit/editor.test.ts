@@ -749,7 +749,8 @@ function drawOval(editor: IEditor, backend: AimedBackend, tool = TRACK_ITEM_ID):
   editor.chooseItem(null);
 }
 
-const PLASTIC_TRACK = trackToolId("ldraw:53401");
+const PLASTIC_SYSTEM = "ldraw:53401";
+const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 
 it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -11073,6 +11074,102 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
 }, 120_000);
 
+const TABLE_BASEPLATES_ACROSS = 9;
+const TABLE_BASEPLATES_DEEP = 6;
+const TABLE_BASEPLATE_PITCH_LDU = 640;
+const DOUBLE_OVAL_LONGER_STEPS = 4;
+
+function baseplateTable(name: string): Uint8Array {
+  const lines: string[] = [];
+  for (let across = 0; across < TABLE_BASEPLATES_ACROSS; across++) {
+    for (let deep = 0; deep < TABLE_BASEPLATES_DEEP; deep++) {
+      const x = (across - (TABLE_BASEPLATES_ACROSS - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+      const z = (deep - (TABLE_BASEPLATES_DEEP - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+      lines.push(`1 2 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3811.dat`);
+    }
+  }
+  return userRoadFile(name, lines);
+}
+
+function laidTrackStuds(editor: IEditor) {
+  return editor.dump().laidTrack.map((record) => ({
+    ref: record.ref,
+    heading: record.heading,
+    ...zeta16ToStuds(zeta16(record.position.map(BigInt))),
+  }));
+}
+
+function straightSides(editor: IEditor): ReadonlyArray<readonly [number, PlanPoint]> {
+  const sides = new Map<number, number[]>();
+  for (const { ref, heading, x, z } of laidTrackStuds(editor)) {
+    if (ref !== NINE_VOLT_STRAIGHT || heading % (ZETA16_ORDER / 2) !== 0) continue;
+    sides.set(z, [...(sides.get(z) ?? []), x]);
+  }
+  return [...sides]
+    .toSorted(([a], [b]) => a - b)
+    .map(([z, xs]) => [z, [(xs.reduce((sum, x) => sum + x, 0) / xs.length) * STUD, z * STUD]]);
+}
+
+it("lays a double oval on a user's own table of baseplates as one undo step, every end joined and on the table, '.' making both loops longer, then drops a crossover between its two loops in place of a stretch of each; 6-wide plastic, which has no switch, offers none", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  const offers = (system: string): boolean =>
+    editor.snapshot().catalog.some((item) => item.id === blueprintId("double-oval", system));
+  const offered = { nineVolt: offers(TRACK_SYSTEM), plastic: offers(PLASTIC_SYSTEM) };
+
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  const detail = heldDetail(editor, backend, [0, 0]);
+  const shorter = toolHints(editor.snapshot()).title;
+  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  const longer = toolHints(editor.snapshot()).title;
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  const laid = trackTally(editor);
+  const onTable = laidTrackStuds(editor).every(
+    ({ x, z }) =>
+      Math.abs(x * STUD) < (TABLE_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU) / 2 &&
+      Math.abs(z * STUD) < (TABLE_BASEPLATES_DEEP * TABLE_BASEPLATE_PITCH_LDU) / 2,
+  );
+  const unsupported = editor.snapshot().track?.unsupported;
+  const sides = straightSides(editor);
+  const innerSide = sides[1]?.[1];
+  if (!innerSide) throw new Error("the double oval has no inner straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossing = heldDetail(editor, backend, innerSide);
+  editor.click(0, 0, 0);
+  const crossed = trackTally(editor);
+  editor.undo(0);
+  editor.undo(0);
+
+  expect(offered).toEqual({ nineVolt: true, plastic: false });
+  expect({ detail, shorter, longer }).toEqual({
+    detail: null,
+    shorter: "Holding Double oval, inner loop 2 straights a side, tracks 32 studs apart",
+    longer: "Holding Double oval, inner loop 6 straights a side, tracks 32 studs apart",
+  });
+  expect(laid).toMatchObject({ openEnds: 0, undoLabel: `lay ${laid.pieces} pieces` });
+  expect(laid.joins).toBe(laid.pieces);
+  expect({ onTable, unsupported, sides: sides.length }).toEqual({
+    onTable: true,
+    unsupported: 0,
+    sides: 4,
+  });
+  expect(crossing).toBe("replaces 4 pieces");
+  expect(crossed).toMatchObject({
+    pieces: laid.pieces,
+    openEnds: 0,
+    lastCommit: "joined",
+    undoLabel: "lay 4 pieces in place of 4",
+  });
+  expect(laidState(editor)).toEqual({ laid: 0, ends: 0, undo: expect.any(String) });
+}, 120_000);
+
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
   const { editor, backend } = await startImportingEditor();
   const linesApartLdu = 640;
@@ -13399,6 +13496,7 @@ const SESSION_EDIT_KINDS = [
   "ground stroke",
   "baseplate placed, moved, turned or removed",
   "raised stroke",
+  "rising stroke",
   "switch lay",
   "lever throw",
   "platform moved, turned or removed",
@@ -13420,6 +13518,8 @@ const PLATFORM_BRICKS_Z = [
   -300, -260, -220, -180, -140, -100, -60, -20, 20, 60, 100, 140, 180, 220, 260, 300,
 ];
 const RUN_HALF_LDU = 480;
+const RISE_STUB_FROM_LDU = 1920;
+const RISE_STUB_TO_LDU = 1300;
 const PLATFORM_STROKE_HALF_LDU = 240;
 const PLATFORM_SHIFT_LDU = 8 * STUD;
 const SHIFT_STEPS = 5;
@@ -13571,7 +13671,13 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     openedAgain: 0,
     freshEditors: 0,
     baseplateEdits: 0,
+    rampsResting: 0,
+    rampsUndone: 0,
+    rampsRedone: 0,
+    rampsReloaded: 0,
   };
+  const rampCount = () =>
+    session.editor.dump().laidTrack.filter((piece) => (piece.rise ?? 0) !== 0).length;
   const tools = () => ({
     editor: session.editor,
     backend: session.backend,
@@ -13594,6 +13700,26 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     ) {
       seen.seatedOnPlatform++;
     }
+  };
+  const risingStroke = async (row: number): Promise<boolean> => {
+    const { editor, draw } = tools();
+    const before = rampCount();
+    const z = platformAt[1] + row;
+    drawnAt(editor, 0);
+    draw([platformAt[0] - RISE_STUB_FROM_LDU, z], [platformAt[0] - RISE_STUB_TO_LDU, z]);
+    const stubEnd = editor
+      .dump()
+      .trackEnds.filter((end) => end.yPlates === 0 && end.zLdu === z)
+      .toSorted((a, b) => b.xLdu - a.xLdu)
+      .find((end) => end.xLdu < platformAt[0] - PLATFORM_STROKE_HALF_LDU);
+    if (!stubEnd) return false;
+    drawnAt(editor, PLATFORM_PLATES);
+    draw([stubEnd.xLdu, z], [platformAt[0], z]);
+    await piersPlaced(editor);
+    drawnAt(editor, 0);
+    if (rampCount() <= before) return false;
+    if ((editor.snapshot().track?.lastUnsupported?.tilted ?? 0) === 0) seen.rampsResting++;
+    return true;
   };
   {
     const { editor, backend, place, draw } = tools();
@@ -13630,12 +13756,17 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     const lane = FREE_LANES_Z[Math.floor(random() * FREE_LANES_Z.length)] ?? 0;
     const shift =
       (Math.floor(random() * SHIFT_STEPS) - Math.floor(SHIFT_STEPS / 2)) * SHIFT_STEP_LDU;
+    const rampsBefore = rampCount();
     switch (edit) {
       case "ground stroke":
         draw([shift - RUN_HALF_LDU, lane], [shift + RUN_HALF_LDU, lane]);
         break;
       case "raised stroke":
         raisedStroke(shift, PLATFORM_ROWS_Z[Math.floor(random() * PLATFORM_ROWS_Z.length)] ?? 0);
+        break;
+      case "rising stroke":
+        if (await risingStroke(PLATFORM_ROWS_Z[Math.floor(random() * PLATFORM_ROWS_Z.length)] ?? 0))
+          planned.unshift("undo", "redo");
         break;
       case "switch lay":
         laySwitchAt(
@@ -13729,6 +13860,11 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       session.container.get(PLAN_SERVICE),
       samples,
     );
+    const rampsAfter = rampCount();
+    if (edit === "undo" && rampsAfter < rampsBefore) seen.rampsUndone++;
+    if (edit === "redo" && rampsAfter > rampsBefore) seen.rampsRedone++;
+    const reloaded = edit === "world opened again" || edit === "a fresh editor continues";
+    if (reloaded && rampsAfter > 0 && rampsAfter === rampsBefore) seen.rampsReloaded++;
     expect(observed, `step ${step}: ${edit}`).toEqual(
       await freshlyComputed(session.editor, repository, samples),
     );

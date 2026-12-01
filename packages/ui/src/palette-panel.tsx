@@ -653,6 +653,46 @@ function searchPlaceholder(scope: LibraryFilterScope, tab: PaletteTab): string {
   return scope === "per-tab" ? `Search ${tabName(tab)}` : SHARED_PLACEHOLDER;
 }
 
+function NothingOnTab({
+  tab,
+  query,
+  elsewhere,
+  counts,
+  onShow,
+}: {
+  readonly tab: PaletteTab;
+  readonly query: string;
+  readonly elsewhere: ReadonlyArray<PaletteTab>;
+  readonly counts: ReadonlyMap<PaletteTab, number>;
+  readonly onShow: (tab: PaletteTab) => void;
+}) {
+  return (
+    <div className="palette-empty palette-nothing-on-tab" data-nothing-on-tab={tab}>
+      <p>
+        Nothing on the {tabName(tab)} tab matches “{query.trim()}”
+      </p>
+      {elsewhere.length > 0 && (
+        <div className="palette-elsewhere" role="group" aria-label="Tabs that match">
+          {elsewhere.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="palette-tab"
+              data-show-tab={option}
+              title={`Show the matches on the ${tabName(option)} tab`}
+              onClick={() => onShow(option)}
+            >
+              <Icon name={TAB_ICONS[option]} />
+              {tabName(option)}
+              <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ScopeToggle({
   search,
   scope,
@@ -739,11 +779,14 @@ export const PalettePanel = memo(function PalettePanel({
     hits,
     unplaceable,
     counts,
+    elsewhere,
     status,
     library,
     omrSets,
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
+  const nothingOnTab =
+    searching && nothingListed && (omrSets?.hits.length ?? 0) === 0 && tab !== "all";
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);
@@ -763,6 +806,10 @@ export const PalettePanel = memo(function PalettePanel({
   };
   const setQuery = (next: string): void => {
     search.setQuery(next);
+    showFromTop();
+  };
+  const showTab = (next: PaletteTab): void => {
+    search.setTab(next);
     showFromTop();
   };
 
@@ -842,10 +889,7 @@ export const PalettePanel = memo(function PalettePanel({
                       ? `Favourites${filteredTabs.has(option) ? ", filtered" : ""}`
                       : undefined
                   }
-                  onClick={() => {
-                    search.setTab(option);
-                    showFromTop();
-                  }}
+                  onClick={() => showTab(option)}
                 >
                   <Icon name={TAB_ICONS[option]} />
                   {option === "favorites" ? null : tabName(option)}
@@ -863,6 +907,15 @@ export const PalettePanel = memo(function PalettePanel({
           <div className="palette-list" ref={listRef}>
             {listing ? (
               <>
+                {nothingOnTab && (
+                  <NothingOnTab
+                    tab={tab}
+                    query={query}
+                    elsewhere={elsewhere}
+                    counts={counts}
+                    onShow={showTab}
+                  />
+                )}
                 <ul
                   id="palette-results"
                   className="palette-results"
@@ -922,6 +975,7 @@ export const PalettePanel = memo(function PalettePanel({
             )}
             {searching &&
               nothingListed &&
+              tab === "all" &&
               (library?.hits.length ?? 0) === 0 &&
               (omrSets?.hits.length ?? 0) === 0 && (
                 <p className="palette-empty" data-no-results>
