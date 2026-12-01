@@ -26,7 +26,7 @@ The card's title and counts come from each starter's `manifest.json`; only the s
 3. Turn the view to the angle the starter should open at, then **Export .brr.zip**. A starter opens framed at that angle the way Fit all frames it, on any screen.
 4. Unzip the export into `apps/web/starters/<name>/` without `CREDITS.txt` (`unzip -o <file>.brr.zip -x CREDITS.txt -d apps/web/starters/<name>`), replacing the old files, run `pnpm format` so each record sits on its own line for review (any JSON layout reads the same), and add or update its entry in `starters.json`.
 
-Keep starters small: everything a starter places is fetched the first time it opens.
+Keep starters small: everything a starter places is fetched the first time it is opened.
 
 ## Checks
 
