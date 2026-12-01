@@ -179,18 +179,25 @@ export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClear
   return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
-function overhangText(overhangs: number): string {
-  return `${pieces(overhangs)} would overhang the tables`;
-}
-
-function withOverhangs(shown: Omit<HintView, "hints">, overhangs: number): Omit<HintView, "hints"> {
-  if (overhangs === 0) return shown;
-  const warning = overhangText(overhangs);
+function warned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
   return {
     ...shown,
     tone: "warn",
     detail: shown.detail === null ? warning : `${shown.detail}; ${warning}`,
   };
+}
+
+function withOverhangs(shown: Omit<HintView, "hints">, overhangs: number): Omit<HintView, "hints"> {
+  if (overhangs === 0) return shown;
+  return warned(shown, `${pieces(overhangs)} would overhang the tables`);
+}
+
+function withLaidOverhangs(
+  shown: Omit<HintView, "hints">,
+  overhangs: number,
+): Omit<HintView, "hints"> {
+  if (overhangs === 0) return shown;
+  return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
 function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
@@ -432,6 +439,15 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
 }
 
 function laidView(track: TrackView, block: TrackBlockView | null): Omit<HintView, "hints"> | null {
+  const message = releaseMessage(track, block);
+  const laid = track.lastCommit === "laid" || track.lastCommit === "joined";
+  return message !== null && laid ? withLaidOverhangs(message, track.lastOverhangs) : message;
+}
+
+function releaseMessage(
+  track: TrackView,
+  block: TrackBlockView | null,
+): Omit<HintView, "hints"> | null {
   const unsupported = track.lastUnsupported ? unsupportedText(track.lastUnsupported) : null;
   if (track.lastWithheld) {
     const withheld = withheldJoinText(track.lastWithheld, block);

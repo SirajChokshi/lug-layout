@@ -11301,6 +11301,17 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.pointerMove(0, 0);
   const held = shown();
   editor.click(0, 0, 0);
+  const laidAfterHeld = editor.dump().laidTrack.length;
+  const listedAfterHeld = overhanging(planId);
+  const heldEnd = newEnd + ONE_STRAIGHT_LDU;
+  backend.aim(heldEnd + 2 * ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  editor.rotate(0);
+  editor.click(0, 0, 0);
+  const listedBeforeStop = overhanging(planId).length;
+  trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
+  const { title: stopTitle, detail: stopDetail } = shown();
+  const listedByStop = overhanging(planId).length - listedBeforeStop;
 
   expect(offPlan).toEqual({
     title: `Laying ${STROKE_STRAIGHTS} pieces`,
@@ -11332,8 +11343,13 @@ it("warns while track is drawn on from a user's own track file, extended or held
     },
   });
   expect(extended).toBe(laid + 1);
-  expect(editor.dump().laidTrack).toHaveLength(laid + 2);
-  expect(overhanging(planId)).toHaveLength(marked + 2);
+  expect(laidAfterHeld).toBe(laid + 2);
+  expect(listedAfterHeld).toHaveLength(marked + 2);
+  expect({ stopTitle, stopDetail, listedByStop }).toEqual({
+    stopTitle: "Stopped short",
+    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
+    listedByStop: 1,
+  });
 }, 120_000);
 
 const TABLE_BASEPLATES_ACROSS = 9;
