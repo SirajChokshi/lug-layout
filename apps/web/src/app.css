@@ -341,11 +341,17 @@ footer {
 .side-panel:is([data-open="false"], [data-sections="folded"]) {
   bottom: auto;
   width: auto;
+  max-width: var(--side-column);
   border-bottom: 1px solid var(--border-chrome);
 }
 
-.side-panel[data-sections="folded"] .shell-section > details > summary > :not(h2) {
+.side-panel[data-open="false"] .shell-section > :not(.world-menu),
+.side-panel[data-open="false"] .world-menu > :not(summary) {
   display: none;
+}
+
+.side-panel[data-open="false"] .world-menu > summary {
+  margin-bottom: 0;
 }
 
 .side-panel-bar {

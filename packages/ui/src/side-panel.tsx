@@ -1,5 +1,5 @@
 import type { IPanelLayout } from "@brr/client";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
 
@@ -42,6 +42,16 @@ export function SidePanel({
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const sectionsFolded = useEverySectionFolded(body);
   const open = !compact || side !== false;
+  useEffect(() => {
+    if (body === null || open) return;
+    const unfoldOnOpen = (event: Event) => {
+      if (event.target instanceof HTMLDetailsElement && event.target.open) {
+        panels.setOpen("side", true);
+      }
+    };
+    body.addEventListener("toggle", unfoldOnOpen, true);
+    return () => body.removeEventListener("toggle", unfoldOnOpen, true);
+  }, [body, open, panels]);
   return (
     <div
       className="side-panel"
@@ -66,7 +76,7 @@ export function SidePanel({
           </button>
         </header>
       )}
-      <div id={SIDE_PANEL_BODY_ID} ref={setBody} className="side-panel-body" hidden={!open}>
+      <div id={SIDE_PANEL_BODY_ID} ref={setBody} className="side-panel-body">
         {children}
       </div>
     </div>

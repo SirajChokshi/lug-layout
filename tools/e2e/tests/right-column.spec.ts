@@ -60,7 +60,7 @@ test.describe("in the compact layout", () => {
     const dock = page.locator('[data-action="toggle-side-panel"]');
     await dock.click();
     await expect(dock).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator(".world-menu")).toBeHidden();
+    await expect(page.locator(".minimap")).toBeHidden();
     expect((await canvasAtMidHeight(page)).right).toBe(COMPACT.width);
 
     await editor.reload();
@@ -72,5 +72,25 @@ test.describe("in the compact layout", () => {
     await expect(dock).toHaveAttribute("aria-expanded", "true");
     await setSectionOpen(page, ".world-menu", true);
     expect(await canvasAtMidHeight(page)).toEqual(open);
+  });
+
+  test("with the right column folded, by its sections or by its dock button, the world's name stays in view, and opening World from it unfolds the column", async ({
+    page,
+  }) => {
+    await EditorPage.open(page);
+    const worldName = page.locator(".world-glance strong");
+    const dock = page.locator('[data-action="toggle-side-panel"]');
+    for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
+    await expect(worldName).toBeVisible();
+    await expect(worldName).not.toBeEmpty();
+
+    await dock.click();
+    await expect(dock).toHaveAttribute("aria-expanded", "false");
+    await expect(worldName).toBeVisible();
+    await expect(worldName).not.toBeEmpty();
+
+    await page.locator(".side-panel .world-menu > summary").click();
+    await expect(dock).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".side-panel .world-menu")).toHaveJSProperty("open", true);
   });
 });
