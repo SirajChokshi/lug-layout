@@ -185,6 +185,41 @@ fn cover_json(cover: &ModelCover) -> Value {
     })
 }
 
+fn bake_color(entry: &Value) -> Option<u64> {
+    entry["displayColor"]["ldraw"]
+        .as_u64()
+        .or_else(|| entry["producedColors"]["colors"][0]["ldraw"].as_u64())
+}
+
+fn part_cells<L: Library>(
+    baker: &mut ModelBaker<'_, L>,
+    shapes: &[LatticeShape],
+    part_index: &HashMap<String, usize>,
+    reference: &str,
+    color: u64,
+) -> Result<Value, String> {
+    let line = format!("1 {color} 0 0 0 1 0 0 0 1 0 0 0 1 {reference}\n");
+    let baked =
+        bake_model_with(&line, BakeOptions::default()).map_err(|e| format!("{reference}: {e}"))?;
+    let drawn_shapes = baked
+        .instances
+        .iter()
+        .map(|instance| {
+            part_index
+                .get(&instance.part)
+                .and_then(|&index| shapes.get(index))
+                .ok_or_else(|| format!("{reference}: {} has no lattice shape", instance.part))
+        })
+        .collect::<Result<Vec<&LatticeShape>, String>>()?;
+    let lattice = baker
+        .lattice(&baked.instances, &drawn_shapes)
+        .map_err(|e| format!("{reference}: {e}"))?;
+    let cover = baker
+        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .map_err(|e| format!("{reference}: {e}"))?;
+    Ok(cover_json(&cover)["cells"].clone())
+}
+
 fn cover_summary(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
@@ -722,6 +757,21 @@ fn run(args: &Args) -> Result<(), String> {
         part_index.insert(reference, parts.len());
         parts.push(summary);
         shapes.push(shape);
+    }
+
+    for (entry, summary) in palette_parts.iter().zip(parts.iter_mut()) {
+        let id = entry["id"].as_str().ok_or("part id must be a string")?;
+        let color = bake_color(entry).ok_or(format!("{id} has no display or produced colour"))?;
+        let cells = part_cells(
+            &mut baker,
+            &shapes,
+            &part_index,
+            &format!("{id}.dat"),
+            color,
+        )?;
+        if !cells.is_null() {
+            summary["cells"] = cells;
+        }
     }
 
     let rail_texts = rail_head_texts(&geometry)?;
