@@ -9,6 +9,8 @@ const BASEPLATE = "ldraw:3811@2";
 const STEPS = 12;
 const PINCH_SPREAD_PX = 120;
 const PAN_PX = { x: 120, y: 80 };
+const TWIST_RADIANS = Math.PI / 6;
+const TILT_PX = 100;
 
 const USER_CABIN = [
   `0 ${CABIN_FILE}, a user's own signal cabin of official parts on a 6 x 8 plate`,
@@ -32,6 +34,8 @@ interface CameraView {
   readonly targetX: number;
   readonly targetZ: number;
   readonly distance: number;
+  readonly yaw: number;
+  readonly pitch: number;
 }
 
 class Fingers {
@@ -119,10 +123,12 @@ async function pageScale(page: Page): Promise<number> {
   return page.evaluate(() => window.visualViewport?.scale ?? 1);
 }
 
-function apart(centre: Point, spread: number): ReadonlyArray<Point> {
+function apart(centre: Point, spread: number, turn = 0): ReadonlyArray<Point> {
+  const dx = (Math.cos(turn) * spread) / 2;
+  const dy = (Math.sin(turn) * spread) / 2;
   return [
-    { x: centre.x - spread / 2, y: centre.y },
-    { x: centre.x + spread / 2, y: centre.y },
+    { x: centre.x - dx, y: centre.y - dy },
+    { x: centre.x + dx, y: centre.y + dy },
   ];
 }
 
@@ -202,6 +208,56 @@ test.describe("on a touchscreen", () => {
       pageScale: await pageScale(page),
       selected: await editor.selectionCount(),
     }).toEqual({ panned: true, pageScale: 1, selected: 0 });
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("two fingers twisting clockwise turn the view with them, at the same tilt and distance", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const eastOfCentre = await screenPoint(editor, 16 * STUD, 0);
+    const centre = await centreOf(page, "canvas.scene");
+    const before = await cameraView(editor);
+
+    await fingers.slide(
+      apart(centre, PINCH_SPREAD_PX),
+      apart(centre, PINCH_SPREAD_PX, TWIST_RADIANS),
+    );
+
+    const after = await cameraView(editor);
+    const underEast = await editor.hoverAt({ sx: eastOfCentre.x, sy: eastOfCentre.y });
+    expect({
+      turned: after.yaw !== before.yaw,
+      groundUnderEastPointCameFromNorth: (underEast?.z ?? 0) < 0,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({
+      turned: true,
+      groundUnderEastPointCameFromNorth: true,
+      pageScale: 1,
+      selected: 0,
+    });
+    expect(after.pitch).toBeCloseTo(before.pitch, 9);
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("two fingers sliding up together tilt the view towards the horizon, at the same heading and distance", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const raised = { x: centre.x, y: centre.y - TILT_PX };
+    const before = await cameraView(editor);
+
+    await fingers.slide(apart(centre, PINCH_SPREAD_PX), apart(raised, PINCH_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect({
+      flatter: after.pitch < before.pitch,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({ flatter: true, pageScale: 1, selected: 0 });
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
     expect(after.distance).toBeCloseTo(before.distance, 6);
   });
 });

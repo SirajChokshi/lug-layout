@@ -34,15 +34,29 @@ interface Pointer {
   spaceHeld: boolean;
 }
 
+interface Spot {
+  readonly x: number;
+  readonly y: number;
+}
+
 interface Finger {
   readonly pointerId: number;
-  x: number;
-  y: number;
+  readonly start: Spot;
+  at: Spot;
 }
+
+type TwoFingerGesture = "pinch" | "twist" | "pan" | "tilt";
 
 interface TwoFingers {
   readonly first: Finger;
   readonly second: Finger;
+  gesture: TwoFingerGesture | null;
+  deciding: boolean;
+}
+
+interface FingerPair {
+  readonly first: Spot;
+  readonly second: Spot;
 }
 
 function fingerOf(fingers: TwoFingers, pointerId: number): Finger | null {
@@ -50,8 +64,40 @@ function fingerOf(fingers: TwoFingers, pointerId: number): Finger | null {
   return fingers.second.pointerId === pointerId ? fingers.second : null;
 }
 
-function spreadOf({ first, second }: TwoFingers): number {
+function fingersNow({ first, second }: TwoFingers): FingerPair {
+  return { first: first.at, second: second.at };
+}
+
+function fingersAtStart({ first, second }: TwoFingers): FingerPair {
+  return { first: first.start, second: second.start };
+}
+
+function spreadOf({ first, second }: FingerPair): number {
   return Math.hypot(second.x - first.x, second.y - first.y);
+}
+
+function midpointOf({ first, second }: FingerPair): Spot {
+  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+}
+
+function turnOf(from: FingerPair, to: FingerPair): number {
+  const before = Math.atan2(from.second.y - from.first.y, from.second.x - from.first.x);
+  const after = Math.atan2(to.second.y - to.first.y, to.second.x - to.first.x);
+  return Math.atan2(Math.sin(after - before), Math.cos(after - before));
+}
+
+function gestureOf(from: FingerPair, to: FingerPair, plan: boolean): TwoFingerGesture {
+  const pinch = Math.abs(spreadOf(to) - spreadOf(from)) / 2;
+  const moveX = midpointOf(to).x - midpointOf(from).x;
+  const moveY = midpointOf(to).y - midpointOf(from).y;
+  if (plan) return pinch >= Math.hypot(moveX, moveY) ? "pinch" : "pan";
+  const travels: ReadonlyArray<readonly [TwoFingerGesture, number]> = [
+    ["pinch", pinch],
+    ["twist", (Math.abs(turnOf(from, to)) * spreadOf(from)) / 2],
+    ["pan", Math.abs(moveX)],
+    ["tilt", Math.abs(moveY)],
+  ];
+  return travels.reduce((best, next) => (next[1] > best[1] ? next : best))[0];
 }
 
 function dragKind(event: PointerEvent, camera: IEditorCamera, spaceHeld: boolean): DragKind {
@@ -87,8 +133,9 @@ function ndc(canvas: HTMLCanvasElement, event: MouseEvent): readonly [number, nu
   return ndcAt(canvas, event.clientX, event.clientY);
 }
 
-function midpointNdc(canvas: HTMLCanvasElement, { first, second }: TwoFingers) {
-  return ndcAt(canvas, (first.x + second.x) / 2, (first.y + second.y) / 2);
+function midpointNdc(canvas: HTMLCanvasElement, pair: FingerPair) {
+  const { x, y } = midpointOf(pair);
+  return ndcAt(canvas, x, y);
 }
 
 function gestureScale(event: Event): number | null {
@@ -146,23 +193,60 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
         return true;
       }
       canvas.setPointerCapture(event.pointerId);
+      const first = { x: drag.lastX, y: drag.lastY };
+      const second = { x: event.clientX, y: event.clientY };
       twoFingers = {
-        first: { pointerId: drag.pointerId, x: drag.lastX, y: drag.lastY },
-        second: { pointerId: event.pointerId, x: event.clientX, y: event.clientY },
+        first: { pointerId: drag.pointerId, start: first, at: first },
+        second: { pointerId: event.pointerId, start: second, at: second },
+        gesture: null,
+        deciding: false,
       };
       drag = null;
-      canvas.dataset["drag"] = "pinch";
+      canvas.dataset["drag"] = "two-fingers";
       return true;
     };
+    const applyTwoFingers = (gesture: TwoFingerGesture, from: FingerPair, to: FingerPair): void => {
+      switch (gesture) {
+        case "pinch": {
+          const before = spreadOf(from);
+          const after = spreadOf(to);
+          if (before > 0 && after > 0) camera.pinch(after / before, ...midpointNdc(canvas, to));
+          return;
+        }
+        case "pan":
+          camera.pan(...midpointNdc(canvas, from), ...midpointNdc(canvas, to));
+          return;
+        case "twist":
+          camera.orbit((-turnOf(from, to) * spreadOf(from)) / 2, 0);
+          return;
+        case "tilt":
+          camera.orbit(0, midpointOf(to).y - midpointOf(from).y);
+          return;
+        default: {
+          const unhandled: never = gesture;
+          throw new Error(`unhandled two-finger gesture ${String(unhandled)}`);
+        }
+      }
+    };
+    const decideTwoFingers = (fingers: TwoFingers): void => {
+      if (twoFingers !== fingers) return;
+      const from = fingersAtStart(fingers);
+      const to = fingersNow(fingers);
+      fingers.gesture = gestureOf(from, to, camera.snapshot().mode === "plan");
+      canvas.dataset["drag"] = fingers.gesture;
+      applyTwoFingers(fingers.gesture, from, to);
+    };
     const moveTwoFingers = (fingers: TwoFingers, finger: Finger, event: PointerEvent): void => {
-      const [fromX, fromY] = midpointNdc(canvas, fingers);
-      const spreadBefore = spreadOf(fingers);
-      finger.x = event.clientX;
-      finger.y = event.clientY;
-      const [toX, toY] = midpointNdc(canvas, fingers);
-      const spreadAfter = spreadOf(fingers);
-      camera.pan(fromX, fromY, toX, toY);
-      if (spreadBefore > 0 && spreadAfter > 0) camera.pinch(spreadAfter / spreadBefore, toX, toY);
+      const from = fingersNow(fingers);
+      finger.at = { x: event.clientX, y: event.clientY };
+      if (fingers.gesture !== null) {
+        applyTwoFingers(fingers.gesture, from, fingersNow(fingers));
+        return;
+      }
+      const travel = Math.hypot(finger.at.x - finger.start.x, finger.at.y - finger.start.y);
+      if (fingers.deciding || travel <= CLICK_SLOP_PX) return;
+      fingers.deciding = true;
+      requestAnimationFrame(() => decideTwoFingers(fingers));
     };
     const liftTwoFingers = (fingers: TwoFingers, event: PointerEvent): void => {
       twoFingers = null;
