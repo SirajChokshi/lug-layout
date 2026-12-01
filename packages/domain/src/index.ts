@@ -203,6 +203,7 @@ export {
   ReversingSections,
   type ReversingTopology,
 } from "./track/reversing-sections.ts";
+export { SidingEndFinder, type SidingTopology } from "./track/siding-ends.ts";
 export {
   NEAR_MISS_RADIUS_LDU,
   WORLD_TRACK_FRAME,
@@ -322,6 +323,7 @@ export {
   TRACK_UNIDENTIFIED,
   TRACK_LAID_UNVERIFIED,
   TRACK_REVERSING,
+  TRACK_SIDING_END,
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
