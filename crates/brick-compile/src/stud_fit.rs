@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use crate::affine::Vec3;
 use crate::connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
 use crate::cover::StudShape;
-use crate::identify::sixteenths;
 use crate::lattice::{downward, AxisPose, LatticeInstance, LatticeReceptor};
+use brick_math::affine::Vec3;
+use brick_math::identify::sixteenths;
 
 const SEATED_OFFSET_SIXTEENTHS: i32 = 0;
 const ROOTED_ON_THE_FLOOR: u8 = CAP_ROOT;

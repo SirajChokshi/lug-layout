@@ -1,5 +1,5 @@
-use crate::affine::{Affine, Vec3};
-use crate::exact::Decimal;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::exact::Decimal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Winding {

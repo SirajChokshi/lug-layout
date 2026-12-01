@@ -2,11 +2,11 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::exact::{Exact, ExactVec3};
 use crate::flatten::{Flattened, StudReference};
 use crate::homogeneous::{clip_against, Homogeneous};
-use crate::identify::{decimal_sixteenths, sixteenths};
 use crate::lattice::{downward, LatticeReceptor};
+use brick_math::exact::{Exact, ExactVec3};
+use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 const PLATE_LDU: u32 = 8;
 

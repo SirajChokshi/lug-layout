@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use brick_compile::affine::Affine;
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, PartSpan};
 use brick_compile::cover::{CellsCause, CellsTooLarge, CoverShard};
 use brick_compile::model::ModelInstance;
 use brick_compile::{compile_part, CompileError, CompileOptions};
+use brick_math::affine::Affine;
 use common::{fixture_library, MemoryLibrary};
 
 const CA: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";

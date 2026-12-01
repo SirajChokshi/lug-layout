@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use brick_compile::affine::Vec3;
 use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::cover::{CellsCause, ModelCover};
@@ -15,6 +14,7 @@ use brick_compile::seat::{RefusedSeat, StudIntrusion};
 use brick_compile::studio::{StudioArchive, StudioError};
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
 use brick_compile::CompileError;
+use brick_math::affine::Vec3;
 use serde::Serialize;
 
 use crate::request::Range;

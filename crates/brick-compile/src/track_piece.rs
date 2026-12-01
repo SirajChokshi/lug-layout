@@ -4,7 +4,6 @@ use crate::end_faces::FaceEnd;
 use crate::end_rails::{
     identify_end_rail, midpoint_of, rational_from_f64, EndFaceLine, EndRail, MeasuredRail,
 };
-use crate::exact::ExactRational;
 use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::measured_curve::js_hypot;
 use crate::rail_scan::{
@@ -15,8 +14,9 @@ use crate::track_ends::{
     LDU_PER_STUD,
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
-use crate::trig::{cos, sin};
-use crate::zeta16::{
+use brick_math::exact::ExactRational;
+use brick_math::trig::{cos, sin};
+use brick_math::zeta16::{
     conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
     to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
 };

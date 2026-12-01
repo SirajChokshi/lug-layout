@@ -1,9 +1,9 @@
-use crate::affine::{Affine, Vec3};
 use crate::circle::{span, ArcSpan, Bearing, Direction};
-use crate::exact::Decimal;
-use crate::identify::identifies;
 use crate::ldraw::{ExactNumbers, LdrawFile, Line, Winding};
-use crate::trig::planar_length;
+use brick_math::affine::{Affine, Vec3};
+use brick_math::exact::Decimal;
+use brick_math::identify::identifies;
+use brick_math::trig::planar_length;
 
 const CIRCLE_POINTS: usize = 3;
 

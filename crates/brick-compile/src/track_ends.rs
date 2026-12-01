@@ -1,8 +1,8 @@
 use std::f64::consts::PI;
 
 use crate::end_faces::FaceEnd;
-use crate::trig::{cos, sin};
-use crate::zeta16::{
+use brick_math::trig::{cos, sin};
+use brick_math::zeta16::{
     encode, find_representation, js_round, step_radians, IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
     ORDER,
 };
@@ -27,7 +27,7 @@ pub struct RelativeEnd {
     pub field_search: Option<FieldSearch>,
     pub field_certified: bool,
     pub coefficients: Option<Vec<String>>,
-    pub field_coefficients: Option<crate::zeta16::Zeta16>,
+    pub field_coefficients: Option<brick_math::zeta16::Zeta16>,
 }
 
 pub fn part_frame_heading_grid() -> f64 {
