@@ -40,6 +40,7 @@ export class BlockKeeper {
   readonly arrivals: Uint32Array;
   readonly targetBlock: Int32Array;
   readonly clearAheadLdu: Float64Array;
+  readonly heldBy: Int32Array;
   private readonly placementHolds: Int32Array;
   private readonly ringCapacity: number;
   private readonly ringEdge: Int32Array;
@@ -68,6 +69,7 @@ export class BlockKeeper {
     this.arrivals = new Uint32Array(trainCapacity);
     this.targetBlock = new Int32Array(trainCapacity).fill(NO_BLOCK);
     this.clearAheadLdu = new Float64Array(trainCapacity);
+    this.heldBy = new Int32Array(trainCapacity).fill(NO_TRAIN);
     this.ringCapacity = 2 * graph.edgeCount + 8;
     this.ringEdge = new Int32Array(trainCapacity * this.ringCapacity);
     this.ringStartS = new Float64Array(trainCapacity * this.ringCapacity);
@@ -162,10 +164,14 @@ export class BlockKeeper {
     return following;
   }
 
-  canThrow(switchId: number): boolean {
+  switchHolder(switchId: number): number {
     const end = this.blocks.graph.switchEnd[switchId] ?? 0;
     const placement = this.blocks.graph.endPlacement[end] ?? 0;
-    return this.placementOwner[placement] === NO_TRAIN;
+    return this.placementOwner[placement] ?? NO_TRAIN;
+  }
+
+  canThrow(switchId: number): boolean {
+    return this.switchHolder(switchId) === NO_TRAIN;
   }
 
   heldEndIsOpen(train: number, switchStates: Uint8Array): boolean {
@@ -183,6 +189,7 @@ export class BlockKeeper {
     const speedLduPerS = trains.trainSpeed[train] ?? 0;
     this.locateFront(train, frontEdge);
     this.releaseBehind(train, trains);
+    this.heldBy[train] = NO_TRAIN;
     const mode = this.mode[train] ?? MODE_MANUAL;
     if (mode === MODE_MANUAL) {
       this.extendAhead(train, trains, switchStates);
@@ -303,18 +310,24 @@ export class BlockKeeper {
       const next = nextEdge(graph, last, switchStates);
       if (next === NO_EDGE) return;
       const owner = this.edgeOwner(next);
-      if (owner !== NO_TRAIN && owner !== train) return;
+      if (owner !== NO_TRAIN && owner !== train) {
+        this.heldBy[train] = owner;
+        return;
+      }
       this.append(train, next);
     }
   }
 
-  private routeIsFree(train: number, route: Int32Array, count: number): boolean {
-    if (count === 0) return false;
+  private routeHolder(train: number, route: Int32Array, count: number): number {
     for (let i = 1; i < count; i++) {
       const owner = this.edgeOwner(route[i] ?? 0);
-      if (owner !== NO_TRAIN && owner !== train) return false;
+      if (owner !== NO_TRAIN && owner !== train) return owner;
     }
-    return true;
+    return NO_TRAIN;
+  }
+
+  private routeIsFree(train: number, route: Int32Array, count: number): boolean {
+    return count > 0 && this.routeHolder(train, route, count) === NO_TRAIN;
   }
 
   private planBehind(train: number, target: number, trains: KeeperTrainBodies): number {
@@ -368,7 +381,10 @@ export class BlockKeeper {
       this.mode[train] = MODE_REVERSING;
       return;
     }
-    if (!ahead) return;
+    if (!ahead) {
+      this.heldBy[train] = this.routeHolder(train, this.route, count);
+      return;
+    }
     while ((this.ringNext[train] ?? 0) - 1 > (this.frontSeq[train] ?? 0)) this.dropNewest(train);
     const frontSlot = this.frontSlot(train);
     this.heldEndS[train] =
