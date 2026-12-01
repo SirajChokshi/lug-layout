@@ -37,6 +37,7 @@ import type {
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
@@ -112,6 +113,10 @@ function oneItem({ primary, members }: SelectionView): boolean {
   return members.every((member) => member.item === primary.item);
 }
 
+function opensText(joins: number): string {
+  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -125,7 +130,9 @@ function gestureView(drag: GestureView): HintView {
       return {
         tone: drag.refusal === null ? "select" : "warn",
         title: `Moving ${tallyText(drag)}`,
-        detail: drag.refusal ?? `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs`,
+        detail:
+          drag.refusal ??
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -669,7 +676,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   };
 }
 
-function view(snapshot: EditorSnapshot): HintView {
+function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "loading") {
     return { tone: "idle", title: "Loading…", detail: null, hints: [] };
   }
@@ -834,6 +841,7 @@ function view(snapshot: EditorSnapshot): HintView {
           ],
         };
       }
+      if (shellMode === "play") return playIdleView(snapshot);
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
@@ -855,6 +863,15 @@ function view(snapshot: EditorSnapshot): HintView {
   }
 }
 
+function playIdleView(snapshot: EditorSnapshot): HintView {
+  return {
+    tone: snapshot.selectionRefusal === null ? "play" : "warn",
+    title: "Play",
+    detail: snapshot.selectionRefusal,
+    hints: [],
+  };
+}
+
 function playView(play: PlaySnapshot): HintView {
   const derailed = play.derailSpeedLduPerS > 0;
   return {
@@ -872,9 +889,15 @@ function playView(play: PlaySnapshot): HintView {
   };
 }
 
-export function toolHints(snapshot: EditorSnapshot, play?: PlaySnapshot): ToolHintView {
+export function toolHints(
+  snapshot: EditorSnapshot,
+  play?: PlaySnapshot,
+  shellMode: ShellMode = "build",
+): ToolHintView {
   const hinted =
-    play?.status === "running" && snapshot.status === "ready" ? playView(play) : view(snapshot);
+    play?.status === "running" && snapshot.status === "ready"
+      ? playView(play)
+      : view(snapshot, shellMode);
   return {
     ...UNSPOKEN,
     ...hinted,
