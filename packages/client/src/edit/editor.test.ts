@@ -6117,6 +6117,43 @@ it("keeps the number each file was listed with when it joined the library, after
   });
 }, 240_000);
 
+it.each([
+  {
+    item: BASEPLATE,
+    file: "my-lone-baseplate.ldr",
+    line: "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    flatUnderside: true,
+  },
+  {
+    item: RECESSED_ROAD_PLATE,
+    file: "my-lone-road-plate.ldr",
+    line: "1 72 0 0 0 1 0 0 0 1 0 0 0 1 69958.dat",
+    flatUnderside: false,
+  },
+])(
+  "reads the underside of the library's $item from its bake, the same as the same part alone in a user's own file: the cells under it, the cells of those its flat underside covers and its height",
+  async ({ item, file, line, flatUnderside }) => {
+    const { editor, backend } = await startImportingEditor();
+    const own = await importUserFile(editor, file, userRoadFile(file, [line]));
+    const place = placer(editor, backend);
+    await place(item, 0, 0);
+    await place(own, 2 * 32 * STUD, 0);
+    const underside = (id: string) => {
+      const cover = editor.dump().covers.find((placed) => placed.id === id);
+      return (
+        cover && { anti: cover.footprintCells, flat: cover.flatCells, plates: cover.heightPlates }
+      );
+    };
+    const palette = underside(item);
+    const users = underside(own);
+
+    expect(palette).toEqual(users);
+    expect(palette?.anti).toBeGreaterThan(0);
+    expect(palette?.flat).toBe(flatUnderside ? palette?.anti : 0);
+  },
+  120_000,
+);
+
 const MY_TECHNIC_POST = [
   "0 A 1 x 2 Technic brick on a 1 x 2 plate, its hole facing east and west",
   "0 Name: my-technic-post.ldr",
