@@ -325,8 +325,8 @@ it(
     const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
-      bundle.parts.values(),
       bundle.colors,
+      bundle.producedColors,
     );
     const outcomes: PairOutcome[] = [];
     for (const pair of generatedPairs(pools, seed, pairCount())) {
