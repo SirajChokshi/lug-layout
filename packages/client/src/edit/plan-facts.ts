@@ -22,11 +22,21 @@ import {
   type RoadJoinReport,
 } from "@brr/domain";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { IPlacementSearch } from "../connect/placement-search.ts";
+import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
 
 const NOT_PLACED = -1;
+
+export interface OverlapPartner {
+  readonly segment: number;
+  readonly source: number;
+}
+
+export interface PlanTrackFacts {
+  overlapOf(model: PlacedModel): OverlapPartner | null;
+  tableCovered(model: PlacedModel): TableCellCovered;
+}
 
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
@@ -56,6 +66,15 @@ export class PlanFacts {
   private readonly fresh = new Set<PlacedModel>();
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
+  private readonly onTrack = new Set<PlacedModel>();
+  private readonly overTrack = new Set<PlacedModel>();
+  private coverage: TableCellCovered = () => false;
+  private coveredSeen = false;
+  private readonly seenCovered: TableCellCovered = (cellX, cellZ) => {
+    const covered = this.coverage(cellX, cellZ);
+    if (covered) this.coveredSeen = true;
+    return covered;
+  };
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
@@ -68,6 +87,7 @@ export class PlanFacts {
     private readonly searched: SearchedModels,
     private readonly catalog: IPlaceableCatalog,
     private readonly tableYPlates: number,
+    private readonly track: PlanTrackFacts,
   ) {}
 
   get unsupported(): ReadonlySet<number> {
@@ -89,6 +109,8 @@ export class PlanFacts {
   }
 
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
+    this.onTrack.clear();
+    this.overTrack.clear();
     this.dirty.clear();
     this.nearby.clear();
     this.removedIds.clear();
@@ -105,17 +127,27 @@ export class PlanFacts {
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
       this.unsupportedIds.delete(model.id);
+      this.onTrack.delete(model);
+      this.overTrack.delete(model);
       this.walked.delete(model.id);
       this.removedIds.add(model.id);
       this.nearbyOf(model);
     }
   }
 
+  noteTrackChanged(): void {
+    for (const model of this.onTrack) this.dirty.add(model);
+    for (const model of this.overTrack) this.dirty.add(model);
+  }
+
   noteReplaced(removed: ReadonlyArray<PlacedModel>, added: ReadonlyArray<PlacedModel>): void {
     for (let i = 0; i < added.length; i++) {
       const from = removed[i];
       const to = added[i];
-      if (from && to) to.facts.set(from.facts);
+      if (!from || !to) continue;
+      to.facts.set(from.facts);
+      if (this.onTrack.delete(from)) this.onTrack.add(to);
+      if (this.overTrack.delete(from)) this.overTrack.add(to);
     }
   }
 
@@ -196,8 +228,12 @@ export class PlanFacts {
   private writePartner(model: PlacedModel, id: number): boolean {
     const facts = model.facts;
     const partner = this.partnerOf(id);
-    const segment = partner === NOT_PLACED ? NO_OVERLAP_PARTNER : MODEL_SEGMENT;
-    const source = partner === NOT_PLACED ? NO_OVERLAP_PARTNER : partner;
+    const onTrack = partner === NOT_PLACED ? this.track.overlapOf(model) : null;
+    if (onTrack === null) this.onTrack.delete(model);
+    else this.onTrack.add(model);
+    const segment =
+      partner === NOT_PLACED ? (onTrack?.segment ?? NO_OVERLAP_PARTNER) : MODEL_SEGMENT;
+    const source = partner === NOT_PLACED ? (onTrack?.source ?? NO_OVERLAP_PARTNER) : partner;
     if (facts[FACT_OVERLAP_SEGMENT] === segment && facts[FACT_OVERLAP_SOURCE] === source) {
       return false;
     }
@@ -207,7 +243,7 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    if (this.held(id)) this.unsupportedIds.delete(model.id);
+    if (this.held(model, id)) this.unsupportedIds.delete(model.id);
     else this.unsupportedIds.add(model.id);
   }
 
@@ -228,6 +264,8 @@ export class PlanFacts {
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       this.unsupportedIds.delete(model.id);
+      this.onTrack.delete(model);
+      this.overTrack.delete(model);
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
@@ -246,8 +284,15 @@ export class PlanFacts {
     return partner.id;
   }
 
-  private held(id: number): boolean {
-    return this.search.standsOnTable(id, this.tableYPlates) || this.search.holdingMates(id) > 0;
+  private held(model: PlacedModel, id: number): boolean {
+    this.coverage = this.track.tableCovered(model);
+    this.coveredSeen = false;
+    const held =
+      this.search.standsOnTable(id, this.tableYPlates, this.seenCovered) ||
+      this.search.holdingMates(id) > 0;
+    if (this.coveredSeen) this.overTrack.add(model);
+    else this.overTrack.delete(model);
+    return held;
   }
 
   private measurableIdOf(model: PlacedModel): number {

@@ -13186,6 +13186,91 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
   );
 }, 120_000);
 
+const MY_SHED = "my-shed.ldr";
+const MY_SHED_TEXT = [
+  "0 My shed",
+  `0 Name: ${MY_SHED}`,
+  "0 Author: lug-layout test (generated at test time)",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const SHED_BESIDE_TRACK_Z = 320;
+const SHED_RAISED_CLEAR_PLATES = 12;
+const NOT_HELD =
+  "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
+
+async function shedIssuesReopenedAt(z: number, yPlates: number) {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.chooseItem(null);
+  await placer(editor, backend)(shed, 0, SHED_BESIDE_TRACK_Z);
+  editor.chooseItem(null);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.ref === shed ? { ...placement, z, yPlates } : placement,
+    ),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    reopened,
+    shed: plans
+      .issues(planId)
+      .filter((issue) => issue.message.startsWith(MY_SHED))
+      .map((issue) => [issue.rule, issue.severity, issue.message]),
+  };
+}
+
+it.each([
+  { where: "beside the track", z: SHED_BESIDE_TRACK_Z, yPlates: 0, shed: [] },
+  {
+    where: "on the track at the table top, which also leaves it standing on no bare table",
+    z: 0,
+    yPlates: 0,
+    shed: [
+      ["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`],
+      [
+        "overlap",
+        "error",
+        expect.stringMatching(
+          /^my-shed\.ldr at stud 0, 0 overlaps Train Track 9V Straight #\d\.$/u,
+        ),
+      ],
+    ],
+  },
+  {
+    where: "raised clear above the track with nothing holding it",
+    z: 0,
+    yPlates: SHED_RAISED_CLEAR_PLATES,
+    shed: [["unsupported", "error", `${MY_SHED} at stud 0, 0 ${NOT_HELD}`]],
+  },
+])(
+  "checks a reopened world file in which a user's own shed stands $where against laid track, by the editor's own track test",
+  async ({ z, yPlates, shed }) => {
+    expect(await shedIssuesReopenedAt(z, yPlates)).toEqual({ reopened: true, shed });
+  },
+  120_000,
+);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, every placement numbered in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],

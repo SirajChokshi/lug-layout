@@ -196,6 +196,10 @@ export class DragField {
     return blocker >= 0 && blocker < this.rectBase;
   }
 
+  placementOf(blocker: number): number {
+    return this.isTrack(blocker) ? this.pieceIds.indexOf(blocker) : NO_OBSTACLE;
+  }
+
   describe(blocker: number): TrackBlockView | null {
     if (blocker === RUN_CROSSING) return { kind: "run" };
     const top = studlessTopOf(blocker);

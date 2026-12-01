@@ -314,6 +314,11 @@ export interface PlacedTrackPiece {
 }
 
 const NO_JOINS: ReadonlyArray<number> = [];
+
+interface ModelBlock {
+  field: DragField | null;
+  id: number;
+}
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 
@@ -933,6 +938,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
+  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
+  private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
@@ -1979,6 +1986,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
   ): TrackBlockView | null {
+    const block = this.firstModelBlock(rectsIn, carried, moving, movingOwners, seated, false);
+    return block.field === null ? null : block.field.describe(block.id);
+  }
+
+  modelTrackPlacement(
+    rectsIn: SolidRects,
+    carried: ReadonlyArray<FramedTrackPiece>,
+    moving: ReadonlySet<number>,
+    seated: StudSeatProbe,
+  ): number {
+    const block = this.firstModelBlock(rectsIn, carried, moving, NO_OWNERS, seated, true);
+    return block.field === null ? NO_OBSTACLE : block.field.placementOf(block.id);
+  }
+
+  coversTableCell(
+    cellX: number,
+    cellZ: number,
+    tablePlates: number,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const field = this.bands.solid(tablePlates, tablePlates);
+    const rect = this.rectOutline;
+    const box = this.collisionBox;
+    const cell = this.tableCell;
+    cell[0] = cellX * STUD_LDU;
+    cell[1] = cellZ * STUD_LDU;
+    cell[2] = (cellX + 1) * STUD_LDU;
+    cell[3] = (cellZ + 1) * STUD_LDU;
+    writeRectOutline(rect, cell, 0);
+    outlineBox(rect, box, 0);
+    const skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+  }
+
+  private firstModelBlock(
+    rectsIn: SolidRects,
+    carried: ReadonlyArray<FramedTrackPiece>,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+    seated: StudSeatProbe | null,
+    trackOnly: boolean,
+  ): ModelBlock {
+    const block = this.modelBlock;
+    block.field = null;
+    block.id = NO_OBSTACLE;
     const box = this.collisionBox;
     const rect = this.rectOutline;
     for (const [low, high] of this.pieceBands) {
@@ -1992,7 +2044,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
         const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
-        if (field.isTrack(hit)) return field.describe(hit);
+        if (field.isTrack(hit)) return this.blockAt(field, hit);
       }
     }
     for (const piece of carried) {
@@ -2005,8 +2057,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.framedScratchFor(pieceOutline.length),
       );
       outlineBox(outline, box, 0);
-      const squares = writeChunkSquares(box, this.chunkSquareScratch);
-      const { field } = this.bands.reaching(piece.yPlates, piece.yPlates, squares);
+      const field = trackOnly
+        ? this.bands.solid(piece.yPlates, piece.yPlates)
+        : this.bands.reaching(
+            piece.yPlates,
+            piece.yPlates,
+            writeChunkSquares(box, this.chunkSquareScratch),
+          ).field;
       const skipped = this.skippedIds(field, moving, movingOwners);
       const joined =
         piece.frame.id === WORLD_TRACK_FRAME.id
@@ -2020,9 +2077,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
             )
           : NO_JOINS;
       const hit = field.clearance.blockerExcept(outline, box, 0, 0, joined, skipped);
-      if (hit !== NO_OBSTACLE) return field.describe(hit);
+      if (hit !== NO_OBSTACLE) return this.blockAt(field, hit);
     }
-    return null;
+    return block;
+  }
+
+  private blockAt(field: DragField, id: number): ModelBlock {
+    const block = this.modelBlock;
+    block.field = field;
+    block.id = id;
+    return block;
   }
 
   private withSeatedRamps(
