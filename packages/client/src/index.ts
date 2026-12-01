@@ -112,11 +112,12 @@ export type {
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export type { FillView } from "./edit/fill-tool.ts";
-export type {
-  ExportedWorld,
-  ModelFileInput,
-  SaveState,
-  WorldFileView,
+export {
+  newWorldName,
+  type ExportedWorld,
+  type ModelFileInput,
+  type SaveState,
+  type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
@@ -394,7 +395,14 @@ export {
   type Notice,
   type NoticeTone,
 } from "./edit/notices.ts";
-export { hotbarView, type HotbarFootprint, type HotbarSlotView } from "./commands/hotbar-view.ts";
+export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export {
+  hotbarView,
+  itemCaption,
+  type HotbarFootprint,
+  type HotbarSlotView,
+  type ItemCaption,
+} from "./commands/hotbar-view.ts";
 export { trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {

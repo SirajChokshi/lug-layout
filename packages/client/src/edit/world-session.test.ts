@@ -22,13 +22,13 @@ import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   DEFAULT_WORLD_DOCUMENT,
+  WORLD_NAME_MAX_LENGTH,
   noteShardEntry,
   noteShards,
   shardEntry,
   shardName,
   worldManifest,
   worldShards,
-  type ImportedFile,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -42,6 +42,8 @@ import {
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type LibraryImport,
+  type StoredImport,
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
@@ -242,7 +244,7 @@ interface MemoryWorld {
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
   private readonly worlds = new Map<string, MemoryWorld>();
-  private readonly imports = new Map<string, ImportedFile>();
+  private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
 
   storedPlacements(): number {
@@ -319,12 +321,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     this.worlds.delete(id);
   }
 
-  async putImportedFile(file: ImportedFile): Promise<void> {
+  async putImportedFile(file: LibraryImport): Promise<void> {
     this.imports.set(file.sha256, file);
   }
 
-  async importedFile(sha256: string): Promise<ImportedFile | undefined> {
+  async importedFile(sha256: string): Promise<StoredImport | undefined> {
     return this.imports.get(sha256);
+  }
+
+  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
+    return [...this.imports.values()].flatMap((file) => (file.name === name ? [file.number] : []));
   }
 
   async shardFiles(): Promise<never[]> {
@@ -535,10 +541,14 @@ const LABELS = noteShards([
 ]);
 const PLATE: PlacementRecordV2 = { ref: BASEPLATE, color: 2, x: 0, z: 0, yPlates: 0, rot: 0 };
 
-function showArchive(repository: IWorldRepository, placements: ReadonlyArray<PlacementRecordV2>) {
+function showArchive(
+  repository: IWorldRepository,
+  placements: ReadonlyArray<PlacementRecordV2>,
+  header: WorldHeader = SHOW,
+) {
   const shards = worldShards(placements, []);
   return repository.packArchive({
-    manifest: worldManifest(SHOW, shards.map(shardEntry), LABELS.map(noteShardEntry)),
+    manifest: worldManifest(header, shards.map(shardEntry), LABELS.map(noteShardEntry)),
     shards,
     notes: LABELS,
     credits: "credits",
@@ -761,6 +771,50 @@ describe("schema v2 document data", () => {
       "import failed: shard 0_0.placements.0: is owned by a contributor, which this editor can't keep yet",
     );
     expect(await repository.list()).toEqual(before);
+  });
+});
+
+describe("imported world names", () => {
+  it("names an imported world whose name a stored world already has with the next free number, cut to fit the longest name, and keeps a free name as the archive has it", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    const longest = "L".repeat(WORLD_NAME_MAX_LENGTH);
+    for (const name of ["Show", "Show", "World 1", longest, longest]) {
+      const archive = showArchive(repository, [PLATE], { ...SHOW, name });
+      expect(await session.importWorld(archive)).toBe(true);
+    }
+
+    expect(
+      session
+        .view()
+        .worlds.map((world) => world.name)
+        .toSorted(),
+    ).toEqual(
+      [
+        "World 1",
+        "Show",
+        "Show (2)",
+        "World 1 (2)",
+        longest,
+        `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
+      ].toSorted(),
+    );
+  });
+
+  it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    expect(await session.newWorld("")).toBe(true);
+    expect(await session.newWorld("")).toBe(true);
+    const firstWorld = (await repository.list()).find((world) => world.name === "World 1");
+    expect(await session.deleteWorld(firstWorld?.id ?? "")).toBe(true);
+    expect(await session.newWorld("")).toBe(true);
+    expect(await session.newWorld(" World 2 ")).toBe(true);
+
+    expect(
+      session
+        .view()
+        .worlds.map((world) => world.name)
+        .toSorted(),
+    ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
   });
 });
 
