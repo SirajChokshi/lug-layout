@@ -22,7 +22,6 @@ const bundleRoot = new URL(
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
 const customPileFile = new URL("../../../import/test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../../../import/test-data/terrain-module.ldr", import.meta.url);
-const COMPILER_URL = "bundle/compiler.wasm";
 const HELPERS = 2;
 const BAKE_TIMEOUT_MS = 120_000;
 const OPAQUE_ALPHA = 255;
@@ -105,7 +104,7 @@ function helpersOverPorts(compilers: ReadonlyArray<CompilerFor>): ReadonlyArray<
     const channel = new MessageChannel();
     openPorts.push(channel.port1, channel.port2);
     serveBakes(channel.port2 as unknown as MessagePort, compilerFor);
-    return new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper(COMPILER_URL);
+    return new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper();
   });
 }
 
@@ -212,7 +211,7 @@ it(
 it("rejects a pending bake when the helper's end of the port closes", async () => {
   const channel = new MessageChannel();
   openPorts.push(channel.port1, channel.port2);
-  const helper = new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper(COMPILER_URL);
+  const helper = new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper();
   const request = {} as Parameters<IBakeHelper["bake"]>[0];
 
   const pending = helper.bake(

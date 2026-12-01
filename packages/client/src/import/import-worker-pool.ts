@@ -7,15 +7,17 @@ import type {
   LayoutPartsRequest,
   LibraryBakeSource,
   PlacementListener,
+  PostedCompiler,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
   StudioSource,
   StudioSourceRequest,
-  WarmCompilerRequest,
+  UseCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
-import { IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
+import { COMPILER_MODULE, IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
+import type { ICompilerModule } from "./compiler-module.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -43,11 +45,12 @@ interface Primary {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
-    | WarmCompilerRequest
+    | UseCompilerRequest
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
   >;
   readonly crashed: Promise<never>;
+  compilerKey: string | null;
 }
 
 interface Listening {
@@ -70,6 +73,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
     @inject(IMPORT_BAKE_HELPERS) private readonly helperCount: number,
+    @inject(COMPILER_MODULE) private readonly compilerModule: ICompilerModule,
   ) {}
 
   run(
@@ -88,9 +92,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
     onPlaced: PlacementListener | undefined,
   ): Promise<ImportResult> {
     this.cancelIdleRelease();
-    const primary = this.primary ?? this.startPrimary();
+    const { primary, compiler } = await this.withCompiler();
     if (this.helperFailed) this.releaseHelpers();
-    if (this.helpers.length < this.helperCount) this.startHelpers(primary);
+    if (this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
     const ticket = this.nextTicket++;
     this.listening = { ticket, onPlaced };
     try {
@@ -150,7 +154,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   async layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
-    const primary = this.primary ?? this.startPrimary();
+    const { primary } = await this.withCompiler();
     const response = await Promise.race([
       primary.endpoint.request({ ...request, kind: "layoutParts" }, []),
       primary.crashed,
@@ -173,7 +177,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   async studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
-    const primary = this.primary ?? this.startPrimary();
+    const { primary } = await this.withCompiler();
     const response = await Promise.race([
       primary.endpoint.request({ ...request, kind: "studioSource" }, []),
       primary.crashed,
@@ -196,8 +200,17 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {
+    this.withCompiler().catch(() => undefined);
+  }
+
+  private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
+    const compiler = await this.compilerModule.load();
     const primary = this.primary ?? this.startPrimary();
-    primary.endpoint.post({ kind: "warmCompiler" }, []);
+    if (primary.compilerKey !== compiler.key) {
+      primary.endpoint.post({ kind: "useCompiler", ...compiler }, []);
+      primary.compilerKey = compiler.key;
+    }
+    return { primary, compiler };
   }
 
   private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {
@@ -222,18 +235,23 @@ export class ImportWorkerPool implements IImportWorkerPool {
       worker,
       endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL),
       crashed,
+      compilerKey: null,
     };
     primary.endpoint.listen((message) => this.placed(message));
     this.primary = primary;
     return primary;
   }
 
-  private startHelpers(primary: Primary): void {
+  private startHelpers(primary: Primary, compiler: PostedCompiler): void {
     this.releaseHelpers();
     const helpers = Array.from({ length: this.helperCount }, () => this.createWorker());
     const ports = helpers.map((helper) => {
       const channel = new MessageChannel();
-      const handoff = new RpcEndpoint<BakeHelperHandoff, never>(helper, IMPORT_PROTOCOL);
+      const handoff = new RpcEndpoint<UseCompilerRequest | BakeHelperHandoff, never>(
+        helper,
+        IMPORT_PROTOCOL,
+      );
+      handoff.post({ kind: "useCompiler", ...compiler }, []);
       handoff.post({ kind: "serveBakes", port: channel.port2 }, [channel.port2]);
       helper.addEventListener("error", () => {
         if (this.helpers === helpers) this.helperFailed = true;

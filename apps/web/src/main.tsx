@@ -58,6 +58,7 @@ const startSimWorker = (): Worker =>
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const layoutModuleUrl = new URL("@brr/layout-wasm/brick-layout.wasm", import.meta.url).href;
+const compilerModuleUrl = new URL("@brr/compile-wasm/brick-compile.wasm", import.meta.url).href;
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
 const DEVICE_GIB_PER_BAKE_HELPER = 2;
@@ -96,6 +97,7 @@ container.load(
       : {}),
     starterFileUrls,
     layoutModuleUrl,
+    compilerModule: { url: compilerModuleUrl },
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );

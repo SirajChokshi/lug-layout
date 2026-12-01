@@ -63,6 +63,9 @@ importers:
       '@brr/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@brr/compile-wasm':
+        specifier: workspace:*
+        version: link:../../packages/compile-wasm
       '@brr/import-worker':
         specifier: workspace:*
         version: link:../../packages/workers/import-worker
@@ -436,9 +439,6 @@ importers:
       '@brr/catalog':
         specifier: workspace:*
         version: link:../../catalog
-      '@brr/compile-wasm':
-        specifier: workspace:*
-        version: link:../../compile-wasm
       '@brr/import':
         specifier: workspace:*
         version: link:../../import
@@ -455,6 +455,9 @@ importers:
         specifier: 8.3.0
         version: 8.3.0(reflect-metadata@0.2.2)
     devDependencies:
+      '@brr/compile-wasm':
+        specifier: workspace:*
+        version: link:../../compile-wasm
       '@brr/config':
         specifier: workspace:*
         version: link:../../config

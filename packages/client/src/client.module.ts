@@ -57,6 +57,7 @@ import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { LayoutSizeMeter } from "./event/layout-size.ts";
 import { TableGround } from "./ground/table-ground.ts";
+import { CompilerModule, type CompilerModuleSource } from "./import/compiler-module.ts";
 import { ImportWorkerPool, type ImportWorkerFactory } from "./import/import-worker-pool.ts";
 import { WorkerModelImporter } from "./import/worker-model-importer.ts";
 import { LocalStoragePanelLayoutStore, PanelLayoutService } from "./panels/panel-layout.ts";
@@ -125,6 +126,8 @@ import {
   OMR_SET_PLACER,
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
+  COMPILER_MODULE,
+  COMPILER_MODULE_SOURCE,
   MODEL_IMPORTER,
   MODEL_SCENE,
   PALETTE,
@@ -199,6 +202,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
+  bind(COMPILER_MODULE).to(CompilerModule).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
   bind(IMPORT_SCENE).to(ImportScene).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
@@ -296,6 +300,7 @@ export interface MainThreadConfig {
   readonly startSimWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly layoutModuleUrl?: string;
+  readonly compilerModule?: CompilerModuleSource;
   readonly disclaimer: string;
 }
 
@@ -317,6 +322,7 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     bind(LIBRARY_CONNECTORS_BASE_URL).toConstantValue(config.libraryConnectorsBaseUrl ?? null);
     bind(SHADOW_LIBRARY_BASE_URL).toConstantValue(config.shadowLibraryBaseUrl ?? null);
     bind(LAYOUT_MODULE_URL).toConstantValue(config.layoutModuleUrl ?? null);
+    bind(COMPILER_MODULE_SOURCE).toConstantValue(config.compilerModule ?? null);
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }

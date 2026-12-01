@@ -40,6 +40,7 @@ import type { IWorldSession } from "./edit/world-session.ts";
 import type { IEventDetails } from "./event/event-details.ts";
 import type { ILayoutSize } from "./event/layout-size.ts";
 import type { ITableGround } from "./ground/table-ground.ts";
+import type { CompilerModuleSource, ICompilerModule } from "./import/compiler-module.ts";
 import type { IImportWorkerPool, ImportWorkerFactory } from "./import/import-worker-pool.ts";
 import type { IModelImporter } from "./import/worker-model-importer.ts";
 import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
@@ -147,6 +148,12 @@ export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.f
 );
 export const IMPORT_BAKE_HELPERS: ServiceIdentifier<number> = Symbol.for(
   "brr.client.ImportBakeHelpers",
+);
+export const COMPILER_MODULE_SOURCE: ServiceIdentifier<CompilerModuleSource | null> = Symbol.for(
+  "brr.client.CompilerModuleSource",
+);
+export const COMPILER_MODULE: ServiceIdentifier<ICompilerModule> = Symbol.for(
+  "brr.client.CompilerModule",
 );
 export const IMPORT_WORKER_POOL: ServiceIdentifier<IImportWorkerPool> = Symbol.for(
   "brr.client.ImportWorkerPool",

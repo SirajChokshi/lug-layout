@@ -16,7 +16,6 @@ import { ImportWorkerService } from "./import-worker-service.ts";
 import {
   BAKE_HELPER_REGISTRY,
   COMPILER_LOADER,
-  COMPILER_URL,
   IMPORT_CLOCK,
   IMPORT_FETCH,
   IMPORT_PORT,
@@ -26,10 +25,9 @@ import {
   MODEL_IMPORT_ENGINE_FACTORY,
 } from "./tokens.ts";
 
-function importWorkerModule(port: RpcPort, compilerUrl: string): ContainerModule {
+function importWorkerModule(port: RpcPort): ContainerModule {
   return new ContainerModule(({ bind }) => {
     bind(IMPORT_PORT).toConstantValue(port);
-    bind(COMPILER_URL).toConstantValue(compilerUrl);
     bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
     bind(IMPORT_FETCH)
       .toDynamicValue((context) =>
@@ -68,6 +66,6 @@ function importWorkerModule(port: RpcPort, compilerUrl: string): ContainerModule
   });
 }
 
-export function importWorkerModules(port: RpcPort, compilerUrl: string): ContainerModule[] {
-  return [importWorkerModule(port, compilerUrl), assetCacheModule, linkProgressModule];
+export function importWorkerModules(port: RpcPort): ContainerModule[] {
+  return [importWorkerModule(port), assetCacheModule, linkProgressModule];
 }

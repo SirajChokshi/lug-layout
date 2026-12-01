@@ -69,8 +69,13 @@ export interface StudioSourceRequest {
   readonly input: StudioFileInput;
 }
 
-export interface WarmCompilerRequest {
-  readonly kind: "warmCompiler";
+export interface PostedCompiler {
+  readonly module: WebAssembly.Module;
+  readonly key: string;
+}
+
+export interface UseCompilerRequest extends PostedCompiler {
+  readonly kind: "useCompiler";
 }
 
 export type ImportWorkerResponse =

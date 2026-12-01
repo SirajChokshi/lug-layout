@@ -7,7 +7,7 @@ import {
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
-  type WarmCompilerRequest,
+  type UseCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -18,7 +18,6 @@ import type { IImportWorkerService } from "./import-worker-service.ts";
 import {
   BAKE_HELPER_REGISTRY,
   COMPILER_LOADER,
-  COMPILER_URL,
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
 } from "./tokens.ts";
@@ -35,7 +34,7 @@ export class ImportWorkerHost {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
-    | WarmCompilerRequest
+    | UseCompilerRequest
     | BakeHelperHandoff
   >;
 
@@ -44,7 +43,6 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
-    @inject(COMPILER_URL) private readonly compilerUrl: string,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -73,8 +71,8 @@ export class ImportWorkerHost {
           return;
         case "layoutParts":
           this.compilers
-            .load(this.compilerUrl)
-            .then((compiler) => layoutParts(compiler, message.fileName, message.text))
+            .load()
+            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
               (error: unknown) =>
@@ -88,14 +86,14 @@ export class ImportWorkerHost {
               this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
           );
           return;
-        case "warmCompiler":
-          this.compilers.load(this.compilerUrl).catch(() => undefined);
+        case "useCompiler":
+          this.compilers.use(message);
           return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, (url) => this.compilers.load(url));
+          serveBakes(message.port, () => this.compilers.load().then(({ compiler }) => compiler));
           return;
         default: {
           const unhandled: never = message;

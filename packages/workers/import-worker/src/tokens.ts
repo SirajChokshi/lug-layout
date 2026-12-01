@@ -13,7 +13,6 @@ import type {
 export const IMPORT_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.importWorker.Port");
 export const IMPORT_FETCH: ServiceIdentifier<FetchFunction> = Symbol.for("brr.importWorker.Fetch");
 export const IMPORT_CLOCK: ServiceIdentifier<() => number> = Symbol.for("brr.importWorker.Clock");
-export const COMPILER_URL: ServiceIdentifier<string> = Symbol.for("brr.importWorker.CompilerUrl");
 export const IMPORT_WORKER_SERVICE: ServiceIdentifier<IImportWorkerService> = Symbol.for(
   "brr.importWorker.ImportWorkerService",
 );

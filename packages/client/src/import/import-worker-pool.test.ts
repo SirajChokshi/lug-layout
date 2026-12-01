@@ -4,17 +4,21 @@ import type {
   ImportWorkerRequest,
   ImportWorkerResponse,
   PlacedImport,
+  PostedCompiler,
+  UseCompilerRequest,
 } from "@brr/import";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { IMPORT_WORKER_POOL } from "../tokens.ts";
+import { COMPILER_MODULE, IMPORT_WORKER_POOL } from "../tokens.ts";
 import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
 
-type Sent = RpcEnvelope<ImportWorkerRequest | BakeHelperHandoff>;
+type Sent = RpcEnvelope<ImportWorkerRequest | UseCompilerRequest | BakeHelperHandoff>;
+
+const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
 
 class FakeWorker extends EventTarget {
   readonly received: Sent[] = [];
@@ -29,7 +33,7 @@ class FakeWorker extends EventTarget {
   }
 
   serves(): boolean {
-    return this.received[0]?.body.kind === "serveBakes";
+    return this.received.some((message) => message.body.kind === "serveBakes");
   }
 
   imports(): Sent[] {
@@ -65,6 +69,10 @@ class FakeWorker extends EventTarget {
 
 function poolOfFakes() {
   const started: FakeWorker[] = [];
+  const compiler: PostedCompiler = {
+    module: new WebAssembly.Module(EMPTY_MODULE),
+    key: "the app's compiler",
+  };
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -78,6 +86,9 @@ function poolOfFakes() {
       },
     }),
   );
+  container.rebind(COMPILER_MODULE).toConstantValue({
+    load: async () => compiler,
+  });
   const live = () => started.filter((worker) => !worker.terminated);
   const primary = () => {
     const [found] = live().filter((worker) => !worker.serves());
@@ -85,7 +96,13 @@ function poolOfFakes() {
     return found;
   };
   const serving = () => live().filter((worker) => worker.serves());
-  return { pool: container.get(IMPORT_WORKER_POOL), started, primary, serving };
+  return {
+    pool: container.get(IMPORT_WORKER_POOL),
+    started,
+    primary,
+    serving,
+    compiler,
+  };
 }
 
 const run = { input: { kind: "ldraw" } } as unknown as ImportRun;
@@ -193,4 +210,30 @@ it("hands each import only the placement its own worker request announced, befor
     ["first", "a"],
     ["second", "b"],
   ]);
+});
+
+function compilerBeforeWork(worker: FakeWorker, compiler: PostedCompiler): boolean {
+  const kinds = worker.received.map(({ body }) => body.kind);
+  const first = kinds.findIndex((kind) => kind === "import" || kind === "serveBakes");
+  const posted = worker.received.findIndex(
+    ({ body }) => body.kind === "useCompiler" && body.module === compiler.module,
+  );
+  return posted !== -1 && posted < first;
+}
+
+it("hands the primary and every bake helper the same compiled compiler before their first import or bake, and the primary only once across imports and replaced helpers", async () => {
+  const { pool, started, primary, compiler } = poolOfFakes();
+
+  const first = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(1));
+  await first;
+  const second = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(2));
+  primary().answer(primary().imports()[1] as Sent, imported(0));
+  await second;
+
+  expect(started).toHaveLength(1 + 2 * HELPERS);
+  expect(started.every((worker) => compilerBeforeWork(worker, compiler))).toBe(true);
+  expect(primary().received.filter(({ body }) => body.kind === "useCompiler")).toHaveLength(1);
 });

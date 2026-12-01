@@ -7,7 +7,6 @@ import { SharedProgress } from "./shared-progress.test-support.ts";
 import { IMPORT_FETCH } from "./tokens.ts";
 
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
-const APP_COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
 const RECORD_FILE =
   "https://bucket.test/library-connectors/connectivity-3755a.0123456789abcdef.json";
 const MIRROR_FILE =
@@ -17,7 +16,7 @@ const SILENCE_LIMIT_MS = 55_000;
 
 function importFetch(): (url: string) => Promise<Response> {
   const container = new Container();
-  container.load(...importWorkerModules(idlePort, APP_COMPILER_URL));
+  container.load(...importWorkerModules(idlePort));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(new SharedProgress());
   return container.get(IMPORT_FETCH);
 }
