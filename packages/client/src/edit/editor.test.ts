@@ -12322,6 +12322,54 @@ it("warns while track is drawn on from a user's own track file, extended or held
   });
 }, 120_000);
 
+const SEAM_LDU = 1120;
+const CLEAR_OF_SEAM_LDU = 1760;
+const BEFORE_SEAM_TABLE: LduRect = { minX: -640, minZ: -640, maxX: SEAM_LDU, maxZ: 640 };
+const AFTER_SEAM_TABLE: LduRect = { minX: SEAM_LDU, minZ: -640, maxX: 3520, maxZ: 640 };
+
+it("warns while track is drawn on from a user's own track file, or a switch is held into it, that a piece would cross a table seam off its joints, and the plan then lists exactly those pieces across it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const { planId } = plans.drawTable(BEFORE_SEAM_TABLE);
+  plans.drawTable(AFTER_SEAM_TABLE);
+  const acrossTheSeam = () =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackSeam")
+      .map((issue) => issue.message.split(" stands")[0]);
+  const runEnd = ONE_STRAIGHT_LDU;
+  let drawing: string | null = null;
+  trackDrawer(editor, backend)(
+    [runEnd, 0],
+    [runEnd + STROKE_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+    () => {
+      drawing = toolHints(editor.snapshot()).detail;
+    },
+  );
+  const acrossAfterDrawing = acrossTheSeam();
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  const clearOfSeam = heldDetail(editor, backend, [CLEAR_OF_SEAM_LDU, 0]);
+  const onSeam = heldDetail(editor, backend, [SEAM_LDU, 0]);
+  editor.click(0, 0, 0);
+
+  expect({ drawing, acrossAfterDrawing }).toEqual({
+    drawing: "1 piece would cross a seam",
+    acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
+  });
+  expect({ clearOfSeam, onSeam }).toEqual({
+    clearOfSeam: "replaces 2 pieces · 1 end open",
+    onSeam: "replaces 2 pieces · 1 end open; 1 piece would cross a seam",
+  });
+  expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
+}, 120_000);
+
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 

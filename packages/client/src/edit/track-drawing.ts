@@ -185,7 +185,7 @@ import {
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
-import { TableOverhang } from "./table-overhang.ts";
+import { TableFit } from "./table-fit.ts";
 
 export type {
   ClosureState,
@@ -599,7 +599,11 @@ export interface PreviewGhost {
   readonly x: number;
   readonly z: number;
   readonly overhangs: number;
+  readonly seams: number;
 }
+
+const OVERHANGS = 1;
+const CROSSES_SEAM = 2;
 
 const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
 
@@ -935,13 +939,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
-  private readonly overhang = new TableOverhang((catalogIndex, pose) =>
+  private readonly tableFit = new TableFit((catalogIndex, pose) =>
     this.outlineAt(catalogIndex, pose),
   );
-  private overhangStart: Pose16 | null = null;
-  private overhangMoves: ReadonlyArray<TrackMove> = [];
-  private overhangTables = -1;
-  private overhangVerdicts = new Uint8Array(0);
+  private fitStart: Pose16 | null = null;
+  private fitMoves: ReadonlyArray<TrackMove> = [];
+  private fitTables = -1;
+  private fitVerdicts = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
   private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
   private readonly reachPieces = new Int32Array(REACH_CANDIDATES);
@@ -2344,7 +2348,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   ghost(): PreviewGhost | null {
     const preview = this.previewLaid();
-    const tables = this.overhang.version;
+    const tables = this.tableFit.version;
     if (this.ghostComputed && preview === this.ghostSource && tables === this.ghostTables) {
       return this.lastGhost;
     }
@@ -2356,46 +2360,46 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
-    return this.overhang.aim(regions);
+    return this.tableFit.aim(regions);
   }
 
   overhangingLaid({ lay }: TrackChange): number {
-    if (!this.overhang.active) return 0;
+    if (!this.tableFit.active) return 0;
     let overhangs = 0;
     for (const { piece, pose, yPlates, rise } of lay) {
       const box = partBox({ part: this.pieceByIndex(piece), placement: pose, yPlates, rise });
-      if (this.overhang.overhangs(box, piece, pose)) overhangs++;
+      if (this.tableFit.overhangs(box, piece, pose)) overhangs++;
     }
     return overhangs;
   }
 
   get tablesVersion(): number {
-    return this.overhang.version;
+    return this.tableFit.version;
   }
 
-  private overhangsAlong(
+  private tableFitAlong(
     { start, moves: laying, heights }: PreviewRun,
     moves: ReadonlyArray<TrackMove>,
     placed: ReadonlyArray<PlacedPiece>,
   ): Uint8Array {
-    const tables = this.overhang.version;
+    const tables = this.tableFit.version;
     const count = laying.length;
     let kept = 0;
-    if (start === this.overhangStart && tables === this.overhangTables) {
-      const known = this.overhangMoves;
+    if (start === this.fitStart && tables === this.fitTables) {
+      const known = this.fitMoves;
       const most = Math.min(known.length, count);
       while (kept < most && known[kept] === moves[kept]) kept++;
     }
-    if (this.overhangVerdicts.length < count) {
-      const grown = new Uint8Array(Math.max(count, this.overhangVerdicts.length * 2));
-      grown.set(this.overhangVerdicts.subarray(0, kept));
-      this.overhangVerdicts = grown;
+    if (this.fitVerdicts.length < count) {
+      const grown = new Uint8Array(Math.max(count, this.fitVerdicts.length * 2));
+      grown.set(this.fitVerdicts.subarray(0, kept));
+      this.fitVerdicts = grown;
     }
-    const verdicts = this.overhangVerdicts;
+    const verdicts = this.fitVerdicts;
     for (let i = kept; i < count; i++) {
       const move = moves[i];
       const piece = placed[i];
-      if (!move || !piece || !this.overhang.active) {
+      if (!move || !piece || !this.tableFit.active) {
         verdicts[i] = 0;
         continue;
       }
@@ -2406,11 +2410,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         yPlates: heights.yPlates[i] ?? GROUND_PLATES,
         rise: heights.rise[i] ?? 0,
       });
-      verdicts[i] = this.overhang.overhangs(box, part.catalogIndex, piece.placement) ? 1 : 0;
+      verdicts[i] =
+        (this.tableFit.overhangs(box, part.catalogIndex, piece.placement) ? OVERHANGS : 0) |
+        (this.tableFit.crossesSeam(box, part.catalogIndex, piece.placement) ? CROSSES_SEAM : 0);
     }
-    this.overhangStart = start;
-    this.overhangMoves = laying;
-    this.overhangTables = tables;
+    this.fitStart = start;
+    this.fitMoves = laying;
+    this.fitTables = tables;
     return verdicts;
   }
 
@@ -2474,8 +2480,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const origin = zeta16ToStuds(start.position);
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
-    const overhanging = this.overhangsAlong(route, moves, placed);
+    const fit = this.tableFitAlong(route, moves, placed);
     let overhangs = 0;
+    let seams = 0;
     for (let i = 0; i < count; i++) {
       const move = moves[i];
       const piece = placed[i];
@@ -2483,8 +2490,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const part = this.movePart(move);
       partIndex[i] = part.partIndex;
       const laying = i < route.moves.length;
-      const over = laying && overhanging[i] === 1;
+      const verdict = laying ? (fit[i] ?? 0) : 0;
+      const over = (verdict & OVERHANGS) !== 0;
       if (over) overhangs++;
+      if ((verdict & CROSSES_SEAM) !== 0) seams++;
       colorIndex[i] = !laying ? this.refusedColor : over ? this.overhangColor : part.color;
       marks[i] = !laying ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       const yPlates = route.heights.yPlates[i] ?? GROUND_PLATES;
@@ -2502,6 +2511,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       x: originX,
       z: originZ,
       overhangs,
+      seams,
     };
   }
 
@@ -3213,7 +3223,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     refused: boolean,
   ): PreviewGhost {
     const last = this.lastPieceGhost;
-    const tables = this.overhang.version;
+    const tables = this.tableFit.version;
     if (
       last &&
       arrangement === this.pieceGhostArrangement &&
@@ -3233,16 +3243,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const marks = new Uint8Array(pieces.length);
     const matrices = new Float32Array(pieces.length * INSTANCE_MATRIX_FLOATS);
     let overhangs = 0;
+    let seams = 0;
     pieces.forEach(({ piece, placement: local }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
       const pose = composePose16(placement, local);
-      const over =
-        !refused &&
-        this.overhang.active &&
-        this.overhang.overhangs(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose);
+      const fits = !refused && this.tableFit.active;
+      const box = fits ? partBox({ part, placement: pose, yPlates, rise: 0 }) : null;
+      const over = box !== null && this.tableFit.overhangs(box, piece, pose);
       if (over) overhangs++;
+      if (box !== null && this.tableFit.crossesSeam(box, piece, pose)) seams++;
       colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;
       marks[slot] = refused ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
@@ -3261,6 +3272,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       x: originX,
       z: originZ,
       overhangs,
+      seams,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
