@@ -181,12 +181,14 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     budget: number,
   ): boolean {
     checkPose(window);
-    const poses = this.kernel.sparsePropose(this.finder, this.keyOf(model), {
+    const poses = this.kernel.sparsePropose(
+      this.finder,
+      this.keyOf(model),
       window,
       progress,
       latticeOnly,
       budget,
-    });
+    );
     const view = this.kernel.rows(SPARSE_PROGRESS_WORDS + poses * POSE_WORDS);
     progress.turn = view[PROGRESS_TURN] ?? 0;
     progress.cell = view[PROGRESS_CELL] ?? 0;
