@@ -15,6 +15,7 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
+import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -48,6 +49,10 @@ const SMART_OFF_GOLDEN = new URL(
   import.meta.url,
 );
 const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
+const USERS_MILS_CORNER = new URL(
+  "../../../test-fixtures/mils/my-mils-corner.ldr",
+  import.meta.url,
+);
 const STRAIGHT = "ldraw:74746";
 const LINE_STRAIGHTS = 8;
 const PROPERTY_STROKES = 64;
@@ -57,6 +62,7 @@ const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
 const SEAM_STUDS = 50;
+const OVAL_SIZE = 4;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -295,32 +301,62 @@ function seeded(seed: number): () => number {
   };
 }
 
-async function usersYardInstances(): Promise<TrackInstances> {
+async function importedInstances(name: string, text: string): Promise<TrackInstances> {
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
-    "my-twin-line-yard.ldr",
-    await readFile(USERS_YARD, "utf8"),
+    name,
+    text,
   );
-  const partIndex = Array.from(imported.partIndex.subarray(0, imported.instanceCount), (part) => {
-    const id = imported.partIds[part];
+  const kept: number[] = [];
+  const partIndex: number[] = [];
+  for (let instance = 0; instance < imported.instanceCount; instance++) {
+    const id = imported.partIds[imported.partIndex[instance] ?? -1];
     const index = bundle.parts.findIndex((candidate) => candidate.id === id);
-    if (index < 0) throw new Error(`${id} is not a bundle part`);
-    return index;
+    if (index < 0) continue;
+    kept.push(instance);
+    partIndex.push(index);
+  }
+  const matrices = new Float64Array(kept.length * INSTANCE_MATRIX_FLOATS);
+  kept.forEach((instance, k) => {
+    const from = instance * INSTANCE_MATRIX_FLOATS;
+    matrices.set(
+      imported.partTransforms.subarray(from, from + INSTANCE_MATRIX_FLOATS),
+      k * INSTANCE_MATRIX_FLOATS,
+    );
   });
-  return { count: imported.instanceCount, partIndex, matrices: imported.partTransforms };
+  return { count: kept.length, partIndex, matrices };
 }
 
-async function usersYardLaid(layout: TrackDrawing): Promise<number> {
-  const instances = await usersYardInstances();
+async function usersYardInstances(): Promise<TrackInstances> {
+  return importedInstances("my-twin-line-yard.ldr", await readFile(USERS_YARD, "utf8"));
+}
+
+function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
   const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
   const pieces = heldPieces(track, frame, 0);
   for (const piece of pieces) {
     layout.applyTrack(
-      layout.arrangementChange(layout.arrangementOfPiece(piece.catalogIndex), piece.placement, 0),
+      layout.arrangementChange(
+        layout.arrangementOfPiece(piece.catalogIndex),
+        piece.placement,
+        piece.yPlates,
+      ),
     );
   }
-  return pieces.length;
+  return pieces.map((piece) => piece.yPlates);
+}
+
+async function usersYardLaid(layout: TrackDrawing): Promise<number> {
+  return laidFrom(layout, await usersYardInstances()).length;
+}
+
+async function usersMilsCornerLaid(layout: TrackDrawing): Promise<number> {
+  const heights = laidFrom(
+    layout,
+    await importedInstances("my-mils-corner.ldr", await readFile(USERS_MILS_CORNER, "utf8")),
+  );
+  return Math.max(...heights);
 }
 
 it(
@@ -338,7 +374,7 @@ it(
     );
     const laidPieces = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(crossed.view).toMatchObject({ replaces: 1, noFit: false, blocked: null });
+    expect(crossed.view).toMatchObject({ replaces: 1, noFit: null, blocked: null });
     expect(
       crossed.outcome.change.lift.map((at) => bundle.trackCatalog.pieces[at.piece]?.id),
     ).toEqual([STRAIGHT]);
@@ -378,7 +414,7 @@ it(
 
     expect(both.laid.filter(isCrossing)).toHaveLength(2);
     expect(both.outcome.change.lift).toHaveLength(2);
-    expect(both.view).toMatchObject({ noFit: false, blocked: null });
+    expect(both.view).toMatchObject({ noFit: null, blocked: null });
     expect(
       endsJoinedOrOpen(
         inStep,
@@ -386,8 +422,8 @@ it(
       ),
     ).toEqual([]);
     expect(first.laid.filter(isCrossing)).toHaveLength(1);
-    expect(first.view).toMatchObject({ noFit: true, blocked: { kind: "track" } });
-    expect(first.outcome).toMatchObject({ noFit: true, blocked: { kind: "track" } });
+    expect(first.view).toMatchObject({ noFit: "no-exact", blocked: { kind: "track" } });
+    expect(first.outcome).toMatchObject({ noFit: "no-exact", blocked: { kind: "track" } });
     expect(
       endsJoinedOrOpen(
         outOfStep,
@@ -412,10 +448,10 @@ it(
       ]),
     );
 
-    expect(across.view).toMatchObject({ fromOpenEnd: true, noFit: true, replaces: 0 });
+    expect(across.view).toMatchObject({ fromOpenEnd: true, noFit: "no-exact", replaces: 0 });
     expect(across.outcome.change.lift).toEqual([]);
     expect(across.laid.filter(isCrossing)).toEqual([]);
-    expect(across.outcome.noFit).toBe(true);
+    expect(across.outcome.noFit).toBe("no-exact");
   },
   TIMEOUT_MS,
 );
@@ -445,7 +481,7 @@ it(
     const view = layout.dragView();
     const outcome = layout.endDrag();
 
-    expect(view).toMatchObject({ noFit: false, replaces: 0, blocked: { kind: "track" } });
+    expect(view).toMatchObject({ noFit: null, replaces: 0, blocked: { kind: "track" } });
     expect(outcome.change.lift).toEqual([]);
   },
   TIMEOUT_MS,
@@ -502,7 +538,7 @@ it(
     });
 
     for (const { left, faults, turnouts, openEnds } of sides) {
-      expect(left.view).toMatchObject({ replaces: 2, noFit: false, blocked: null });
+      expect(left.view).toMatchObject({ replaces: 2, noFit: null, blocked: null });
       expect(
         left.outcome.change.lift.map((at) => bundle.trackCatalog.pieces[at.piece]?.id),
       ).toEqual([STRAIGHT, STRAIGHT]);
@@ -531,7 +567,7 @@ it(
     );
     const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(merged.view).toMatchObject({ closure: "exact", replaces: 2, noFit: false });
+    expect(merged.view).toMatchObject({ closure: "exact", replaces: 2, noFit: null });
     expect(merged.outcome.goal).not.toBeNull();
     expect(laidTurnouts(layout)).toHaveLength(1);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
@@ -547,12 +583,12 @@ it(
     const exact = lineToLine(spacing);
     const wider = lineToLine(spacing + 8);
 
-    expect(exact.drawn.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
+    expect(exact.drawn.view).toMatchObject({ closure: "exact", replaces: 4, noFit: null });
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
     expect(exact.layout.openEnds()).toHaveLength(4);
     expect(exact.faults).toEqual([]);
-    expect(wider.drawn.view).toMatchObject({ closure: "blocked", noFit: true, pieces: 0 });
-    expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: true });
+    expect(wider.drawn.view).toMatchObject({ closure: "blocked", noFit: "spacing", pieces: 0 });
+    expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: "spacing" });
     expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
     expect(wider.faults).toEqual([]);
   },
@@ -584,7 +620,7 @@ it(
     );
     const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(second.view).toMatchObject({ noFit: true, closure: "blocked", pieces: 0 });
+    expect(second.view).toMatchObject({ noFit: "no-exact", closure: "blocked", pieces: 0 });
     expect(second.outcome.change).toEqual({ lift: [], lay: [] });
     expect(second.laid.filter(isCrossing)).toEqual([]);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
@@ -616,10 +652,10 @@ it(
       ]),
     );
 
-    expect(left.view).toMatchObject({ replaces: 2, noFit: false });
+    expect(left.view).toMatchObject({ replaces: 2, noFit: null });
     expect(laidTurnouts(leaving)).toHaveLength(1);
     expect(endsJoinedOrOpen(leaving, allPieces(leaving))).toEqual([]);
-    expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
+    expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: null });
     expect(laidTurnouts(crossing)).toHaveLength(2);
     expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
   },
@@ -705,7 +741,7 @@ it(
         ]),
       );
 
-      expect(along.view).toMatchObject({ replaces: 0, noFit: false });
+      expect(along.view).toMatchObject({ replaces: 0, noFit: null });
       expect(along.outcome.change).toEqual({ lift: [], lay: [] });
       expect(traced.records()).toEqual(before);
       expect(laidTurnouts(looped)).toHaveLength(1);
@@ -720,7 +756,7 @@ it(
   "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<
-      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>]
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string]
     > = [
       [
         (layout) => {
@@ -733,6 +769,7 @@ it(
           [60, 20],
           [100, 39.6],
         ],
+        "spacing",
       ],
       [
         usersYardLaid,
@@ -741,16 +778,17 @@ it(
           [30, -16],
           [60, -31.6],
         ],
+        "no-exact",
       ],
     ];
-    for (const [lay, points] of layouts) {
+    for (const [lay, points, noFit] of layouts) {
       const layout = drawing(true);
       await lay(layout);
       const before = layout.records();
       const branched = stroke(layout, polyline(points));
 
-      expect(branched.view).toMatchObject({ pieces: 0, closure: "blocked", noFit: true });
-      expect(branched.outcome).toMatchObject({ refusal: "blocked", noFit: true });
+      expect(branched.view).toMatchObject({ pieces: 0, closure: "blocked", noFit });
+      expect(branched.outcome).toMatchObject({ refusal: "blocked", noFit });
       expect(branched.outcome.change).toEqual({ lift: [], lay: [] });
       expect(layout.records()).toEqual(before);
     }
@@ -830,6 +868,46 @@ it(
 
     expect(await crossingsAt(false)).toEqual([56, 56]);
     expect(await crossingsAt(true)).toEqual([40, 40]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says switches and crossings fit only on straight track when the laid track a stroke crosses or leaves is curved all around, on a generated oval and on a user's own MILS corner module",
+  async () => {
+    const oval = drawing(true);
+    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
+    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
+    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+    const curves = allPieces(oval).map((placement) => oval.laidPieceView(placement));
+    const farthest = Math.max(...curves.map((view) => view.xLdu));
+    const end = curves.find((view) => view.xLdu === farthest);
+    if (!end) throw new Error("the oval has no far end");
+    const [endX, endZ] = [end.xLdu / STUD_LDU, end.zLdu / STUD_LDU];
+    const acrossOval = stroke(
+      oval,
+      polyline([
+        [endX - 30, endZ],
+        [endX, endZ + 0.3],
+        [endX + 30, endZ],
+      ]),
+    );
+    const corner = drawing(true);
+    corner.setDrawingPlates(await usersMilsCornerLaid(corner));
+    const before = corner.records();
+    const offCorner = stroke(
+      corner,
+      polyline([
+        [-10, -0.6],
+        [-20, -30],
+        [-30, -60],
+      ]),
+    );
+
+    expect(acrossOval.view).toMatchObject({ noFit: "curved", replaces: 0 });
+    expect(acrossOval.outcome.change.lift).toEqual([]);
+    expect(offCorner.view).toMatchObject({ noFit: "curved", replaces: 0, pieces: 0 });
+    expect(corner.records()).toEqual(before);
   },
   TIMEOUT_MS,
 );

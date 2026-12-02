@@ -24,7 +24,13 @@ import {
   type Pose16,
   planeHypot,
 } from "@brr/math";
-import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
+import {
+  NO_REPLACEMENTS,
+  type NoFit,
+  type Replacements,
+  type SmartRoute,
+  type SmartRun,
+} from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 
 export type ClosureState =
@@ -75,7 +81,7 @@ export interface TrackDragView {
   readonly fromOpenEnd: boolean;
   readonly solveMs: number;
   readonly replaces: number;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 export interface DragTargetView {
@@ -121,7 +127,7 @@ export interface DragRoute {
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -518,7 +524,7 @@ export class TrackDrag {
       blocked: this.field.describe(this.blocker),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
-      noFit: smart?.noFit ?? false,
+      noFit: smart?.noFit ?? null,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;

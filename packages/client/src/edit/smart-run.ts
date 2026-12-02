@@ -65,7 +65,11 @@ export interface SmartParts {
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
   onLaidTrack(x: number, z: number): boolean;
+  curvedOnly(near: number): boolean;
+  offCrossoverSpacing(a: number, b: number): boolean;
 }
+
+export type NoFit = "no-exact" | "curved" | "spacing";
 
 type StepKind = "leave" | "cross" | "merge";
 
@@ -112,7 +116,7 @@ export interface SmartRoute {
   readonly closure: ClosureState;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
   readonly goal: Pose16 | null;
 }
 
@@ -364,8 +368,9 @@ export class SmartRun {
           { stroke, field, signature },
         );
         if (!crossed) {
+          const noFit = this.noFitAt(kind, through, branched ? leaving : null);
           if (this.aimedPast(branched, goal, stroke)) {
-            return this.refused(runStart, segment.blocker, base, true);
+            return this.refused(runStart, segment.blocker, base, noFit);
           }
           return {
             start: runStart,
@@ -375,7 +380,7 @@ export class SmartRun {
             closure: null,
             withheld: null,
             replaces: replacementsOf(replaced, replacedAt),
-            noFit: true,
+            noFit,
             goal: null,
           };
         }
@@ -396,7 +401,7 @@ export class SmartRun {
             closure: "exact",
             withheld: null,
             replaces: replacementsOf(replaced, replacedAt),
-            noFit: false,
+            noFit: null,
             goal: crossed.exit,
           };
         }
@@ -413,7 +418,7 @@ export class SmartRun {
             : null;
       }
       if (goal === null && segment.blocked !== null && this.aimedPast(branched, goal, stroke)) {
-        return this.refused(runStart, segment.blocker, base, false);
+        return this.refused(runStart, segment.blocker, base, null);
       }
       return this.finish(
         { start: runStart, moves, replaces: replacementsOf(replaced, replacedAt), anchor, owner },
@@ -450,7 +455,17 @@ export class SmartRun {
     return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
   }
 
-  private refused(start: Pose16, blocker: number, base: number, noFit: boolean): SmartRoute {
+  private noFitAt(kind: StepKind, through: number, left: number | null): NoFit {
+    const fits =
+      kind === "cross" ? this.parts.crossingsNear(through) : this.parts.turnoutsNear(through);
+    if (fits.length === 0 && this.parts.curvedOnly(through)) return "curved";
+    if (kind === "merge" && left !== null && this.parts.offCrossoverSpacing(left, through)) {
+      return "spacing";
+    }
+    return "no-exact";
+  }
+
+  private refused(start: Pose16, blocker: number, base: number, noFit: NoFit | null): SmartRoute {
     return {
       start,
       moves: NO_MOVES,
@@ -505,7 +520,7 @@ export class SmartRun {
       closure,
       withheld,
       replaces: laid.length === 0 ? NO_REPLACEMENTS : replaces,
-      noFit: false,
+      noFit: null,
       goal: null,
     });
     if (!goal)

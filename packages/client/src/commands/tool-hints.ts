@@ -28,6 +28,7 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
+import type { NoFit } from "../edit/smart-run.ts";
 import { trackBlockText } from "../edit/track-drag.ts";
 import type {
   TrackChoicePiece,
@@ -169,6 +170,8 @@ const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
 const NO_PART_FITS = "no part fits there exactly";
+const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
+const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -226,11 +229,26 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+function noFitText(noFit: NoFit): string {
+  switch (noFit) {
+    case "no-exact":
+      return NO_PART_FITS;
+    case "curved":
+      return STRAIGHT_TRACK_ONLY;
+    case "spacing":
+      return NOT_CROSSOVER_SPACING;
+    default: {
+      const unhandled: never = noFit;
+      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
+    }
+  }
+}
+
+function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
   const parts = [
     detail,
     replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? NO_PART_FITS : null,
+    noFit === null ? null : noFitText(noFit),
   ];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
@@ -522,7 +540,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
+    detail: track.lastNoFit === null ? would : `${would}; ${noFitText(track.lastNoFit)}`,
   };
 }
 
