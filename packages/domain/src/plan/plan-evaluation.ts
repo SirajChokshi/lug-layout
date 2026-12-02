@@ -42,6 +42,14 @@ import {
   RowList,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
+import {
+  NO_MEETINGS,
+  SEAMS_BUTTED,
+  SEAMS_JOINED,
+  SEAM_TALLY_INTS,
+  tallySeamMeetings,
+  type SeamTally,
+} from "./seam-meetings.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
@@ -114,6 +122,7 @@ class RegionState {
   unmappedRebrickable = 0;
   unmappedBrickLink = 0;
   customParts = 0;
+  readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
@@ -141,10 +150,13 @@ class RegionState {
     this.unmappedRebrickable = 0;
     this.unmappedBrickLink = 0;
     this.customParts = 0;
+    this.seams.fill(0);
   }
 
-  addSums(facts: Int32Array, row: number, sign: number): void {
+  addSums(rows: PlanRows, row: number, sign: number): void {
+    const { facts } = rows;
     const at = row * FACT_STRIDE;
+    tallySeamMeetings(this.ctx.seams.edges, rows.meetings[row] ?? NO_MEETINGS, sign, this.seams);
     this.roadJoined += sign * (facts[at + FACT_ROAD_JOINED] ?? 0);
     this.roadMismatched += sign * (facts[at + FACT_ROAD_MISMATCHED] ?? 0);
     this.unmeasured += sign * ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED);
@@ -369,6 +381,11 @@ export class PlanEvaluation {
 
   customParts(region: number): number {
     return this.state(region).customParts;
+  }
+
+  seamTally(region: number): SeamTally {
+    const { seams } = this.state(region);
+    return { joined: seams[SEAMS_JOINED] ?? 0, butted: seams[SEAMS_BUTTED] ?? 0 };
   }
 
   issueVersion(region: number): number {
@@ -816,6 +833,7 @@ export class PlanEvaluation {
     rows.shape[row] = rows.shapes.intern(delta.shape[entry] ?? null);
     rows.outline[row] = delta.outline[entry] ?? null;
     rows.carried[row] = delta.carried[entry] ?? null;
+    rows.meetings[row] = delta.meetings[entry] ?? NO_MEETINGS;
     copyFacts(delta.facts, entry * FACT_STRIDE, rows.facts, row * FACT_STRIDE);
   }
 
@@ -941,7 +959,7 @@ export class PlanEvaluation {
       if (!placementInside(state.ctx, box, at)) continue;
       state.inside[row] = 1;
       state.insideCount++;
-      state.addSums(this.rows.facts, row, 1);
+      state.addSums(this.rows, row, 1);
       regionsIn++;
       const count = this.issueCountOf(state, row);
       if (count === 0) continue;
@@ -965,7 +983,7 @@ export class PlanEvaluation {
       if (state.inside[row] === 1) {
         state.inside[row] = 0;
         state.insideCount--;
-        state.addSums(this.rows.facts, row, -1);
+        state.addSums(this.rows, row, -1);
       }
       const count = state.issues[row] ?? 0;
       if (count > 0) {
@@ -988,7 +1006,7 @@ export class PlanEvaluation {
       if (!placementInside(state.ctx, box, at)) continue;
       state.inside[row] = 1;
       state.insideCount++;
-      state.addSums(rows.facts, row, 1);
+      state.addSums(rows, row, 1);
       const regionsIn = this.regionsIn[row] ?? 0;
       if (regionsIn === 0) this.sandboxCount--;
       this.regionsIn[row] = regionsIn + 1;
