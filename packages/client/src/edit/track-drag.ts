@@ -298,6 +298,10 @@ export class TrackDrag {
     return this.searchingJoin;
   }
 
+  get currentField(): DragField {
+    return this.field;
+  }
+
   extend(hitX: number, hitZ: number): void {
     this.stroke.extend(hitX, hitZ);
     this.hitX = hitX;

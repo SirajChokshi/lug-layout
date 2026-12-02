@@ -2589,7 +2589,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   continueDragClosure(deadlineMs: number): boolean {
     const drag = this.drag;
-    if (!drag?.searching || !this.active.closures.continueUntil(deadlineMs)) return false;
+    if (!drag) return false;
+    const { closures } = this.active;
+    if (!drag.searching) {
+      closures.prepare(drag.currentField, deadlineMs);
+      return false;
+    }
+    if (!closures.continueUntil(deadlineMs)) return false;
     drag.reroute();
     return true;
   }

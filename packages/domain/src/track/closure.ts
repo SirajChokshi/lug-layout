@@ -10,6 +10,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import type { DrawingKit } from "./drawing-kit.ts";
+import type { TrackClearance } from "./track-clearance.ts";
 import { layMoves, type TrackMove } from "./track-pose.ts";
 import {
   clearClosure,
@@ -560,6 +561,7 @@ export interface ClearClosureJob {
 }
 
 export interface ResumableClearClosure {
+  prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean;
   begin(
     kit: DrawingKit,
     start: Pose16,
@@ -582,6 +584,7 @@ function settled<Result>(result: Result): {
 }
 
 export const SYNCHRONOUS_CLEAR_CLOSURE: ResumableClearClosure = {
+  prepare: () => true,
   begin: (kit, start, goal, site, algebraic) =>
     settled(clearClosure(kit, start, goal, site, algebraic)),
 };

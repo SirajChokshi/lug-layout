@@ -775,7 +775,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   continueClosure(deadlineMs: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    if (!track?.dragSearching() || !track.continueDragClosure(deadlineMs)) return null;
+    if (!track?.isDragging() || !track.continueDragClosure(deadlineMs)) return null;
     return this.dragShown(track);
   }
 

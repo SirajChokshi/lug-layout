@@ -405,7 +405,7 @@ export class LayoutKernel {
     return kept;
   }
 
-  clearanceAdd(handle: number, outlines: ReadonlyArray<ArrayLike<number>>): number {
+  clearanceAdd(handle: number, outlines: ReadonlyArray<Float64Array>): number {
     const lengths = new Uint32Array(outlines.length);
     let floats = 0;
     outlines.forEach((outline, i) => {
@@ -415,7 +415,8 @@ export class LayoutKernel {
     const points = this.floatsView(floats);
     let at = 0;
     for (const outline of outlines) {
-      for (let p = 0; p < outline.length; p++) points[at++] = outline[p] ?? 0;
+      points.set(outline, at);
+      at += outline.length;
     }
     this.stageWords(lengths);
     const count = this.exports.brr_layout_clearance_add(handle, outlines.length, floats);

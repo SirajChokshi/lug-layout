@@ -7,7 +7,7 @@ import {
   zeta16,
   type Pose16,
 } from "@brr/math";
-import type { LayoutKernel } from "../layout-kernel.ts";
+import type { KernelClosureBegin, LayoutKernel } from "../layout-kernel.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
@@ -17,24 +17,88 @@ import type { TrackMove } from "./track-pose.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const KERNEL_WORK_LIMIT = 0xffffffff;
+export const MIRRORED_OUTLINES_PER_WORK = 8;
 
 function framesOf(outlines: KitOutlines, moves: ReadonlyArray<TrackMove>): number[] {
   return moves.map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
 }
 
+interface MirrorTarget {
+  readonly clearance: TrackClearance;
+  readonly handle: number;
+  readonly count: number;
+}
+
+class ClearanceMirrors {
+  private readonly handles = new WeakMap<TrackClearance, number>();
+  private readonly released = new FinalizationRegistry<number>((handle) =>
+    this.kernel.clearanceDrop(handle),
+  );
+
+  constructor(private readonly kernel: LayoutKernel) {}
+
+  target(clearance: TrackClearance): MirrorTarget {
+    let handle = this.handles.get(clearance);
+    if (handle === undefined) {
+      handle = this.kernel.clearanceNew();
+      this.handles.set(clearance, handle);
+      this.released.register(clearance, handle);
+    }
+    const kept = clearance.takeUnchangedPrefix();
+    if (this.kernel.clearanceCount(handle) > kept) this.kernel.clearanceTruncate(handle, kept);
+    return { clearance, handle, count: clearance.count };
+  }
+
+  copy(targets: ReadonlyArray<MirrorTarget>, work: number): number {
+    const allowance = work * MIRRORED_OUTLINES_PER_WORK;
+    let copied = 0;
+    for (const { clearance, handle, count } of targets) {
+      if (clearance.count < count) {
+        throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
+      }
+      const from = this.kernel.clearanceCount(handle);
+      const to = Math.min(count, from + allowance - copied);
+      if (to <= from) continue;
+      const added: Float64Array[] = [];
+      for (let id = from; id < to; id++) added.push(clearance.outlineAt(id));
+      this.kernel.clearanceAdd(handle, added);
+      copied += to - from;
+    }
+    return work - Math.ceil(copied / MIRRORED_OUTLINES_PER_WORK);
+  }
+
+  complete(targets: ReadonlyArray<MirrorTarget>): boolean {
+    return targets.every(({ handle, count }) => this.kernel.clearanceCount(handle) === count);
+  }
+}
+
 class KernelClosureJob implements ClearClosureJob {
+  private handle: number | null = null;
   private dropped = false;
 
   constructor(
     private readonly kernel: LayoutKernel,
-    private readonly handle: number,
+    private readonly mirrors: ClearanceMirrors,
+    private readonly targets: ReadonlyArray<MirrorTarget>,
+    private readonly begin: KernelClosureBegin,
     private readonly kit: DrawingKit,
     private readonly start: Pose16,
     private readonly site: ClosureSite,
   ) {}
 
   advance(work: number): ClearClosureResult | null {
-    const { kernel, handle, kit, start, site } = this;
+    let budget = work;
+    if (this.handle === null) {
+      budget = this.mirrors.copy(this.targets, budget);
+      if (!this.mirrors.complete(this.targets)) return null;
+      this.handle = this.kernel.closureBegin(this.begin);
+      if (budget <= 0) return null;
+    }
+    return this.search(this.handle, budget);
+  }
+
+  private search(handle: number, work: number): ClearClosureResult | null {
+    const { kernel, kit, start, site } = this;
     const { outlines } = site;
     for (;;) {
       const step = kernel.closureAdvance(handle, Math.min(work, KERNEL_WORK_LIMIT));
@@ -72,17 +136,24 @@ class KernelClosureJob implements ClearClosureJob {
   drop(): void {
     if (this.dropped) return;
     this.dropped = true;
-    this.kernel.closureDrop(this.handle);
+    if (this.handle !== null) this.kernel.closureDrop(this.handle);
   }
 }
 
 export class KernelClearClosure implements ResumableClearClosure {
   private readonly kits = new WeakMap<KitOutlines, number>();
-  private readonly clearances = new WeakMap<TrackClearance, number>();
-  private readonly released: FinalizationRegistry<() => void>;
+  private readonly mirrors: ClearanceMirrors;
+  private readonly releasedKits: FinalizationRegistry<number>;
 
   constructor(private readonly kernel: LayoutKernel) {
-    this.released = new FinalizationRegistry((drop) => drop());
+    this.mirrors = new ClearanceMirrors(kernel);
+    this.releasedKits = new FinalizationRegistry((handle) => kernel.trackKitDrop(handle));
+  }
+
+  prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean {
+    const targets = [this.mirrors.target(clearance), this.mirrors.target(studlessTops)];
+    this.mirrors.copy(targets, work);
+    return this.mirrors.complete(targets);
   }
 
   begin(
@@ -95,10 +166,12 @@ export class KernelClearClosure implements ResumableClearClosure {
     const { outlines } = site;
     const runFrames = (run: TrackRun): number[] => framesOf(outlines, runMoves(kit, run));
     const origin = poseLdu(start);
-    const handle = this.kernel.closureBegin({
+    const clearance = this.mirrors.target(site.clearance);
+    const studlessTops = this.mirrors.target(site.support.studlessTops);
+    const begin: KernelClosureBegin = {
       kit: this.kitHandle(outlines),
-      clearance: this.clearanceHandle(site.clearance),
-      studlessTops: this.clearanceHandle(site.support.studlessTops),
+      clearance: clearance.handle,
+      studlessTops: studlessTops.handle,
       startHeading: start.heading,
       originX: origin.x,
       originZ: origin.z,
@@ -109,8 +182,16 @@ export class KernelClearClosure implements ResumableClearClosure {
       run: algebraic.run ? runFrames(algebraic.run) : null,
       fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
-    });
-    return new KernelClosureJob(this.kernel, handle, kit, start, site);
+    };
+    return new KernelClosureJob(
+      this.kernel,
+      this.mirrors,
+      [clearance, studlessTops],
+      begin,
+      kit,
+      start,
+      site,
+    );
   }
 
   private kitHandle(outlines: KitOutlines): number {
@@ -124,27 +205,7 @@ export class KernelClearClosure implements ResumableClearClosure {
       basisZ: BASIS_Z,
     });
     this.kits.set(outlines, handle);
-    this.released.register(outlines, () => this.kernel.trackKitDrop(handle));
-    return handle;
-  }
-
-  private clearanceHandle(clearance: TrackClearance): number {
-    let handle = this.clearances.get(clearance);
-    if (handle === undefined) {
-      const created = this.kernel.clearanceNew();
-      handle = created;
-      this.clearances.set(clearance, created);
-      this.released.register(clearance, () => this.kernel.clearanceDrop(created));
-    }
-    const kept = clearance.takeUnchangedPrefix();
-    const mirrored = this.kernel.clearanceCount(handle);
-    const from = Math.min(kept, mirrored);
-    if (mirrored > from) this.kernel.clearanceTruncate(handle, from);
-    if (from < clearance.count) {
-      const added: Float64Array[] = [];
-      for (let id = from; id < clearance.count; id++) added.push(clearance.outlineAt(id));
-      this.kernel.clearanceAdd(handle, added);
-    }
+    this.releasedKits.register(outlines, handle);
     return handle;
   }
 }

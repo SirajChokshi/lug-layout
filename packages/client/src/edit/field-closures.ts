@@ -27,6 +27,7 @@ interface PendingClosure {
 
 export class FieldClosures {
   private readonly byField = new WeakMap<DragField, Map<string, ClosureResult>>();
+  private readonly prepared = new WeakSet<DragField>();
   private pending: PendingClosure | null = null;
 
   constructor(
@@ -60,6 +61,18 @@ export class FieldClosures {
       if (performance.now() >= deadlineMs) return false;
     }
     return false;
+  }
+
+  prepare(field: DragField, deadlineMs: number): void {
+    if (this.pending !== null || this.prepared.has(field)) return;
+    const engine = this.engine();
+    const { clearance, support } = field;
+    do {
+      if (engine.prepare(clearance, support.studlessTops, FRAME_CLOSURE_WORK)) {
+        this.prepared.add(field);
+        return;
+      }
+    } while (performance.now() < deadlineMs);
   }
 
   finish(): void {

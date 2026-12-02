@@ -3596,6 +3596,7 @@ async function searchingClosures(): Promise<ResumableClearClosure> {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const search = new KernelClearClosure(kernel);
   return {
+    prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),
     begin: (...closure) => {
       const job = search.begin(...closure);
       return { advance: () => job.advance(1), drop: () => job.drop() };
@@ -3675,7 +3676,8 @@ it("lays the closure the TypeScript search lays, move for move and on release, w
     searchDrag(oracle, (layout) => expected.push(shownDrag(layout)));
     searchDrag(kernel, (layout) => {
       if (layout.dragSearching()) searchedMoves++;
-      while (layout.dragSearching()) layout.continueDragClosure(Number.POSITIVE_INFINITY);
+      do layout.continueDragClosure(Number.POSITIVE_INFINITY);
+      while (layout.dragSearching());
       seen.push(shownDrag(layout));
     });
     for (const shown of expected) closures.add(shown.view?.closure ?? null);
