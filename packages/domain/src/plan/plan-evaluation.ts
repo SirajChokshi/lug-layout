@@ -57,6 +57,10 @@ interface UnsupportedSources {
   readonly carriedTrack: ReadonlySet<number>;
 }
 
+function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
+  return a.length === b.length && a.every((outline, i) => outline === b[i]);
+}
+
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   if (a.size !== b.size) return false;
   for (const member of b) if (!a.has(member)) return false;
@@ -265,7 +269,9 @@ export class PlanEvaluation {
   private trackRuns = new Int32Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
-  private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
+  private runsByFirst = new Map<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private connections: ConnectionCheck | null = null;
 
   constructor() {
@@ -333,12 +339,20 @@ export class PlanEvaluation {
     const outline = rows.outline[row] ?? null;
     if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
     const source = rows.source[row] ?? 0;
-    if (source >= this.trackRunCount) return [outline];
+    if (source >= this.trackRunCount) return this.soleRun(outline);
     this.runOutlines ??= this.outlinesByRun();
-    return this.runOutlines.get(this.trackRuns[source] ?? source) ?? [outline];
+    return this.runOutlines.get(this.trackRuns[source] ?? source) ?? this.soleRun(outline);
   };
 
-  private outlinesByRun(): Map<number, TrackOutline[]> {
+  private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
+    const known = this.soleRuns.get(outline);
+    if (known) return known;
+    const run = [outline];
+    this.soleRuns.set(outline, run);
+    return run;
+  }
+
+  private outlinesByRun(): Map<number, ReadonlyArray<TrackOutline>> {
     const rows = this.rows;
     const runs = new Map<number, TrackOutline[]>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -351,7 +365,18 @@ export class PlanEvaluation {
       members.push(outline);
       runs.set(run, members);
     }
-    return runs;
+    const kept = new Map<number, ReadonlyArray<TrackOutline>>();
+    const byFirst = new Map<TrackOutline, ReadonlyArray<TrackOutline>>();
+    for (const [run, members] of runs) {
+      const first = members[0];
+      if (first === undefined) continue;
+      const before = this.runsByFirst.get(first);
+      const outlines = before && sameOutlines(before, members) ? before : members;
+      kept.set(run, outlines);
+      byFirst.set(first, outlines);
+    }
+    this.runsByFirst = byFirst;
+    return kept;
   }
 
   trackIssueInRegions(issue: number): boolean {
