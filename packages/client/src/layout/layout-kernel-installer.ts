@@ -52,12 +52,14 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     try {
       this.loaded = await this.loader.load();
       if (this.loaded === null) {
+        this.studs.withoutKernel();
         this.current = ABSENT;
       } else {
         this.studs.useKernel(this.loaded);
         this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: this.loaded.plugins };
       }
     } catch (error) {
+      this.studs.withoutKernel();
       this.current = {
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),

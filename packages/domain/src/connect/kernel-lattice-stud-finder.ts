@@ -43,6 +43,7 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   private sentPairs: Int32Array | null = null;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
+  private pinned: ReadonlySet<ModelConnectors> = new Set();
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -70,9 +71,8 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   placedChanged(): void {}
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
-    const parts: number[] = [];
-    for (const model of models) parts.push(this.keyOf(model));
-    this.kernel.latticePin(this.finder, parts);
+    this.pinned = models;
+    this.sendPins();
   }
 
   proposeOnLattice(
@@ -146,10 +146,20 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
       this.load(model, key);
       this.keys.set(model, key);
       this.released.register(model, key);
+      if (this.pinned.has(model)) this.sendPins();
     }
     this.lastModel = model;
     this.lastKey = key;
     return key;
+  }
+
+  private sendPins(): void {
+    const parts: number[] = [];
+    for (const model of this.pinned) {
+      const key = this.keys.get(model);
+      if (key !== undefined) parts.push(key);
+    }
+    this.kernel.latticePin(this.finder, parts);
   }
 
   private load(model: ModelConnectors, key: number): void {

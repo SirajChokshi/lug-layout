@@ -172,7 +172,6 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
@@ -16904,15 +16903,29 @@ const KERNEL_PARITY_STEPS: ReadonlyArray<ParityStep> = [
 const KERNEL_PARITY_MIN_MATE_CALLS = 50;
 const KERNEL_PARITY_MIN_PLACEMENTS = 9;
 
-async function latticeSession(kernel: LayoutKernel | null) {
+function layoutSettled(editor: IEditor): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (): void => {
+      if (editor.snapshot().engine.layout.state === "loading") return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = editor.subscribe(check);
+    check();
+  });
+}
+
+async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplates = false) {
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const arrival = Promise.withResolvers<LayoutKernel | null>();
+  if (!arrivesAfterBaseplates) arrival.resolve(kernel);
   try {
     const { editor, backend, frame, catalog, container } = await startEditor(
       [PLAIN_MODULE_MODEL, PLACEABLE_SET],
       new BundleDirectoryFetcher(),
       [],
       (bound) =>
-        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => Promise.resolve(kernel) }),
+        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise }),
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
@@ -16927,6 +16940,9 @@ async function latticeSession(kernel: LayoutKernel | null) {
     const place = settledPlacer(editor, backend);
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
+    const engineAtBaseplates = container.get(LAYOUT_KERNEL_INSTALLER).lattice;
+    arrival.resolve(kernel);
+    await layoutSettled(editor);
     const hovers = [];
     for (const { item, turns, cursors, clicks } of KERNEL_PARITY_STEPS) {
       await chosen(editor, item);
@@ -16946,6 +16962,7 @@ async function latticeSession(kernel: LayoutKernel | null) {
     editor.undo(0);
     editor.redo(0);
     return {
+      engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
       placed,
       hovers,
@@ -16972,5 +16989,18 @@ describe("the editor on the brick-layout stud lattice", () => {
     expect(kernel.finderCalls).toEqual(oracle.finderCalls);
     expect(oracle.finderCalls["mates"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
     expect(oracle.placements.x.length).toBeGreaterThanOrEqual(KERNEL_PARITY_MIN_PLACEMENTS);
+  }, 600_000);
+
+  it("switches to the brick-layout lattice when the module arrives after baseplates are placed, and offers, places and calls the lattice as on the TypeScript lattice from then on", async () => {
+    const oracle = await latticeSession(null);
+    const late = await latticeSession(
+      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
+      true,
+    );
+    expect([late.engineAtBaseplates, late.lattice]).toEqual(["typescript", "rust"]);
+    expect(late.placed).toEqual(oracle.placed);
+    expect(late.hovers).toEqual(oracle.hovers);
+    expect(late.placements).toEqual(oracle.placements);
+    expect(late.finderCalls).toEqual(oracle.finderCalls);
   }, 600_000);
 });
