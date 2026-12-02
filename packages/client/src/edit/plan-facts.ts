@@ -96,6 +96,7 @@ function unmappedIn(
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
+  private readonly meetingsStale = new Set<PlacedModel>();
   private readonly removedIds = new Set<number>();
   private readonly walked = new Set<number>();
   private readonly fresh = new Set<PlacedModel>();
@@ -152,6 +153,7 @@ export class PlanFacts {
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
     this.dirty.clear();
     this.nearby.clear();
+    this.meetingsStale.clear();
     this.removedIds.clear();
     this.walked.clear();
     this.fresh.clear();
@@ -165,7 +167,7 @@ export class PlanFacts {
 
   noteTouching(box: WorldBox): void {
     this.placed.touching(box, this.near);
-    for (const other of this.near) this.dirty.add(other);
+    for (const other of this.near) this.meetingsStale.add(other);
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
@@ -217,11 +219,16 @@ export class PlanFacts {
       if (this.dirty.has(model) || !this.placed.contains(model)) continue;
       if (this.remeasureBeside(model, rewalk)) this.rewritten.add(model);
     }
+    for (const model of this.meetingsStale) {
+      if (this.dirty.has(model) || this.nearby.has(model) || !this.placed.contains(model)) continue;
+      if (this.remeasureMeetings(model)) this.rewritten.add(model);
+    }
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
     }
     this.dirty.clear();
     this.nearby.clear();
+    this.meetingsStale.clear();
     this.removedIds.clear();
     this.fresh.clear();
     this.rewritten.clear();
@@ -257,6 +264,12 @@ export class PlanFacts {
     const reconnected = this.writeConnections(model, id);
     const met = this.writeMeetings(model, id);
     return changed || reconnected || met;
+  }
+
+  private remeasureMeetings(model: PlacedModel): boolean {
+    const id = this.measurableIdOf(model);
+    if (!this.walked.has(model.id) || id === NOT_PLACED) return this.measure(model);
+    return this.writeMeetings(model, id);
   }
 
   private writeConnections(model: PlacedModel, id: number): boolean {

@@ -1871,6 +1871,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
+  private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
@@ -2454,6 +2455,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private syncTrackBridges(): void {
     const pieces = this.trackWorld.drawing()?.seatPieces() ?? NO_SEAT_PIECES;
+    if (pieces === this.syncedSeatPieces) return;
+    this.syncedSeatPieces = pieces;
     const wanted = seatSignatures(pieces);
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
@@ -7691,6 +7694,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
     this.bridgedPieces.clear();
+    this.syncedSeatPieces = null;
     this.syncTrackBridges();
     if (this.trackWorld.drawing() !== null && this.state.mode === "track") {
       this.trackWorld.setObstacles();

@@ -49,15 +49,19 @@ export class TrackBridges {
   bridge(a: number, aBox: WorldBox, b: number, bBox: WorldBox): boolean {
     if (this.pieces.length === 0) return false;
     for (const p of this.touching(aBox)) {
-      const seats = this.seatsOf(p);
-      if (!seats.has(a)) continue;
-      if (seats.has(b)) return true;
-      for (const q of this.pieces[p]?.joints ?? NO_PIECES) {
+      const piece = this.pieces[p];
+      if (!piece) continue;
+      if (boxesTouch(piece.box, bBox) && this.seatsBoth(p, a, p, b)) return true;
+      for (const q of piece.joints) {
         const joined = this.pieces[q];
-        if (joined && boxesTouch(joined.box, bBox) && this.seatsOf(q).has(b)) return true;
+        if (joined && boxesTouch(joined.box, bBox) && this.seatsBoth(p, a, q, b)) return true;
       }
     }
     return false;
+  }
+
+  private seatsBoth(p: number, a: number, q: number, b: number): boolean {
+    return this.seatsOf(p).has(a) && this.seatsOf(q).has(b);
   }
 
   private touching(box: WorldBox): ReadonlyArray<number> {

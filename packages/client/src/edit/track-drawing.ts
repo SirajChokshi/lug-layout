@@ -330,6 +330,12 @@ interface CachedSeat {
   readonly seat: Seated | null;
 }
 
+interface SeatList {
+  readonly graph: TrackGraph;
+  readonly support: TrackSupport;
+  readonly pieces: ReadonlyArray<SeatPiece>;
+}
+
 export const NO_SEAT_PIECES: ReadonlyArray<SeatPiece> = [];
 const NO_JOINTS: ReadonlyArray<number> = [];
 const NOT_SEATED = -1;
@@ -935,6 +941,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private endReachLdu = END_PICK_FLOOR_LDU;
   private support: TrackSupport | null = null;
   private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
+  private seatList: SeatList | null = null;
   private readonly skipped = new Map<DragField, SkippedIds>();
   private freed: FreedEnds | null = null;
   private boundary: MovingBoundary | null = null;
@@ -1278,6 +1285,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   seatPieces(): ReadonlyArray<SeatPiece> {
     const support = this.support;
     if (!support) return NO_SEAT_PIECES;
+    const listed = this.seatList;
+    if (listed?.graph === this.graph && listed.support === support) return listed.pieces;
+    const pieces = this.listSeatPieces(support);
+    this.seatList = { graph: this.graph, support, pieces };
+    return pieces;
+  }
+
+  private listSeatPieces(support: TrackSupport): ReadonlyArray<SeatPiece> {
     const seatOfPiece = new Int32Array(this.pieceCount).fill(NOT_SEATED);
     const seated: Seated[] = [];
     for (let p = 0; p < this.pieceCount; p++) {
