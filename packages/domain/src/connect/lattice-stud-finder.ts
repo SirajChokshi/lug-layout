@@ -265,6 +265,10 @@ export class LatticeStudFinder implements PlacementNamingFinder {
     this.revision++;
   }
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.preparedPhases.pin(models);
+  }
+
   proposeOnLattice(
     model: ModelConnectors,
     window: SnapWindow,
