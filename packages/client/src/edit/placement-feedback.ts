@@ -1,6 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
+import type { TableWarnings } from "./held-table-check.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -41,7 +42,9 @@ export type PlacementLineKind =
   | "lift"
   | "lifts"
   | "turn"
-  | "rails";
+  | "rails"
+  | "tables"
+  | "seam";
 
 export interface PlacementLine {
   readonly kind: PlacementLineKind;
@@ -59,11 +62,16 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly tables?: TableWarnings;
 }
 
 export type PlacementGestureView =
   | { readonly kind: "box" }
-  | { readonly kind: "move" | "paste" | "train"; readonly refusal: string | null };
+  | {
+      readonly kind: "move" | "paste" | "train";
+      readonly refusal: string | null;
+      readonly tables?: TableWarnings;
+    };
 
 type HeldGroupGesture = Extract<
   PlacementGestureView,
@@ -128,8 +136,21 @@ function chosenMode(view: PlacementView): PlacementMode {
 
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
   const mode = chosenMode(view);
-  if (group.refusal === null) return { tone: "fits", mode, lines: NO_LINES };
-  return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
+  if (group.refusal !== null) {
+    return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
+  }
+  const lines = tableLines(group.tables);
+  return { tone: "fits", mode, lines: lines.length === 0 ? NO_LINES : lines };
+}
+
+export const WOULD_OVERHANG_TABLES = "Would overhang the tables";
+export const WOULD_CROSS_SEAM = "Would stand across a seam";
+
+function tableLines(tables: TableWarnings | undefined): PlacementLine[] {
+  const lines: PlacementLine[] = [];
+  if (tables?.offTables) lines.push(line("tables", WOULD_OVERHANG_TABLES));
+  if (tables?.acrossSeam) lines.push(line("seam", WOULD_CROSS_SEAM));
+  return lines;
 }
 
 function shownMode(view: PlacementView): PlacementMode {
@@ -403,6 +424,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
         line("lift", `Lands ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}`),
       );
     }
+    lines.push(...tableLines(hover.tables));
   }
   if (turnToSnap(placement)) {
     const { turnMates } = placement;

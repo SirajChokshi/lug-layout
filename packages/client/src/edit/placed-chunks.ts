@@ -383,6 +383,62 @@ export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot:
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
 }
 
+export function writePosedBox(
+  box: LocalBox,
+  pose: { readonly x: number; readonly z: number; readonly rot: number },
+  yLdu: number,
+  out: Float64Array,
+): Float64Array {
+  posingScratch
+    .at(pose.x, pose.z, pose.rot)
+    .worldBoxOf(
+      box.min[0],
+      box.min[1],
+      box.min[2],
+      box.max[0],
+      box.max[1],
+      box.max[2],
+      yLdu,
+      out,
+      0,
+    );
+  return out;
+}
+
+function bodyBoxAt(
+  pose: LatticePose,
+  local: ArrayLike<number>,
+  yLdu: number,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  const part = new Float64Array(BOX_STRIDE);
+  const body = new Float64Array(BOX_STRIDE);
+  let found = false;
+  for (let b = 0, instance = 0; b < local.length; b += BOX_FLOATS, instance++) {
+    if (without.has(instance)) continue;
+    pose.worldBox(local, b, yLdu, part, 0);
+    if (!found) {
+      body.set(part);
+      found = true;
+      continue;
+    }
+    for (let axis = 0; axis < AXES; axis++) {
+      body[BOX_MIN_X + axis] = Math.min(body[BOX_MIN_X + axis] ?? 0, part[BOX_MIN_X + axis] ?? 0);
+      body[BOX_MAX_X + axis] = Math.max(body[BOX_MAX_X + axis] ?? 0, part[BOX_MAX_X + axis] ?? 0);
+    }
+  }
+  return found ? body : null;
+}
+
+export function posedBodyBox(
+  partBoxes: ArrayLike<number>,
+  pose: { readonly x: number; readonly z: number; readonly rot: number },
+  yLdu: number,
+  without: ReadonlySet<number>,
+): Float64Array | null {
+  return bodyBoxAt(posingScratch.at(pose.x, pose.z, pose.rot), partBoxes, yLdu, without);
+}
+
 export function posedCell(
   x: number,
   z: number,
@@ -510,24 +566,7 @@ class PlacedEntry implements PlacedModel {
   }
 
   private bodyBox(without: ReadonlySet<number>): Float64Array | null {
-    const local = this.placeable.partBoxes;
-    const part = new Float64Array(BOX_STRIDE);
-    const body = new Float64Array(BOX_STRIDE);
-    let found = false;
-    for (let b = 0, instance = 0; b < local.length; b += BOX_FLOATS, instance++) {
-      if (without.has(instance)) continue;
-      this.pose.worldBox(local, b, this.yLdu, part, 0);
-      if (!found) {
-        body.set(part);
-        found = true;
-        continue;
-      }
-      for (let axis = 0; axis < AXES; axis++) {
-        body[BOX_MIN_X + axis] = Math.min(body[BOX_MIN_X + axis] ?? 0, part[BOX_MIN_X + axis] ?? 0);
-        body[BOX_MAX_X + axis] = Math.max(body[BOX_MAX_X + axis] ?? 0, part[BOX_MAX_X + axis] ?? 0);
-      }
-    }
-    return found ? body : null;
+    return bodyBoxAt(this.pose, this.placeable.partBoxes, this.yLdu, without);
   }
 
   worldPartBoxes(): Float64Array {

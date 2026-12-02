@@ -354,6 +354,7 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
+export { NO_TABLE_WARNINGS, type TableWarnings } from "./edit/held-table-check.ts";
 export {
   badgeText,
   placementFeedback,

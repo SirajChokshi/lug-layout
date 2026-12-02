@@ -133,7 +133,10 @@ export interface ITrackWorld extends PlanTrackSource {
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
+  carriedTrackAt(
+    placeable: Placeable,
+    handle: Pick<PlacementHandle, "x" | "z" | "rot">,
+  ): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
   carrierOf(piece: number): PlacedModel | null;
@@ -395,7 +398,10 @@ export class TrackWorld implements ITrackWorld {
     return parts;
   }
 
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null {
+  carriedTrackAt(
+    placeable: Placeable,
+    handle: Pick<PlacementHandle, "x" | "z" | "rot">,
+  ): CarriedTrackParts | null {
     const drawing = this.track;
     const carried = this.modelTrack(placeable);
     const frame = latticeFrame(handle.x, handle.z, handle.rot);

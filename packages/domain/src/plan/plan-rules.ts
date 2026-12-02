@@ -577,6 +577,22 @@ function measuredFitIssueCount(
   return fitsExactly({ minX, minZ, maxX, maxZ }, coverage.surfaces, coverage.reachLdu) ? 0 : 1;
 }
 
+function placedRectsAt(
+  rects: Float64Array,
+  anchorX: number,
+  anchorZ: number,
+  into: Float64Array<ArrayBuffer>,
+): Float64Array<ArrayBuffer> {
+  const out = growTo(into, rects.length);
+  for (let i = 0; i < rects.length; i += RECT_FLOATS) {
+    out[i] = (rects[i] ?? Number.NaN) + anchorX;
+    out[i + 1] = (rects[i + 1] ?? Number.NaN) + anchorZ;
+    out[i + 2] = (rects[i + 2] ?? Number.NaN) + anchorX;
+    out[i + 3] = (rects[i + 3] ?? Number.NaN) + anchorZ;
+  }
+  return out;
+}
+
 function placedRects(
   rects: Float64Array,
   anchorsX: Float64Array,
@@ -584,14 +600,7 @@ function placedRects(
   at: number,
   into: Float64Array<ArrayBuffer>,
 ): Float64Array<ArrayBuffer> {
-  const out = growTo(into, rects.length);
-  for (let i = 0; i < rects.length; i += RECT_FLOATS) {
-    out[i] = (rects[i] ?? Number.NaN) + (anchorsX[at] ?? Number.NaN);
-    out[i + 1] = (rects[i + 1] ?? Number.NaN) + (anchorsZ[at] ?? Number.NaN);
-    out[i + 2] = (rects[i + 2] ?? Number.NaN) + (anchorsX[at] ?? Number.NaN);
-    out[i + 3] = (rects[i + 3] ?? Number.NaN) + (anchorsZ[at] ?? Number.NaN);
-  }
-  return out;
+  return placedRectsAt(rects, anchorsX[at] ?? Number.NaN, anchorsZ[at] ?? Number.NaN, into);
 }
 
 function boxRect(
@@ -860,6 +869,73 @@ function outOfReachText(region: PlanRegion, inTheWay: ReadonlyArray<StandingObst
     : `${inTheWay.length} obstacles are in the way`;
 }
 
+function measuredOffTables(
+  ctx: PlanRegionContext,
+  box: Float64Array,
+  offset: number,
+  outline: TrackOutline | null,
+  carried: CarriedTrack | null,
+  scratch: CoverageScratch,
+): number {
+  if (outline !== null) return trackOffTables(ctx, box, offset, outline, scratch) ? 1 : 0;
+  if (carried === null) return measuredFitIssueCount(ctx.coverage, box, offset, scratch);
+  let count = 0;
+  if (carried.bodyBox !== null) {
+    count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
+  }
+  if (anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
+  return count;
+}
+
+function seamCrossings(
+  ctx: PlanRegionContext,
+  outline: TrackOutline | null,
+  shape: PlanShape | null,
+  anchorX: number,
+  anchorZ: number,
+  carried: CarriedTrack | null,
+  scratch: CoverageScratch,
+): number {
+  if (ctx.seams.edges.length === 0) return 0;
+  if (outline !== null) return outlineCrossesAnySeam(ctx.seams, outline) ? 1 : 0;
+  let count = 0;
+  if (shape !== null) {
+    scratch.footing = placedRectsAt(shape.footing, anchorX, anchorZ, scratch.footing);
+    if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) count++;
+  }
+  if (carried !== null && anyOutlineCrossesAnySeam(ctx.seams, carried.outlines)) count++;
+  return count;
+}
+
+export interface HeldPlacement {
+  readonly box: Float64Array;
+  readonly shape: PlanShape | null;
+  readonly anchorX: number;
+  readonly anchorZ: number;
+  readonly carried: CarriedTrack | null;
+}
+
+export const HELD_OFF_TABLES = 1;
+export const HELD_ACROSS_SEAM = 2;
+
+export function heldPlacementWarnings(
+  ctx: PlanRegionContext,
+  held: HeldPlacement,
+  scratch: CoverageScratch,
+): number {
+  if (!placementInside(ctx, held.box, 0)) return 0;
+  let warnings = 0;
+  const measured = fitArm(ctx.coverage, held.box, 0) === FIT_MEASURED;
+  if (measured && measuredOffTables(ctx, held.box, 0, null, held.carried, scratch) > 0) {
+    warnings |= HELD_OFF_TABLES;
+  }
+  const { shape, anchorX, anchorZ, carried } = held;
+  if (seamCrossings(ctx, null, shape, anchorX, anchorZ, carried, scratch) > 0) {
+    warnings |= HELD_ACROSS_SEAM;
+  }
+  return warnings;
+}
+
 export function placementIssueCount(
   ctx: PlanRegionContext,
   rows: PlanRows,
@@ -889,29 +965,17 @@ export function placementIssueCount(
   const outline = rows.outline[row] ?? null;
   const carried = rows.carried[row] ?? null;
   if (arm !== FIT_MEASURED) count++;
-  else if (outline !== null) {
-    if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
-  } else if (carried === null) {
-    count += measuredFitIssueCount(ctx.coverage, box, offset, scratch);
-  } else {
-    if (carried.bodyBox !== null) {
-      count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
-    }
-    if (anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
-  }
+  else count += measuredOffTables(ctx, box, offset, outline, carried, scratch);
   const shape = rows.shapeOf(row);
-  const seamed = ctx.seams.edges.length > 0;
-  if (outline !== null) {
-    if (seamed && outlineCrossesAnySeam(ctx.seams, outline)) count++;
-  } else {
-    if (shape !== null && seamed) {
-      scratch.footing = placedRects(shape.footing, rows.labelA, rows.labelB, row, scratch.footing);
-      if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) count++;
-    }
-    if (carried !== null && seamed && anyOutlineCrossesAnySeam(ctx.seams, carried.outlines)) {
-      count++;
-    }
-  }
+  count += seamCrossings(
+    ctx,
+    outline,
+    shape,
+    rows.labelA[row] ?? Number.NaN,
+    rows.labelB[row] ?? Number.NaN,
+    carried,
+    scratch,
+  );
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
     scratch.occupancy =

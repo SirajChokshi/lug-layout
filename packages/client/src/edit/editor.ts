@@ -246,6 +246,12 @@ import {
 } from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
 import {
+  HeldTableCheck,
+  NO_TABLE_WARNINGS,
+  type HeldPose,
+  type TableWarnings,
+} from "./held-table-check.ts";
+import {
   AssistSession,
   type AssistHost,
   type Connected,
@@ -425,6 +431,7 @@ export type GestureView =
       readonly dz: number;
       readonly refusal: string | null;
       readonly opensJoins: number;
+      readonly tables: TableWarnings;
     } & SelectionTally)
   | ({
       readonly kind: "train";
@@ -549,6 +556,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly tables: TableWarnings;
 }
 
 export interface PlaceableCoverView {
@@ -1933,6 +1941,10 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private readonly tableCheck = new HeldTableCheck(
+    () => this.plans.tableRegions(),
+    (placeable, pose) => this.trackWorld.carriedTrackAt(placeable, pose),
+  );
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.session.addFrameVariant(source, offset),
@@ -4025,6 +4037,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const tables = this.heldTableWarnings(placement, onRails);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4036,7 +4049,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      shown.tables === tables
     ) {
       return shown;
     }
@@ -4049,7 +4063,16 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      tables,
     };
+  }
+
+  private heldTableWarnings(placement: PlacementHover | null, onRails: boolean): TableWarnings {
+    const held = this.active;
+    if (onRails || held === null || placement === null || !placement.accepted) {
+      return NO_TABLE_WARNINGS;
+    }
+    return this.tableCheck.of(held, placement.pose);
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -6448,7 +6471,18 @@ export class Editor implements IEditor, IEditedWorld {
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
+      tables: placement === null ? NO_TABLE_WARNINGS : this.groupTableWarnings(held, placement),
     };
+  }
+
+  private groupTableWarnings(held: HeldGroup, placement: GroupPlacement): TableWarnings {
+    if (placement.refusal !== null) return NO_TABLE_WARNINGS;
+    const models: Array<{ readonly placeable: Placeable; readonly pose: HeldPose }> = [];
+    held.models.forEach(({ placeable }, member) => {
+      const pose = placement.modelPoses[member];
+      if (pose) models.push({ placeable, pose });
+    });
+    return models.length === 0 ? NO_TABLE_WARNINGS : this.tableCheck.ofAll(models);
   }
 
   private opensJoins(held: HeldGroup, placement: GroupPlacement): number {

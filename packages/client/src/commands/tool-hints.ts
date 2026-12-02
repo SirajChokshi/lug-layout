@@ -10,6 +10,7 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { TableWarnings } from "../edit/held-table-check.ts";
 import {
   itemLabel,
   lineText,
@@ -112,6 +113,23 @@ function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
 
+function tableWarnings(tables: TableWarnings): string[] {
+  const warnings: string[] = [];
+  if (tables.offTables) warnings.push("would overhang the tables");
+  if (tables.acrossSeam) warnings.push("would stand across a seam");
+  return warnings;
+}
+
+function tablesText(tables: TableWarnings): string {
+  return tableWarnings(tables)
+    .map((warning) => ` · ${warning}`)
+    .join("");
+}
+
+function warnedByTables(tables: TableWarnings): boolean {
+  return tables.offTables || tables.acrossSeam;
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -123,11 +141,11 @@ function gestureView(drag: GestureView): HintView {
       };
     case "move":
       return {
-        tone: drag.refusal === null ? "select" : "warn",
+        tone: drag.refusal === null && !warnedByTables(drag.tables) ? "select" : "warn",
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}${tablesText(drag.tables)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -136,9 +154,9 @@ function gestureView(drag: GestureView): HintView {
       };
     case "paste":
       return {
-        tone: drag.refusal === null ? "place" : "warn",
+        tone: drag.refusal === null && !warnedByTables(drag.tables) ? "place" : "warn",
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal,
+        detail: drag.refusal ?? (tableWarnings(drag.tables).join(" · ") || null),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -655,8 +673,9 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const lines = feedback?.lines ?? [];
   const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const warnedLines = lines.some(({ kind }) => kind === "tables" || kind === "seam");
   return {
-    tone: feedback?.tone === "refused" ? "warn" : "place",
+    tone: feedback?.tone === "refused" || warnedLines ? "warn" : "place",
     title,
     detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,
