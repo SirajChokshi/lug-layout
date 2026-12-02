@@ -2717,9 +2717,16 @@ describe("kits", () => {
     const boxed = boxSelect(editor, backend, [-1000, -400], [1000, 1800]).selected;
     const pivot = editor.snapshot().selection?.pivotStuds;
     if (!pivot) throw new Error("the selection has no pivot");
+    const listedParts = editor.bomInput({ kind: "selection" }).counter.total();
     expect(await editor.saveKit("Brick siding", "personal")).not.toBeNull();
     const [kit] = editor.snapshot().kits;
     if (!kit) throw new Error("the kit wasn't listed");
+    const kitFile = await editor.exportKit(kit.id);
+    const member = await storingEditor(new IDBFactory());
+    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+      throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
+    }
+    const [clubKit] = member.editor.snapshot().kits;
 
     expect(await editor.placeKit(kit.id)).toBe(true);
     clickGround(editor, backend, pivot.x * STUD, pivot.z * STUD);
@@ -2756,8 +2763,19 @@ describe("kits", () => {
 
     const shifted = (pose: string) =>
       pose.replace(/ (-?\d+),/u, (_, x: string) => ` ${Number(x) + run},`);
+    expect({ clubParts: clubKit?.parts, listedParts }).toEqual({
+      clubParts: kit.parts,
+      listedParts: (kit.parts ?? 0) + laid,
+    });
     expect({ kit, stackedOnly, outside, outsideError }).toEqual({
-      kit: { id: kit.id, name: "Brick siding", library: "personal", placements: 6, track: laid },
+      kit: {
+        id: kit.id,
+        name: "Brick siding",
+        library: "personal",
+        placements: 6,
+        track: laid,
+        parts: expect.any(Number),
+      },
       stackedOnly: [brick, brick],
       outside: null,
       outsideError: `saving the kit failed: ${USER_BRICK}: isn't joined to the kit's other models and doesn't stand on the table, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own`,
