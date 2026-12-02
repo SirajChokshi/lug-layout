@@ -135,6 +135,7 @@ function hover(
         mates: [],
         joints: distinctJoints(placement.mates ?? []),
         bridges: [],
+        bridgesWaiting: false,
         lifted: false,
         restsOn: [],
         lifts: [],

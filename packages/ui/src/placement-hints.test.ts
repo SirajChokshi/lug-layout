@@ -62,6 +62,7 @@ const REFUSED: PlacementHover = {
   mates: [],
   joints: 0,
   bridges: [],
+  bridgesWaiting: false,
   lifted: false,
   restsOn: [],
   lifts: [],

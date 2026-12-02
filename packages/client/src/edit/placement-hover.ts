@@ -73,6 +73,7 @@ export interface PlacementHover {
   readonly mates: ReadonlyArray<HoverMateCount>;
   readonly joints: number;
   readonly bridges: ReadonlyArray<HoverBridgeCount>;
+  readonly bridgesWaiting: boolean;
   readonly lifted: boolean;
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;

@@ -3488,7 +3488,10 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       mateCounts: (report) =>
         mateCounts(report, this.shapes, this.studShapes, (owner) => this.placedViewOf(owner)),
-      bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
+      bridgeOffers: (connected, pose) => {
+        const offers = this.pinOffers(this.active, connected, pose);
+        return { counts: offers.counts, waiting: offers.pending.length > 0 };
+      },
       refusalHit: (overlap) => this.refusalHit(overlap),
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,

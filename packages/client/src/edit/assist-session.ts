@@ -44,9 +44,14 @@ export interface LiftOffer {
   readonly withheld: string | null;
 }
 
+export interface BridgeOffers {
+  readonly counts: ReadonlyArray<HoverBridgeCount>;
+  readonly waiting: boolean;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
-  bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
+  bridgeOffers(connected: Connected, pose: LatticePose): BridgeOffers;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -388,6 +393,7 @@ export class AssistSession {
     const blocked = choice.accepted ? this.host.heldPoseRefusal(placeable, pose) : null;
     const shapesWait = blocked !== null && this.host.heldPoseWaits();
     this.shownShapesWait = shapesWait;
+    const bridges = this.host.bridgeOffers(connected, pose);
     this.shownYPlates = pose.yPlates;
     this.shown = {
       pose,
@@ -395,7 +401,8 @@ export class AssistSession {
       hit: lifting ? null : hit,
       mates,
       joints,
-      bridges: this.host.bridgeCounts(connected, pose),
+      bridges: bridges.counts,
+      bridgesWaiting: bridges.waiting,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
