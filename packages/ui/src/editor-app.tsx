@@ -55,7 +55,12 @@ import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
-import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
+import {
+  TrackBrushPanel,
+  TrackExtendPanel,
+  TrackHeightPanel,
+  TrackLoopsPanel,
+} from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
@@ -332,6 +337,7 @@ export function EditorApp({
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
+          <TrackBrushPanel editor={editor} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
           <TrackLoopsPanel editor={editor} snapshot={snapshot} />

@@ -11,7 +11,11 @@ import {
 } from "@brr/math";
 import { SCENE_BACKEND, type ISceneBackend, type TrackEndMarker } from "@brr/render";
 import { inject, injectable } from "inversify";
-import type { CatalogItemView, IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import type {
+  CatalogColorView,
+  CatalogItemView,
+  IPlaceableCatalog,
+} from "../catalog/placeable-catalog.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import {
@@ -140,7 +144,7 @@ export interface TrackToolView {
 export interface TrackBrushChoice {
   readonly brush: string;
   readonly name: string;
-  readonly color: number | null;
+  readonly color: CatalogColorView | null;
   readonly tool: string | null;
   readonly pieces: number;
   readonly active: boolean;
@@ -548,7 +552,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(SCENE_BACKEND)
     private readonly backend: Pick<ISceneBackend, "setGhost" | "placeGhost" | "setTrackEnds">,
     @inject(PLACEABLE_CATALOG)
-    private readonly catalog: Pick<IPlaceableCatalog, "parts" | "placeables">,
+    private readonly catalog: Pick<IPlaceableCatalog, "parts" | "placeables" | "colors">,
     @inject(WORLD_SESSION) private readonly worldSession: Pick<IWorldSession, "view">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingOn">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
@@ -615,10 +619,11 @@ export class TrackEditSession implements ITrackEditSession {
     if (this.brushes !== NO_BRUSHES && this.brushesFor === track.activeSystem) return this.brushes;
     this.brushesFor = track.activeSystem;
     const active = track.activeBrush?.id ?? null;
+    const colors = this.catalog.colors();
     this.brushes = track.brushes().map((brush) => ({
       brush: brush.id,
       name: brush.name,
-      color: brush.color,
+      color: brush.color === null ? null : colors.bundleColor(brush.color),
       tool: brush.system === null ? null : trackToolId(brush.system),
       pieces: brush.pieces.length,
       active: brush.id === active,

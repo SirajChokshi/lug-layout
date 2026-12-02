@@ -43,9 +43,7 @@ const BRUSH_EXPORT_FILES: ReadonlyArray<RebrickableExportFile> = [
 ];
 
 export function trackBrushSource(): string {
-  const files = BRUSH_EXPORT_FILES.map(({ file, sha256 }) => `${file} sha256 ${sha256}`).join(
-    ", ",
-  );
+  const files = BRUSH_EXPORT_FILES.map(({ file, sha256 }) => `${file} sha256 ${sha256}`).join(", ");
   return `Rebrickable database export (${files}), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name`;
 }
 
@@ -143,9 +141,7 @@ function brushColors(
     defining.flatMap((piece) => (produced.get(piece.ldraw) ?? []).map(({ ldraw }) => ldraw)),
   );
   const shown = defining.flatMap((piece) => displayColors.get(piece.ldraw) ?? [])[0];
-  const ordered = [...codes].toSorted(
-    (a, b) => Number(b === shown) - Number(a === shown) || a - b,
-  );
+  const ordered = [...codes].toSorted((a, b) => Number(b === shown) - Number(a === shown) || a - b);
   return ordered.map((ldraw) => ({
     ldraw,
     pieces: pieces.flatMap((piece) => {

@@ -157,6 +157,7 @@ import {
   SIM_CLIENT,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  TRACK_BRUSH_STORE,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
@@ -179,6 +180,7 @@ import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
+import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
@@ -807,8 +809,61 @@ function drawOval(
 
 const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
+const NINE_VOLT_BRUSH = "rebrickable-theme:236";
+const PLASTIC_BRUSH = "rebrickable-theme:66";
 
-it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
+function activeTool(editor: IEditor): string {
+  const tool = editor.snapshot().trackTools.find((candidate) => candidate.active)?.item;
+  if (tool === undefined) throw new Error("no track tool is active");
+  return tool;
+}
+
+function activeBrush(editor: IEditor): string | null {
+  return editor.snapshot().trackBrushes.find((choice) => choice.active)?.brush ?? null;
+}
+
+class MemoryTrackBrushStore implements ITrackBrushStore {
+  brush: string | null = null;
+
+  load(): string | null {
+    return this.brush;
+  }
+
+  save(brush: string): void {
+    this.brush = brush;
+  }
+}
+
+it("a single piece picked from the library hands the track tool its brush, and the brush last chosen is the one a new editor draws with", async () => {
+  const store = new MemoryTrackBrushStore();
+  const remembering = (container: Container) => {
+    container.rebind(TRACK_BRUSH_STORE).toConstantValue(store);
+  };
+  const { editor } = await startEditor([], undefined, [], remembering);
+  const opened = activeBrush(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseItem("track-piece:ldraw:53401");
+  const afterPlasticPiece = activeBrush(editor);
+  editor.chooseItem("track-piece:ldraw:32087");
+  const afterCrossing = activeBrush(editor);
+  editor.chooseItem(null);
+  editor.chooseTrackBrush(PLASTIC_BRUSH);
+  const chosenOutsideTheTool = { brush: activeBrush(editor), mode: editor.snapshot().mode };
+  const reopened = await startEditor([], undefined, [], remembering);
+
+  expect({ opened, afterPlasticPiece, afterCrossing, chosenOutsideTheTool }).toEqual({
+    opened: NINE_VOLT_BRUSH,
+    afterPlasticPiece: PLASTIC_BRUSH,
+    afterCrossing: NINE_VOLT_BRUSH,
+    chosenOutsideTheTool: { brush: PLASTIC_BRUSH, mode: "select" },
+  });
+  expect({ brush: activeBrush(reopened.editor), tool: activeTool(reopened.editor) }).toEqual({
+    brush: PLASTIC_BRUSH,
+    tool: PLASTIC_TRACK,
+  });
+}, 120_000);
+
+it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again once the 9V brush is picked", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -822,7 +877,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   const tools = offered.catalog
     .filter((item) => offered.trackTools.some((tool) => tool.item === item.id))
     .map((item) => [item.id, item.label]);
-  drawOval(editor, backend, PLASTIC_TRACK);
+  const brushes = offered.trackBrushes.map(({ name, tool, pieces }) => ({ name, tool, pieces }));
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(PLASTIC_BRUSH);
+  drawOval(editor, backend, activeTool(editor));
   const plastic = editor.dump().laidTrack;
   const counts = editor.snapshot().track;
   const toolStates = editor.snapshot().trackTools;
@@ -830,14 +888,22 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
     .issues(planId)
     .filter((issue) => issue.rule === "trackUnverified")
     .map((issue) => issue.message);
-  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(NINE_VOLT_BRUSH);
+  editor.chooseItem(activeTool(editor));
   dragTrack(editor, backend, [-24 * STUD, 120 * STUD], [24 * STUD, 120 * STUD]);
   const nineVolt = editor.dump().laidTrack.slice(plastic.length);
   const curves = plastic.filter((piece) => piece.ref === "ldraw:53400").length;
 
   expect(tools).toEqual([
     [TRACK_ITEM_ID, "Track: 9V straights and R40 curves"],
-    [PLASTIC_TRACK, "Track: 6 Studs Wide straights and R40 curves"],
+    [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
+  ]);
+  expect(brushes).toEqual([
+    { name: "9V", tool: TRACK_ITEM_ID, pieces: 7 },
+    { name: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
+    { name: "12V", tool: null, pieces: 0 },
+    { name: "4.5V", tool: null, pieces: 0 },
+    { name: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
     new Set(["ldraw:53401", "ldraw:53400"]),

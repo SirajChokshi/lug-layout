@@ -1173,7 +1173,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const kit = this.systemKits.get(system);
       return (
         kit !== undefined &&
-        [kit.straight, kit.curve].every((part) => part === null || indexes.includes(part.catalogIndex))
+        [kit.straight, kit.curve].every(
+          (part) => part === null || indexes.includes(part.catalogIndex),
+        )
       );
     });
     return {

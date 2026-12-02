@@ -158,9 +158,7 @@ function palette() {
 }
 
 it("bundles the derived brushes and one per third-party source, in its parts' display colour", () => {
-  const brushes = bundleTrackBrushes(palette(), CATALOG, (part) =>
-    part === "acme:R60" ? 7 : 72,
-  );
+  const brushes = bundleTrackBrushes(palette(), CATALOG, (part) => (part === "acme:R60" ? 7 : 72));
 
   expect(brushes.map(({ id, name, systems, colors }) => ({ id, name, systems, colors }))).toEqual([
     {
@@ -190,7 +188,10 @@ it("bundles the derived brushes and one per third-party source, in its parts' di
 });
 
 it("refuses a bundle whose catalog has a system no brush claims", () => {
-  const grown = [...CATALOG, { id: "ldraw:6001", part: "ldraw:6001", system: "ldraw:6001" } as const];
+  const grown = [
+    ...CATALOG,
+    { id: "ldraw:6001", part: "ldraw:6001", system: "ldraw:6001" } as const,
+  ];
   expect(() => bundleTrackBrushes(palette(), grown, () => 72)).toThrow(
     "track catalog systems in no brush: ldraw:6001",
   );
