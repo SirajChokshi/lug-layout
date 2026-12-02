@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
@@ -1527,6 +1528,7 @@ export const CompilerRequest = v.variant("op", [
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,

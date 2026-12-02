@@ -1,4 +1,4 @@
-import { isCanonicalExactDecimalText } from "@brr/math";
+import { ZETA16_COEFFICIENT_COUNT, ZETA16_ORDER, isCanonicalExactDecimalText } from "@brr/math";
 import * as v from "valibot";
 
 export const BLUEBRICK_NEWEST_FORMAT = 9;
@@ -423,3 +423,121 @@ export const BlueBrickRead = v.variant("status", [
   }),
 ]);
 export type BlueBrickRead = v.InferOutput<typeof BlueBrickRead>;
+
+const IntegerText = v.pipe(v.string(), v.regex(/^-?\d+$/u));
+const Studs = v.pipe(Finite, v.minValue(0));
+
+export const BlueBrickPose = v.strictObject({
+  coefficients: v.pipe(v.array(IntegerText), v.length(ZETA16_COEFFICIENT_COUNT), v.readonly()),
+  heading: v.pipe(Integer, v.minValue(0), v.maxValue(ZETA16_ORDER - 1)),
+});
+export type BlueBrickPose = v.InferOutput<typeof BlueBrickPose>;
+
+export const BlueBrickRelayTarget = v.variant("kind", [
+  v.strictObject({ kind: v.literal("track"), layer: Index, brick: Index, piece: Index }),
+  v.strictObject({ kind: v.literal("part"), layer: Index, brick: Index, part: Index }),
+]);
+export type BlueBrickRelayTarget = v.InferOutput<typeof BlueBrickRelayTarget>;
+
+export const BlueBrickRelayPiece = v.strictObject({
+  connectors: list(
+    v.strictObject({
+      coefficients: v.pipe(v.array(IntegerText), v.length(ZETA16_COEFFICIENT_COUNT), v.readonly()),
+      heading: Integer,
+    }),
+  ),
+  hull: v.pipe(
+    list(Finite),
+    v.check((hull) => hull.length % 2 === 0, "must hold x, z pairs"),
+  ),
+  frame: v.pipe(v.tuple([Finite, Finite]), v.readonly()),
+});
+export type BlueBrickRelayPiece = v.InferOutput<typeof BlueBrickRelayPiece>;
+
+export const BlueBrickRelayPart = v.strictObject({
+  plan: v.pipe(
+    v.tuple([Finite, Finite, Finite, Finite]),
+    v.readonly(),
+    v.description("the placeable's plan box in its own frame, LDU: min x, min z, max x, max z"),
+  ),
+});
+export type BlueBrickRelayPart = v.InferOutput<typeof BlueBrickRelayPart>;
+
+export const BlueBrickRelayQuery = v.strictObject({
+  targets: list(BlueBrickRelayTarget),
+  pieces: list(BlueBrickRelayPiece),
+  parts: list(BlueBrickRelayPart),
+});
+export type BlueBrickRelayQuery = v.InferOutput<typeof BlueBrickRelayQuery>;
+
+export const BlueBrickRelayIssue = v.variant("kind", [
+  v.strictObject({
+    kind: v.literal("unpaired"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+  }),
+  v.strictObject({
+    kind: v.literal("ambiguous"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+  }),
+  v.strictObject({
+    kind: v.literal("notClosing"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+    gapStuds: Studs,
+  }),
+  v.strictObject({
+    kind: v.literal("altitude"),
+    brick: BlueBrickBrickRef,
+    altitude: BlueBrickDecimal,
+  }),
+  v.strictObject({
+    kind: v.literal("notQuarterTurn"),
+    brick: BlueBrickBrickRef,
+    orientation: BlueBrickDecimal,
+  }),
+]);
+export type BlueBrickRelayIssue = v.InferOutput<typeof BlueBrickRelayIssue>;
+
+export const BlueBrickRelay = v.strictObject({
+  components: list(
+    v.strictObject({
+      pieces: v.pipe(
+        list(
+          v.strictObject({
+            brick: BlueBrickBrickRef,
+            piece: Index,
+            placement: BlueBrickPose,
+            shiftStuds: Studs,
+          }),
+        ),
+        v.minLength(1),
+      ),
+      turnDegrees: Finite,
+      shiftStuds: Studs,
+    }),
+  ),
+  parts: list(
+    v.strictObject({
+      brick: BlueBrickBrickRef,
+      part: Index,
+      x: Integer,
+      z: Integer,
+      rot: v.picklist([0, 1, 2, 3]),
+      shiftStuds: Studs,
+    }),
+  ),
+  issues: list(BlueBrickRelayIssue),
+});
+export type BlueBrickRelay = v.InferOutput<typeof BlueBrickRelay>;
+
+export const BlueBrickRelayed = v.variant("status", [
+  v.strictObject({ status: v.literal("relayed"), relay: BlueBrickRelay }),
+  v.strictObject({
+    status: v.literal("rejected"),
+    kind: BlueBrickRejectionKind,
+    message: v.string(),
+  }),
+]);
+export type BlueBrickRelayed = v.InferOutput<typeof BlueBrickRelayed>;
