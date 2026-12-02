@@ -1016,6 +1016,7 @@ button.plan-issue:hover {
 
 .scale-bar {
   position: fixed;
+  z-index: var(--layer-hud);
   top: calc(var(--chrome-top) + var(--panel-gap));
   right: var(--centre-right);
   display: flex;

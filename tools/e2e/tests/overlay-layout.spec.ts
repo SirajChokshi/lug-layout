@@ -116,7 +116,8 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
 function measureOverlays(stepPx: number): OverlayBox[] {
   const root = document.querySelector(".editor");
   if (!root) throw new Error("the editor is not mounted");
-  const panels = [...root.children]
+  const layout = root.querySelector(":scope > main");
+  const panels = [...root.children, ...(layout?.children ?? [])]
     .filter((element): element is HTMLElement => element instanceof HTMLElement)
     .filter(
       (element) => !element.matches("canvas.scene, svg.scene-labels, .overlay, .placement-chip"),

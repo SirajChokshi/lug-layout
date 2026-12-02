@@ -1,5 +1,5 @@
 import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
@@ -67,9 +67,17 @@ interface EditorCanvasProps {
   readonly play: ITrainPlay;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly children?: ReactNode;
 }
 
-export function EditorCanvas({ editor, camera, play, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({
+  editor,
+  camera,
+  play,
+  paletteDrag,
+  options,
+  children,
+}: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -311,6 +319,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     <main aria-label="Layout">
       <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
       <div ref={marqueeRef} className="marquee" hidden />
+      {children}
     </main>
   );
 }

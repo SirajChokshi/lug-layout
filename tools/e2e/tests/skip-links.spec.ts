@@ -45,6 +45,19 @@ test("skip links lead the Tab order, hidden until focused, and reach the side pa
   expect(hiddenWidths).toEqual([1, 1, 1]);
 });
 
+test("the menubar and the toolstrip share the banner, and the plan's scale sits in the layout", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const banner = page.getByRole("banner");
+  await expect(banner.getByRole("group", { name: "Mode" })).toBeVisible();
+  await expect(banner.getByRole("button", { name: "Fit all" })).toBeVisible();
+  await editor.chooseMode("plan");
+  await expect(
+    page.getByRole("main", { name: "Layout" }).getByRole("img", { name: /^Scale: / }),
+  ).toBeVisible();
+});
+
 test("the layout, the library and the side panel are landmarks a skip link focuses, and the editor's keys still work from the layout", async ({
   page,
 }) => {
