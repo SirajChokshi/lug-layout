@@ -20,6 +20,7 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
+import { PLAN_SERVICE } from "../tokens.ts";
 import {
   heldPieces,
   latticeFrame,
@@ -55,6 +56,7 @@ const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
+const SEAM_STUDS = 50;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -69,9 +71,9 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 
 let bundle: PartBundle;
 let loader: IPartBundleLoader;
+const container = new Container();
 
 beforeAll(async () => {
-  const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   loader = container.get(PART_BUNDLE_LOADER);
@@ -203,6 +205,15 @@ function allTrackRows(layout: TrackDrawing): Map<number, string> {
   const delta = new PlanDelta();
   writeFullRebuild(delta, [], layout);
   return trackRows(delta);
+}
+
+function studRect(minX: number, minZ: number, maxX: number, maxZ: number) {
+  return {
+    minX: minX * STUD_LDU,
+    minZ: minZ * STUD_LDU,
+    maxX: maxX * STUD_LDU,
+    maxZ: maxZ * STUD_LDU,
+  };
 }
 
 function allPieces(layout: TrackDrawing): ReadonlyArray<number> {
@@ -777,6 +788,48 @@ it(
     expect(released.writeCount).toBe(change.lay.length);
     expect(afterUndo).toEqual(rows);
     expect(undone.writeCount).toBe(change.lift.length);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "ranks a fit wholly on one table above a closer one that straddles a seam between two tables, on a generated line and on a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable(studRect(-200, -60, SEAM_STUDS, 60));
+    plans.drawTable(studRect(SEAM_STUDS, -60, 300, 60));
+    const regions = plans.tableRegions();
+    const crossingsAt = async (tables: boolean) => {
+      const centres: number[] = [];
+      for (const lay of layouts) {
+        const layout = drawing(true);
+        await lay(layout);
+        if (tables) layout.aimTables(regions);
+        const crossed = stroke(
+          layout,
+          polyline([
+            [SEAM_STUDS, 40],
+            [SEAM_STUDS + 0.3, 8],
+            [SEAM_STUDS, -20],
+          ]),
+        );
+        const crossing = crossed.outcome.change.lay.find((at) =>
+          isCrossing(bundle.trackCatalog.pieces[at.piece]?.id ?? ""),
+        );
+        centres.push(crossing ? layout.laidPieceView(crossing.index).xLdu / STUD_LDU : Number.NaN);
+      }
+      return centres;
+    };
+
+    expect(await crossingsAt(false)).toEqual([56, 56]);
+    expect(await crossingsAt(true)).toEqual([40, 40]);
   },
   TIMEOUT_MS,
 );
