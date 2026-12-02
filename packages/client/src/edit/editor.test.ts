@@ -12150,16 +12150,16 @@ it("never counts the studs of a model a lift sets aside as support: a user's bas
 
 const BASEPLATE_OVERLAP =
   "my-single-baseplate.ldr overlaps Baseplate 32 x 32 in my-single-baseplate.ldr";
-const MY_PLATE = [
-  "0 My plate",
-  "0 Name: my-plate.ldr",
+const MY_SIXTEEN_PLATE = [
+  "0 My sixteen plate",
+  "0 Name: my-sixteen-plate.ldr",
   "0 Author: Brick Railroad tests",
   "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
   "",
 ].join("\n");
 
-it("offers a user's own 2 × 4 plate held over another one plate up, where its anti-studs seat on that plate's studs, and refuses a user's own baseplate held over another at the same height, where its flat underside would only lie on the stud tops, in assist and precise mode alike", async () => {
+it("offers a user's own 16 × 16 plate held over another one plate up, where its anti-studs seat on that plate's studs, and refuses a user's own baseplate held over another at the same height, where its flat underside would only lie on the stud tops, in assist and precise mode alike", async () => {
   const { editor, backend, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -12174,7 +12174,11 @@ it("offers a user's own 2 × 4 plate held over another one plate up, where its a
           ),
         ),
   );
-  const plate = await importUserFile(editor, "my-plate.ldr", new TextEncoder().encode(MY_PLATE));
+  const plate = await importUserFile(
+    editor,
+    "my-sixteen-plate.ldr",
+    new TextEncoder().encode(MY_SIXTEEN_PLATE),
+  );
   const baseplate = await importUserFile(
     editor,
     "my-single-baseplate.ldr",
@@ -12184,7 +12188,6 @@ it("offers a user's own 2 × 4 plate held over another one plate up, where its a
   await place(plate, 0, 0);
   await place(baseplate, 1280, 0);
   editor.chooseItem(null);
-  await supportChecked(editor);
   const heldOver = async (item: string, x: number, mode: "assist" | "precise") => {
     editor.setPlacementMode(mode);
     await chosen(editor, item);
