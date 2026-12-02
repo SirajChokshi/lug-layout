@@ -112,7 +112,7 @@ export interface UnsupportedTrack {
 
 export type TrackBundle = Pick<
   BundleIndex,
-  "trackCatalog" | "trackShapes" | "levelCrossing" | "compiler"
+  "trackCatalog" | "trackShapes" | "trackBrushes" | "levelCrossing" | "compiler"
 >;
 
 interface CrossingInputs {
