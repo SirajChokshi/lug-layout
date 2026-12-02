@@ -57,6 +57,7 @@ export interface SmartFit {
   readonly outline: Float64Array;
   readonly centreX: number;
   readonly centreZ: number;
+  readonly onOneTable: boolean;
 }
 
 export interface SmartParts {
@@ -195,6 +196,10 @@ function flipped(pose: Pose16): Pose16 {
 function angleBetween(a: number, b: number): number {
   const d = a - b;
   return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
+
+function tableRank(fit: SmartFit): number {
+  return fit.onOneTable ? 0 : 1;
 }
 
 function throughOf(
@@ -676,7 +681,7 @@ export class SmartRun {
       return { fit, cost: distance + this.headingWeightLdu * headingError(kind, outward, tangent) };
     });
     return scored
-      .toSorted((a, b) => a.cost - b.cost)
+      .toSorted((a, b) => tableRank(a.fit) - tableRank(b.fit) || a.cost - b.cost)
       .slice(0, FITS_TRIED)
       .map(({ fit }) => fit);
   }
