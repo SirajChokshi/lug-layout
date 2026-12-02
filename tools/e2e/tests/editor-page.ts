@@ -217,6 +217,8 @@ interface EditState {
   readonly routes: ReadonlyArray<TrackRoute>;
 }
 
+export type VenueList = "rooms" | "obstacles" | "aisles";
+
 export interface PlanRect {
   readonly x: number;
   readonly z: number;
@@ -1133,6 +1135,17 @@ export class EditorPage {
     await this.settle();
     await this.viewAtRest();
     this.forgetView();
+  }
+
+  async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    await this.page.locator(`[data-action="add-${list}"]`).click();
+    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    if (choice !== undefined) await item.locator("select").selectOption(choice);
+    for (const [key, value] of Object.entries(rect)) {
+      const field = item.locator(`input[name$="-${key}"]`);
+      await field.fill(String(value));
+      await field.press("Enter");
+    }
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {

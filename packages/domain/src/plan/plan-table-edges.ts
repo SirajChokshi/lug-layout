@@ -77,9 +77,53 @@ function subtract(intervals: ReadonlyArray<Interval>, cut: Interval): Interval[]
   return kept;
 }
 
+function merged(intervals: ReadonlyArray<Interval>): Interval[] {
+  const sorted = intervals.toSorted((a, b) => a[0] - b[0]);
+  const joined: Interval[] = [];
+  for (const [from, to] of sorted) {
+    const last = joined.at(-1);
+    if (last !== undefined && from <= last[1])
+      joined[joined.length - 1] = [last[0], Math.max(last[1], to)];
+    else joined.push([from, to]);
+  }
+  return joined;
+}
+
+function within(intervals: ReadonlyArray<Interval>, keep: ReadonlyArray<Interval>): Interval[] {
+  const kept: Interval[] = [];
+  for (const [from, to] of intervals) {
+    for (const [low, high] of keep) {
+      const start = Math.max(from, low);
+      const end = Math.min(to, high);
+      if (start < end) kept.push([start, end]);
+    }
+  }
+  return merged(kept);
+}
+
+export interface OpenFloor {
+  readonly walls: ReadonlyArray<LduRect> | null;
+  readonly closed: ReadonlyArray<LduRect>;
+}
+
+function onOpenFloor(intervals: Interval[], edge: TableEdge, open: OpenFloor): Interval[] {
+  let kept = intervals;
+  if (open.walls !== null) {
+    const beyond = open.walls
+      .filter((rect) => coversOutward(rect, edge))
+      .map((rect) => along(rect, edge.axis));
+    kept = within(kept, beyond);
+  }
+  for (const rect of open.closed) {
+    if (coversOutward(rect, edge)) kept = subtract(kept, along(rect, edge.axis));
+  }
+  return kept;
+}
+
 export function freeTableEdges(
   surfaces: ReadonlyArray<LduRect>,
   obstacles: ReadonlyArray<LduRect>,
+  openFloor: OpenFloor | null = null,
 ): Float64Array {
   const free: number[] = [];
   surfaces.forEach((table, i) => {
@@ -91,6 +135,7 @@ export function freeTableEdges(
       for (const obstacle of obstacles) {
         if (meetsLine(obstacle, edge)) open = subtract(open, along(obstacle, edge.axis));
       }
+      if (openFloor !== null) open = onOpenFloor(open, edge, openFloor);
       for (const [from, to] of open) free.push(edge.axis, edge.line, from, to);
     }
   });
