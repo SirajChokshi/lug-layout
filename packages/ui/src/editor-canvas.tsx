@@ -1,4 +1,11 @@
-import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
+import type {
+  EditorOptions,
+  IEditor,
+  IEditorCamera,
+  IPaletteDrag,
+  ITrainPlay,
+  TablePress,
+} from "@brr/client";
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
@@ -67,9 +74,17 @@ interface EditorCanvasProps {
   readonly play: ITrainPlay;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly tablePress?: TablePress | null;
 }
 
-export function EditorCanvas({ editor, camera, play, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({
+  editor,
+  camera,
+  play,
+  paletteDrag,
+  options,
+  tablePress,
+}: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -309,7 +324,13 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
 
   return (
     <main aria-label="Layout">
-      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
+      <canvas
+        ref={canvasRef}
+        id={LAYOUT_ID}
+        className="scene"
+        tabIndex={-1}
+        data-table-press={tablePress ?? undefined}
+      />
       <div ref={marqueeRef} className="marquee" hidden />
     </main>
   );

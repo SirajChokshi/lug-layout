@@ -10,6 +10,7 @@ import type {
 import type { TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import type { TablePress } from "../edit/table-tool.ts";
 import {
   itemLabel,
   lineText,
@@ -106,6 +107,11 @@ export function tallyText(tally: SelectionTally): string {
     tally.trains > 0 ? counted(tally.trains, "train", "trains") : null,
   ].filter((part) => part !== null);
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
+}
+
+function tablePressText(press: TablePress | null): string {
+  if (press === null || press === "draw") return "draw";
+  return press === "move" ? "move" : "resize";
 }
 
 function opensText(joins: number): string {
@@ -765,7 +771,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         title: "Drawing tables",
         detail: null,
         hints: [
-          gesture("Drag", "draw, move, resize"),
+          gesture("Drag", tablePressText(snapshot.tablePress)),
           key("rotate", "turn table"),
           key("delete", "remove table"),
           key("undo", "undo"),

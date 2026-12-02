@@ -354,6 +354,7 @@ export {
   togglePlacementMode,
   type PlacementModeView,
 } from "./edit/placement-mode.ts";
+export type { TablePress } from "./edit/table-tool.ts";
 export {
   badgeText,
   placementFeedback,

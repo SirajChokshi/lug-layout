@@ -115,3 +115,51 @@ it("stamps a club table turned under the end of a row flush with the row's outer
     leg: { x: 6122, z: 2222, width: 750, depth: 1800 },
   });
 });
+
+it("resizes a table only from an edge or corner on or inside it, says which a press would do, draws a second table from just outside the first one's corner flush beside it, and flips a table whose edge is dragged past the opposite edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return tool.press;
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.end();
+  };
+  const presses = {
+    middle: pressAt(WIDE / 2, DEEP / 2),
+    rightEdge: pressAt(WIDE - 1, DEEP / 2),
+    backEdge: pressAt(WIDE / 2, 1),
+    backRightCorner: pressAt(WIDE, 0),
+    frontRightCorner: pressAt(WIDE, DEEP),
+    justOutsideTheCorner: pressAt(WIDE + 1, 0),
+    openFloor: pressAt(2 * WIDE, 2 * DEEP),
+  };
+
+  drag([WIDE + STUD_LDU, 0], [2 * WIDE, DEEP]);
+  const beside = surfaces();
+  drag([WIDE - 1, DEEP / 2], [-16 * STUD_LDU - 1, DEEP / 2]);
+  const flipped = surfaces();
+
+  expect({ presses, beside, flipped }).toEqual({
+    presses: {
+      middle: "move",
+      rightEdge: "resize-x",
+      backEdge: "resize-z",
+      backRightCorner: "resize-zx",
+      frontRightCorner: "resize-xz",
+      justOutsideTheCorner: "draw",
+      openFloor: "draw",
+    },
+    beside: [table(0, 0), table(WIDE, 0)],
+    flipped: [{ minX: -16 * STUD_LDU, minZ: 0, maxX: 0, maxZ: DEEP }, table(WIDE, 0)],
+  });
+});

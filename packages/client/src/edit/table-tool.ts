@@ -48,6 +48,8 @@ interface TableDrag {
 
 const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
 
+export type TablePress = "draw" | "move" | "resize-x" | "resize-z" | "resize-xz" | "resize-zx";
+
 function snapToGuideGrid(ldu: number): number {
   return Math.round(ldu / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0;
 }
@@ -186,6 +188,29 @@ function drawnRect(
   return maxX > minX && maxZ > minZ ? { minX, minZ, maxX, maxZ } : null;
 }
 
+function draggedSpan(
+  min: number,
+  max: number,
+  dragMin: boolean,
+  dragMax: boolean,
+  delta: number,
+  edges: ReadonlyArray<number>,
+): readonly [number, number] {
+  if (dragMin) {
+    const dragged = snappedEdge(min + delta, edges);
+    return dragged <= max
+      ? [Math.min(dragged, max - GUIDE_GRID_LDU), max]
+      : [max, Math.max(dragged, max + GUIDE_GRID_LDU)];
+  }
+  if (dragMax) {
+    const dragged = snappedEdge(max + delta, edges);
+    return dragged >= min
+      ? [min, Math.max(dragged, min + GUIDE_GRID_LDU)]
+      : [Math.min(dragged, min - GUIDE_GRID_LDU), min];
+  }
+  return [min, max];
+}
+
 function movedRect(
   rect: LduRect,
   edges: TableEdges,
@@ -196,20 +221,19 @@ function movedRect(
   if (isMove(edges)) return snappedRect(rect, dx, dz, others);
   const edgesX = neighbourEdges(rect, "x", others);
   const edgesZ = neighbourEdges(rect, "z", others);
-  return {
-    minX: edges.minX
-      ? Math.min(snappedEdge(rect.minX + dx, edgesX), rect.maxX - GUIDE_GRID_LDU)
-      : rect.minX,
-    maxX: edges.maxX
-      ? Math.max(snappedEdge(rect.maxX + dx, edgesX), rect.minX + GUIDE_GRID_LDU)
-      : rect.maxX,
-    minZ: edges.minZ
-      ? Math.min(snappedEdge(rect.minZ + dz, edgesZ), rect.maxZ - GUIDE_GRID_LDU)
-      : rect.minZ,
-    maxZ: edges.maxZ
-      ? Math.max(snappedEdge(rect.maxZ + dz, edgesZ), rect.minZ + GUIDE_GRID_LDU)
-      : rect.maxZ,
-  };
+  const [minX, maxX] = draggedSpan(rect.minX, rect.maxX, edges.minX, edges.maxX, dx, edgesX);
+  const [minZ, maxZ] = draggedSpan(rect.minZ, rect.maxZ, edges.minZ, edges.maxZ, dz, edgesZ);
+  return { minX, minZ, maxX, maxZ };
+}
+
+function pressOf(handle: TableHandle | null): TablePress {
+  if (handle === null) return "draw";
+  const { edges } = handle;
+  if (isMove(edges)) return "move";
+  const acrossX = edges.minX || edges.maxX;
+  const acrossZ = edges.minZ || edges.maxZ;
+  if (acrossX && acrossZ) return edges.minX === edges.minZ ? "resize-xz" : "resize-zx";
+  return acrossX ? "resize-x" : "resize-z";
 }
 
 function outline(rect: LduRect, y: number, out: GuideSegment[]): void {
@@ -363,6 +387,11 @@ export class TableTool {
 
   get hoveredTable(): string | null {
     return this.hover?.tableId ?? null;
+  }
+
+  get press(): TablePress | null {
+    if (this.armed) return null;
+    return pressOf(this.drag ? this.drag.handle : this.hover);
   }
 
   get armedTable(): ArmedTable | null {
@@ -572,8 +601,8 @@ export class TableTool {
   private handleAt(x: number, z: number, tolerance: number): TableHandle | null {
     for (const table of this.tables()) {
       const { rect } = table;
-      const inX = x > rect.minX - tolerance && x < rect.maxX + tolerance;
-      const inZ = z > rect.minZ - tolerance && z < rect.maxZ + tolerance;
+      const inX = x >= rect.minX && x <= rect.maxX;
+      const inZ = z >= rect.minZ && z <= rect.maxZ;
       if (!inX || !inZ) continue;
       if (table.typed) return table;
       const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, tolerance);
