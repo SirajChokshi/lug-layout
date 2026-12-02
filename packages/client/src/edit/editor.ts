@@ -1660,6 +1660,7 @@ export class Editor implements IEditor, IEditedWorld {
     trackNotDrawable: [],
     trackTools: [],
     trackBrushes: [],
+    trackCategory: null,
     mode: "select",
     activeItem: null,
     ghostRot: 0,
@@ -3030,12 +3031,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   chooseTrackBrush(brush: string): void {
     const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
-    if (!choice || choice.tool === null) return;
-    if (this.state.mode === "track") {
+    if (!choice) return;
+    if (this.state.mode === "track" && choice.tool !== null) {
       this.chooseItem(choice.tool);
       return;
     }
-    if (this.tracks.useBrush(brush)) this.update(this.tracks.view());
+    if (this.tracks.chooseBrush(brush)) this.update(this.tracks.view());
   }
 
   chooseItem(id: string | null): void {
@@ -4348,7 +4349,8 @@ export class Editor implements IEditor, IEditedWorld {
         (trackView.track === state.track &&
           trackView.trackNotDrawable === state.trackNotDrawable &&
           trackView.trackTools === state.trackTools &&
-          trackView.trackBrushes === state.trackBrushes)) &&
+          trackView.trackBrushes === state.trackBrushes &&
+          trackView.trackCategory === state.trackCategory)) &&
       hover === state.hover &&
       snap === state.snap &&
       ghostRot === state.ghostRot

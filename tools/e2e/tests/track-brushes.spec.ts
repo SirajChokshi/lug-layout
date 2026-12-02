@@ -61,3 +61,46 @@ test("the track tool draws with the system picked on it, a run of either system 
     PLASTIC,
   );
 });
+
+test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, and the picked result's system is the one listed after", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const pieces = palette.locator('.palette-pieces [data-item^="track-piece:"]');
+  await palette.locator('[role="tab"][data-filter="track"]').click();
+  await expect(palette.locator("[data-track-category-prompt]")).toBeVisible();
+  await expect(pieces).toHaveCount(0);
+
+  await editor.chooseTrackSystem(PLASTIC);
+  const plasticPieces = await pieces.evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("data-item")),
+  );
+
+  await palette.locator(".palette-search").fill("curved");
+  const results = palette.locator(".palette-results [data-group]");
+  const curved = await results.evaluateAll((rows) =>
+    rows.map((row) => [
+      row.getAttribute("data-group"),
+      row.querySelector("[data-track-brush-tag]")?.textContent ?? null,
+    ]),
+  );
+  await palette
+    .locator('.palette-results [data-group="track-piece:ldraw:74747"] .palette-result-main')
+    .click();
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await palette.locator(".palette-search").fill("");
+
+  expect(plasticPieces).toEqual(["track-piece:ldraw:53401", "track-piece:ldraw:53400"]);
+  expect(curved).toEqual(
+    expect.arrayContaining([
+      ["track-piece:ldraw:74747", "9V"],
+      ["track-piece:ldraw:53400", "RC / Powered Up"],
+    ]),
+  );
+  await expect(palette.locator(`[data-track-category="${NINE_VOLT}"]`)).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(pieces.filter({ hasText: "9V Curved" })).toHaveCount(1);
+});

@@ -14,7 +14,8 @@ import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-searc
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
 import type { IOmrSetSearch, OmrSetSearchView } from "./omr-set-search.ts";
-import type { IPaletteCatalog } from "./palette-catalog.ts";
+import type { IPaletteCatalog, PaletteCatalogSnapshot } from "./palette-catalog.ts";
+import type { TrackBrushChoice } from "../edit/track-edit-session.ts";
 import type { IPaletteMemory } from "./palette-memory.ts";
 import {
   PALETTE_CATEGORIES,
@@ -34,6 +35,12 @@ export interface PaletteRow {
   readonly items: ReadonlyArray<CatalogItemView>;
   readonly chosen: CatalogItemView | undefined;
   readonly preview: CatalogItemView | undefined;
+  readonly trackBrush: string | null;
+}
+
+export interface PaletteTrackCategories {
+  readonly brushes: ReadonlyArray<TrackBrushChoice>;
+  readonly chosen: TrackBrushChoice | null;
 }
 
 export interface PaletteColors {
@@ -54,6 +61,7 @@ export interface PaletteSection {
   readonly rows: ReadonlyArray<PaletteRow>;
   readonly unmade: ReadonlyArray<PaletteRow>;
   readonly shelves: ReadonlyArray<PaletteShelf>;
+  readonly track: PaletteTrackCategories | null;
 }
 
 export interface PaletteSearchSnapshot {
@@ -103,7 +111,19 @@ function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   return tab === "favorites" ? [] : [tab];
 }
 
-function browseRow(index: PaletteIndex, entry: PaletteEntry, current: number | null): PaletteRow {
+type BrushNames = ReadonlyMap<string, string>;
+
+function brushNameOf(names: BrushNames, items: ReadonlyArray<CatalogItemView>): string | null {
+  const brush = items[0]?.trackBrush;
+  return brush === undefined ? null : (names.get(brush) ?? null);
+}
+
+function browseRow(
+  index: PaletteIndex,
+  entry: PaletteEntry,
+  current: number | null,
+  names: BrushNames,
+): PaletteRow {
   const chosen =
     current === null ? index.defaultItem(entry.items, null) : itemInColor(entry, current);
   return {
@@ -111,7 +131,25 @@ function browseRow(index: PaletteIndex, entry: PaletteEntry, current: number | n
     items: entry.items,
     chosen,
     preview: chosen ?? index.defaultItem(entry.items, null),
+    trackBrush: brushNameOf(names, entry.items),
   };
+}
+
+function trackCategories(
+  category: PaletteCategory,
+  { trackBrushes, trackCategory }: PaletteCatalogSnapshot,
+): PaletteTrackCategories | null {
+  if (category !== "track") return null;
+  return {
+    brushes: trackBrushes,
+    chosen: trackBrushes.find((brush) => brush.brush === trackCategory) ?? null,
+  };
+}
+
+function inTrackCategory(row: PaletteRow, track: PaletteTrackCategories | null): boolean {
+  if (track === null) return true;
+  const chosen = track.chosen?.brush;
+  return chosen !== undefined && row.entry.items.some((item) => item.trackBrush === chosen);
 }
 
 function shelfOf(item: CatalogItemView | undefined): LibraryShelf {
@@ -137,14 +175,19 @@ function shelves(
 }
 
 function section(
-  index: PaletteIndex,
+  catalog: PaletteCatalogSnapshot,
   category: PaletteCategory,
   color: number | null,
-  skipped: ReadonlyArray<SkippedCatalogModel>,
+  names: BrushNames,
 ): PaletteSection {
+  const { index, skipped } = catalog;
   const choices = index.colorChoices(category);
   const current = choices.some((option) => option.color.code === color) ? color : null;
-  const rows = index.entries(category).map((entry) => browseRow(index, entry, current));
+  const track = trackCategories(category, catalog);
+  const rows = index
+    .entries(category)
+    .map((entry) => browseRow(index, entry, current, names))
+    .filter((row) => inTrackCategory(row, track));
   const shown = current === null ? rows : rows.filter((row) => row.chosen !== undefined);
   return {
     category,
@@ -152,6 +195,7 @@ function section(
     rows: shown,
     unmade: current === null ? [] : rows.filter((row) => row.chosen === undefined),
     shelves: category === "sets" ? shelves(shown, skipped) : [],
+    track,
   };
 }
 
@@ -255,7 +299,11 @@ export class PaletteSearch implements IPaletteSearch {
     const { tab, scope } = filters;
     const { query, color } = filters.current();
     const parsed = LibraryQuery.parse(query);
-    const { index, skipped, unplaceable } = this.catalog.snapshot();
+    const catalog = this.catalog.snapshot();
+    const { index, skipped, unplaceable } = catalog;
+    const names: BrushNames = new Map(
+      catalog.trackBrushes.map((brush) => [brush.brush, brush.name]),
+    );
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
     const filter = tab === "favorites" ? "all" : tab;
@@ -291,10 +339,10 @@ export class PaletteSearch implements IPaletteSearch {
         scope === "per-tab" ? PALETTE_TABS.filter((option) => filters.filtered(option)) : [],
       ),
       color,
-      sections: shownCategories(tab).map((category) => section(index, category, color, skipped)),
+      sections: shownCategories(tab).map((category) => section(catalog, category, color, names)),
       hits: hits.map(({ entry, items }) => {
         const chosen = index.defaultItem(items, color);
-        return { entry, items, chosen, preview: chosen };
+        return { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) };
       }),
       unplaceable: unplaceableHere,
       counts,

@@ -2,7 +2,7 @@ import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
-import { PaletteIndex } from "./palette-index.ts";
+import { PaletteIndex, type PaletteTerms } from "./palette-index.ts";
 
 export interface PaletteCatalogSnapshot {
   readonly catalog: EditorSnapshot["catalog"];
@@ -11,6 +11,8 @@ export interface PaletteCatalogSnapshot {
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
   readonly itemIds: ReadonlySet<string>;
+  readonly trackBrushes: EditorSnapshot["trackBrushes"];
+  readonly trackCategory: EditorSnapshot["trackCategory"];
 }
 
 export interface IPaletteCatalog {
@@ -40,19 +42,37 @@ function trackTerms(track: EditorSnapshot["track"]): ReadonlyArray<string> {
   ]);
 }
 
-function indexCatalog(
-  { catalog, catalogSkipped, track, trackTools }: EditorSnapshot,
-  previous: IndexedCatalog | null,
-): IndexedCatalog {
+function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<PaletteTerms> {
+  const terms = new Map(trackBrushes.map((brush) => [brush.brush, [brush.name, ...brush.aliases]]));
+  return catalog.flatMap((item) => {
+    const found = item.trackBrush === undefined ? undefined : terms.get(item.trackBrush);
+    return found ? [{ entryKey: item.id, terms: found }] : [];
+  });
+}
+
+function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null): IndexedCatalog {
+  const { catalog, catalogSkipped, track, trackTools, trackBrushes, trackCategory } = snapshot;
   const terms = trackTerms(track);
   const tool = defaultTrackTool(trackTools);
   const key = [tool, ...terms].join("\n");
   const sameSkipped = previous?.skipped === catalogSkipped;
-  if (previous?.catalog === catalog && previous.trackTerms === key && sameSkipped) return previous;
+  const sameIndex =
+    previous?.catalog === catalog &&
+    previous.trackTerms === key &&
+    previous.trackBrushes === trackBrushes;
+  if (sameIndex && sameSkipped && previous.trackCategory === trackCategory) return previous;
   return {
     catalog,
     trackTerms: key,
-    index: new PaletteIndex(catalog, tool === null ? [] : [{ entryKey: tool, terms }]),
+    trackBrushes,
+    trackCategory,
+    index:
+      sameIndex && previous
+        ? previous.index
+        : new PaletteIndex(catalog, [
+            ...(tool === null ? [] : [{ entryKey: tool, terms }]),
+            ...brushTerms(snapshot),
+          ]),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped

@@ -398,6 +398,61 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one picks its system", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const unpicked = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:66");
+    const plastic = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:234");
+    const twelveVolt = sectionOf(search, "track");
+    search.setQuery("powered up");
+    const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    search.setQuery("curved");
+    const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+    search.setQuery("");
+    const afterPick = sectionOf(search, "track");
+
+    expect({ rows: unpicked.rows, chosen: unpicked.track?.chosen ?? null }).toEqual({
+      rows: [],
+      chosen: null,
+    });
+    expect(unpicked.track?.brushes.map(({ name }) => name)).toEqual([
+      "9V",
+      "RC / Powered Up",
+      "12V",
+      "4.5V",
+      "Fx Bricks",
+    ]);
+    expect(rowKeys(plastic.rows)).toEqual([
+      trackToolId("ldraw:53401"),
+      `${TRACK_PIECE_PREFIX}ldraw:53401`,
+      `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
+    ]);
+    expect({ rows: twelveVolt.rows, chosen: twelveVolt.track?.chosen?.name }).toEqual({
+      rows: [],
+      chosen: "12V",
+    });
+    expect(byBrushName).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:53401`, "RC / Powered Up"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(curves).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(afterPick.track?.chosen?.name).toBe("9V");
+    expect(rowKeys(afterPick.rows)).toContain(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+  }, 120_000);
+
   it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
     const store = new InMemoryFilterStore();
     const withStore = (loading: Container): void => {
