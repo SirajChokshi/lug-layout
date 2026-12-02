@@ -4,13 +4,14 @@ mod phases;
 
 use std::cell::RefCell;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub use classes::{ClassTableError, MateClassTable};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
 
 use crate::ids::{PartKey, PlacementId};
+use crate::model_cache::{Counted, ModelCache};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::stud_plane::{CellOwner, PlaneError, StudPlane};
@@ -33,8 +34,6 @@ pub struct StudMate {
 
 const KEPT_ENGAGEMENT_LISTS: usize = 256;
 const KEPT_ENGAGEMENTS: usize = 1 << 16;
-const KEPT_PHASES_MODELS: usize = 64;
-const KEPT_PHASES_CONNECTORS: usize = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudLatticeError {
@@ -106,71 +105,9 @@ impl EngagementLists {
     }
 }
 
-trait Counted {
-    fn connectors(&self) -> usize;
-}
-
 impl Counted for StudPhases {
     fn connectors(&self) -> usize {
         StudPhases::connectors(self)
-    }
-}
-
-struct PhasesCache<T = StudPhases> {
-    built: FxHashMap<PartKey, T>,
-    order: Vec<PartKey>,
-    connectors: usize,
-    pinned: FxHashSet<PartKey>,
-}
-
-impl<T> Default for PhasesCache<T> {
-    fn default() -> Self {
-        Self {
-            built: FxHashMap::default(),
-            order: Vec::new(),
-            connectors: 0,
-            pinned: FxHashSet::default(),
-        }
-    }
-}
-
-impl<T: Counted> PhasesCache<T> {
-    fn touch(&mut self, part: PartKey) {
-        if let Some(at) = self.order.iter().position(|&kept| kept == part) {
-            self.order.remove(at);
-            self.order.push(part);
-        }
-    }
-
-    fn keep(&mut self, part: PartKey, phases: T) {
-        self.connectors += phases.connectors();
-        self.built.insert(part, phases);
-        self.order.push(part);
-        let mut at = 0;
-        while (self.connectors > KEPT_PHASES_CONNECTORS || self.order.len() > KEPT_PHASES_MODELS)
-            && at < self.order.len()
-        {
-            let oldest = self.order[at];
-            if oldest == part || self.pinned.contains(&oldest) {
-                at += 1;
-                continue;
-            }
-            self.order.remove(at);
-            if let Some(dropped) = self.built.remove(&oldest) {
-                self.connectors -= dropped.connectors();
-            }
-        }
-    }
-
-    fn pin(&mut self, parts: &[PartKey]) {
-        self.pinned = parts.iter().copied().collect();
-    }
-
-    fn forget(&mut self, part: PartKey) {
-        if let Some(dropped) = self.built.remove(&part) {
-            self.connectors -= dropped.connectors();
-            self.order.retain(|&kept| kept != part);
-        }
     }
 }
 
@@ -189,7 +126,7 @@ pub struct StudLatticeFinder {
     uses: Vec<u32>,
     present: Vec<u8>,
     epoch: u64,
-    phases: RefCell<PhasesCache>,
+    phases: RefCell<ModelCache<StudPhases>>,
     lists: RefCell<EngagementLists>,
     owners: RefCell<Vec<i32>>,
     stamps: Vec<Stamp>,
@@ -413,19 +350,14 @@ impl StudLatticeFinder {
         query: impl FnOnce(&Self, &StudPhases) -> T,
     ) -> Result<T, StudLatticeError> {
         let mut cache = self.phases.borrow_mut();
-        if cache.built.contains_key(&part) {
-            cache.touch(part);
-        } else {
+        if !cache.touch(part) {
             let loaded = self
                 .parts
                 .get(&part)
                 .ok_or(StudLatticeError::UnknownPart(part))?;
             cache.keep(part, StudPhases::build(&loaded.connectors, &loaded.classes));
         }
-        let phases = cache
-            .built
-            .get(&part)
-            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phases = cache.get(part).ok_or(StudLatticeError::UnknownPart(part))?;
         Ok(query(self, phases))
     }
 
@@ -493,15 +425,10 @@ impl StudLatticeFinder {
             .get(&part)
             .ok_or(StudLatticeError::UnknownPart(part))?;
         let cache = self.phases.get_mut();
-        if cache.built.contains_key(&part) {
-            cache.touch(part);
-        } else {
+        if !cache.touch(part) {
             cache.keep(part, StudPhases::build(&loaded.connectors, &loaded.classes));
         }
-        let phases = cache
-            .built
-            .get(&part)
-            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phases = cache.get(part).ok_or(StudLatticeError::UnknownPart(part))?;
         let Some(at) = locate(phases, pose) else {
             return Ok(());
         };
@@ -740,48 +667,6 @@ mod tests {
         }
         let held = (0..12).map(|_| map(random_pose(&mut random))).collect();
         (finder, held)
-    }
-
-    struct Weighs(usize);
-
-    impl Counted for Weighs {
-        fn connectors(&self) -> usize {
-            self.0
-        }
-    }
-
-    fn kept(cache: &PhasesCache<Weighs>) -> Vec<u64> {
-        cache.order.iter().map(|part| part.0).collect()
-    }
-
-    #[test]
-    fn a_pinned_group_past_the_bounds_stays_whole_and_the_part_kept_beside_it_too() {
-        let mut cache = PhasesCache::<Weighs>::default();
-        let share = KEPT_PHASES_CONNECTORS / 4;
-        let group: Vec<PartKey> = (1..=6).map(PartKey).collect();
-        cache.pin(&group);
-        for &part in &group {
-            cache.keep(part, Weighs(share));
-        }
-        assert_eq!(kept(&cache), vec![1, 2, 3, 4, 5, 6]);
-        cache.keep(PartKey(7), Weighs(share));
-        assert_eq!(kept(&cache), vec![1, 2, 3, 4, 5, 6, 7]);
-        cache.pin(&[]);
-        cache.keep(PartKey(8), Weighs(share));
-        assert_eq!(kept(&cache), vec![5, 6, 7, 8]);
-        assert!(cache.connectors <= KEPT_PHASES_CONNECTORS);
-    }
-
-    #[test]
-    fn without_pins_the_oldest_part_goes_first_and_the_part_just_kept_never_does() {
-        let mut cache = PhasesCache::<Weighs>::default();
-        cache.keep(PartKey(1), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        cache.keep(PartKey(2), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        cache.touch(PartKey(1));
-        cache.keep(PartKey(3), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        assert_eq!(kept(&cache), vec![1, 3]);
-        cache.keep(PartKey(4), Weighs(KEPT_PHASES_CONNECTORS * 2));
-        assert_eq!(kept(&cache), vec![4]);
     }
 
     #[test]
