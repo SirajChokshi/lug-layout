@@ -989,6 +989,18 @@ export type LibraryConnectorsIndexRef = v.InferOutput<typeof LibraryConnectorsIn
 export const ShadowLibraryIndexRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 
+export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
+
+export const LIBRARY_FILES_FORMAT = 1;
+
+export const LibraryFilesFile = v.strictObject({
+  format: v.literal(LIBRARY_FILES_FORMAT),
+  source: v.strictObject(BundleSource.entries),
+  files: v.pipe(v.array(v.string()), v.readonly()),
+});
+export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
+
 export const BundleCompiler = v.object({
   file: v.string(),
   unofficialAllowlist: v.array(v.string()),
@@ -999,6 +1011,7 @@ export const BundleCompiler = v.object({
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
+  libraryFiles: v.optional(LibraryFilesRef),
 });
 export type BundleCompiler = v.InferOutput<typeof BundleCompiler>;
 
