@@ -177,6 +177,17 @@ import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
+import { FrozenTechnic } from "../connect/frozen-technic.ts";
+import { partBoxes } from "../connect/part-boxes.ts";
+import { FrozenVolumes } from "../connect/placeable-volumes.ts";
+import {
+  placementChoice,
+  SETTLED_AT_ONCE,
+  type IPlacementSearch,
+  type PlacementWindow,
+} from "../connect/placement-search.ts";
+import { StudSolids } from "../connect/stud-solids.ts";
+import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
@@ -7778,6 +7789,53 @@ function partLine(part: string, title: string): RegExp {
   return new RegExp(`^${escaped}, `, "u");
 }
 
+const SEARCHED_PLACEMENT_IDS = 64;
+const EVERY_SLICE_OVERDUE = 0;
+
+function onlyPlacement(search: IPlacementSearch): number {
+  const [only, ...others] = Array.from({ length: SEARCHED_PLACEMENT_IDS }, (_, id) => id).filter(
+    (id) => search.has(id),
+  );
+  if (only === undefined || others.length > 0) {
+    throw new Error("the search should hold exactly the one placed module");
+  }
+  return only;
+}
+
+function searchVerdict(choice: ReturnType<typeof placementChoice>) {
+  return {
+    pose: [choice.x, choice.z, choice.yPlates, choice.rot],
+    votes: choice.votes,
+    accepted: choice.accepted,
+  };
+}
+
+async function heldSearchInputs(container: Container, item: string) {
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const placeable = await loadCatalogItem(catalog, item);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const parts = catalog.parts();
+  const boxes = partBoxes(placeable.partBoxes);
+  return {
+    model,
+    volumes: FrozenVolumes.ofPlaceable(placeable),
+    boxes,
+    technic: FrozenTechnic.ofParts(
+      parts.map((part) => part.technic),
+      placeable.partTransforms,
+      boxes.boxes,
+    ),
+    studs: StudSolids.of({
+      instances: placeable.partTransforms,
+      parts,
+      tables: loaded.tables,
+      primitiveBoxes: catalog.studPrimitiveBoxes(),
+      model,
+    }),
+  };
+}
+
 it("while a plan check withdraws the only placed module whose empty holes line up with the held one, the search counts no bridge to it, and counts it again afterwards", async () => {
   const { editor, backend, container } = await startPinEditor();
   const module = await importUserFile(
@@ -7794,12 +7852,7 @@ it("while a plan check withdraws the only placed module whose empty holes line u
   const model = search.model(loaded.tables, placeable.partTransforms, []);
   const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
   const poses = Int32Array.of(beside.x, beside.z, beside.yPlates, beside.rot);
-  const [neighbour, ...others] = Array.from({ length: 64 }, (_, id) => id).filter((id) =>
-    search.has(id),
-  );
-  if (neighbour === undefined || others.length > 0) {
-    throw new Error("the search should hold exactly the one placed module");
-  }
+  const neighbour = onlyPlacement(search);
   const counted = () => ({
     count: holes.count(model, beside, null),
     poses: Array.from(holes.countPoses(model, poses, null) ?? []),
@@ -7813,6 +7866,80 @@ it("while a plan check withdraws the only placed module whose empty holes line u
     during: { count: 0, poses: [0] },
     after: { count: 6, poses: [6] },
   });
+});
+
+it("a sliced assist search with hole snapping on settles where the whole search does, when a plan check withdraws the module whose holes line up between its slices and asks the hole world about it", async () => {
+  const { editor, backend, container } = await startPinEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  await placer(editor, backend)(module, 0, 0);
+  const search = container.get(PLACEMENT_SEARCH);
+  await container.get(HOLE_PINS).start();
+  const neighbour = onlyPlacement(search);
+  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const turnedToFace = 2;
+  const cells = 3;
+  const beside = { x: -640, z: 0, yPlates: 0, rot: turnedToFace };
+  const at: PlacementWindow = {
+    ...beside,
+    x: beside.x - 2 * STUD_LDU,
+    cells,
+    plates: 1,
+    turns: 1,
+    radiusLdu: cells * STUD_LDU,
+    firstTurn: 0,
+  };
+  const whole = placementChoice();
+  search.search(model, volumes, boxes, technic, studs, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
+  const sliced = placementChoice();
+  const checked = placementChoice();
+  const withdrawnBridges: number[] = [];
+  const ticket = search.begin(
+    model,
+    volumes,
+    boxes,
+    technic,
+    studs,
+    at,
+    RESTS_ON_TABLE_Y_PLATES,
+    null,
+    sliced,
+  );
+  let slices = 1;
+  if (ticket !== SETTLED_AT_ONCE) {
+    while (search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
+      search.withdrawn(new Set([neighbour]), () => {
+        search.check(
+          model,
+          volumes,
+          boxes,
+          technic,
+          studs,
+          beside,
+          RESTS_ON_TABLE_Y_PLATES,
+          checked,
+        );
+        withdrawnBridges.push(checked.votes);
+      });
+      slices++;
+    }
+  }
+
+  expect({
+    whole: searchVerdict(whole),
+    sliced: searchVerdict(sliced),
+    slicedMoreThanOnce: slices > 1,
+    votesWhileWithdrawn: [...new Set(withdrawnBridges)],
+  }).toEqual({
+    whole: {
+      pose: [beside.x, beside.z, beside.yPlates, beside.rot],
+      votes: expect.any(Number),
+      accepted: true,
+    },
+    sliced: searchVerdict(whole),
+    slicedMoreThanOnce: true,
+    votesWhileWithdrawn: [0],
+  });
+  expect(whole.votes).toBeGreaterThan(0);
 });
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
