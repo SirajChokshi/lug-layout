@@ -140,6 +140,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
 
 const COTTAGE: SheetPlacement = {
   number: 1,
+  name: "my-cottage.ldr at 6800, 3400",
   label: "my-cottage.ldr at 6800, 3400",
   parts: 13,
   segment: "model",
@@ -372,6 +373,7 @@ describe("a sheet fitted to one page", () => {
   it("turns the page whichever way keeps the key on it when the drawing fits both ways at the same scale", () => {
     const placements = Array.from({ length: 30 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       parts: 1,
       segment: "model",
@@ -408,6 +410,7 @@ describe("a sheet fitted to one page", () => {
   it("continues a key in its next column at a whole row, with the column header only over placements", () => {
     const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `Train Track 9V Straight #${i + 1}`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
@@ -452,6 +455,7 @@ describe("a sheet fitted to one page", () => {
   it("flows a long key onto continuation pages, listing every placement once and in order", () => {
     const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `Train Track 9V Straight #${i + 1}`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
@@ -545,6 +549,7 @@ describe("a table's notes on the plan", () => {
     const { surface } = front;
     const cottage: SheetPlacement = {
       number: 1,
+      name: "my-cottage.ldr at stud 20, 30",
       label: "my-cottage.ldr at stud 20, 30",
       parts: 21,
       segment: "model",
@@ -580,6 +585,7 @@ describe("placement markers on the plan", () => {
   const placements: ReadonlyArray<SheetPlacement> = [
     {
       number: 1,
+      name: "module.mpd",
       label: "module.mpd",
       parts: 120,
       segment: "model",
@@ -588,6 +594,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 2,
+      name: "module.mpd (2)",
       label: "module.mpd (2)",
       parts: 96,
       segment: "model",
@@ -596,6 +603,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 3,
+      name: "2150-1 Train Station",
       label: "2150-1 Train Station",
       parts: 400,
       segment: "model",
@@ -604,6 +612,7 @@ describe("placement markers on the plan", () => {
     },
     {
       number: 4,
+      name: "Train Track 9V Straight",
       label: "Train Track 9V Straight",
       parts: 1,
       segment: "track",
@@ -657,6 +666,7 @@ describe("placement markers on the plan", () => {
     const side = 640;
     const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
       number: i + 1,
+      name: `plate ${i + 1}`,
       label: `plate ${i + 1}`,
       parts: 1,
       segment: "model",
@@ -816,6 +826,7 @@ const SHOW: PlanRegion = {
 
 const TRACK_PIECE: SheetPlacement = {
   number: 2,
+  name: "Train Track 9V Straight #1",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
@@ -1108,6 +1119,7 @@ function modelAt(
   const [right, bottom] = [x + lduFromMm(widthMm), z + lduFromMm(depthMm)];
   return {
     number,
+    name: label,
     label,
     parts: 1,
     segment: "model",

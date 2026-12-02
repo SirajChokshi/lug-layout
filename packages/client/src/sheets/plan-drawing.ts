@@ -318,7 +318,7 @@ interface NumberedPlacement {
   readonly centre: Point;
 }
 
-function numbered(
+function drawnFootprints(
   sheet: PlanSheet,
   frame: DrawingFrame,
   layers: ReadonlySet<SheetLayerId>,
@@ -331,6 +331,38 @@ function numbered(
       const box = frame.box(ringsBounds(placement.rings));
       return { placement, box, centre: [box.x + box.width / 2, box.y + box.height / 2] };
     });
+}
+
+function markedFootprint(run: ReadonlyArray<NumberedPlacement>): NumberedPlacement | null {
+  const [first] = run;
+  if (first === undefined || run.length === 1) return first ?? null;
+  const middleX = run.reduce((sum, { centre }) => sum + centre[0], 0) / run.length;
+  const middleY = run.reduce((sum, { centre }) => sum + centre[1], 0) / run.length;
+  let marked = first;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const footprint of run) {
+    const distance = (footprint.centre[0] - middleX) ** 2 + (footprint.centre[1] - middleY) ** 2;
+    if (distance < nearest) {
+      marked = footprint;
+      nearest = distance;
+    }
+  }
+  const flagged = run.some(({ placement }) => placement.flagged);
+  return flagged === marked.placement.flagged
+    ? marked
+    : { ...marked, placement: { ...marked.placement, flagged } };
+}
+
+function markedOnce(
+  footprints: ReadonlyArray<NumberedPlacement>,
+): ReadonlyArray<NumberedPlacement> {
+  const runs = new Map<number, NumberedPlacement[]>();
+  for (const footprint of footprints) {
+    const run = runs.get(footprint.placement.number);
+    if (run) run.push(footprint);
+    else runs.set(footprint.placement.number, [footprint]);
+  }
+  return [...runs.values()].flatMap((run) => markedFootprint(run) ?? []);
 }
 
 const MARKER_SIDES: ReadonlyArray<Point> = [
@@ -666,14 +698,15 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
   ): DrawItem[] {
-    const markers = numbered(sheet, frame, layers).map((entry) => ({
+    const footprints = drawnFootprints(sheet, frame, layers);
+    const markers = markedOnce(footprints).map((entry) => ({
       ...entry,
       fits: this.markerFits(entry),
     }));
     const placer = new LabelPlacer(
       this.bounds,
       frame.extent,
-      markers.filter((marker) => !marker.fits).map((marker) => marker.box),
+      footprints.filter((footprint) => !this.markerFits(footprint)).map(({ box }) => box),
     );
     return [
       ...markers.filter((marker) => marker.fits),
