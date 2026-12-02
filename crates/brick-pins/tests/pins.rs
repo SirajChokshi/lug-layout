@@ -1,6 +1,6 @@
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brick_compile::connect::MatingFace;
 use brick_layout::units::{PLATE_SIXTEENTHS, STUD_LDU, STUD_SIXTEENTHS};
@@ -95,7 +95,45 @@ fn a_custom_module_beside_its_copy_gets_every_pin_from_its_own_file_at_each_line
     assert_eq!(out.completions.len(), 6);
     assert_upright_and_seated(&scene, &out.completions, held);
     let ranks: BTreeSet<[i32; 4]> = out.completions.iter().map(|c| c.rank).collect();
-    assert_eq!(ranks, BTreeSet::from([[PIN_LENGTH_SIXTEENTHS, 0, 0, 0]]));
+    assert_eq!(ranks, BTreeSet::from([[0, PIN_LENGTH_SIXTEENTHS, 0, 0]]));
+}
+
+#[test]
+fn an_axle_that_seats_both_holes_ranks_after_every_round_pin_that_does() {
+    let parts = part_faces(["3701.dat", "2780.dat", "3673.dat", "32062.dat"]);
+    let mut scene = Scene::new();
+    let brick = scene.load("brick", &parts["3701.dat"]);
+    for pin in ["2780.dat", "3673.dat", "32062.dat"] {
+        scene.load(pin, &parts[pin]);
+    }
+    scene.place(PLACED, brick, upright(0, 0, 0));
+    let (out, _) = scene.hold(held(brick, upright(0, STUD_LDU, 0)));
+    let mut by_pair: BTreeMap<_, Vec<(String, [i32; 4])>> = BTreeMap::new();
+    for completion in &out.completions {
+        by_pair
+            .entry(completion.joins)
+            .or_default()
+            .push((scene.name(completion.part).to_string(), completion.rank));
+    }
+    assert_eq!(by_pair.len(), 3);
+    for offers in by_pair.values() {
+        let offered: BTreeSet<&str> = offers.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            offered,
+            BTreeSet::from(["2780.dat", "32062.dat", "3673.dat"])
+        );
+        let axle = offers
+            .iter()
+            .find(|(name, _)| name == "32062.dat")
+            .map(|(_, rank)| *rank);
+        let pins: Vec<[i32; 4]> = offers
+            .iter()
+            .filter(|(name, _)| name != "32062.dat")
+            .map(|(_, rank)| *rank)
+            .collect();
+        assert!(pins.iter().all(|pin| Some(*pin) < axle), "{offers:?}");
+        assert_eq!(axle.map(|rank| rank[0]), Some(2));
+    }
 }
 
 #[test]

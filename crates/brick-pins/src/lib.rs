@@ -16,7 +16,7 @@ use brick_layout::{
 use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
 
-use holes::is_pin_hole;
+use holes::{is_pin_hole, turns_round};
 use seats::{centred_seat, seats, Centred, Seat};
 use shaft::{shaft, PinFace, Shaft, ShaftPair};
 use shapes::{Snap, Snaps};
@@ -30,6 +30,7 @@ pub const UNREADABLE_SHAPE: u32 = 64;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
     faces: Vec<PinFace>,
+    round: Vec<bool>,
     shaft: Shaft,
 }
 
@@ -345,7 +346,16 @@ impl Pins {
     }
 
     fn rank(candidate: &Candidate, fit: Fit) -> [i32; 4] {
-        [candidate.shaft.extent, fit.centred.off_centre, 0, 0]
+        let ends_not_round = [fit.pair.into, fit.pair.across]
+            .into_iter()
+            .filter(|&face| !candidate.round[face])
+            .count();
+        [
+            i32::try_from(ends_not_round).unwrap_or(i32::MAX),
+            candidate.shaft.extent,
+            fit.centred.off_centre,
+            0,
+        ]
     }
 }
 
@@ -404,10 +414,15 @@ impl LayoutPlugin for Pins {
             for pair in &found.pairs {
                 self.learn_shaft_male(faces[pair.into].snap);
             }
+            let round = faces
+                .iter()
+                .map(|face| turns_round(self.snaps.shape(face.snap)))
+                .collect();
             self.candidates.insert(
                 part,
                 Candidate {
                     faces,
+                    round,
                     shaft: found,
                 },
             );

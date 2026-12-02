@@ -1,4 +1,4 @@
-use brick_compile::connect::ROUND;
+use brick_compile::connect::{FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
 use brick_layout::Shape;
 
 const COUNTERBORE_SECTIONS: usize = 3;
@@ -16,4 +16,13 @@ pub fn is_pin_hole(shape: &Shape) -> bool {
         .map(|section| section.size)
         .fold(f64::INFINITY, f64::min);
     narrowest < sections[0].size && narrowest < sections[sections.len() - 1].size
+}
+
+pub fn turns_round(shape: &Shape) -> bool {
+    shape.sections.iter().all(|section| {
+        matches!(
+            section.code,
+            ROUND | FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT
+        )
+    })
 }
