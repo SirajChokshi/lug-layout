@@ -5,6 +5,8 @@ members = [
   "crates/brick-compile-cli",
   "crates/brick-compile-wasm",
   "crates/brick-math",
+  "crates/brick-plugin",
+  "crates/lug-engine",
 ]
 
 [workspace.package]
@@ -16,6 +18,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.133"
 brick-compile = { path = "crates/brick-compile" }
 brick-math = { path = "crates/brick-math" }
+brick-plugin = { path = "crates/brick-plugin" }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }
