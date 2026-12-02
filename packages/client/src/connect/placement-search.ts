@@ -215,6 +215,7 @@ const NO_REGION = -1;
 const COVER_ATTEMPTS = 2;
 const HINTS = 8;
 const PROPOSAL_SLOTS = 64;
+const RESTARTS_BEFORE_UNSLICED_WALK = 2;
 const PHASE_IDLE = 0;
 const PHASE_COVER = 1;
 const PHASE_WALK = 2;
@@ -419,6 +420,7 @@ class Flight implements PlacementWindow {
   coverStage = COVER_HELD;
   covering = false;
   coverRevision = -1;
+  coverRestarts = 0;
   phase = PHASE_IDLE;
   ticket = SETTLED_AT_ONCE;
 
@@ -437,6 +439,7 @@ class Flight implements PlacementWindow {
   release(): void {
     this.phase = PHASE_IDLE;
     this.covering = false;
+    this.coverRestarts = 0;
     this.model = null;
     this.volumes = null;
     this.boxes = null;
@@ -685,6 +688,7 @@ export class PlacementSearch implements IPlacementSearch {
     flight.coverAttempt = 0;
     flight.coverStage = COVER_HELD;
     flight.covering = false;
+    flight.coverRestarts = 0;
     flight.phase = PHASE_COVER;
     this.moving = NO_PLACEMENT;
     return flight.ticket;
@@ -796,11 +800,11 @@ export class PlacementSearch implements IPlacementSearch {
     deadlineMs: number,
   ): number {
     const proposing = this.proposing;
-    let pausable = true;
     if (flight.covering && this.placedRevision() !== flight.coverRevision) {
       flight.covering = false;
-      pausable = false;
+      flight.coverRestarts++;
     }
+    const pausable = flight.coverRestarts < RESTARTS_BEFORE_UNSLICED_WALK;
     if (!flight.covering) {
       if (
         region.cells !== NO_REGION &&
@@ -832,6 +836,7 @@ export class PlacementSearch implements IPlacementSearch {
       if (pausable && performance.now() >= deadlineMs) return COVER_RUNNING;
     }
     flight.covering = false;
+    flight.coverRestarts = 0;
     const lastAttempt = flight.coverAttempt >= COVER_ATTEMPTS - 1;
     if (!lastAttempt && !this.memo.roomFor(flight.keyCount + proposals.count)) return COVER_NO_ROOM;
     region.copy(proposing);

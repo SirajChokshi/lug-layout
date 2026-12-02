@@ -820,6 +820,30 @@ describe("PlacementSearch", () => {
     },
   );
 
+  it("keeps slicing a walk restarted once by a withdrawal between slices, so it takes more slices than uninterrupted and never fewer", () => {
+    const f = fixture();
+    const { pin, windows, wall } = pausedWalkScene(f);
+    const whole = windows.map((at) => fullVerdict(choose(f, pin, at)));
+    const uninterrupted = windows.map((at) => chooseInSlices(f, pin, at).slices);
+    const restartedOnce = windows.map((at) => {
+      let betweenSlices = 0;
+      return chooseInSlices(f, pin, at, () => {
+        betweenSlices++;
+        if (betweenSlices === 1) {
+          f.search.withdrawn(new Set([wall, BORED]), () => f.search.holdingMates(PLATE));
+        }
+      });
+    });
+
+    const extraSlices = restartedOnce.map(
+      ({ slices }, index) => slices - (uninterrupted[index] ?? 0),
+    );
+
+    expect(restartedOnce.map(({ choice }) => fullVerdict(choice))).toEqual(whole);
+    expect(extraSlices.filter((extra) => extra < 0)).toEqual([]);
+    expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
+  });
+
   it("gives exactly precise's verdict wherever assist ends at the cursor pose: nothing mated in reach, or the cursor pose itself mated and free", () => {
     const f = fixture();
     const plate = world(f);
