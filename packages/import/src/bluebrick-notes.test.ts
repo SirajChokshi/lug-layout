@@ -12,7 +12,6 @@ import { expect, it } from "vitest";
 import { blueBrickNotes } from "./bluebrick-notes.ts";
 import { BrickCompiler } from "./brick-compiler.ts";
 
-const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
 const STUD = 20;
 const SEED = 0x5a0e;

@@ -1,11 +1,9 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { BrickCompiler, type ModelRead } from "./brick-compiler.ts";
 import { mpdSections } from "./custom-parts.ts";
 import { layoutParts } from "./layout-parts.ts";
 
-const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const MATRIX_FLOATS = 12;
 
 const BLUEBRICK_STYLE_LAYOUT = [
