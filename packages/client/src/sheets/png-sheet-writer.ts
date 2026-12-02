@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import { SHEET_TYPEFACE, SVG_SHEET_WRITER, TRADEMARK_DISCLAIMER } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import { group, IDENTITY, translation, type Box, type DrawItem } from "./draw-list.ts";
+import { nextTask } from "./next-task.ts";
 import type { PageSize } from "./paper.ts";
 import {
   IMAGE_PIXELS_PER_MM,
@@ -61,9 +62,11 @@ async function rasterized(svg: string): Promise<Uint8Array> {
     image.src = url;
     await image.decode();
     const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
-    const context = canvas.getContext("2d");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("this browser has no 2D canvas to draw a PNG on");
     context.drawImage(image, 0, 0);
+    context.getImageData(0, 0, 1, 1);
+    await nextTask();
     const blob = await canvas.convertToBlob({ type: "image/png" });
     return new Uint8Array(await blob.arrayBuffer());
   } finally {
@@ -91,8 +94,10 @@ export class PngSheetWriter implements ISheetWriter {
       if (grid.count > 1) notes.push(tilingNote(page.name, grid));
       for (let row = 0; row < grid.rows; row++) {
         for (let column = 0; column < grid.columns; column++) {
+          await nextTask();
           const tile = this.tile(page, grid.window(column, row), grid.count > 1);
           const svg = this.svg.pageSvg(tile, document.title, IMAGE_PIXELS_PER_MM);
+          await nextTask();
           entries.push({
             name: grid.count === 1 ? page.name : `${page.name}-${grid.name(column, row)}`,
             bytes: await rasterized(svg),

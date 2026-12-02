@@ -12,6 +12,7 @@ import {
 import type { EventRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import { nextTask } from "../sheets/next-task.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
 import {
@@ -22,6 +23,7 @@ import {
   type SheetDocument,
   type SheetFile,
   type SheetFormat,
+  type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
@@ -152,8 +154,11 @@ export class PlanSheetService implements IPlanSheetService {
     request: SheetRequest,
   ): Promise<SheetFile> {
     const sheet = this.sheetOf(source, planId);
+    await nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
+    await nextTask();
     const document = this.composer.compose(sheet, layout, request.selection);
+    await nextTask();
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
     return this.writer(request.format).write(document, base);
   }
@@ -165,15 +170,16 @@ export class PlanSheetService implements IPlanSheetService {
     format: SheetFormat,
   ): Promise<SheetFile> {
     const sheet = this.sheetOf(source, planId);
-    const document: SheetDocument = {
-      title: sheet.name,
-      pages: requests.flatMap((request) =>
-        this.composer.compose(sheet, request.layout, request.selection).pages.map((page) => ({
-          ...page,
-          name: `${pageFilePrefix(request.selection.name)}-${page.name}`,
-        })),
-      ),
-    };
+    const pages: SheetPage[] = [];
+    for (const request of requests) {
+      await nextTask();
+      const composed = this.composer.compose(sheet, request.layout, request.selection);
+      for (const page of composed.pages) {
+        pages.push({ ...page, name: `${pageFilePrefix(request.selection.name)}-${page.name}` });
+      }
+    }
+    await nextTask();
+    const document: SheetDocument = { title: sheet.name, pages };
     return this.writer(format).write(document, sheetSetFileBase(source.worldName(), sheet.name));
   }
 
