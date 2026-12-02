@@ -225,6 +225,9 @@ const ISSUE_COLOR = 0xe0115f;
 const FLOOR_THICKNESS_LDU = 10;
 const GRID_LIFT_LDU = 0.5;
 const NDC_DEPTH_LIMIT = 1;
+const NEAR_NDC_Z = -1;
+const REVERSED_NEAR_NDC_Z = 1;
+const REVERSED_FAR_NDC_Z = 0;
 
 interface Anchored {
   readonly object: Group | LineSegments | Mesh;
@@ -822,6 +825,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       canvas: config.canvas,
       antialias: config.antialias,
       forceWebGL: config.api === "webgl2",
+      reversedDepthBuffer: true,
     });
     await renderer.init();
     this.watchForFailure(renderer, config.canvas);
@@ -1728,14 +1732,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       .project(this.camera);
     out[offset + PROJECTED_NDC_X] = point.x;
     out[offset + PROJECTED_NDC_Y] = point.y;
-    out[offset + PROJECTED_IN_VIEW] =
-      point.z > -NDC_DEPTH_LIMIT && point.z < NDC_DEPTH_LIMIT ? 1 : 0;
+    const inDepth = this.camera.reversedDepth
+      ? point.z > REVERSED_FAR_NDC_Z && point.z < REVERSED_NEAR_NDC_Z
+      : point.z > -NDC_DEPTH_LIMIT && point.z < NDC_DEPTH_LIMIT;
+    out[offset + PROJECTED_IN_VIEW] = inDepth ? 1 : 0;
   }
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
     const camera = this.camera;
     if (camera === this.orthographic) {
-      this.rayPoint.set(ndcX, ndcY, -1).unproject(camera);
+      this.rayPoint
+        .set(ndcX, ndcY, camera.reversedDepth ? REVERSED_NEAR_NDC_Z : NEAR_NDC_Z)
+        .unproject(camera);
       out[0] = this.rayPoint.x + this.renderOriginX;
       out[1] = this.rayPoint.y;
       out[2] = this.rayPoint.z + this.renderOriginZ;

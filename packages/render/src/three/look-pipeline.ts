@@ -22,6 +22,7 @@ import {
   float,
   getViewPosition,
   instanceIndex,
+  isBackgroundDepth,
   max,
   mix,
   mrt,
@@ -95,7 +96,7 @@ const NEIGHBOURS: ReadonlyArray<Neighbour> = [
 ];
 
 function isOverlay(gbuffer: GBuffer, uv: Node<"vec2">): Node<"bool"> {
-  const covered = gbuffer.depth.sample(uv).r.lessThan(1);
+  const covered = isBackgroundDepth(gbuffer.depth.sample(uv).r).not();
   return covered.and(gbuffer.id.sample(uv).x.lessThan(NOT_A_PART + 0.5));
 }
 
@@ -246,7 +247,7 @@ export class LookPipeline {
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));
     }
-    const isBackground = rawDepthC.greaterThanEqual(1);
+    const isBackground = isBackgroundDepth(rawDepthC);
     return vec4(select(isBackground.or(isOverlay(gbuffer, uvC)), color.rgb, rgb), color.a);
   }
 
