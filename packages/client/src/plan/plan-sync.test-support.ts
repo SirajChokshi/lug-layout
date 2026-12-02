@@ -14,6 +14,7 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
   floorRects,
+  freeTableName,
   isMarker,
   LABEL_NUMBERED,
   lowestFreeTableNumber,
@@ -27,7 +28,6 @@ import {
   regionAround,
   regionOf,
   roomRect,
-  tableName,
   TRACK_SEGMENT,
   uncheckedPlan,
   type LduRect,
@@ -453,7 +453,7 @@ class TodaysPlanService {
       const table = {
         id: tableId,
         number,
-        name: tableName(number),
+        name: freeTableName(tables),
         rect: mmRectFromWorld(grown, rect),
         heightMm: tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
       };

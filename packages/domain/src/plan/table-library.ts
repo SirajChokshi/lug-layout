@@ -14,6 +14,13 @@ export function tableName(number: number): string {
   return `Table ${number}`;
 }
 
+export function freeTableName(tables: ReadonlyArray<Pick<PlanTable, "name">>): string {
+  const used = new Set(tables.map((table) => table.name));
+  let number = 1;
+  while (used.has(tableName(number))) number++;
+  return tableName(number);
+}
+
 export function lowestFreeTableNumber(tables: ReadonlyArray<Pick<PlanTable, "number">>): number {
   const used = new Set(tables.map((table) => table.number));
   let number = 1;
