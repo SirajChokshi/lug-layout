@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
@@ -46,9 +46,7 @@ async function shown(editor: EditorPage, centre: LatticePoint) {
   };
 }
 
-test("each plan issue is a row under its rule, failing rules first, and clicking it selects the parts it names and frames them: a user's own model off the table and the open end of a run that runs off it", async ({
-  page,
-}) => {
+async function shedOffTheTableBesideARun(page: Page) {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(900);
@@ -63,6 +61,13 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   const laid = await editor.dragTrack(RUN_START, RUN_END);
   await editor.escape();
   await editor.escape();
+  return { editor, imported, laid };
+}
+
+test("each plan issue is a row under its rule, failing rules first, and clicking it selects the parts it names and frames them: a user's own model off the table and the open end of a run that runs off it", async ({
+  page,
+}) => {
+  const { editor, imported, laid } = await shedOffTheTableBesideARun(page);
   const ranks = (
     await page.locator(".plan-checks > li[data-check]").evaluateAll((rows) =>
       rows.map((row) => ({
@@ -89,4 +94,45 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   expect(before).toEqual({ item: "", count: 0, framed: false });
   expect(shedRow).toEqual({ item: imported.item, count: 1, framed: true });
   expect(openEndRow).toEqual({ item: STRAIGHT_PIECE, count: 1, framed: true });
+});
+
+async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+}
+
+test("the issue row naming the selection is marked current, and keeps the keyboard focus while nudges move what it names", async ({
+  page,
+}) => {
+  await shedOffTheTableBesideARun(page);
+  const rows = page.locator(".plan-checks button.plan-issue");
+  const shedRow = rows.filter({ hasText: SHED }).first();
+  await page.keyboard.press("Shift");
+  await shedRow.focus();
+  await page.keyboard.press("Enter");
+  const heldBy = async () =>
+    page.evaluate((shedName) => {
+      const focused = document.activeElement;
+      return {
+        focusedCurrent: focused?.getAttribute("aria-current") ?? null,
+        namesShed: focused?.textContent?.startsWith(shedName) ?? false,
+        current: document.querySelectorAll('.plan-checks button.plan-issue[aria-current="true"]')
+          .length,
+      };
+    }, SHED);
+  await expect(rows.and(page.locator('[aria-current="true"]'))).toHaveCount(1);
+  const selected = await heldBy();
+  const nudged = [];
+  for (let press = 0; press < 3; press += 1) {
+    await page.keyboard.press("ArrowUp");
+    await nextFrames(page);
+    nudged.push(await heldBy());
+  }
+  const held = { focusedCurrent: "true", namesShed: true, current: 1 };
+
+  expect({ selected, nudged }).toEqual({ selected: held, nudged: [held, held, held] });
 });

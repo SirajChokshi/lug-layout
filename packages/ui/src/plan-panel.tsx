@@ -12,6 +12,7 @@ import {
   lduFromMm,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   studsText,
   tableName,
@@ -26,6 +27,7 @@ import {
   type PlanIssue,
   type PlanRegion,
   type PlanRuleId,
+  type PlacementKey,
   type PlanTable,
   type TableTop,
   type TableType,
@@ -34,7 +36,15 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -857,34 +867,86 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   return issueTallyText(tally);
 }
 
+function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<PlacementKey>) {
+  return (
+    placements.length > 0 &&
+    placements.length === selected.size &&
+    placements.every((key) => selected.has(placementKeyText(key)))
+  );
+}
+
 function IssueRows({
   issues,
+  selected,
+  currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly selected: ReadonlySet<string>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: (issue: PlanIssue) => void;
 }) {
   if (issues.length === 0) return null;
   return (
     <ul className="plan-issues">
-      {issues.map((issue, i) => (
-        <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-          {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
-          ) : (
-            <button
-              type="button"
-              className="plan-issue"
-              title="Select and frame"
-              onClick={() => onShow(issue)}
-            >
-              {issue.message}
-            </button>
-          )}
-        </li>
-      ))}
+      {issues.map((issue, i) => {
+        const current = coversExactly(selected, issue.placements);
+        return (
+          <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
+            {issue.placements.length === 0 ? (
+              <span className="plan-issue">{issue.message}</span>
+            ) : (
+              <button
+                type="button"
+                className="plan-issue"
+                title="Select and frame"
+                aria-current={current ? "true" : undefined}
+                ref={current ? currentRow : undefined}
+                onClick={() => onShow(issue)}
+              >
+                {issue.message}
+              </button>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
+}
+
+function useFocusKeptOnCurrentRow(
+  section: RefObject<HTMLElement | null>,
+  currentRow: RefObject<HTMLButtonElement | null>,
+): () => void {
+  const holding = useRef(false);
+  useEffect(() => {
+    const letGo = (event: Event): void => {
+      if (!(event.target instanceof Node) || !section.current?.contains(event.target)) {
+        holding.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", letGo, true);
+    document.addEventListener("focusin", letGo, true);
+    return () => {
+      document.removeEventListener("pointerdown", letGo, true);
+      document.removeEventListener("focusin", letGo, true);
+    };
+  }, [section]);
+  useLayoutEffect(() => {
+    const row = currentRow.current;
+    if (!holding.current || row === null) return;
+    const focused = document.activeElement;
+    const strayed =
+      focused === null ||
+      focused === document.body ||
+      (focused !== row &&
+        focused.classList.contains("plan-issue") &&
+        section.current?.contains(focused));
+    if (strayed) row.focus();
+  });
+  return () => {
+    holding.current = true;
+  };
 }
 
 function PlanChecks({
@@ -903,13 +965,18 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
+  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const section = useRef<HTMLElement>(null);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const hold = useFocusKeptOnCurrentRow(section, currentRow);
   const show = (issue: PlanIssue): void => {
+    hold();
     editor.selectPlacements(issue.placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues">
+    <section className="plan-section" aria-label="Plan issues" ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -920,7 +987,12 @@ function PlanChecks({
           {verdictText(plans, planId, tally)}
         </span>
       </h3>
-      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
+      <IssueRows
+        issues={byRule.get("unchecked") ?? NO_ISSUES}
+        selected={selected}
+        currentRow={currentRow}
+        onShow={show}
+      />
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
           const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
@@ -934,7 +1006,12 @@ function PlanChecks({
             >
               <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
               {PLAN_CHECKS[rule]}
-              <IssueRows issues={ruleIssues} onShow={show} />
+              <IssueRows
+                issues={ruleIssues}
+                selected={selected}
+                currentRow={currentRow}
+                onShow={show}
+              />
             </li>
           );
         })}

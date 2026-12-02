@@ -152,6 +152,7 @@ export {
   NO_ROW,
   lowestFreeTableNumber,
   placedTableCounts,
+  placementKeyText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
