@@ -122,6 +122,7 @@
   --control-height: 22px;
   --control-height-sm: 20px;
   --control-height-lg: 26px;
+  --target-min: 24px;
 
   --menubar-height: 28px;
   --toolstrip-height: 32px;
