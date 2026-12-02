@@ -677,8 +677,29 @@ struct Prepared {
     incumbent: Option<Candidate>,
 }
 
+enum Stage {
+    Run,
+    Ends,
+    Candidates,
+}
+
+struct Preparing {
+    stage: Stage,
+    blocker: i32,
+    saw_blocked_join: bool,
+    candidates: Vec<Candidate>,
+    next: usize,
+    incumbent: Option<Candidate>,
+}
+
+enum Prepare {
+    Pending,
+    Ready(Prepared),
+    Done(Outcome),
+}
+
 enum Phase {
-    Prepare,
+    Prepare(Box<Preparing>),
     Searching(Prepared, Box<Search>),
     Done(Outcome),
 }
@@ -699,7 +720,14 @@ impl ClearClosure {
             algebraic,
             answers: FxHashMap::default(),
             asked: None,
-            phase: Phase::Prepare,
+            phase: Phase::Prepare(Box::new(Preparing {
+                stage: Stage::Run,
+                blocker: NO_OBSTACLE,
+                saw_blocked_join: false,
+                candidates: Vec::new(),
+                next: 0,
+                incumbent: None,
+            })),
             expanded: 0,
         }
     }
@@ -738,26 +766,31 @@ impl ClearClosure {
             ends: &self.ends,
             answers: &self.answers,
         };
-        let phase = std::mem::replace(&mut self.phase, Phase::Prepare);
+        let phase = std::mem::replace(&mut self.phase, Phase::Done(Outcome::Limit));
         let (phase, step) = match phase {
             Phase::Done(outcome) => (Phase::Done(outcome.clone()), Step::Done(outcome)),
-            Phase::Prepare => match prepare(&site, &self.algebraic) {
-                Err(Halt::Need(query)) => (Phase::Prepare, Step::NeedSupport(query)),
-                Err(Halt::Refused(error)) => {
-                    let outcome = Outcome::Refused(error);
-                    (Phase::Done(outcome.clone()), Step::Done(outcome))
+            Phase::Prepare(mut preparing) => {
+                match prepare(&site, &self.algebraic, &mut preparing, &mut budget) {
+                    Err(Halt::Need(query)) => (Phase::Prepare(preparing), Step::NeedSupport(query)),
+                    Err(Halt::Refused(error)) => {
+                        let outcome = Outcome::Refused(error);
+                        (Phase::Done(outcome.clone()), Step::Done(outcome))
+                    }
+                    Ok(Prepare::Pending) => (Phase::Prepare(preparing), Step::Pending),
+                    Ok(Prepare::Done(outcome)) => {
+                        (Phase::Done(outcome.clone()), Step::Done(outcome))
+                    }
+                    Ok(Prepare::Ready(prepared)) => {
+                        let ceiling = prepared
+                            .incumbent
+                            .as_ref()
+                            .map_or(f64::INFINITY, |incumbent| incumbent.cost);
+                        let search =
+                            Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
+                        search_step(&site, prepared, search, &mut budget, &mut self.expanded)
+                    }
                 }
-                Ok(Err(outcome)) => (Phase::Done(outcome.clone()), Step::Done(outcome)),
-                Ok(Ok(prepared)) => {
-                    let ceiling = prepared
-                        .incumbent
-                        .as_ref()
-                        .map_or(f64::INFINITY, |incumbent| incumbent.cost);
-                    let search =
-                        Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
-                    search_step(&site, prepared, search, &mut budget, &mut self.expanded)
-                }
-            },
+            }
             Phase::Searching(prepared, search) => {
                 search_step(&site, prepared, search, &mut budget, &mut self.expanded)
             }
@@ -819,39 +852,71 @@ fn cheapest_first(site: &Site<'_>, runs: &[Vec<u8>]) -> Vec<Candidate> {
     candidates
 }
 
-fn prepare(site: &Site<'_>, algebraic: &Algebraic) -> Result<Result<Prepared, Outcome>, Halt> {
-    let mut blocker = NO_OBSTACLE;
-    if let Some(run) = &algebraic.run {
-        blocker = site.first_blocker(run)?;
-        if blocker == NO_OBSTACLE {
-            return Ok(Err(Outcome::Exact(run.clone())));
+fn spend(budget: &mut u32, pieces: usize) {
+    *budget = budget.saturating_sub(u32::try_from(pieces.max(1)).unwrap_or(u32::MAX));
+}
+
+fn prepare(
+    site: &Site<'_>,
+    algebraic: &Algebraic,
+    preparing: &mut Preparing,
+    budget: &mut u32,
+) -> Result<Prepare, Halt> {
+    loop {
+        if *budget == 0 {
+            return Ok(Prepare::Pending);
+        }
+        match preparing.stage {
+            Stage::Run => {
+                if let Some(run) = &algebraic.run {
+                    preparing.blocker = site.first_blocker(run)?;
+                    spend(budget, run.len());
+                    if preparing.blocker == NO_OBSTACLE {
+                        return Ok(Prepare::Done(Outcome::Exact(run.clone())));
+                    }
+                }
+                preparing.stage = Stage::Ends;
+            }
+            Stage::Ends => {
+                let ends = site.ends_blocker()?;
+                spend(budget, site.kit.frames.len());
+                if ends != NO_OBSTACLE {
+                    return Ok(Prepare::Done(Outcome::Blocked(ends)));
+                }
+                preparing.saw_blocked_join = algebraic.run.is_some();
+                preparing.candidates = cheapest_first(site, &algebraic.within_turns);
+                preparing.stage = Stage::Candidates;
+            }
+            Stage::Candidates => {
+                let Some(candidate) = preparing.candidates.get(preparing.next) else {
+                    return Ok(prepared(algebraic, preparing));
+                };
+                let hit = site.first_blocker(&candidate.moves)?;
+                spend(budget, candidate.moves.len());
+                if hit == NO_OBSTACLE {
+                    preparing.incumbent = Some(preparing.candidates.swap_remove(preparing.next));
+                    return Ok(prepared(algebraic, preparing));
+                }
+                if preparing.blocker == NO_OBSTACLE {
+                    preparing.blocker = hit;
+                }
+                preparing.saw_blocked_join = true;
+                preparing.next += 1;
+            }
         }
     }
-    let ends = site.ends_blocker()?;
-    if ends != NO_OBSTACLE {
-        return Ok(Err(Outcome::Blocked(ends)));
-    }
-    let mut saw_blocked_join = algebraic.run.is_some();
-    let mut incumbent = None;
-    for candidate in cheapest_first(site, &algebraic.within_turns) {
-        let hit = site.first_blocker(&candidate.moves)?;
-        if hit == NO_OBSTACLE {
-            incumbent = Some(candidate);
-            break;
-        }
-        if blocker == NO_OBSTACLE {
-            blocker = hit;
-        }
-        saw_blocked_join = true;
-    }
+}
+
+fn prepared(algebraic: &Algebraic, preparing: &mut Preparing) -> Prepare {
+    let incumbent = preparing.incumbent.take();
     if let Some(found) = &incumbent {
         if found.moves.len() as f64 <= algebraic.fewest_pieces {
-            return Ok(Err(Outcome::Exact(found.moves.clone())));
+            return Prepare::Done(Outcome::Exact(found.moves.clone()));
         }
     }
-    Ok(Ok(Prepared {
-        blocker,
-        saw_blocked_join,
+    Prepare::Ready(Prepared {
+        blocker: preparing.blocker,
+        saw_blocked_join: preparing.saw_blocked_join,
         incumbent,
-    }))
+    })
 }
