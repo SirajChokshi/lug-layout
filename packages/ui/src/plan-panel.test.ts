@@ -292,3 +292,47 @@ it("names the plan picker that appears once there are two plans", () => {
     ),
   ).toEqual(plans.plans().map((plan) => plan.name));
 });
+
+it("turns an issue about a table, room, obstacle or aisle into a button that focuses that item's group, and leaves an issue about the plan's own fields as text", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    side: "crew",
+  });
+  const flat = { x: 0, z: 0, width: 0, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: flat,
+    kind: UNSTATED_OBSTACLE_KIND,
+  });
+  plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
+  plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const focusedBy = (message: string) => {
+    fireEvent.click(within(checks).getByRole("button", { name: message }));
+    return document.activeElement?.getAttribute("aria-labelledby")
+      ? document.getElementById(document.activeElement.getAttribute("aria-labelledby") ?? "")
+          ?.textContent
+      : null;
+  };
+
+  expect({
+    table: focusedBy('Table "Table 1" is not inside the room.'),
+    aisle: focusedBy('Aisle "Crew" is not inside the room.'),
+    obstacle: focusedBy('Obstacle "Pillar" has no area.'),
+    room: focusedBy('Room "Annex" has no area.'),
+    reachLimit: within(checks).queryByRole("button", {
+      name: "The reach limit must be zero or more whole mm.",
+    }),
+  }).toEqual({
+    table: "1 · Table 1",
+    aisle: "Crew",
+    obstacle: "Pillar",
+    room: "Annex",
+    reachLimit: null,
+  });
+});

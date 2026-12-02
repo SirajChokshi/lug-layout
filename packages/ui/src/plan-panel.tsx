@@ -450,6 +450,7 @@ function TablesEditor({
             data-table={table.id}
             role="group"
             aria-labelledby={headId}
+            tabIndex={-1}
           >
             <div className="plan-item-head">
               <strong id={headId} data-table-number={table.number}>
@@ -739,6 +740,7 @@ function VenueSection<L extends VenueList, T extends string>({
           data-venue-item={item.id}
           role="group"
           aria-labelledby={`${ids}-${item.id}`}
+          tabIndex={-1}
         >
           <div className="plan-item-head">
             <strong id={`${ids}-${item.id}`}>{item.name}</strong>
@@ -879,6 +881,51 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   return issueTallyText(tally);
 }
 
+type PlanItem = NonNullable<PlanIssue["item"]>;
+
+function itemSelector({ list, id }: PlanItem): string {
+  const escaped = CSS.escape(id);
+  return list === "tables"
+    ? `[data-table="${escaped}"]`
+    : `[data-venue="${list}"][data-venue-item="${escaped}"]`;
+}
+
+function focusItem(from: HTMLElement, item: PlanItem): void {
+  from.closest("details.plan-panel")?.querySelector<HTMLElement>(itemSelector(item))?.focus();
+}
+
+function IssueRow({
+  issue,
+  onShow,
+}: {
+  readonly issue: PlanIssue;
+  readonly onShow: (issue: PlanIssue) => void;
+}) {
+  const { item } = issue;
+  if (issue.placements.length > 0) {
+    return (
+      <button
+        type="button"
+        className="plan-issue"
+        title="Select and frame"
+        onClick={() => onShow(issue)}
+      >
+        {issue.message}
+      </button>
+    );
+  }
+  if (item === undefined) return <span className="plan-issue">{issue.message}</span>;
+  return (
+    <button
+      type="button"
+      className="plan-issue"
+      onClick={(event) => focusItem(event.currentTarget, item)}
+    >
+      {issue.message}
+    </button>
+  );
+}
+
 function IssueRows({
   issues,
   onShow,
@@ -891,18 +938,7 @@ function IssueRows({
     <ul className="plan-issues">
       {issues.map((issue, i) => (
         <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-          {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
-          ) : (
-            <button
-              type="button"
-              className="plan-issue"
-              title="Select and frame"
-              onClick={() => onShow(issue)}
-            >
-              {issue.message}
-            </button>
-          )}
+          <IssueRow issue={issue} onShow={onShow} />
         </li>
       ))}
     </ul>
