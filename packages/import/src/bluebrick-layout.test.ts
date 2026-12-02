@@ -65,6 +65,7 @@ async function bundleInputs() {
     colors: manifest.colors.map((color) => color.code),
     omrModels: manifest.models.filter((model) => model.origin === "omr").map((model) => model.name),
     bricklinkParts: crosswalk.bricklinkParts,
+    aliases: crosswalk.bluebrickParts ?? {},
     track: {
       trackCatalog,
       trackShapes: manifest.trackShapes.map((shape) =>
@@ -132,6 +133,26 @@ it(
     expect([...laid.keys()].toSorted()).toEqual(trackBricks.toSorted());
     expect(layout.trackIssues).toEqual([]);
     expect(unjoined).toEqual([]);
+  },
+  LAYOUT_TIMEOUT_MS,
+);
+
+it(
+  "joins a member's three runs of 9V track into one exact layout through its two points, which the alias table maps to track pieces",
+  async () => {
+    const { compiler, bundle, mirror } = await bundleInputs();
+    const bytes = await readFile(new URL("sample_track01.bbm", blueBrickFixtures));
+    const read = compiler.readBlueBrick(bytes);
+    if (read.status !== "read") throw new Error(read.message);
+    const bricks = read.map.layers.reduce(
+      (count, layer) => count + (layer.kind === "brick" ? layer.bricks.length : 0),
+      0,
+    );
+
+    const layout = await blueBrickLayout(compiler, mirror, bytes, bundle);
+
+    expect(layout.track.map(({ pieces }) => pieces.length)).toEqual([bricks]);
+    expect(layout.trackIssues).toEqual([]);
   },
   LAYOUT_TIMEOUT_MS,
 );
