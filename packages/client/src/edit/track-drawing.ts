@@ -58,6 +58,7 @@ import {
   regionHolds,
   outlineContains,
   prepareInsertions,
+  prepareTurnSequences,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -1603,6 +1604,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+    prepareTurnSequences(this.active.kit);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
