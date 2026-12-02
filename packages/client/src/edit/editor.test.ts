@@ -711,6 +711,24 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
+it("a failure after the editor is ready says it stopped and to reload, not that it couldn't start", async () => {
+  const { editor, backend, frame } = await startEditor([PLACEABLE_SET]);
+  expect(editor.snapshot().status).toBe("ready");
+
+  backend.onRender = () => {
+    throw new RangeError("pose NaN, NaN, 0 is not on integer LDU");
+  };
+  await frame();
+
+  const { tone, title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, tone, title, detail }).toEqual({
+    status: "stopped",
+    tone: "warn",
+    title: "The editor stopped: reload the page to reopen the world from its last save",
+    detail: "RangeError: pose NaN, NaN, 0 is not on integer LDU",
+  });
+}, 120_000);
+
 it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
   const { editor } = await startEditor();
 
@@ -1272,6 +1290,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
+const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1360,6 +1379,32 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
+
+function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
+  return lines.map((line) => `${line.quantity}× ${line.part}`).toSorted();
+}
+
+it("buys the obsolete minifig hips and legs of a user's own file under the numbers their current LDraw files map to", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-old-minifig.ldr",
+    bytes: await readFile(MY_OLD_MINIFIG),
+  });
+  const minifig = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(minifig, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    rebrickable: bought(bom.rebrickable.lines),
+    bricklink: bought(bom.bricklink.lines),
+    unmapped: [...bom.rebrickable.unmapped, ...bom.bricklink.unmapped],
+  }).toEqual({
+    rebrickable: ["1× 3022", "1× 3815", "1× 3816", "1× 3817"],
+    bricklink: ["1× 3022", "1× 970", "1× 971", "1× 972"],
+    unmapped: [],
+  });
+}, 240_000);
 
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
@@ -2717,9 +2762,16 @@ describe("kits", () => {
     const boxed = boxSelect(editor, backend, [-1000, -400], [1000, 1800]).selected;
     const pivot = editor.snapshot().selection?.pivotStuds;
     if (!pivot) throw new Error("the selection has no pivot");
+    const listedParts = editor.bomInput({ kind: "selection" }).counter.total();
     expect(await editor.saveKit("Brick siding", "personal")).not.toBeNull();
     const [kit] = editor.snapshot().kits;
     if (!kit) throw new Error("the kit wasn't listed");
+    const kitFile = await editor.exportKit(kit.id);
+    const member = await storingEditor(new IDBFactory());
+    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+      throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
+    }
+    const [clubKit] = member.editor.snapshot().kits;
 
     expect(await editor.placeKit(kit.id)).toBe(true);
     clickGround(editor, backend, pivot.x * STUD, pivot.z * STUD);
@@ -2756,8 +2808,19 @@ describe("kits", () => {
 
     const shifted = (pose: string) =>
       pose.replace(/ (-?\d+),/u, (_, x: string) => ` ${Number(x) + run},`);
+    expect({ clubParts: clubKit?.parts, listedParts }).toEqual({
+      clubParts: kit.parts,
+      listedParts: (kit.parts ?? 0) + laid,
+    });
     expect({ kit, stackedOnly, outside, outsideError }).toEqual({
-      kit: { id: kit.id, name: "Brick siding", library: "personal", placements: 6, track: laid },
+      kit: {
+        id: kit.id,
+        name: "Brick siding",
+        library: "personal",
+        placements: 6,
+        track: laid,
+        parts: expect.any(Number),
+      },
       stackedOnly: [brick, brick],
       outside: null,
       outsideError: `saving the kit failed: ${USER_BRICK}: isn't joined to the kit's other models and doesn't stand on the table, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own`,
@@ -6696,6 +6759,76 @@ it("marks the held model's plan outline where its own exposed level connectors r
   });
 }, 120_000);
 
+const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
+const SEAM_ROW_Z = [320, 1600] as const;
+
+it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts the bridged pair butted again on undo", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
+  const planId = plans.createPlan({
+    name: "Two rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 512].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  const [butted, pinnedRow] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans.issues(planId).map((issue) => issue.rule),
+    };
+  };
+
+  await place(pinless, 320, butted);
+  await place(pinless, 960, butted);
+  const pinlessPair = await settled();
+  await place(pinned, 320, pinnedRow);
+  await place(pinned, 960, pinnedRow);
+  const pinnedPair = await settled();
+  const bridged = await place(bridge, 640, butted - 120);
+  const bridgedPlan = await settled();
+  editor.undo(0);
+  const undone = await settled();
+
+  expect({ pinlessPair, pinnedPair, bridged, bridgedPlan, undone, poses: posesOf(editor) }).toEqual(
+    {
+      pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
+      pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
+      bridged: { placements: 5, refusedClicks: 0, reason: null },
+      bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+      undone: { seams: { joined: 1, butted: 1 }, issues: [] },
+      poses: [
+        `${pinless} 320,${butted} y0`,
+        `${pinless} 960,${butted} y0`,
+        `${pinned} 320,${pinnedRow} y0`,
+        `${pinned} 960,${pinnedRow} y0`,
+      ].toSorted(),
+    },
+  );
+}, 120_000);
+
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [
@@ -6846,7 +6979,6 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
   }).toEqual({
     inside: 4,
     issues: {
-      bomMapping: [expect.anything(), expect.anything()],
       fit: [expect.objectContaining({ placements: [copyFar?.key] })],
       trackOffTable: [
         expect.objectContaining({ placements: [copyFar?.key], entirelyOffTables: true }),
@@ -7256,7 +7388,7 @@ it.each([
   { name: "a 3811 flush beside the first", held: BASEPLATE, at: [640, 0], expected: PLACED_BESIDE },
   { name: "a set on the 3811", held: SET, at: [0, 0], expected: SEATED_ON_STUDS },
 ] as const)(
-  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the part it hits, unless it rises above its own plates in the 3811's place and so lifts the 3811, and the ghost and tool hint say which before the click",
+  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the part it hits, unless it takes the 3811's place, rising above its own plates or covering all of the 3811 with its underside, and so lifts it, and the ghost and tool hint say which before the click",
   async ({ held, at, expected }) => {
     const { editor, backend, catalog, frame } = await startEditor([
       PLAIN_MODULE_MODEL,
@@ -7356,8 +7488,10 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
   await settledHover(editor, frame);
   const moved = shown();
   editor.undo(0);
+  await settledHover(editor, frame);
   const undone = shown();
   editor.redo(0);
+  await settledHover(editor, frame);
   const redone = shown();
   await place(BASEPLATE, 640, 0);
   const droppedBeside = shown();
@@ -7446,29 +7580,29 @@ async function heldOverA3811(model: string, userModels: ReadonlyArray<string>) {
   return { editor, held, place };
 }
 
-it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, lies in the baseplate layer: refused across a 3811 and taken flush beside it", async () => {
-  const { editor, held, place } = await heldOverA3811("baseplate-row", ["baseplate-row"]);
-  const across = await place(held, 0, 0);
-  const beside = await place(held, 640, 0);
-
-  expect({ across, placements: beside.placements, poses: posesOf(editor) }).toEqual({
-    across: OVERLAP_REFUSED.outcome,
-    placements: 2,
-    poses: [`${BASEPLATE} 0,0 y0`, `${held} 640,0 y0`],
-  });
-}, 120_000);
-
 it.each([
-  { name: "a set built on its own baseplates, 10185-1", model: "10185-1", besideX: 640 },
+  {
+    name: "a user's model of a 3811 beside a road baseplate, plates with nothing on them, whose first plate's underside covers the 3811,",
+    model: "baseplate-row",
+    userModels: ["baseplate-row"],
+    besideX: 640,
+  },
+  {
+    name: "a set built on its own baseplates, 10185-1",
+    model: "10185-1",
+    userModels: [],
+    besideX: 640,
+  },
   {
     name: "10190-1, its one-stud overhang and tilted hinge reaching over the 3811 from beside it,",
     model: "10190-1",
+    userModels: [],
     besideX: -640,
   },
 ] as const)(
   "$name lies in the baseplate layer: across a bare 3811 it lifts the 3811 in one undo step, and it is taken flush beside it",
-  async ({ model, besideX }) => {
-    const { editor, held, place } = await heldOverA3811(model, []);
+  async ({ model, userModels, besideX }) => {
+    const { editor, held, place } = await heldOverA3811(model, userModels);
     const across = await place(held, 0, 0);
     const acrossPoses = posesOf(editor);
     editor.undo(0);
@@ -7715,6 +7849,38 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
+it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const planId = plans.createPlan({
+    name: "Four tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 256].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  await place(straight, 320, 320);
+  await place(straight, 960, 320);
+  await place(straight, 320, 960);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({ poses: posesOf(editor), seams: plans.seamTally(planId) }).toEqual({
+    poses: [`${straight} 320,320 y0`, `${straight} 320,960 y0`, `${straight} 960,320 y0`],
+    seams: { joined: 1, butted: 1 },
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -7824,6 +7990,68 @@ it.each([
   },
   120_000,
 );
+
+const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
+
+async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) {
+  const { editor, backend, frame } = await startImportingEditor();
+  const held = await hold(editor);
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  const table = posesOf(editor);
+  await chosen(editor, held);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+  const lifts = (hover?.placement?.lifts ?? []).map(
+    ({ item, pose }) => `${item} ${pose.x},${pose.z}`,
+  );
+  return { editor, held, place, table, hint: { tone, detail }, lifts };
+}
+
+it.each([
+  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "my own one-plate file, a white 3811 in an .ldr,",
+    hold: (editor: IEditor) =>
+      importUserFile(
+        editor,
+        MY_ONE_PLATE_FILE,
+        new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
+      ),
+  },
+])(
+  "$name held exactly over a filled table's 3811 lifts that plate, its own underside covering all of it, and the click swaps it in with one undo step",
+  async ({ hold }) => {
+    const { editor, held, place, table, hint, lifts } = await heldOverAFilledTable(hold);
+    const clicked = await place(held, 0, 0);
+    const swapped = posesOf(editor);
+    editor.undo(0);
+
+    const neighbours = table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`);
+    expect({ hint, lifts, clicked, swapped, undone: posesOf(editor) }).toEqual({
+      hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+      lifts: [`${BASEPLATE} 0,0`],
+      clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
+      swapped: [`${held} 0,0 y0`, ...neighbours].toSorted(),
+      undone: table,
+    });
+  },
+  120_000,
+);
+
+it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside covering only half of that plate, lifts nothing, and its click leaves every table plate in place", async () => {
+  const held = "ldraw:3857@2";
+  const { editor, place, table, lifts } = await heldOverAFilledTable(() => Promise.resolve(held));
+  await place(held, 0, 0);
+
+  const after = posesOf(editor);
+  expect({ lifts, gone: table.filter((pose) => !after.includes(pose)) }).toEqual({
+    lifts: [],
+    gone: [],
+  });
+}, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
   const { editor, backend, container, frame } = await startMilsEditor();
@@ -8482,7 +8710,7 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   });
 }, 120_000);
 
-it("measures a user's model's reach from the plan's crew aisles once it has one, each aisle edit one undo step, and grows the plan around a room past it", async () => {
+it("measures a user's model's reach from the plan's crew aisles once it has one, and not from a table edge facing a public aisle before, each aisle edit one undo step, and grows the plan around a room past it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -8545,8 +8773,10 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
 
   const outOfReach =
     "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every crew aisle.";
+  const facingThePublic =
+    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every table edge you can stand at.";
   expect({ beside, fromBack, fromBoth, undone, annexed }).toEqual({
-    beside: { issues: [], planMm: [3200, 3200] },
+    beside: { issues: [facingThePublic], planMm: [3200, 3200] },
     fromBack: { issues: [outOfReach], planMm: [3200, 3200] },
     fromBoth: { issues: [], planMm: [3200, 3200] },
     undone: { issues: [outOfReach], planMm: [3200, 3200] },
@@ -9364,7 +9594,7 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
     for (const key of indexed) if (!walked.has(key)) differing.push(`extra ${key}`);
     for (const key of indexed) {
       const [px = 0, pz = 0, yPlates = 0, rot = 0] = key.split(",").map(Number);
-      solver.partneredMates(model, { x: px, z: pz, yPlates, rot }, report);
+      solver.partMates(model, { x: px, z: pz, yPlates, rot }, report);
       for (const mate of mateCounts(report, shapes, new Set(), () => null)) {
         const flaredPartner = mate.partnerKinds.some((kind) =>
           kind.sections.some((section) => section.profile === "flare"),
@@ -13524,7 +13754,7 @@ it("prints the event's title and dates under a plan sheet's name once they're se
       "Plan 1",
       event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
-      "10 checks not made yet",
+      `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
