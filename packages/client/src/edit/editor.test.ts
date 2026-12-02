@@ -28,6 +28,7 @@ import type {
   BundleManifest,
   BundleModelEntry,
   CatalogPart,
+  ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
   RollingDiagnosticsFile,
@@ -66,7 +67,7 @@ import {
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
-import { LevelCrossingFacts } from "@brr/schema/bundle";
+import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
@@ -395,6 +396,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.loader.loadOmrSets(lod);
+  }
+
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
+    return this.loader.loadElementExistence(lod);
   }
 }
 
@@ -1614,6 +1619,98 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   if (!item) throw new Error(`${name} didn't import`);
   return item;
 }
+
+const GLOW_IN_DARK_OPAQUE = 21;
+const TRANS_DARK_PINK = 37;
+const REBRICKABLE_TRANS_DARK_PINK = 45;
+
+function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a user's own model`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      ...bricks,
+      "",
+    ].join("\n"),
+  );
+}
+
+async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
+  const item = await importUserFile(editor, name, bytes);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  const shown = editor.snapshot().modelImport;
+  if (shown?.item !== item || !shown.realElements) throw new Error(`${name} shows no L1 check`);
+  if (shown.realElements.kind === "unchecked") return shown.realElements;
+  const { level, checked, relative, neverProduced, unverifiable } = shown.realElements.result;
+  const mapped = (element: (typeof relative)[number]) =>
+    `${element.part} in ${element.ldrawColor}: Rebrickable ${element.rebrickablePart} in ${element.rebrickableColor}`;
+  return {
+    level,
+    checked,
+    relative: relative.map(mapped),
+    neverProduced: neverProduced.map(mapped),
+    unverifiable: unverifiable.map(
+      (element) =>
+        `${isCustomPartId(element.part) ? "custom part" : element.part} in ${element.ldrawColor}: ${element.reason}`,
+    ),
+  };
+}
+
+it("checks each of a user's own files for real elements: all produced is real, naming a brick produced only as a printed or mould variant, a brick in a colour it was never produced in is named, and the user's own part can't be verified", async () => {
+  const { editor } = await startImportingEditor();
+
+  const allReal = await realElementsOfImport(
+    editor,
+    "my-red-and-white-wall.ldr",
+    usersBricks("my-red-and-white-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      `1 ${TRANS_DARK_PINK} 0 -56 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const glowing = await realElementsOfImport(
+    editor,
+    "my-glowing-wall.ldr",
+    usersBricks("my-glowing-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const ownPart = await realElementsOfImport(
+    editor,
+    "my-own-brick.mpd",
+    userFileWithOwnPart("my-own-brick.mpd", CC_BY_4),
+  );
+
+  expect(allReal).toEqual({
+    level: "real",
+    checked: 4,
+    relative: [
+      `ldraw:3001 in ${TRANS_DARK_PINK}: Rebrickable 3001 in ${REBRICKABLE_TRANS_DARK_PINK}`,
+    ],
+    neverProduced: [],
+    unverifiable: [],
+  });
+  expect(glowing).toEqual({
+    level: "never-produced",
+    checked: 1,
+    relative: [],
+    neverProduced: [
+      `ldraw:3001 in ${GLOW_IN_DARK_OPAQUE}: Rebrickable 3001 in ${GLOW_IN_DARK_OPAQUE}`,
+    ],
+    unverifiable: [],
+  });
+  expect(ownPart).toEqual({
+    level: "unverifiable",
+    checked: 1,
+    relative: [],
+    neverProduced: [],
+    unverifiable: ["custom part in 1: custom"],
+  });
+}, 120_000);
 
 const NOTES_LAYER: LayerRecordV2 = {
   id: 1,
