@@ -394,7 +394,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./selection.ts";
-export type EditorStatus = "loading" | "ready" | "error";
+export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
@@ -1795,6 +1795,7 @@ export class Editor implements IEditor, IEditedWorld {
   private liftPlateBoxes = new Float64Array(0);
   private liftPartBoxes = new Float64Array(0);
   private readonly liftCover = new LiftCover();
+  private readonly flatCover = new LiftCover();
   private readonly liftNearby: PlacedModel[] = [];
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
@@ -2195,7 +2196,9 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, (error) => this.update({ status: "error", error: String(error) }));
+      this.frames.start(canvas, (error) =>
+        this.update({ status: "stopped", error: String(error) }),
+      );
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
@@ -3604,7 +3607,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): LiftUnder {
     const [baseTopLdu, topLdu] = partTopsLdu(placeable.partBoxes);
-    if (topLdu <= baseTopLdu) return NO_LIFT;
+    const flat = topLdu <= baseTopLdu;
     const lifted = new Map<number, PlacedModel>();
     const choice = this.liftChoice;
     for (;;) {
@@ -3629,6 +3632,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (
       !choice.accepted ||
       models.size === 0 ||
+      (flat && !this.swapsForCoveredPlates(placeable, volumes, pose, models)) ||
       [...models].some((lift) => this.layers.isLocked(lift.handle.layer)) ||
       this.heldPoseRefusal(placeable, pose, models) !== null
     ) {
@@ -3654,6 +3658,23 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
       }
     }
+  }
+
+  private swapsForCoveredPlates(
+    placeable: Placeable,
+    held: FrozenVolumes,
+    pose: LatticePose,
+    lifted: ReadonlySet<PlacedModel>,
+  ): boolean {
+    const cover = this.flatCover;
+    cover.coverWith(held, pose.x, pose.z, pose.rot);
+    for (const model of lifted) {
+      if (model.placeable.id === placeable.id && sameLatticePose(poseOf(model), pose)) return false;
+      const { x, z, rot } = model.handle;
+      const footprint = cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
+      if (cover.verdict(footprint, 0, 0) !== "covered") return false;
+    }
+    return true;
   }
 
   private seatsAfterLift(held: SupportModel, lifted: ReadonlySet<PlacedModel>): SeatsAfter {
@@ -7206,6 +7227,13 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return { models, pieces };
+  }
+
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    await this.ensureStoredPlaceables({ shards, consists: [] });
+    const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
+    if (!poses.ok) return null;
+    return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
   }
 
   private async storedMembers(
