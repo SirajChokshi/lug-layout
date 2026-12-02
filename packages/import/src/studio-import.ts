@@ -18,7 +18,7 @@ import {
   type StudioColor,
   type StudioPart,
 } from "./studio-mapping.ts";
-import { IGNORE_PROGRESS, type ImportProgressListener } from "./import-progress.ts";
+import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
 
 export interface StudioSource {
   readonly ldraw: string;
@@ -118,7 +118,7 @@ export async function importStudioFile(
   mirror: LdrawMirror,
   input: StudioFileInput,
   onPlaced: PlacementListener = IGNORE_PLACEMENT,
-  onProgress: ImportProgressListener = IGNORE_PROGRESS,
+  files: ProbeProgress = NO_PROBE_PROGRESS,
 ): Promise<ImportResult> {
   const prepared = await preparedFrom(compiler, mirror, input);
   if (prepared.kind === "rejected") throw new Error(prepared.rejection.message);
@@ -130,7 +130,7 @@ export async function importStudioFile(
     },
     onPlaced,
     prepared.customFiles,
-    onProgress,
+    files,
   );
   return { ...result, studio: prepared.report };
 }

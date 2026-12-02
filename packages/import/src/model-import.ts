@@ -70,13 +70,7 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
-import {
-  IGNORE_PROGRESS,
-  NO_PROBE_PROGRESS,
-  PartFileCount,
-  type ImportProgressListener,
-  type ProbeProgress,
-} from "./import-progress.ts";
+import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -590,9 +584,9 @@ export class ModelImportEngine {
     job: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
-    onProgress: ImportProgressListener = IGNORE_PROGRESS,
+    files: ProbeProgress = NO_PROBE_PROGRESS,
   ): Promise<ImportResult> {
-    this.partFiles = new PartFileCount(onProgress);
+    this.partFiles = files;
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const read = this.compiler.readModel(job.text);

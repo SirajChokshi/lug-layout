@@ -9,6 +9,7 @@ import {
   layoutParts,
   IGNORE_PLACEMENT,
   IGNORE_PROGRESS,
+  PartFileCount,
   type FetchFunction,
   type ImportProgressListener,
   type PlacementListener,
@@ -135,7 +136,7 @@ export class InThreadModelImporter implements IModelImporter {
       },
       IGNORE_PLACEMENT,
       [],
-      onProgress,
+      new PartFileCount(onProgress),
     );
   }
 

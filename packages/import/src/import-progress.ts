@@ -29,3 +29,24 @@ export class PartFileCount implements ProbeProgress {
     this.listener(this.resolved, this.total);
   }
 }
+
+type FetchUrl = (url: string) => Promise<Response>;
+
+export function countingFetch(fetchUrl: FetchUrl, files: () => ProbeProgress): FetchUrl {
+  return async (url) => {
+    const progress = files();
+    progress.asked(1);
+    try {
+      const response = await fetchUrl(url);
+      if (response.body === null) return response;
+      const body = await response.arrayBuffer();
+      return new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    } finally {
+      progress.settled();
+    }
+  };
+}
