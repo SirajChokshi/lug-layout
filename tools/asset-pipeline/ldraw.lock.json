@@ -3317,6 +3317,7 @@
         "root": "rebrickable_db/data"
       },
       "files": {
+        "elements.csv.gz": "e20caa5497ee8ccab7eabcf287186eed0665061f628b7cde6add4bc591bfe4d7",
         "inventories.csv.gz": "778558d8026cfc68d07feac73c27c3b924e2ec29f55cf2e1cd5c9c124f904279",
         "inventory_minifigs.csv.gz": "05463995e2577811ab74eb7167bef08550a4357898578950bc9183214deccc8f",
         "inventory_parts.csv.gz": "fa61f10a37bb95dcdfb8a181ef2f0b3af297886e74f33ba952c2db0ea6876146",
