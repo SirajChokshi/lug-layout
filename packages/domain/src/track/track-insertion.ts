@@ -94,6 +94,10 @@ function samePose(a: Pose16, b: Pose16): boolean {
   );
 }
 
+export function prepareInsertions(graph: TrackGraph, layout: TrackLayout): void {
+  exactIndex(graph, layout);
+}
+
 export function trackInsertions(
   graph: TrackGraph,
   layout: TrackLayout,
