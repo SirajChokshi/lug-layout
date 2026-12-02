@@ -1108,6 +1108,8 @@ interface BoxDrag {
   readonly additive: boolean;
 }
 
+const NO_PINNED_MODELS: ReadonlySet<ModelConnectors> = new Set();
+
 interface ModelCheck {
   readonly models: ReadonlyArray<ModelMember>;
   readonly exempt: ReadonlySet<PlacedModel>;
@@ -1949,6 +1951,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
+  private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -6335,6 +6338,8 @@ export class Editor implements IEditor, IEditedWorld {
   private endGesture(): void {
     const held = this.gesture?.kind !== "box";
     this.gesture = null;
+    this.search.pinModels(NO_PINNED_MODELS);
+    this.pinnedHeld = null;
     if (held) this.backend.setGhost(null);
     this.update({ gesture: null });
     this.showSelection();
@@ -6400,6 +6405,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimHeld(held: HeldGroup): GroupPlacement {
+    this.pinHeldModels(held);
     const { dx, dz } = this.cursorShift(held);
     const placement = this.placeGroup(
       held,
@@ -6421,6 +6427,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }) });
     return placement;
+  }
+
+  private pinHeldModels(held: HeldGroup): void {
+    if (this.pinnedHeld === held.models) return;
+    const loaded = held.models.filter(({ placeable }) => this.connectorTables.loaded(placeable));
+    this.search.pinModels(
+      new Set(loaded.map(({ placeable }) => this.connectedOf(placeable).model)),
+    );
+    this.pinnedHeld = loaded.length === held.models.length ? held.models : null;
   }
 
   private placedBoxes(
