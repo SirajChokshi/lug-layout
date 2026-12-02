@@ -72,11 +72,13 @@ export type PinRef =
 const PENDING: PinRef = { kind: "pending" };
 const REFUSED: PinRef = { kind: "refused" };
 const NO_PAIRS: ReadonlyArray<HolePair> = [];
+const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 
 export interface IHoleWorld {
   insert(placement: number, model: FaceColumns, pose: LatticePose): void;
   remove(placement: number): void;
   clear(): void;
+  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
   countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null;
 }
@@ -231,6 +233,7 @@ export class HolePins implements IHolePins {
   private readonly placed = new Map<number, Placed>();
   private readonly mirrored = new Map<number, Placed>();
   private readonly stale = new Set<number>();
+  private withheld = NO_PLACEMENTS;
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
@@ -264,6 +267,18 @@ export class HolePins implements IHolePins {
   clear(): void {
     for (const placement of this.placed.keys()) this.stale.add(placement);
     this.placed.clear();
+  }
+
+  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
+    if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
+    this.withheld = placements;
+    for (const placement of placements) this.stale.add(placement);
+    try {
+      return during();
+    } finally {
+      this.withheld = NO_PLACEMENTS;
+      for (const placement of placements) this.stale.add(placement);
+    }
   }
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
@@ -384,7 +399,7 @@ export class HolePins implements IHolePins {
 
   private flush(kernel: LayoutKernel): void {
     for (const placement of this.stale) {
-      const wanted = this.placed.get(placement);
+      const wanted = this.withheld.has(placement) ? undefined : this.placed.get(placement);
       const shown = this.mirrored.get(placement);
       if (wanted === shown) continue;
       if (shown) {

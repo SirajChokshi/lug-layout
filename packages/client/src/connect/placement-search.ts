@@ -1262,7 +1262,7 @@ export class PlacementSearch implements IPlacementSearch {
     }
     this.withheld = placements;
     try {
-      return this.solver.withdrawn(removed, during);
+      return this.holes.withdrawn(placements, () => this.solver.withdrawn(removed, during));
     } finally {
       this.withheld = NO_PLACEMENTS;
     }
