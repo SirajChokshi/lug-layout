@@ -347,6 +347,7 @@ export class SmartRun {
       let blocked: number | null = first;
       const leaving = fixed ? null : this.pressedOn(first, stroke);
       let kind: StepKind | null = leaving === null ? null : "leave";
+      let branched = false;
       for (let parts = 0; blocked !== null && parts < MAX_SMART_PARTS; parts++) {
         const endsOn = goal === null ? this.endsOn(blocked, stroke, replaces) : null;
         kind ??= endsOn === null ? "cross" : "merge";
@@ -358,6 +359,9 @@ export class SmartRun {
           { stroke, field, signature },
         );
         if (!crossed) {
+          if (this.aimedPast(branched, goal, stroke)) {
+            return this.refused(runStart, segment.blocker, base, true);
+          }
           return {
             start: runStart,
             moves: [...moves, ...segment.moves],
@@ -371,6 +375,7 @@ export class SmartRun {
           };
         }
         if (!fixed) runStart = crossed.start;
+        if (kind === "leave") branched = true;
         moves.push(...crossed.lead, crossed.move);
         for (const placement of crossed.fit.replaces) {
           replaces.add(placement);
@@ -402,6 +407,9 @@ export class SmartRun {
             ? this.liftedAt(field, segment.blocker, replaces)
             : null;
       }
+      if (goal === null && segment.blocked !== null && this.aimedPast(branched, goal, stroke)) {
+        return this.refused(runStart, segment.blocker, base, false);
+      }
       return this.finish(
         { start: runStart, moves, replaces: replacementsOf(replaced, replacedAt), anchor, owner },
         segment,
@@ -428,6 +436,27 @@ export class SmartRun {
     }
     stroke.pointAt(stroke.length, this.at);
     return !this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+  }
+
+  private aimedPast(branched: boolean, goal: StrokeGoal | null, stroke: StrokePath): boolean {
+    if (!branched) return false;
+    if (goal !== null) return true;
+    stroke.pointAt(stroke.length, this.at);
+    return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+  }
+
+  private refused(start: Pose16, blocker: number, base: number, noFit: boolean): SmartRoute {
+    return {
+      start,
+      moves: NO_MOVES,
+      blockedMove: null,
+      blocker: this.mapped(blocker, base),
+      closure: "blocked",
+      withheld: null,
+      replaces: NO_REPLACEMENTS,
+      noFit,
+      goal: null,
+    };
   }
 
   private pressedOn(first: number, stroke: StrokePath): number | null {
