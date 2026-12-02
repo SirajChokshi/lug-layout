@@ -7,6 +7,7 @@ import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
   boxIntersection,
+  boxesOverlap,
   group,
   insetBox,
   type Box,
@@ -69,6 +70,8 @@ export interface SheetDrawing {
   readonly layers: ReadonlyArray<SheetLayer>;
 }
 
+export type TileLabeller = (window: Box) => ReadonlyArray<DrawItem>;
+
 export interface IPlanDrawing {
   draw(
     sheet: PlanSheet,
@@ -77,12 +80,7 @@ export interface IPlanDrawing {
     heights?: TableHeights | null,
   ): SheetDrawing;
   extent(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): Box;
-  labelsIn(
-    sheet: PlanSheet,
-    denominator: number,
-    layers: ReadonlySet<SheetLayerId>,
-    window: Box,
-  ): ReadonlyArray<DrawItem>;
+  labeller(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): TileLabeller;
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId>;
 }
 
@@ -403,16 +401,15 @@ export class PlanDrawing implements IPlanDrawing {
     return { denominator, extent: frame.extent, layers: drawn };
   }
 
-  labelsIn(
-    sheet: PlanSheet,
-    denominator: number,
-    layers: ReadonlySet<SheetLayerId>,
-    window: Box,
-  ): ReadonlyArray<DrawItem> {
-    if (!layers.has("dimensions")) return [];
+  labeller(sheet: PlanSheet, denominator: number, layers: ReadonlySet<SheetLayerId>): TileLabeller {
+    if (!layers.has("dimensions")) return () => [];
     const frame = new DrawingFrame(sheet, sheetBounds(sheet), denominator, bandFor(layers));
-    const items = this.dimensionItems(sheet, frame, layers, window);
-    return items.length === 0 ? [] : [group("layer-dimensions", items)];
+    const keptClear = this.keptClear(sheet, frame, layers);
+    return (window) => {
+      const near = keptClear.filter((box) => boxesOverlap(box, window));
+      const items = this.dimensionItems(sheet, frame, near, window);
+      return items.length === 0 ? [] : [group("layer-dimensions", items)];
+    };
   }
 
   private layerItems(
@@ -469,7 +466,7 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
       case "dimensions":
-        return this.dimensionItems(sheet, frame, layers);
+        return this.dimensionItems(sheet, frame, this.keptClear(sheet, frame, layers));
       case "numbers":
         return this.numberItems(sheet, frame, layers);
       case "table-numbers":
@@ -500,14 +497,10 @@ export class PlanDrawing implements IPlanDrawing {
   private dimensionItems(
     sheet: PlanSheet,
     frame: DrawingFrame,
-    layers: ReadonlySet<SheetLayerId>,
+    keptClear: ReadonlyArray<Box>,
     window: Box | null = null,
   ): DrawItem[] {
-    const placer = new LabelPlacer(
-      this.bounds,
-      window ?? frame.extent,
-      this.keptClear(sheet, frame, layers),
-    );
+    const placer = new LabelPlacer(this.bounds, window ?? frame.extent, keptClear);
     const items: DrawItem[] = [];
     const add = (spots: ReadonlyArray<LabelSpot>): void => {
       items.push(...placer.place(spots));
