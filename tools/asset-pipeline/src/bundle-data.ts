@@ -11,6 +11,7 @@ export const BUNDLE_DATA_FILES = {
   palette: `${PIPELINE_DIRECTORY}/palette.json`,
   fixtureModels: `${PIPELINE_DIRECTORY}/fixture-models.json`,
   omrErrata: `${PIPELINE_DIRECTORY}/omr-errata.json`,
+  assemblyCompositions: `${PIPELINE_DIRECTORY}/assembly-compositions.json`,
   omrLibrary: `${PIPELINE_DIRECTORY}/omr-library.json`,
   primitiveConnectors: `${PIPELINE_DIRECTORY}/primitive-connectors.json`,
   inferredConnectors: `${PIPELINE_DIRECTORY}/inferred-connectors.json`,

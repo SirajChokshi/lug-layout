@@ -1,0 +1,1135 @@
+{
+  "format": 1,
+  "compositions": [
+    {
+      "assembly": "298c02",
+      "components": [
+        {
+          "part": "4592",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4593",
+          "color": 0,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73587p01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "73983",
+      "components": [
+        {
+          "part": "2429",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "2430",
+          "color": null,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73983.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c03",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 0,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c03",
+          "name": "Hips and Black Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Black",
+          "id": 0
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c05",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 272,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 272,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c05",
+          "name": "Hips and Dark Blue Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Blue",
+          "id": 272
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c08",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 8,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 8,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c08",
+          "name": "Hips and Dark Gray Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Gray",
+          "id": 8
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c10",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 320,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 320,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c10",
+          "name": "Hips and Dark Red Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Red",
+          "id": 320
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c12",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 72,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 72,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c12",
+          "name": "Hips and Dark Bluish Gray Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Bluish Gray",
+          "id": 72
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c14",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 71,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 71,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c14",
+          "name": "Hips and Light Bluish Gray Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Light Bluish Gray",
+          "id": 71
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c17",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 7,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 7,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c17",
+          "name": "Hips and Light Gray Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Light Gray",
+          "id": 7
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c22",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 4,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 4,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c22",
+          "name": "Hips and Red Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Red",
+          "id": 4
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c24",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 379,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 379,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c24",
+          "name": "Hips and Sand Blue Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Sand Blue",
+          "id": 379
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c25",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 378,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 378,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c25",
+          "name": "Hips and Sand Green Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Sand Green",
+          "id": 378
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c26",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 19,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 19,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c26",
+          "name": "Hips and Tan Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Tan",
+          "id": 19
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c27",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 15,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c27",
+          "name": "Hips and White Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "White",
+          "id": 15
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c28",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 1,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c28",
+          "name": "Hips and Blue Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Blue",
+          "id": 1
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c31",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 2,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 2,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c31",
+          "name": "Hips and Green Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Green",
+          "id": 2
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c34",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 25,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 25,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c34",
+          "name": "Hips and Orange Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Orange",
+          "id": 25
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c35",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 288,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 288,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c35",
+          "name": "Hips and Dark Green Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Green",
+          "id": 288
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h01pr1184",
+      "components": [
+        {
+          "part": "973pb0322",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p9y.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h03pr0143",
+      "components": [
+        {
+          "part": "973p75",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": null,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p75.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c05h01pr1166",
+      "components": [
+        {
+          "part": "973p7z",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p7z.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c22h01pr0062",
+      "components": [
+        {
+          "part": "973p1e",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 4,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 4,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p65.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c26h01pr1155",
+      "components": [
+        {
+          "part": "973pb0307",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p9x.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0003",
+      "components": [
+        {
+          "part": "973p2a",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p2a.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr1580",
+      "components": [
+        {
+          "part": "973p7w",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p7w.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h08pr0009",
+      "components": [
+        {
+          "part": "973p1r",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 8,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1r.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr0005",
+      "components": [
+        {
+          "part": "973p84",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p84.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr0008",
+      "components": [
+        {
+          "part": "973p82",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p82.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr1183",
+      "components": [
+        {
+          "part": "973pb0278",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p8o.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c32h01pr1169",
+      "components": [
+        {
+          "part": "973p7h",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p7h.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c36h01pr0005",
+      "components": [
+        {
+          "part": "973p2k",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 5,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 5,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p2k.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    }
+  ],
+  "reported": [
+    {
+      "assembly": "2580c01",
+      "reason": "LDraw shortcut 2580c01's component 2579 has no Rebrickable part"
+    },
+    {
+      "assembly": "2878c01",
+      "reason": "LDraw shortcut 2878c01's component 70720c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "30104",
+      "reason": "LDraw shortcut 30104's component 30104k01 has no Rebrickable part"
+    },
+    {
+      "assembly": "3081c01",
+      "reason": "LDraw shortcut 3081cc01's component 3081c has no Rebrickable part"
+    },
+    {
+      "assembly": "3829c01",
+      "reason": "LDraw shortcut 3829c01's component 3829a has no Rebrickable part"
+    },
+    {
+      "assembly": "47899c01",
+      "reason": "LDraw shortcut 47899c01's component 4343 has no Rebrickable part"
+    },
+    {
+      "assembly": "6160c01",
+      "reason": "LDraw shortcut 6160c01's component 6202 has no Rebrickable part"
+    },
+    {
+      "assembly": "73037",
+      "reason": "LDraw shortcut 73037's component 3750c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "73194c01",
+      "reason": "LDraw shortcut 73194c01's component 4343 has no Rebrickable part"
+    },
+    {
+      "assembly": "73590c02a",
+      "reason": "LDraw shortcut 73590b's component 750 has no Rebrickable part"
+    },
+    {
+      "assembly": "76041c02",
+      "reason": "LDraw shortcut 30178c02's component 30178 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0083",
+      "reason": "LDraw shortcut 76382p83's component 973p83 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr3433",
+      "reason": "LDraw shortcut 76382p9n's component 973p9n has no Rebrickable part"
+    },
+    {
+      "assembly": "973c10h01pr1633",
+      "reason": "LDraw shortcut 76382p1p's component 973p1p has no Rebrickable part"
+    },
+    {
+      "assembly": "973c10h01pr4289",
+      "reason": "LDraw shortcut 76382p9l's component 973p9l has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr4023",
+      "reason": "LDraw shortcut 76382p9c's component 973p9c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0071",
+      "reason": "LDraw shortcut 76382p71's component 973p71 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0073",
+      "reason": "LDraw shortcut 76382p73's component 973p73 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr1271",
+      "reason": "LDraw shortcut 76382p1j's component 973p1j has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr1573",
+      "reason": "LDraw shortcut 76382p7j's component 973p7j has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr4199",
+      "reason": "LDraw shortcut 76382p9m's component 973p9m has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0002",
+      "reason": "LDraw shortcut 76382p2b's component 973p2b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0018",
+      "reason": "LDraw shortcut 76382p18's component 973p18 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0019",
+      "reason": "LDraw shortcut 76382p19's component 973p19 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0063",
+      "reason": "LDraw shortcut 76382p07's component 973p07 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h01pr1617",
+      "reason": "LDraw shortcut 76382p94's component 973p94 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c32h01pr1244",
+      "reason": "LDraw shortcut 76382p8z's component 973p8z has no Rebrickable part"
+    }
+  ]
+}
