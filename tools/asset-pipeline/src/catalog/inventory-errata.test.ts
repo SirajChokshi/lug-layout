@@ -53,6 +53,10 @@ const crosswalk: CrosswalkFile = {
     "ldraw:73194c01": mapped("73194c01"),
     "ldraw:4343c02": mapped("73194c01"),
     "ldraw:47899c01": mapped("47899c01"),
+    "ldraw:64798": mapped("64798"),
+    "ldraw:23186": mapped("23186"),
+    "ldraw:6567c01": mapped("6567c01"),
+    "ldraw:13760": mapped("13760"),
   },
   colors: {
     [WHITE]: color("White", WHITE),
@@ -77,6 +81,8 @@ const ldrawParts = new Map<string, LdrawPartFacts>([
   ["73194c01", facts("Door 1 x 4 x 5 Right with Trans Clear Glass")],
   ["4343c02", facts("~Moved to 73194c01")],
   ["47899c01", facts("Door 1 x 4 x 5 Left with Trans Clear Glass")],
+  ["23186", facts("Minifig Hair Swept Left Tousled")],
+  ["13760", facts("Windscreen 2 x 6 x 2 Train without Glass")],
 ]);
 
 const RIGHT_DOORS_WITH_THE_SAME_FRAME_AND_GLASS_PLACEMENTS = ["ldraw:73194c01", "ldraw:73435"];
@@ -92,6 +98,8 @@ const produced: ReadonlyArray<readonly [string, ReadonlyArray<number>]> = [
   ["4862", [REBRICKABLE_TRANS_LIGHT_BLUE]],
   ["73194c01", [WHITE]],
   ["73194c02", [BLUE]],
+  ["64798", [BLUE]],
+  ["6567c01", [BLUE]],
 ];
 
 const existence = new ElementExistence({
@@ -156,13 +164,33 @@ const SET: ReadonlyArray<InventoryLine> = [
   ["47899c01", WHITE, 1],
 ];
 
-function errataFor(set: ReadonlyArray<InventoryLine> = SET) {
+const HAIR_CATEGORY = "65";
+const WINDSCREEN_CATEGORY = "47";
+
+const partCategories = new Map([
+  ["64798", HAIR_CATEGORY],
+  ["23186", HAIR_CATEGORY],
+  ["6567c01", WINDSCREEN_CATEGORY],
+  ["13760", WINDSCREEN_CATEGORY],
+]);
+
+const WINDSCREEN_HOLDS_ITS_FRAME = {
+  rel_type: "B",
+  parent_part_num: "6567c01",
+  child_part_num: "13760",
+};
+
+function errataFor(
+  set: ReadonlyArray<InventoryLine> = SET,
+  forModel: InventoryErrataModel = model,
+) {
   return inventoryErrata({
-    models: [model],
+    models: [forModel],
     sameComponents: [RIGHT_DOORS_WITH_THE_SAME_FRAME_AND_GLASS_PLACEMENTS],
     crosswalk,
     ldrawParts,
-    relationships: [],
+    partCategories,
+    relationships: [WINDSCREEN_HOLDS_ITS_FRAME],
     existence,
     inventories: [{ id: "7", version: "1", set_num: "9999-1" }],
     inventoryParts: set.map(([part, colorId, quantity]) => ({
@@ -177,7 +205,7 @@ function errataFor(set: ReadonlyArray<InventoryLine> = SET) {
 }
 
 const NOTHING_QUALIFIES =
-  "no part the set lists in its colour, as many times beyond the file, is a revision, alternate, sibling variant or same-components shortcut of it";
+  "no part the set lists in its colour, as many times beyond the file, is a revision, alternate, sibling variant or same-components shortcut of it, or the only one in its Rebrickable part category";
 
 describe("inventory errata for OMR files", () => {
   it("recolours a never-produced pair the set lists in one other colour, and replaces a part the set lists as its revision or as the same shortcut with other glass, naming the inventory and its rows", () => {
@@ -220,12 +248,12 @@ describe("inventory errata for OMR files", () => {
       [
         "ldraw:3001",
         WHITE,
-        `the set's inventory lists 3001 in no single other colour as many times beyond the file, or that the file lacks, and ${NOTHING_QUALIFIES}`,
+        `the set's inventory lists 3001 in no single other colour as many times beyond the file, or that the file lacks, or that the file lacks with at least 1 of it, and ${NOTHING_QUALIFIES}`,
       ],
       [
         "ldraw:3003",
         TRANS_MEDIUM_BLUE,
-        `the set's inventory lists 3003 in no single other colour as many times beyond the file, or that the file lacks, and ${NOTHING_QUALIFIES}`,
+        `the set's inventory lists 3003 in no single other colour as many times beyond the file, or that the file lacks, or that the file lacks with at least 1 of it, and ${NOTHING_QUALIFIES}`,
       ],
       ["ldraw:3004", WHITE, "some of its instances take their colour from a submodel reference"],
       [
@@ -237,6 +265,44 @@ describe("inventory errata for OMR files", () => {
         "ldraw:3852a",
         RED,
         `the set's inventory lists 3852a in no other colour, and ${NOTHING_QUALIFIES}`,
+      ],
+    ]);
+  });
+
+  it("recolours to the one colour the file lacks that holds the pair's count when it lacks several, and replaces a part with the only one of its Rebrickable category the set lists in its colour and count, but never with a part one of them holds", () => {
+    const shop: InventoryErrataModel = {
+      ...model,
+      uses: [
+        placed("3003", TRANS_MEDIUM_BLUE, 2, [7]),
+        placed("64798", RED, 1, [20]),
+        placed("6567c01", RED, 2, [21]),
+      ],
+    };
+    const { drafts, skipped } = errataFor(
+      [
+        ["3003", RED, 1],
+        ["3003", BLUE, 3],
+        ["23186", RED, 1],
+        ["13760", RED, 2],
+      ],
+      shop,
+    );
+    expect(drafts.map(({ line, edit, evidence }) => [line, edit, evidence.kind])).toEqual([
+      [7, { color: BLUE }, "inventory-colour"],
+      [20, { part: "ldraw:23186" }, "inventory-part"],
+    ]);
+    expect(drafts.map(({ evidence }) => evidence.summary)).toEqual([
+      expect.stringContaining(
+        "lists 3003 ×3 in Blue, the one colour it lists it in that the file has none in and at least 2 of",
+      ),
+      expect.stringContaining(
+        "ldraw:23186 is its only counterpart in the same Rebrickable part category",
+      ),
+    ]);
+    expect(skipped.map(({ part, reason }) => [part, reason])).toEqual([
+      [
+        "ldraw:6567c01",
+        `the set's inventory lists 6567c01 in no other colour, and ${NOTHING_QUALIFIES}`,
       ],
     ]);
   });

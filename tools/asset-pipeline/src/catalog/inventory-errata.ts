@@ -19,6 +19,7 @@ export interface InventoryErrataInputs {
   readonly sameComponents: ReadonlyArray<ReadonlyArray<string>>;
   readonly crosswalk: CrosswalkFile;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly partCategories: ReadonlyMap<string, string>;
   readonly relationships: ReadonlyArray<CsvRecord>;
   readonly existence: ElementExistence;
   readonly inventories: ReadonlyArray<CsvRecord>;
@@ -187,7 +188,9 @@ function neverProducedComponents(
   return found;
 }
 
-type Relation = "revision" | "alternate" | "sibling-variant" | "same-components";
+type Relation = "revision" | "alternate" | "sibling-variant" | "same-components" | "same-category";
+
+type ColourBasis = "beyond-file" | "file-lacks" | "file-lacks-with-enough";
 
 const LETTER_REVISION = /^(\d+)[a-z]$/u;
 const ASSEMBLY_VARIANT = /^(.+)c\d+$/u;
@@ -197,7 +200,7 @@ interface ColourTarget {
   readonly rebrickable: number;
   readonly ldraw: number;
   readonly count: InventoryCount;
-  readonly onlyColourFileLacks: boolean;
+  readonly basis: ColourBasis;
 }
 
 interface PartTarget {
@@ -211,8 +214,12 @@ type Found<T> =
   | { readonly kind: "found"; readonly target: T }
   | { readonly kind: "none"; readonly reason: string };
 
+const ALTERNATE = "A";
+const SUB_PART = "B";
+
 class Relations {
   private readonly alternates = new Set<string>();
+  private readonly subParts = new Set<string>();
   private readonly componentGroup = new Map<string, number>();
 
   constructor(
@@ -223,10 +230,20 @@ class Relations {
       for (const part of group) this.componentGroup.set(part, index);
     });
     for (const row of relationships) {
-      if (row["rel_type"] !== "A") continue;
-      this.alternates.add(`${row["child_part_num"]}\u0000${row["parent_part_num"]}`);
-      this.alternates.add(`${row["parent_part_num"]}\u0000${row["child_part_num"]}`);
+      const pairs =
+        row["rel_type"] === ALTERNATE
+          ? this.alternates
+          : row["rel_type"] === SUB_PART
+            ? this.subParts
+            : null;
+      if (pairs === null) continue;
+      pairs.add(`${row["child_part_num"]}\u0000${row["parent_part_num"]}`);
+      pairs.add(`${row["parent_part_num"]}\u0000${row["child_part_num"]}`);
     }
+  }
+
+  oneHoldsTheOther(fromRebrickable: string, toRebrickable: string): boolean {
+    return this.subParts.has(`${fromRebrickable}\u0000${toRebrickable}`);
   }
 
   between(
@@ -287,16 +304,21 @@ function colourTarget(context: PairContext, crosswalk: CrosswalkFile): Found<Col
     ([color, count]) => count.quantity - (inFile.get(color) ?? 0) === use.quantity,
   );
   const fileLacks = others.filter(([color]) => (inFile.get(color) ?? 0) === 0);
-  const onlyColourFileLacks = sameQuantity.length !== 1;
-  const chosen = onlyColourFileLacks ? fileLacks : sameQuantity;
-  const [candidate] = chosen;
-  if (chosen.length !== 1 || !candidate) {
+  const withEnough = fileLacks.filter(([, count]) => count.quantity >= use.quantity);
+  const bases: ReadonlyArray<readonly [ColourBasis, typeof others]> = [
+    ["beyond-file", sameQuantity],
+    ["file-lacks", fileLacks],
+    ["file-lacks-with-enough", withEnough],
+  ];
+  const chosen = bases.find(([, colours]) => colours.length === 1);
+  const candidate = chosen?.[1][0];
+  if (!chosen || !candidate) {
     return {
       kind: "none",
       reason:
         others.length === 0
           ? `the set's inventory lists ${rebrickablePart} in no other colour`
-          : `the set's inventory lists ${rebrickablePart} in no single other colour as many times beyond the file, or that the file lacks`,
+          : `the set's inventory lists ${rebrickablePart} in no single other colour as many times beyond the file, or that the file lacks, or that the file lacks with at least ${use.quantity} of it`,
     };
   }
   const [rebrickable, count] = candidate;
@@ -304,7 +326,7 @@ function colourTarget(context: PairContext, crosswalk: CrosswalkFile): Found<Col
   if (ldraw === null) {
     return { kind: "none", reason: `Rebrickable colour ${rebrickable} has no single LDraw colour` };
   }
-  return { kind: "found", target: { rebrickable, ldraw, count, onlyColourFileLacks } };
+  return { kind: "found", target: { rebrickable, ldraw, count, basis: chosen[0] } };
 }
 
 function partTarget(
@@ -314,6 +336,8 @@ function partTarget(
 ): Found<PartTarget> {
   const { use, rebrickablePart, rebrickableColor, inventory, uses } = context;
   const related: PartTarget[] = [];
+  const sameCategory: PartTarget[] = [];
+  const category = inputs.partCategories.get(rebrickablePart);
   for (const [part, byColor] of inventory.parts) {
     const count = byColor.get(rebrickableColor);
     if (part === rebrickablePart || !count) continue;
@@ -323,14 +347,21 @@ function partTarget(
     if (ldraw === null) continue;
     const relation = relations.between(rebrickablePart, use.part, part, ldraw);
     if (relation !== null) related.push({ rebrickable: part, ldraw, relation, count });
+    else if (
+      category !== undefined &&
+      inputs.partCategories.get(part) === category &&
+      !relations.oneHoldsTheOther(rebrickablePart, part)
+    ) {
+      sameCategory.push({ rebrickable: part, ldraw, relation: "same-category", count });
+    }
   }
-  const [only] = related;
-  if (related.length !== 1 || !only) {
+  const [only] = related.length === 0 ? sameCategory : related;
+  if (related.length > 1 || (related.length === 0 && sameCategory.length !== 1) || !only) {
     return {
       kind: "none",
       reason:
         related.length === 0
-          ? "and no part the set lists in its colour, as many times beyond the file, is a revision, alternate, sibling variant or same-components shortcut of it"
+          ? "and no part the set lists in its colour, as many times beyond the file, is a revision, alternate, sibling variant or same-components shortcut of it, or the only one in its Rebrickable part category"
           : `and ${related.length} related parts the set lists could take its place`,
     };
   }
@@ -340,6 +371,17 @@ function partTarget(
 function rowsText(count: InventoryCount): string {
   return `inventory_parts row${count.rows.length === 1 ? "" : "s"} ${count.rows.join("; ")}`;
 }
+
+type ColourBasisText = (part: string, colour: string, listed: number, placed: number) => string;
+
+const COLOUR_BASIS_TEXT: Readonly<Record<ColourBasis, ColourBasisText>> = {
+  "beyond-file": (part, colour, _listed, placed) =>
+    `lists ${part} ${placed} times in ${colour} beyond what the file already has, and in no other colour`,
+  "file-lacks": (part, colour, listed) =>
+    `lists ${part} ×${listed} in ${colour}, the one other colour it lists it in that the file has none in`,
+  "file-lacks-with-enough": (part, colour, listed, placed) =>
+    `lists ${part} ×${listed} in ${colour}, the one colour it lists it in that the file has none in and at least ${placed} of`,
+};
 
 export function isInventoryErratum({ evidence }: OmrErratum): boolean {
   return evidence.kind === "inventory-colour" || evidence.kind === "inventory-part";
@@ -395,10 +437,13 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
       const neverText = `The file has ${use.part} in ${colorName(crosswalk, use.color)} (LDraw ${use.color}, Rebrickable ${rebrickableColor}) ×${use.quantity}, which Rebrickable lists in no set or element`;
       const colour = colourTarget(context, crosswalk);
       if (colour.kind === "found") {
-        const { rebrickable, ldraw, count, onlyColourFileLacks } = colour.target;
-        const basis = onlyColourFileLacks
-          ? `lists ${rebrickablePart} ×${count.quantity} in ${colorName(crosswalk, ldraw)}, the one other colour it lists it in that the file has none in`
-          : `lists ${rebrickablePart} ${use.quantity} times in ${colorName(crosswalk, ldraw)} beyond what the file already has, and in no other colour`;
+        const { rebrickable, ldraw, count } = colour.target;
+        const basis = COLOUR_BASIS_TEXT[colour.target.basis](
+          rebrickablePart,
+          colorName(crosswalk, ldraw),
+          count.quantity,
+          use.quantity,
+        );
         const summary = `${prefix} ${basis}, in ${rowsText(count)}. ${neverText}, so this line takes LDraw ${ldraw}.`;
         for (const { line, text } of use.lines) {
           drafts.push({
@@ -462,4 +507,5 @@ const RELATION_TEXT: Readonly<Record<Relation, string>> = {
   alternate: "alternate in Rebrickable's part relationships",
   "sibling-variant": "sibling variant of the same LDraw assembly",
   "same-components": "LDraw shortcut of the same component parts in other colours",
+  "same-category": "only counterpart in the same Rebrickable part category",
 };
