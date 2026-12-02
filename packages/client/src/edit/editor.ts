@@ -639,6 +639,8 @@ export interface EditorSnapshot
   readonly hoveredTable: string | null;
   readonly tablePress: TablePress | null;
   readonly drawingAisles: boolean;
+  readonly pressedTable: number | null;
+  readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
   readonly fillDraft: FillView | null;
@@ -1728,6 +1730,8 @@ export class Editor implements IEditor, IEditedWorld {
     hoveredTable: null,
     tablePress: null,
     drawingAisles: false,
+    pressedTable: null,
+    tableStoppedAt: null,
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
@@ -5592,6 +5596,8 @@ export class Editor implements IEditor, IEditedWorld {
       hoveredTable: tables?.hoveredTable ?? null,
       tablePress: tables?.press ?? null,
       drawingAisles: tables?.drawingAisles ?? false,
+      pressedTable: tables?.pressedTable ?? null,
+      tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });

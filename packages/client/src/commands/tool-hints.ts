@@ -114,6 +114,15 @@ function tablePressText(press: TablePress | null): string {
   return press === "move" ? "move" : "resize";
 }
 
+function tablePressTarget(press: TablePress | null, table: number | null): string {
+  const text = tablePressText(press);
+  return table === null || text === "draw" ? text : `${text} table ${table}`;
+}
+
+function tableStopText(table: number | null): string | null {
+  return table === null ? null : `stops at table ${table}`;
+}
+
 function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
@@ -781,9 +790,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: "place",
         title: "Drawing tables",
-        detail: null,
+        detail: tableStopText(snapshot.tableStoppedAt),
         hints: [
-          gesture("Drag", tablePressText(snapshot.tablePress)),
+          gesture("Drag", tablePressTarget(snapshot.tablePress, snapshot.pressedTable)),
           key("rotate", "turn table"),
           key("delete", "remove table"),
           key("undo", "undo"),

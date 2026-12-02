@@ -233,6 +233,66 @@ it("draws aisles while armed: one behind the tables flush to their back edge, a 
   });
 });
 
+it("at the corner two tables share, picks the table the pointer is inside and names it, stops either table's corner drag flush at the other instead of growing over it, and stops a table drawn across them flush at their edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(0, DEEP));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return [tool.press, tool.pressedTable];
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, tables: surfaces() };
+  };
+  const GROW = 16 * STUD_LDU;
+
+  const presses = {
+    justInsideTheUpper: pressAt(WIDE - 1, DEEP - 1),
+    justInsideTheLower: pressAt(WIDE - 1, DEEP + 1),
+    onTheSharedCorner: pressAt(WIDE, DEEP),
+  };
+  const upperCorner = drag([WIDE - 1, DEEP - 1], [WIDE + GROW, DEEP + GROW]);
+  const lowerCorner = drag([WIDE - 1, DEEP + 1], [WIDE + GROW, DEEP - GROW]);
+  const drawnAcross = drag([-2 * GROW, DEEP / 2], [WIDE / 2, DEEP]);
+
+  expect({ presses, upperCorner, lowerCorner, drawnAcross }).toEqual({
+    presses: {
+      justInsideTheUpper: ["resize-xz", 1],
+      justInsideTheLower: ["resize-zx", 2],
+      onTheSharedCorner: ["resize-xz", 1],
+    },
+    upperCorner: {
+      stoppedAt: 2,
+      tables: [{ minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP }, table(0, DEEP)],
+    },
+    lowerCorner: {
+      stoppedAt: 1,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+      ],
+    },
+    drawnAcross: {
+      stoppedAt: 1,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+        { minX: -2 * GROW, minZ: DEEP / 2, maxX: 0, maxZ: DEEP },
+      ],
+    },
+  });
+});
+
 const PRESSES: ReadonlyArray<TablePress> = [
   "resize-x",
   "resize-z",

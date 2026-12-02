@@ -34,6 +34,7 @@ interface TableEdges {
 interface TableHandle {
   readonly planId: string;
   readonly id: string;
+  readonly number: number | null;
   readonly rect: LduRect;
   readonly edges: TableEdges;
   readonly typed: boolean;
@@ -45,6 +46,24 @@ interface TableDrag {
   readonly startX: number;
   readonly startZ: number;
   rect: LduRect | null;
+  stoppedAt: number | null;
+}
+
+type GrowingSide = "min" | "max" | null;
+
+interface Growth {
+  readonly x: GrowingSide;
+  readonly z: GrowingSide;
+}
+
+interface Blocker {
+  readonly number: number;
+  readonly rect: LduRect;
+}
+
+interface Stopped {
+  readonly rect: LduRect | null;
+  readonly at: number | null;
 }
 
 const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
@@ -286,6 +305,83 @@ function movedRect(
   return { minX, minZ, maxX, maxZ };
 }
 
+function overlaps(a: LduRect, b: LduRect): boolean {
+  return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
+}
+
+function area(rect: LduRect): number {
+  return (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ);
+}
+
+function retracted(rect: LduRect, axis: Axis, side: GrowingSide, blocker: LduRect): LduRect | null {
+  if (side === null) return null;
+  if (axis === "x") {
+    const pulled =
+      side === "max" ? { ...rect, maxX: blocker.minX } : { ...rect, minX: blocker.maxX };
+    return pulled.maxX > pulled.minX ? pulled : null;
+  }
+  const pulled = side === "max" ? { ...rect, maxZ: blocker.minZ } : { ...rect, minZ: blocker.maxZ };
+  return pulled.maxZ > pulled.minZ ? pulled : null;
+}
+
+function stoppedFlush(
+  from: LduRect,
+  to: LduRect,
+  growth: Growth,
+  blockers: ReadonlyArray<Blocker>,
+): Stopped {
+  const inTheWay = blockers.filter((blocker) => !overlaps(from, blocker.rect));
+  let rect = to;
+  let at: number | null = null;
+  for (;;) {
+    const blocker = inTheWay.find((candidate) => overlaps(rect, candidate.rect));
+    if (!blocker) return { rect, at };
+    const pulled = [
+      retracted(rect, "x", growth.x, blocker.rect),
+      retracted(rect, "z", growth.z, blocker.rect),
+    ].filter((option): option is LduRect => option !== null);
+    const kept = pulled.reduce<LduRect | null>(
+      (best, option) => (best === null || area(option) > area(best) ? option : best),
+      null,
+    );
+    if (kept === null) return { rect: null, at: blocker.number };
+    rect = kept;
+    at = blocker.number;
+  }
+}
+
+function growingSide(
+  dragMin: boolean,
+  dragMax: boolean,
+  keptMin: boolean,
+  keptMax: boolean,
+): GrowingSide {
+  if (dragMax) return keptMin ? "max" : "min";
+  if (dragMin) return keptMax ? "min" : "max";
+  return null;
+}
+
+function resizeGrowth(rect: LduRect, edges: TableEdges, to: LduRect): Growth {
+  return {
+    x: growingSide(edges.minX, edges.maxX, to.minX === rect.minX, to.maxX === rect.maxX),
+    z: growingSide(edges.minZ, edges.maxZ, to.minZ === rect.minZ, to.maxZ === rect.maxZ),
+  };
+}
+
+function drawGrowth(ax: number, az: number, bx: number, bz: number): Growth {
+  return { x: bx >= ax ? "max" : "min", z: bz >= az ? "max" : "min" };
+}
+
+function anchorOf(rect: LduRect, growth: Growth): LduRect {
+  const x = growth.x === "min" ? rect.maxX : rect.minX;
+  const z = growth.z === "min" ? rect.maxZ : rect.minZ;
+  return { minX: x, maxX: x, minZ: z, maxZ: z };
+}
+
+function depthInside(x: number, z: number, rect: LduRect): number {
+  return Math.min(x - rect.minX, rect.maxX - x, z - rect.minZ, rect.maxZ - z);
+}
+
 function pressOf(handle: TableHandle | null): TablePress {
   if (handle === null) return "draw";
   const { edges } = handle;
@@ -456,6 +552,15 @@ export class TableTool {
     return pressOf(this.drag ? this.drag.handle : this.hover);
   }
 
+  get pressedTable(): number | null {
+    if (this.armed) return null;
+    return (this.drag ? this.drag.handle : this.hover)?.number ?? null;
+  }
+
+  get stoppedAt(): number | null {
+    return this.drag?.stoppedAt ?? null;
+  }
+
   get armedTable(): ArmedTable | null {
     return this.armed;
   }
@@ -542,18 +647,23 @@ export class TableTool {
       this.hoverAt(x, z, tolerance);
       return;
     }
-    this.drag = { handle: this.handleAt(x, z, tolerance), startX: x, startZ: z, rect: null };
+    this.drag = {
+      handle: this.handleAt(x, z, tolerance),
+      startX: x,
+      startZ: z,
+      rect: null,
+      stoppedAt: null,
+    };
   }
 
   move(x: number, z: number): boolean {
     if (this.armed) return this.hoverAt(x, z, 0);
     const drag = this.drag;
     if (!drag) return false;
-    const others = this.snapSurfaces(drag.handle?.id ?? null);
-    const rect = drag.handle
-      ? movedRect(drag.handle.rect, drag.handle.edges, x - drag.startX, z - drag.startZ, others)
-      : drawnRect(drag.startX, drag.startZ, x, z, others);
-    if (rect === drag.rect || (rect && drag.rect && sameRect(rect, drag.rect))) return false;
+    const { rect, at } = this.dragged(drag, x, z);
+    const stopChanged = at !== drag.stoppedAt;
+    drag.stoppedAt = at;
+    if (rect === drag.rect || (rect && drag.rect && sameRect(rect, drag.rect))) return stopChanged;
     drag.rect = rect;
     return true;
   }
@@ -625,6 +735,32 @@ export class TableTool {
     return snappedRect(sized, x - sized.maxX / 2, z - sized.maxZ / 2, this.otherSurfaces(null));
   }
 
+  private dragged(drag: TableDrag, x: number, z: number): Stopped {
+    const { handle } = drag;
+    const others = this.snapSurfaces(handle?.id ?? null);
+    const blockers = this.blockers(handle?.id ?? null);
+    if (handle === null) {
+      const drawn = drawnRect(drag.startX, drag.startZ, x, z, others);
+      if (drawn === null) return { rect: null, at: null };
+      const growth = drawGrowth(drag.startX, drag.startZ, x, z);
+      return stoppedFlush(anchorOf(drawn, growth), drawn, growth, blockers);
+    }
+    const dx = x - drag.startX;
+    const dz = z - drag.startZ;
+    const moved = movedRect(handle.rect, handle.edges, dx, dz, others);
+    if (isMove(handle.edges)) return { rect: moved, at: null };
+    const growth = resizeGrowth(handle.rect, handle.edges, moved);
+    const stopped = stoppedFlush(handle.rect, moved, growth, blockers);
+    return stopped.rect === null ? { rect: handle.rect, at: stopped.at } : stopped;
+  }
+
+  private blockers(draggedId: string | null): ReadonlyArray<Blocker> {
+    if (this.aisles) return [];
+    return this.tops()
+      .filter((top) => top.id !== draggedId)
+      .map((top) => ({ number: top.number, rect: top.surface }));
+  }
+
   private otherSurfaces(tableId: string | null): ReadonlyArray<LduRect> {
     return this.tables()
       .filter((table) => table.id !== tableId)
@@ -679,6 +815,7 @@ export class TableTool {
     return this.tops().map((top) => ({
       planId,
       id: top.id,
+      number: top.number,
       rect: top.surface,
       edges: MOVE,
       typed: top.typeId !== undefined,
@@ -693,6 +830,7 @@ export class TableTool {
     return plan.footprint.aisles.map((aisle) => ({
       planId,
       id: aisle.id,
+      number: null,
       rect: mmRectInWorld(plan, aisle.rect),
       edges: MOVE,
       typed: false,
@@ -701,19 +839,26 @@ export class TableTool {
   }
 
   private handleAt(x: number, z: number, tolerance: number): TableHandle | null {
+    const table = this.handleUnder(x, z);
+    if (!table || table.typed) return table;
+    const { rect } = table;
+    const reachX = Math.min(tolerance, (rect.maxX - rect.minX) / HANDLE_SHARE_OF_SIDE);
+    const reachZ = Math.min(tolerance, (rect.maxZ - rect.minZ) / HANDLE_SHARE_OF_SIDE);
+    const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, reachX);
+    const [minZ, maxZ] = nearEdges(z, rect.minZ, rect.maxZ, reachZ);
+    const onEdge = minX || maxX || minZ || maxZ;
+    return { ...table, edges: onEdge ? { minX, maxX, minZ, maxZ } : MOVE };
+  }
+
+  private handleUnder(x: number, z: number): TableHandle | null {
+    let under: TableHandle | null = null;
+    let deepest = 0;
     for (const table of this.aisles ? this.aisleHandles() : this.tables()) {
-      const { rect } = table;
-      const inX = x >= rect.minX && x <= rect.maxX;
-      const inZ = z >= rect.minZ && z <= rect.maxZ;
-      if (!inX || !inZ) continue;
-      if (table.typed) return table;
-      const reachX = Math.min(tolerance, (rect.maxX - rect.minX) / HANDLE_SHARE_OF_SIDE);
-      const reachZ = Math.min(tolerance, (rect.maxZ - rect.minZ) / HANDLE_SHARE_OF_SIDE);
-      const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, reachX);
-      const [minZ, maxZ] = nearEdges(z, rect.minZ, rect.maxZ, reachZ);
-      const onEdge = minX || maxX || minZ || maxZ;
-      return { ...table, edges: onEdge ? { minX, maxX, minZ, maxZ } : MOVE };
+      const depth = depthInside(x, z, table.rect);
+      if (depth < 0 || (under !== null && depth <= deepest)) continue;
+      under = table;
+      deepest = depth;
     }
-    return null;
+    return under;
   }
 }
