@@ -235,11 +235,10 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 
 **Names and the default.**
 - A system is named after its first straight in palette order, or its first piece when it has none, so its id is that piece's bundle id.
-- The track tool's default is the system of the first straight in palette order. `palette.json` lists 74746 before 53401, so that's 9V.
-- Tool labels come from the titles their straight and curve share: "9V track" and "6 Studs Wide track".
+- The track tool draws with a brush (*Track brushes*, below). Its default is the first brush in `palette.json` `trackBrushes` that can draw, 9V, and tool labels are brush names: "9V track" and "RC / Powered Up track".
 
 **32087, a known limitation.** LDraw models the 9V crossing's ends with `s/2865s04.dat` ("9V Sleeper Interlocking End Section"), not the 9V straights' `s/2867as05.dat`. Its face differs from 9V's by 25.96 LDU², and its rail heads are 7 LDU wide against 6.25. So it's a system of its own, named after itself:
-- It has no straight, so it has no kit and no track tool. The library lists it in the plain "Track pieces" group.
+- It has no straight, so it has no kit of its own. Its sets are 9V sets, so it belongs to the 9V brush, and the library lists it under the 9V track tool.
 - Road ramps over it have no measured rail top, because a system's rail top is its straight's.
 - Joins never read a system, so it still joins 9V track in the editor wherever their ends meet exactly.
 
