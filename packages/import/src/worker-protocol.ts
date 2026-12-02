@@ -2,6 +2,12 @@ import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
+import type {
+  BlueBrickBundle,
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
+} from "./bluebrick-layout.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { StudioSource } from "./studio-import.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
@@ -65,6 +71,21 @@ export interface LayoutPartsRequest {
   readonly text: string;
 }
 
+export interface BlueBrickLayoutRequest {
+  readonly kind: "blueBrickLayout";
+  readonly compilerUrl: string;
+  readonly ldrawLibraryUrl?: string;
+  readonly bytes: Uint8Array;
+  readonly bundle: BlueBrickBundle;
+}
+
+export interface BlueBrickPartsRequest {
+  readonly kind: "blueBrickParts";
+  readonly compilerUrl: string;
+  readonly bytes: Uint8Array;
+  readonly targets: ReadonlyArray<BlueBrickPartTarget>;
+}
+
 export interface StudioSourceRequest {
   readonly kind: "studioSource";
   readonly compilerUrl: string;
@@ -81,6 +102,8 @@ export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
+  | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
+  | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "failed"; readonly message: string };
 

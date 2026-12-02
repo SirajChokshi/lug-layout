@@ -7,7 +7,10 @@ import {
   LibraryConnectorStore,
   PlanGlyphCache,
   ShadowMirror,
+  blueBrickLayout,
   studioSource,
+  type BlueBrickLayout,
+  type BlueBrickLayoutRequest,
   type BrickCompiler,
   type FetchFunction,
   type IBakeHelper,
@@ -43,6 +46,7 @@ export interface IImportWorkerService {
   run(request: ImportWorkerRequest, onPlaced?: PlacementListener): Promise<ImportResult>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
+  blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout>;
 }
 
 export type LdrawMirrorFactory = (source: MirrorSource, baseUrl: string | undefined) => LdrawMirror;
@@ -142,6 +146,12 @@ export class ImportWorkerService implements IImportWorkerService {
     const compiler = await this.compilers.load(request.compilerUrl);
     const mirror = this.createMirror(request.input.job.source, request.ldrawLibraryUrl);
     return studioSource(compiler, mirror, request.input);
+  }
+
+  async blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout> {
+    const compiler = await this.compilers.load(request.compilerUrl);
+    const mirror = this.createMirror(request.bundle.source, request.ldrawLibraryUrl);
+    return blueBrickLayout(compiler, mirror, request.bytes, request.bundle);
   }
 
   async run(

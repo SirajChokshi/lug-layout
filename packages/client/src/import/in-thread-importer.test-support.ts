@@ -1,5 +1,7 @@
 import type { IPartBundleLoader } from "@brr/catalog";
 import {
+  blueBrickLayout,
+  blueBrickParts,
   BrickCompiler,
   BundleThenLibraryConnectors,
   LdrawMirror,
@@ -7,6 +9,9 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
+  type BlueBrickLayout,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartTarget,
   type FetchFunction,
   type ImportResult,
   type LayoutPart,
@@ -16,7 +21,7 @@ import {
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readFile } from "node:fs/promises";
-import type { IModelImporter } from "./worker-model-importer.ts";
+import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries = [
@@ -142,6 +147,23 @@ export class InThreadModelImporter implements IModelImporter {
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(await this.compiler("standard"), fileName, text);
+  }
+
+  async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    const bundle = await blueBrickBundle(this.loader);
+    return blueBrickLayout(
+      await this.compiler("standard"),
+      new LdrawMirror(bundle.source, this.mirror),
+      bytes,
+      bundle,
+    );
+  }
+
+  async blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return blueBrickParts(await this.compiler("standard"), bytes, targets);
   }
 
   private async compiler(lod: BundleLod): Promise<BrickCompiler> {
