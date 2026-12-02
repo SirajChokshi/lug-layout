@@ -5,6 +5,13 @@ import {
   MateReport,
   ModelConnectors,
   ProposalProgress,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   SnapMating,
   SnapShapes,
   SparseConnectorFinder,
@@ -40,6 +47,21 @@ const MIN_PAUSES = 200;
 const DIFFERENCES_SHOWN = 5;
 const SLOT_BUDGETS = [1, 3, 17] as const;
 const NO_BUDGET = Number.MAX_SAFE_INTEGER;
+const SUBSET_REACH_SIXTEENTHS = 2_000;
+const MIN_SUBSET_QUERIES = 300;
+const SIXTEENTHS_PER_LDU = 16;
+const PLATE_SIXTEENTHS = 128;
+
+function aroundPose(pose: LatticePose, reach: number): Float64Array {
+  const region = new Float64Array(REGION_FLOATS);
+  region[REGION_MIN_X] = pose.x * SIXTEENTHS_PER_LDU - reach;
+  region[REGION_MAX_X] = pose.x * SIXTEENTHS_PER_LDU + reach;
+  region[REGION_MIN_Y] = pose.yPlates * PLATE_SIXTEENTHS - reach;
+  region[REGION_MAX_Y] = pose.yPlates * PLATE_SIXTEENTHS + reach;
+  region[REGION_MIN_Z] = pose.z * SIXTEENTHS_PER_LDU - reach;
+  region[REGION_MAX_Z] = pose.z * SIXTEENTHS_PER_LDU + reach;
+  return region;
+}
 
 interface Placed {
   readonly model: ModelConnectors;
@@ -167,7 +189,7 @@ class Twins {
 
 describe("the brick-layout sparse finder against the TypeScript sparse connector finder", () => {
   it(
-    "counts, reports the same mates and engagements, joins the same parts and proposes the same poses, whole or in slices, over random edits of official parts and models built from them",
+    "counts, reports the same mates and engagements, joins the same parts and proposes the same poses, whole or in slices, over random edits of official parts and models built from them and transient subsets of them",
     async () => {
       const kernel = await layoutKernelOf(
         new WebAssembly.Module(await engineModuleBytes("layout")),
@@ -175,6 +197,7 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
       let engaged = 0;
       let joins = 0;
       let pauses = 0;
+      let subsetQueries = 0;
       const differences: string[] = [];
       for (const seed of SEEDS) {
         const random = seeded(seed);
@@ -219,8 +242,17 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
             for (let q = 0; q < QUERIES_PER_STEP; q++) {
               const owner = pick(random, owners);
               const around = placed.get(owner)?.pose ?? freshPose(random);
-              const model = pick(random, models);
+              const whole = pick(random, models);
               const pose = nearby(random, around);
+              const subset = random() < 0.3;
+              const model = subset
+                ? whole.reaching(
+                    mating.shapes,
+                    pose,
+                    aroundPose(pose, between(random, 0, SUBSET_REACH_SIXTEENTHS)),
+                  )
+                : whole;
+              if (subset && model.transient) subsetQueries++;
               twins.query(model, pose, [owner, between(random, 0, 4)]);
             }
             const around = placed.get(pick(random, owners))?.pose ?? freshPose(random);
@@ -245,6 +277,7 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
       expect(engaged).toBeGreaterThan(MIN_ENGAGED_ROWS);
       expect(joins).toBeGreaterThan(MIN_JOINS);
       expect(pauses).toBeGreaterThan(MIN_PAUSES);
+      expect(subsetQueries).toBeGreaterThan(MIN_SUBSET_QUERIES);
     },
     PARITY_TIMEOUT_MS,
   );

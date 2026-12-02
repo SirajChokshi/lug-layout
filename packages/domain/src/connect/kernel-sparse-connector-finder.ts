@@ -69,6 +69,9 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
   private sentPairs: Int32Array | null = null;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
+  private transientModel: ModelConnectors | null = null;
+  private transientKey = 0;
+  private loadWords = new Uint32Array(0);
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -234,6 +237,20 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
 
   private keyOf(model: ModelConnectors): number {
     if (model === this.lastModel) return this.lastKey;
+    const key = model.transient ? this.transientKeyOf(model) : this.keptKeyOf(model);
+    this.lastModel = model;
+    this.lastKey = key;
+    return key;
+  }
+
+  private scratch(length: number): Uint32Array {
+    if (this.loadWords.length < length) {
+      this.loadWords = new Uint32Array(Math.max(length, this.loadWords.length * 2));
+    }
+    return this.loadWords.subarray(0, length);
+  }
+
+  private keptKeyOf(model: ModelConnectors): number {
     let key = this.keys.get(model);
     if (key === undefined) {
       key = this.nextKey++;
@@ -241,8 +258,16 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
       this.keys.set(model, key);
       this.released.register(model, key);
     }
-    this.lastModel = model;
-    this.lastKey = key;
+    return key;
+  }
+
+  private transientKeyOf(model: ModelConnectors): number {
+    if (model === this.transientModel) return this.transientKey;
+    if (this.transientModel !== null) this.kernel.sparseUnload(this.finder, this.transientKey);
+    const key = this.nextKey++;
+    this.load(model, key);
+    this.transientModel = model;
+    this.transientKey = key;
     return key;
   }
 
@@ -253,7 +278,7 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
       this.sentPairs = this.classes.pairStart;
     }
     const instances = model.instanceStart.length - 1;
-    const words = new Uint32Array(model.count * CONNECTOR_WORDS + instances + 1);
+    const words = this.scratch(model.count * CONNECTOR_WORDS + instances + 1);
     for (let i = 0; i < model.count; i++) {
       const at = i * CONNECTOR_WORDS;
       const o = i * VECTOR_FLOATS;
