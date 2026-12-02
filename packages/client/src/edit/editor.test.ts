@@ -4736,7 +4736,7 @@ async function besideMyRoadAmongGrass() {
   return started;
 }
 
-it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off leaves it at the cursor, and a cursor on the user's road rests it free on that baseplate's stud tops one plate up", async () => {
+it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, or a cursor on the user's road, leaves it refused at the cursor", async () => {
   const { editor, backend, frame } = await besideMyRoadAmongGrass();
   const hovered = [];
   for (const [x, z] of OFF_THE_GRID_IN_THE_GAP) {
@@ -4750,7 +4750,6 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   };
   editor.undo(0);
   const onMyRoad = await settledAt(editor, backend, frame, ...ON_MY_ROAD);
-  const onMyRoadPlates = editor.snapshot().hover?.placement?.pose.yPlates ?? null;
   const [offX = 0, offZ = 0] = OFF_THE_GRID_IN_THE_GAP[0] ?? [];
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
@@ -4760,15 +4759,14 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
-  expect({ hovered, clicked, onMyRoad, onMyRoadPlates, snapOff }).toEqual({
+  expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
     hovered: OFF_THE_GRID_IN_THE_GAP.map(() => ({ pose: [...THE_GAP], snap: "snapped" })),
     clicked: {
       placed: [GAP_ON_THE_GRID],
       refusedClicks: 0,
       roads: expect.objectContaining({ joinedCells: 32, mismatchedCells: 0, overlaps: 0 }),
     },
-    onMyRoad: { pose: [...ON_MY_ROAD], snap: "free" },
-    onMyRoadPlates: 1,
+    onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
     snapOff: { pose: [offX, offZ], snap: null },
   });
   expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
@@ -4833,30 +4831,11 @@ it("reads a road plate held over a placed road plate of another thickness as ref
 }, 120_000);
 
 it.each([
-  {
-    held: "ldraw:44336p04@72",
-    contract:
-      "hover and click, which take their height from the cursor, rest it on the baseplate's stud tops one plate up as they would offer a lift, while fill and move keep its own height, where its road would rest in the baseplate's road cells, and stay refused",
-    expected: {
-      hovered: true,
-      clicked: ["y0", "y1"],
-      filled: 1,
-      moved: [320, 1600],
-    },
-  },
-  {
-    held: "ldraw:69958@72",
-    contract: "click, fill and move agree: it stacks above the baseplate's road cells",
-    expected: {
-      hovered: true,
-      clicked: ["y0", "y0"],
-      filled: 2,
-      moved: [320, 320],
-    },
-  },
+  { held: "ldraw:44336p04@72", refused: true },
+  { held: "ldraw:69958@72", refused: false },
 ] as const)(
-  "with $held held over a road baseplate, $contract",
-  async ({ held, expected }) => {
+  "with $held held over a road baseplate, click, fill and move agree: refused when its road would rest in the baseplate's road cells at the same height, accepted when it stacks above them",
+  async ({ held, refused }) => {
     const baseplate = "ldraw:44336p04@72";
     const withBaseplate = async () => {
       const started = await startEditor([]);
@@ -4865,7 +4844,7 @@ it.each([
     };
 
     const clicking = await withBaseplate();
-    await placer(clicking.editor, clicking.backend)(held, 320, 320);
+    const clicked = await placer(clicking.editor, clicking.backend)(held, 320, 320);
 
     const hovering = await withBaseplate();
     await chosen(hovering.editor, held);
@@ -4887,10 +4866,14 @@ it.each([
 
     expect({
       hovered,
-      clicked: posesOf(clicking.editor).map((pose) => pose.slice(pose.lastIndexOf(" ") + 1)),
+      clicked: clicked.placements,
       filled: filling.editor.snapshot().placements,
       moved: placedXs(moving.editor),
-    }).toEqual(expected);
+    }).toEqual(
+      refused
+        ? { hovered: false, clicked: 1, filled: 1, moved: [320, 1600] }
+        : { hovered: true, clicked: 2, filled: 2, moved: [320, 320] },
+    );
   },
   120_000,
 );
@@ -7217,17 +7200,24 @@ function posesOf(editor: IEditor) {
     .toSorted();
 }
 
+const OVERLAP_REFUSED = {
+  outcome: {
+    placements: 1,
+    refusedClicks: 1,
+    reason: expect.stringContaining(`${OVERLAP} Baseplate 32 x 32 in 3811 Baseplate 32 x 32`),
+  },
+  ghostRefusal: expect.stringContaining(OVERLAP),
+  ghostTone: "refused",
+  hint: {
+    tone: "warn",
+    detail: expect.stringContaining("overlaps Baseplate 32 x 32 in 3811 Baseplate 32 x 32"),
+  },
+};
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
   hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
-};
-const LANDS_ON_THE_3811_STUD_TOPS = {
-  outcome: { placements: 2, refusedClicks: 0, reason: null },
-  ghostRefusal: null,
-  ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0° · Lands 1 plate up" },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
@@ -7249,13 +7239,13 @@ it.each([
     name: "a second 3811 five studs over the first",
     held: BASEPLATE,
     at: [100, 0],
-    expected: LANDS_ON_THE_3811_STUD_TOPS,
+    expected: OVERLAP_REFUSED,
   },
   {
     name: "a road plate across a 3811",
     held: "ldraw:44336p04@72",
     at: [320, 0],
-    expected: LANDS_ON_THE_3811_STUD_TOPS,
+    expected: OVERLAP_REFUSED,
   },
   {
     name: "a custom terrain module over a 3811",
@@ -7345,17 +7335,10 @@ it("A switches to precise placement and back, the hold override flips the mode w
   });
 }, 120_000);
 
-const MY_BIG_TILE = "my-big-tile.ldr";
-
 it("settles the ghost to neutral after a click's drop until the pointer leaves the cell, a click there is refused or the mode changes, never after a redo, while the hover keeps the solver's verdict", async () => {
-  const { editor, backend, frame } = await startImportingEditor();
-  const tile = await importUserFile(
-    editor,
-    MY_BIG_TILE,
-    userRoadFile(MY_BIG_TILE, ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 90498.dat"]),
-  );
+  const { editor, backend, frame } = await startEditor([]);
   const place = placer(editor, backend);
-  await place(tile, 0, 0);
+  await place(BASEPLATE, 0, 0);
   const shown = () => ({
     accepted: editor.snapshot().hover?.placement?.accepted ?? null,
     ghost: backend.verdict?.tone ?? null,
@@ -7376,7 +7359,7 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
   const undone = shown();
   editor.redo(0);
   const redone = shown();
-  await place(tile, 640, 0);
+  await place(BASEPLATE, 640, 0);
   const droppedBeside = shown();
   editor.setPlacementModeOverride(true);
   const heldPrecise = shown();
@@ -7393,7 +7376,7 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
     heldPrecise,
   }).toEqual({
     dropped: { accepted: false, ghost: null, hint: "place" },
-    droppedSaid: expect.stringMatching(/^Placed .*my-big-tile/u),
+    droppedSaid: expect.stringMatching(/^Placed .*3811/u),
     sameCell: { accepted: false, ghost: null, hint: "place" },
     clickedAgain: { accepted: false, ghost: "refused", hint: "warn" },
     moved: { accepted: false, ghost: "refused", hint: "warn" },
@@ -7463,15 +7446,15 @@ async function heldOverA3811(model: string, userModels: ReadonlyArray<string>) {
   return { editor, held, place };
 }
 
-it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, rests on a 3811's stud tops one plate up when held across it, and is taken flush beside it in the baseplate layer", async () => {
+it("a user's model of a 3811 beside a road baseplate, plates with nothing on them, lies in the baseplate layer: refused across a 3811 and taken flush beside it", async () => {
   const { editor, held, place } = await heldOverA3811("baseplate-row", ["baseplate-row"]);
   const across = await place(held, 0, 0);
   const beside = await place(held, 640, 0);
 
   expect({ across, placements: beside.placements, poses: posesOf(editor) }).toEqual({
-    across: { placements: 2, refusedClicks: 0, reason: null },
-    placements: 3,
-    poses: [`${BASEPLATE} 0,0 y0`, `${held} 0,0 y1`, `${held} 640,0 y0`],
+    across: OVERLAP_REFUSED.outcome,
+    placements: 2,
+    poses: [`${BASEPLATE} 0,0 y0`, `${held} 640,0 y0`],
   });
 }, 120_000);
 
@@ -11992,7 +11975,7 @@ const MY_SINGLE_BASEPLATE = new URL(
   import.meta.url,
 );
 
-it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 16 plates' studs as a laid curve lies on a baseplate's, and rests a user's single-3811 file and a Green Grocer on a user's module's stud tops, offered and placed at 5 plates, while the Green Grocer held over that single 3811 on the table still lifts it", async () => {
+it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 16 plates' studs as a laid curve lies on a baseplate's, and refuses a user's single-3811 file and a Green Grocer held over a user's module at 4 plates, since their flat undersides would only lie on its stud tops, while the Green Grocer held over that single 3811 on the table still lifts it", async () => {
   const { editor, backend, container, catalog, frame } = await startEditor(
     [GREEN_GROCER.slice(4)],
     new BundleDirectoryFetcher(),
@@ -12072,13 +12055,13 @@ it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 1
   expect({ modules, baseplate, grocer, lift }).toEqual({
     modules: [],
     baseplate: {
-      offered: { accepted: true, yPlates: 5 },
-      placed: [`${single} 1600,0 y5`],
+      offered: { accepted: false, yPlates: 4 },
+      placed: [],
       notHeld: [],
     },
     grocer: {
-      offered: { accepted: true, yPlates: 5 },
-      placed: ["omr:10185-1 1600,0 y5"],
+      offered: { accepted: false, yPlates: 4 },
+      placed: [],
       notHeld: [],
     },
     lift: {
@@ -12107,7 +12090,7 @@ const MY_BASEPLATE_WITH_A_BRICK = [
   "",
 ].join("\n");
 
-it("never counts the studs of a model a lift sets aside as support: a user's baseplate with a brick, held where a user's stepped plate's raised corner is in the way, rests one plate up on that corner's studs instead of lifting the plate and floating", async () => {
+it("never counts the studs of a model a lift sets aside as support: a user's baseplate with a brick, held where a user's stepped plate's raised corner is in the way, is refused rather than lifting the plate and floating", async () => {
   const { editor, backend, container, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -12159,9 +12142,92 @@ it("never counts the studs of a model a lift sets aside as support: a user's bas
       .filter((issue) => issue.rule === "unsupported")
       .map((issue) => issue.message),
   }).toEqual({
-    offered: { accepted: true, yPlates: 3, lifts: 0 },
-    placed: [`${held} -100,100 y3`, `${stepped} 0,0 y0`].toSorted(),
+    offered: { accepted: false, yPlates: 2, lifts: 0 },
+    placed: [`${stepped} 0,0 y0`],
     notHeld: [],
+  });
+}, 120_000);
+
+const BASEPLATE_OVERLAP =
+  "my-single-baseplate.ldr overlaps Baseplate 32 x 32 in my-single-baseplate.ldr";
+const MY_SIXTEEN_PLATE = [
+  "0 My sixteen plate",
+  "0 Name: my-sixteen-plate.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat",
+  "",
+].join("\n");
+
+it("offers a user's own 16 × 16 plate held over another one plate up, where its anti-studs seat on that plate's studs, and refuses a user's own baseplate held over another at the same height, where its flat underside would only lie on the stud tops, in assist and precise mode alike", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plate = await importUserFile(
+    editor,
+    "my-sixteen-plate.ldr",
+    new TextEncoder().encode(MY_SIXTEEN_PLATE),
+  );
+  const baseplate = await importUserFile(
+    editor,
+    "my-single-baseplate.ldr",
+    await readFile(MY_SINGLE_BASEPLATE),
+  );
+  const place = placer(editor, backend);
+  await place(plate, 0, 0);
+  await place(baseplate, 1280, 0);
+  editor.chooseItem(null);
+  const heldOver = async (item: string, x: number, mode: "assist" | "precise") => {
+    editor.setPlacementMode(mode);
+    await chosen(editor, item);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    const before = posesOf(editor);
+    const refusedBefore = editor.snapshot().refusedClicks;
+    editor.click(0, 0, 0);
+    const after = posesOf(editor);
+    const refused = editor.snapshot().refusedClicks > refusedBefore;
+    if (after.length > before.length) editor.undo(0);
+    editor.chooseItem(null);
+    return {
+      offered: { accepted: placement?.accepted, yPlates: placement?.pose.yPlates },
+      placed: after.filter((pose) => !before.includes(pose)),
+      refused: refused ? (editor.snapshot().lastRefusal?.reason ?? null) : null,
+    };
+  };
+
+  expect({
+    plateOverPlate: await heldOver(plate, 0, "assist"),
+    baseplateOverBaseplate: await heldOver(baseplate, 1280, "assist"),
+    baseplateOverBaseplatePrecise: await heldOver(baseplate, 1280, "precise"),
+  }).toEqual({
+    plateOverPlate: {
+      offered: { accepted: true, yPlates: 1 },
+      placed: [`${plate} 0,0 y1`],
+      refused: null,
+    },
+    baseplateOverBaseplate: {
+      offered: { accepted: false, yPlates: 0 },
+      placed: [],
+      refused: BASEPLATE_OVERLAP,
+    },
+    baseplateOverBaseplatePrecise: {
+      offered: { accepted: false, yPlates: 0 },
+      placed: [],
+      refused: BASEPLATE_OVERLAP,
+    },
   });
 }, 120_000);
 

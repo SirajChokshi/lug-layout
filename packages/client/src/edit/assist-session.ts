@@ -381,10 +381,11 @@ export class AssistSession {
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
     const resting =
+      mode === "assist" &&
       !choice.accepted &&
       stage !== "provisional" &&
       !(offer?.applies ?? false) &&
-      this.restsOnStudTops(connected);
+      this.seatsOnePlateUp(connected);
     const rest = this.restChoice;
     const pose =
       offer && lifting
@@ -428,8 +429,8 @@ export class AssistSession {
     this.lastPublishMs = performance.now() - startedMs;
   }
 
-  private restsOnStudTops({ model, volumes, boxes, technic, studs }: Connected): boolean {
-    return this.search.restOnStudTops(
+  private seatsOnePlateUp({ model, volumes, boxes, technic, studs }: Connected): boolean {
+    return this.search.seatOnePlateUp(
       model,
       volumes,
       boxes,

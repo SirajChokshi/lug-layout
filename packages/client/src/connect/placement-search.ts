@@ -3,6 +3,7 @@ import {
   AXIS_NEG_Y,
   AXIS_POS_Y,
   CELL_BOX_INTS,
+  GENDER_FEMALE,
   CandidatePoses,
   HEIGHT_BOX_INTS,
   MateReport,
@@ -174,7 +175,7 @@ export interface IPlacementSearch {
   overlapOf(placement: number): number;
   standsOnTable(placement: number, tableYPlates: number): boolean;
   restsOnStudTops(placement: number): boolean;
-  restOnStudTops(
+  seatOnePlateUp(
     model: ModelConnectors,
     volumes: FrozenVolumes,
     boxes: PartBoxes,
@@ -748,11 +749,10 @@ export class PlacementSearch implements IPlacementSearch {
       copyHit(this.hit, out.overlap);
       return;
     }
-    out.accepted =
-      out.votes > 0 || pose.yPlates === tableYPlates || this.restsOnTops(volumes, pose);
+    out.accepted = out.votes > 0 || pose.yPlates === tableYPlates;
   }
 
-  restOnStudTops(
+  seatOnePlateUp(
     model: ModelConnectors,
     volumes: FrozenVolumes,
     boxes: PartBoxes,
@@ -767,14 +767,23 @@ export class PlacementSearch implements IPlacementSearch {
     lifted.yPlates = window.yPlates + ONE_PLATE_UP;
     lifted.rot = window.rot;
     out.accepted =
-      this.restsOnTops(volumes, lifted) &&
-      !this.blocked(model, volumes, boxes, technic, studs, lifted, false, false);
+      this.seatsOnStuds(model, lifted) &&
+      !this.blocked(model, volumes, boxes, technic, studs, lifted, true, false);
     this.chooseAt(out, lifted, out.accepted ? this.solver.votes(model, lifted) : 0);
     return out.accepted;
   }
 
-  private restsOnTops(volumes: FrozenVolumes, pose: LatticePose): boolean {
-    return this.studClearance.restsOnTops(volumes.underside, pose, this.bystands);
+  private seatsOnStuds(model: ModelConnectors, pose: LatticePose): boolean {
+    const report = this.report;
+    this.solver.evaluate(model, pose, report);
+    for (let k = 0; k < report.count; k++) {
+      if (report.family[k] === TRACK_FAMILY) continue;
+      const connector = report.connector[k] ?? 0;
+      if (model.axis[connector] === AXIS_NEG_Y && model.gender[connector] === GENDER_FEMALE) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private prepareMemo(model: ModelConnectors, count: number): void {
