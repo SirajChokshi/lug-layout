@@ -179,6 +179,10 @@ export class ConnectionSolver {
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.remove(model, pose, owner);
   }
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    for (let f = 0; f < this.finders.length; f++) this.finders[f]?.pinModels(models);
+  }
+
   clear(): void {
     this.withdrawal.take();
     this.withdrawal.releaseModels();
