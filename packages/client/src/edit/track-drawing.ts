@@ -57,6 +57,7 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
+  prepareInsertions,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -1583,6 +1584,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   setSmart(on: boolean): void {
+    if (on && !this.smartOn) prepareInsertions(this.graph, this.combined);
     this.smartOn = on;
   }
 
@@ -3843,6 +3845,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
+    if (this.smartOn) prepareInsertions(this.graph, this.combined);
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];

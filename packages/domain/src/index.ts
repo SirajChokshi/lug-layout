@@ -180,6 +180,7 @@ export {
 export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
+  prepareInsertions,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
