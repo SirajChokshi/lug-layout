@@ -3,7 +3,6 @@ import {
   ENGAGEMENT_FLOATS,
   KernelSparseConnectorFinder,
   MateReport,
-  ModelConnectors,
   ProposalProgress,
   REGION_FLOATS,
   REGION_MAX_X,
@@ -16,6 +15,7 @@ import {
   SnapShapes,
   SparseConnectorFinder,
   type LatticePose,
+  type ModelConnectors,
   type PartNamingFinder,
   type SnapWindow,
 } from "@brr/domain";

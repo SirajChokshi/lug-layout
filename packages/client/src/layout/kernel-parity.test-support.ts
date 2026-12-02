@@ -1,12 +1,12 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
-  CandidatePoses,
   ConnectorTable,
-  MateReport,
   ModelConnectors,
-  SnapMating,
-  SnapShapes,
+  type CandidatePoses,
   type LatticePose,
+  type MateReport,
+  type SnapMating,
+  type SnapShapes,
 } from "@brr/domain";
 import { Container } from "inversify";
 import { mainThreadModules } from "../client.module.ts";

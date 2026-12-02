@@ -3,11 +3,11 @@ import {
   KernelLatticeStudFinder,
   LatticeStudFinder,
   MateReport,
-  ModelConnectors,
   ProposalProgress,
   SnapMating,
   SnapShapes,
   type LatticePose,
+  type ModelConnectors,
   type PlacementNamingFinder,
   type SnapWindow,
 } from "@brr/domain";
