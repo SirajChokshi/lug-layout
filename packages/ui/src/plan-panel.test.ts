@@ -54,6 +54,10 @@ function inGroup(group: string, role: string, name: string): boolean {
   return within(screen.getByRole("group", { name: group })).queryByRole(role, { name }) !== null;
 }
 
+function shownFields(role: string, name: string): number {
+  return screen.queryAllByRole(role, { name }).length;
+}
+
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
   render(
     createElement(PlanPanel, {
@@ -291,4 +295,31 @@ it("names the plan picker that appears once there are two plans", () => {
       (option) => option.textContent,
     ),
   ).toEqual(plans.plans().map((plan) => plan.name));
+});
+
+it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 open, and opens a folded one on demand", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const rect = { x: 0, z: 0, width: 400, depth: 400 };
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, { name: `Table ${i + 2}`, rect, heightMm: 750 });
+    plans.addVenueItem(planId, "aisles", { name: `Aisle ${i + 1}`, rect, side: "crew" });
+  }
+  renderPanel(container);
+  const folded = {
+    widths: shownFields("spinbutton", "Width in studs"),
+    aisles: shownFields("combobox", "Side"),
+  };
+  fireEvent.click(screen.getByText("9 tables"));
+
+  expect({
+    summaries: Array.from(document.querySelectorAll(".plan-items > summary"), (s) => s.textContent),
+    folded,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({
+    summaries: ["9 tables", "8 aisles"],
+    folded: { widths: 0, aisles: 8 },
+    opened: 9,
+  });
 });
