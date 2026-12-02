@@ -7870,7 +7870,7 @@ async function heldSearchInputs(container: Container, item: string) {
   };
 }
 
-it("while a plan check withdraws the only placed module whose empty holes line up with the held one, the search counts no bridge to it, and counts it again afterwards", async () => {
+it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
   const { editor, backend, container } = await startPinEditor();
   const module = await importUserFile(
     editor,
@@ -7879,26 +7879,36 @@ it("while a plan check withdraws the only placed module whose empty holes line u
   );
   await placer(editor, backend)(module, 0, 0);
   const search = container.get(PLACEMENT_SEARCH);
-  const holes = container.get(HOLE_PINS);
-  await holes.start();
-  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), module);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
-  const model = search.model(loaded.tables, placeable.partTransforms, []);
-  const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
-  const poses = Int32Array.of(beside.x, beside.z, beside.yPlates, beside.rot);
+  await container.get(HOLE_PINS).start();
   const neighbour = onlyPlacement(search);
-  const counted = () => ({
-    count: holes.count(model, beside, null),
-    poses: Array.from(holes.countPoses(model, poses, null) ?? []),
-  });
-  const before = counted();
-  const during = search.withdrawn(new Set([neighbour]), counted);
-  const after = counted();
+  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
+  const verdictBeside = () => {
+    const choice = placementChoice();
+    search.check(model, volumes, boxes, technic, studs, beside, RESTS_ON_TABLE_Y_PLATES, choice);
+    return searchVerdict(choice);
+  };
+  const before = verdictBeside();
+  const during = search.withdrawn(new Set([neighbour]), verdictBeside);
+  const after = verdictBeside();
+  const thrown = (() => {
+    try {
+      return search.withdrawn(new Set([neighbour]), () => {
+        verdictBeside();
+        throw new RangeError("the plan check stopped");
+      });
+    } catch (error) {
+      return error instanceof RangeError ? error.message : String(error);
+    }
+  })();
+  const afterThrow = verdictBeside();
 
-  expect({ before, during, after }).toEqual({
-    before: { count: 6, poses: [6] },
-    during: { count: 0, poses: [0] },
-    after: { count: 6, poses: [6] },
+  expect({ before, during, after, thrown, afterThrow }).toEqual({
+    before: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
+    during: { pose: [640, 0, 0, 0], votes: 0, accepted: true },
+    after: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
+    thrown: "the plan check stopped",
+    afterThrow: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
   });
 });
 
