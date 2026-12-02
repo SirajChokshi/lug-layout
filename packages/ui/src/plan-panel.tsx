@@ -34,7 +34,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -52,7 +52,6 @@ function CommitInput<T>({
   maxLength,
   className,
   ariaLabel,
-  inputRef,
   parse,
   onCommit,
 }: {
@@ -63,7 +62,6 @@ function CommitInput<T>({
   readonly maxLength?: number;
   readonly className?: string;
   readonly ariaLabel?: string;
-  readonly inputRef?: Ref<HTMLInputElement>;
   readonly parse: (text: string) => T | null;
   readonly onCommit: (parsed: T) => void;
 }) {
@@ -86,7 +84,6 @@ function CommitInput<T>({
   };
   return (
     <input
-      ref={inputRef}
       type={type}
       step={step}
       maxLength={maxLength}
@@ -985,7 +982,6 @@ function ActivePlan({
   plan,
   readOnly,
   armedType,
-  nameField,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -998,7 +994,6 @@ function ActivePlan({
   readonly plan: PlanRegion;
   readonly readOnly: boolean;
   readonly armedType: number | null;
-  readonly nameField: Ref<HTMLInputElement>;
 }) {
   return (
     <>
@@ -1009,7 +1004,6 @@ function ActivePlan({
           className="plan-name"
           name="plan-name"
           ariaLabel="Plan name"
-          inputRef={nameField}
           value={plan.name}
           maxLength={editor.worldNameMaxLength}
           parse={namedText}
@@ -1167,12 +1161,12 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
-  const nameField = useRef<HTMLInputElement>(null);
-  const nameToFocus = useRef<string | null>(null);
+  const heading = useRef<HTMLElement>(null);
+  const headingToFocus = useRef<string | null>(null);
   useEffect(() => {
-    if (nameToFocus.current === null || nameToFocus.current !== activeId) return;
-    nameToFocus.current = null;
-    nameField.current?.focus();
+    if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
+    headingToFocus.current = null;
+    heading.current?.focus();
   });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
@@ -1186,7 +1180,7 @@ export function PlanPanel({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={heading}>
         <h2>Plan</h2>
         <span className="plan-glance">{planGlance(active, plans)}</span>
       </summary>
@@ -1215,7 +1209,6 @@ export function PlanPanel({
           plan={active}
           readOnly={readOnly}
           armedType={armedType}
-          nameField={nameField}
         />
       ) : (
         <>
@@ -1239,7 +1232,7 @@ export function PlanPanel({
           camera={camera}
           plans={plans}
           onMade={(planId) => {
-            nameToFocus.current = planId;
+            headingToFocus.current = planId;
           }}
         />
       </PlanEdits>
