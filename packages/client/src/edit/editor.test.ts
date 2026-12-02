@@ -156,6 +156,7 @@ import {
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
+  SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
   TRAIN_PLAY,
@@ -197,6 +198,7 @@ import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -5415,6 +5417,119 @@ const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
+const NINE_VOLT_CROSSING = "ldraw:32087";
+const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
+
+class MemorySmartTrackStore implements ISmartTrackStore {
+  readonly saved: boolean[] = [];
+
+  constructor(private on: boolean) {}
+
+  load(): boolean {
+    return this.on;
+  }
+
+  save(on: boolean): void {
+    this.on = on;
+    this.saved.push(on);
+  }
+}
+
+function laidRefs(editor: IEditor): ReadonlyArray<string> {
+  return editor.dump().laidTrack.map((piece) => piece.ref);
+}
+
+it("with Smart track on, a stroke across laid track lays the catalog crossing in place of the straight it fits as one undo step, and once S turns it off for good the same stroke stops short as before", async () => {
+  const store = new MemorySmartTrackStore(true);
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  const line = layoutState(editor);
+  const smartBefore = editor.snapshot().track?.smart;
+  dragTrack(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 40 * STUD]);
+  const crossed = laidRefs(editor);
+  const crossedTrack = editor.snapshot().track;
+  const label = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  const undone = layoutState(editor);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const smartAfter = editor.snapshot().track?.smart;
+  dragTrack(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 40 * STUD]);
+  const plain = laidRefs(editor);
+
+  expect(line.laidTrack.map((piece) => piece.ref)).toEqual(Array(8).fill(NINE_VOLT_STRAIGHT));
+  expect(smartBefore).toBe(true);
+  expect(crossed.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(crossed.filter((ref) => ref === NINE_VOLT_STRAIGHT).length).toBeGreaterThan(7);
+  expect(crossedTrack).toMatchObject({ openEnds: 4, coincidentEndIssues: 0, lastCommit: "laid" });
+  expect(crossedTrack?.joins).toBe(crossed.length - 1);
+  expect(label).toBe(`lay ${crossed.length - 7} pieces in place of 1`);
+  expect(undone).toEqual(line);
+  expect({ smartAfter, saved: store.saved }).toEqual({ smartAfter: false, saved: [false] });
+  expect(plain).not.toContain(NINE_VOLT_CROSSING);
+  expect(editor.snapshot().track).toMatchObject({
+    lastCommit: "laid",
+    lastBlock: { kind: "track" },
+    lastNoFit: false,
+  });
+}, 120_000);
+
+it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(
+    editor,
+    backend,
+    [west.xLdu + 40 * STUD, west.zLdu - 24 * STUD],
+    [west.xLdu + 40 * STUD, west.zLdu + 24 * STUD],
+  );
+  const acrossYard = { laid: laidRefs(editor), track: editor.snapshot().track };
+  editor.undo(0);
+  dragTrack(
+    editor,
+    backend,
+    [west.xLdu - 40 * STUD, west.zLdu - 40 * STUD],
+    [west.xLdu - 40 * STUD, west.zLdu + 40 * STUD],
+  );
+  const before = editor.snapshot().track;
+  dragTrack(editor, backend, [west.xLdu, west.zLdu], [west.xLdu - 80 * STUD, west.zLdu]);
+  const after = editor.snapshot().track;
+  const laid = laidRefs(editor);
+
+  expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
+  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(after?.coincidentEndIssues).toBe(0);
+  expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
+    after && before ? after.pieces - before.pieces + 1 : -1,
+  );
+}, 240_000);
 
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
@@ -12604,10 +12719,15 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   expect(onto.reason).toMatch(/69958 .* would cross the track laid there$/u);
 }, 120_000);
 
-it("stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece or the model dropped onto track, and lays a run that joins an open end", async () => {
-  const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
-    USER_BRICK,
-  ]);
+it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece or the model dropped onto track, and lays a run that joins an open end", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
+    },
+  );
   const brick = `omr:${USER_BRICK}`;
   await loadCatalogItem(catalog, brick);
   const place = placer(editor, backend);
@@ -13503,7 +13623,8 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(listedAfterHeld).toHaveLength(marked + 2);
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
-    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
+    stopDetail:
+      "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
@@ -16013,8 +16134,11 @@ function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlac
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);
-    if (!system) throw new Error(`no rail top for ${piece.system}`);
-    return { outline: piece.outline, bedLdu: piece.bedLdu, railTopLdu: system.railTopLdu };
+    return {
+      outline: piece.outline,
+      bedLdu: piece.bedLdu,
+      railTopLdu: system?.railTopLdu ?? Number.NaN,
+    };
   });
   const expected =
     roads.length === 0 || pieces.length === 0
