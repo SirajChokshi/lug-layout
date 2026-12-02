@@ -1,0 +1,24 @@
+name: Record input-key pass
+description: Saves main's marker for one CI pass under the exact input key input-key-pass computed. Call it only from runs on main, after every step the pass gates has passed.
+inputs:
+  name:
+    description: The pass, one of PASS_NAMES in tools/asset-pipeline/src/ci/pass-key.ts
+    required: true
+  key:
+    description: The marker's cache key, from input-key-pass
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        KEY: ${{ inputs.key }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        mkdir -p ".cache/passes/$NAME"
+        echo "main ${GITHUB_SHA} passed ${NAME} in full on ${KEY} (${RUN_URL})" > ".cache/passes/$NAME/pass.txt"
+    - uses: actions/cache/save@v4
+      with:
+        path: .cache/passes/${{ inputs.name }}
+        key: ${{ inputs.key }}

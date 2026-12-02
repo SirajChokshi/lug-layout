@@ -1,0 +1,55 @@
+name: Input-key pass
+description: Hashes every input of one CI pass with tools/asset-pipeline/src/ci/pass-key.ts and looks for main's marker under that exact key. hit is true only when the marker exists and, when require-key is given, an Actions cache entry under require-key exists too. Needs the workspace installed.
+inputs:
+  name:
+    description: The pass, one of PASS_NAMES in tools/asset-pipeline/src/ci/pass-key.ts
+    required: true
+  require-key:
+    description: An Actions cache key whose entry must also exist for hit to be true
+    required: false
+    default: ""
+  require-path:
+    description: The path the require-key entry was saved from
+    required: false
+    default: ""
+outputs:
+  key:
+    description: The marker's cache key
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: true when main's marker for this exact key exists, and the required entry too
+    value: ${{ steps.decide.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: echo "key=pass-${NAME}-v1-$(node tools/asset-pipeline/src/ci/pass-key-cli.ts "$NAME")" >> "$GITHUB_OUTPUT"
+    - id: marker
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/passes/${{ inputs.name }}
+        key: ${{ steps.key.outputs.key }}
+    - id: required
+      if: ${{ inputs.require-key != '' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.require-path }}
+        key: ${{ inputs.require-key }}
+        lookup-only: true
+    - id: decide
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        MARKER: ${{ steps.marker.outputs.cache-hit }}
+        REQUIRED: ${{ inputs.require-key == '' && 'true' || steps.required.outputs.cache-hit }}
+      run: |
+        if [ "$MARKER" = true ] && [ "$REQUIRED" = true ]; then
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+          cat ".cache/passes/$NAME/pass.txt"
+        else
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          echo "no marker from main for $NAME on these exact inputs, so this run does it in full"
+        fi
