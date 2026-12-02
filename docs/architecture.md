@@ -115,11 +115,13 @@ The browser import worker and the OMR ingest share the same code.
   - **`inventory-colour` recolours the line.** It applies when the inventory lists the same part in exactly one other colour that maps to a single LDraw colour, and either:
     - that colour holds as many of the part beyond what the file already has in it, or
     - it's the one other colour the inventory lists the part in that the file has none in, whatever the quantities. Quantity differences are L2's to report.
+    - when the file lacks several of the set's colours, it's the only one of them the inventory lists at least as many of as the line places (owner decision, Dec 1). 10264-1's two Dark Nougat 1 x 2 tiles take Dark Orange: the set lists 25 in Dark Orange and the file has none, and the only other colour the file lacks, Dark Turquoise, holds one.
   - **`inventory-part` replaces the part and keeps the colour.** It applies when no recolouring qualifies, and the inventory lists, in the same colour and as many times beyond the file, exactly one part provably related to it. The provable relations are:
     - a letter revision in Rebrickable;
     - an alternate in Rebrickable's part relationships;
     - a sibling variant of the same LDraw assembly;
     - an LDraw shortcut of the same component parts at the same placements in other colours. That's how a door with smoke glass becomes the same door with clear glass, and not its mirrored twin.
+    - when nothing above relates them, the only part of the same Rebrickable part category the inventory lists in that colour and count, unless Rebrickable lists one as a sub-part of the other (owner decision, Dec 1). 10264-1's dark brown hair 64798 becomes the set's 23186, both minifig hair. Its Sand Blue windscreen with glass stays as it is, because the set's 13760 is that windscreen's frame without the glass, a sub-part.
 
   A print standing in for a plain part, which would change part and colour together, gets no erratum.
 

@@ -609,6 +609,30 @@
       "model": "10264-1",
       "file": "10264-1.mpd",
       "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4335,
+      "from": "1 128 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat",
+      "to": "1 484 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "3069b",
+        "fromColor": 1067,
+        "toColor": 484,
+        "quantity": 2,
+        "rows": [
+          "30387,3069b,484,25,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 3069b ×25 in Dark Orange, the one colour it lists it in that the file has none in and at least 2 of, in inventory_parts row 30387,3069b,484,25,False. The file has ldraw:3069b in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
       "line": 4441,
       "from": "1 128 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat",
       "to": "1 84 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat",
@@ -675,6 +699,31 @@
           "30387,98138pr0018,84,2,False"
         ],
         "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0018 2 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,98138pr0018,84,2,False. The file has ldraw:98138p0a in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3833,
+      "from": "1 308 0 -56 0 1 0 0 0 1 0 0 0 1 64798.dat",
+      "to": "1 308 0 -56 0 1 0 0 0 1 0 0 0 1 23186.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "fromPart": "64798",
+        "toPart": "23186",
+        "color": 308,
+        "relation": "same-category",
+        "quantity": 1,
+        "rows": [
+          "minifig fig-008328 ×1: 62691,23186,308,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 23186 1 times in Dark Brown beyond what the file already has, in inventory_parts row minifig fig-008328 ×1: 62691,23186,308,1,False, and no other part a file part of this colour could stand for. The file has ldraw:64798 in Dark Brown (LDraw 308, Rebrickable 308) ×1, which Rebrickable lists in no set or element. ldraw:23186 is its only counterpart in the same Rebrickable part category, so this line places ldraw:23186."
       }
     },
     {
