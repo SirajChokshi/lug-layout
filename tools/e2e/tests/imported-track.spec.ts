@@ -10,7 +10,6 @@ import {
   type PlanRow,
 } from "./editor-page.ts";
 
-const MAPPING_WARNINGS: ReadonlySet<string> = new Set(["bomMapping", "realElementsUnverifiable"]);
 const SCENES = new URL("../../../docs/verified-facts/scenes/", import.meta.url);
 const GEOMETRY = new URL("../../../docs/verified-facts/geometry.json", import.meta.url);
 const ZETA16_STEP_RADIANS = Math.PI / 8;
@@ -750,9 +749,14 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(
-    placed.filter((row) => row.severity === "warning" && !MAPPING_WARNINGS.has(row.rule)),
-  ).toEqual([
+  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
+    {
+      rule: "realElementsUnverifiable",
+      severity: "warning",
+      message: expect.stringMatching(
+        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
+      ),
+    },
     {
       rule: "trackUnverified",
       severity: "warning",
