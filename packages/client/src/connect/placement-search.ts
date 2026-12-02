@@ -155,6 +155,7 @@ export interface IPlacementSearch {
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
+  pinModels(models: ReadonlySet<ModelConnectors>): void;
   check(
     model: ModelConnectors,
     volumes: CellVolumes,
@@ -1214,6 +1215,10 @@ export class PlacementSearch implements IPlacementSearch {
       }
     }
     return partners;
+  }
+
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.solver.pinModels(models);
   }
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
