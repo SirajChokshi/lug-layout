@@ -33,6 +33,7 @@ packages/
   ui  workers/*         L5 (planned)
   compile-wasm          generated from crates/brick-compile-wasm. Never hand-edit.
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
+                        brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
