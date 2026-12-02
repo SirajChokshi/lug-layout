@@ -53,10 +53,20 @@ export interface ElementCounts {
   readonly unverifiable: number;
 }
 
+function categoryOf(element: MappedElement, realSet: RealSetMatch): number | null {
+  const own = realSet.missing.find(
+    (line) => line.part === element.rebrickablePart && line.color === element.rebrickableColor,
+  );
+  return own?.category ?? null;
+}
+
 function setLineExplaining(element: MappedElement, realSet: RealSetMatch): SetLine | null {
+  const category = categoryOf(element, realSet);
+  if (category === null) return null;
   const counterparts = realSet.surplus.filter(
     (line) =>
       line.ldraw === null &&
+      line.category === category &&
       line.color === element.rebrickableColor &&
       line.quantity === element.quantity,
   );

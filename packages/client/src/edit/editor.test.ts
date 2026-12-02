@@ -1739,10 +1739,10 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
   });
 }, 120_000);
 
-it("warns without blocking when a palette set's own inventory explains a never-produced pair with a part LDraw lacks, and keeps it an error when two such set lines could, giving each model's Real set verdict beside the issues", async () => {
+it("warns without blocking when a palette set's own inventory explains a never-produced pair with a part LDraw lacks in the pair's Rebrickable category, even beside an unrelated line of its colour and count, giving each model's Real set verdict beside the issues", async () => {
   const explained = "2150-1";
-  const ambiguous = "4554-1";
-  const { editor, backend, catalog, container } = await startEditor([explained, ambiguous]);
+  const besideABriefcase = "4554-1";
+  const { editor, backend, catalog, container } = await startEditor([explained, besideABriefcase]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Stations",
@@ -1759,7 +1759,7 @@ it("warns without blocking when a palette set's own inventory explains a never-p
   const place = placer(editor, backend);
   for (const [set, z] of [
     [explained, 2000],
-    [ambiguous, 6000],
+    [besideABriefcase, 6000],
   ] as const) {
     await loadCatalogItem(catalog, `omr:${set}`);
     await place(`omr:${set}`, 4000, z);
@@ -1780,9 +1780,9 @@ it("warns without blocking when a palette set's own inventory explains a never-p
         "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
       ],
       [
-        "error",
-        true,
-        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2.",
+        "warning",
+        false,
+        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
       ],
     ],
     realSet:
