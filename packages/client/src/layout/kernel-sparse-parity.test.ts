@@ -23,6 +23,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
 import {
   QUARTER_TURNS,
+  type Random,
   between,
   builtModel,
   freshPose,
@@ -34,6 +35,7 @@ import {
   seeded,
   singleModel,
 } from "./kernel-parity.test-support.ts";
+import { SparseFinder } from "../connect/sparse-finder.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const SEEDS = [11, 12, 13, 14, 15, 16] as const;
@@ -51,6 +53,10 @@ const SUBSET_REACH_SIXTEENTHS = 2_000;
 const MIN_SUBSET_QUERIES = 300;
 const SIXTEENTHS_PER_LDU = 16;
 const PLATE_SIXTEENTHS = 128;
+const SWITCH_SEEDS = [31, 32, 33, 34] as const;
+const SWITCH_STEPS = 250;
+const SWITCH_SLOT_BUDGET = 2;
+const SWITCH_MIN_ENGAGED_ROWS = 300;
 
 function aroundPose(pose: LatticePose, reach: number): Float64Array {
   const region = new Float64Array(REGION_FLOATS);
@@ -187,6 +193,88 @@ class Twins {
   }
 }
 
+class Edits {
+  private readonly placed = new Map<number, Placed>();
+  private nextOwner = 1;
+  subsetQueries = 0;
+
+  constructor(
+    private readonly random: Random,
+    public twins: Twins,
+    private readonly models: ReadonlyArray<ModelConnectors>,
+    private readonly mating: SnapMating,
+  ) {}
+
+  reopenInto(finder: PartNamingFinder): void {
+    for (const [owner, { model, pose }] of this.placed) finder.insert(model, pose, owner);
+  }
+
+  step(): void {
+    const { random, twins, models, placed } = this;
+    const roll = random();
+    const owners = [...placed.keys()];
+    if (roll < 0.4 || owners.length === 0) {
+      const reused = owners.length > 0 && random() < 0.25;
+      const pose = reused
+        ? (placed.get(pick(random, owners))?.pose ?? freshPose(random))
+        : freshPose(random);
+      const model = pick(random, models);
+      twins.insert(model, pose, this.nextOwner);
+      placed.set(this.nextOwner++, { model, pose });
+      if (random() < 0.5) twins.changed();
+    } else if (roll < 0.52) {
+      const owner = pick(random, owners);
+      const gone = placed.get(owner);
+      if (gone) twins.remove(gone.model, gone.pose, owner);
+      placed.delete(owner);
+    } else if (roll < 0.53) {
+      twins.clear();
+      placed.clear();
+    } else if (roll < 0.56) {
+      twins.pin(new Set(Array.from({ length: between(random, 0, 4) }, () => pick(random, models))));
+    } else {
+      for (let q = 0; q < QUERIES_PER_STEP; q++) {
+        const owner = pick(random, owners);
+        const around = placed.get(owner)?.pose ?? freshPose(random);
+        const whole = pick(random, models);
+        const pose = nearby(random, around);
+        const subset = random() < 0.3;
+        const model = subset
+          ? whole.reaching(
+              this.mating.shapes,
+              pose,
+              aroundPose(pose, between(random, 0, SUBSET_REACH_SIXTEENTHS)),
+            )
+          : whole;
+        if (subset && model.transient) this.subsetQueries++;
+        twins.query(model, pose, [owner, between(random, 0, 4)]);
+      }
+      twins.propose(
+        pick(random, models),
+        this.window(),
+        random() < 0.2 ? NO_BUDGET : pick(random, SLOT_BUDGETS),
+      );
+    }
+  }
+
+  window(): SnapWindow {
+    const { random, placed } = this;
+    const around = placed.get(pick(random, [...placed.keys()]))?.pose ?? freshPose(random);
+    return {
+      ...nearby(random, around),
+      cells: between(random, 0, 2),
+      plates: between(random, 0, 3),
+      turns: between(random, 1, QUARTER_TURNS),
+    };
+  }
+}
+
+function sortedPoses(out: CandidatePoses): string[] {
+  return proposed(out)
+    .map((row) => row.join(","))
+    .toSorted();
+}
+
 describe("the brick-layout sparse finder against the TypeScript sparse connector finder", () => {
   it(
     "counts, reports the same mates and engagements, joins the same parts and proposes the same poses, whole or in slices, over random edits of official parts and models built from them and transient subsets of them",
@@ -212,62 +300,9 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
           new SparseConnectorFinder(mating),
           new KernelSparseConnectorFinder(kernel, mating),
         );
-        const placed = new Map<number, Placed>();
-        let nextOwner = 1;
-        for (let step = 0; step < STEPS; step++) {
-          const roll = random();
-          const owners = [...placed.keys()];
-          if (roll < 0.4 || owners.length === 0) {
-            const reused = owners.length > 0 && random() < 0.25;
-            const pose = reused
-              ? (placed.get(pick(random, owners))?.pose ?? freshPose(random))
-              : freshPose(random);
-            const model = pick(random, models);
-            twins.insert(model, pose, nextOwner);
-            placed.set(nextOwner++, { model, pose });
-            if (random() < 0.5) twins.changed();
-          } else if (roll < 0.52) {
-            const owner = pick(random, owners);
-            const gone = placed.get(owner);
-            if (gone) twins.remove(gone.model, gone.pose, owner);
-            placed.delete(owner);
-          } else if (roll < 0.53) {
-            twins.clear();
-            placed.clear();
-          } else if (roll < 0.56) {
-            twins.pin(
-              new Set(Array.from({ length: between(random, 0, 4) }, () => pick(random, models))),
-            );
-          } else {
-            for (let q = 0; q < QUERIES_PER_STEP; q++) {
-              const owner = pick(random, owners);
-              const around = placed.get(owner)?.pose ?? freshPose(random);
-              const whole = pick(random, models);
-              const pose = nearby(random, around);
-              const subset = random() < 0.3;
-              const model = subset
-                ? whole.reaching(
-                    mating.shapes,
-                    pose,
-                    aroundPose(pose, between(random, 0, SUBSET_REACH_SIXTEENTHS)),
-                  )
-                : whole;
-              if (subset && model.transient) subsetQueries++;
-              twins.query(model, pose, [owner, between(random, 0, 4)]);
-            }
-            const around = placed.get(pick(random, owners))?.pose ?? freshPose(random);
-            twins.propose(
-              pick(random, models),
-              {
-                ...nearby(random, around),
-                cells: between(random, 0, 2),
-                plates: between(random, 0, 3),
-                turns: between(random, 1, QUARTER_TURNS),
-              },
-              random() < 0.2 ? NO_BUDGET : pick(random, SLOT_BUDGETS),
-            );
-          }
-        }
+        const edits = new Edits(random, twins, models, mating);
+        for (let step = 0; step < STEPS; step++) edits.step();
+        subsetQueries += edits.subsetQueries;
         engaged += twins.engagedRows;
         joins += twins.joins;
         pauses += twins.pauses;
@@ -278,6 +313,67 @@ describe("the brick-layout sparse finder against the TypeScript sparse connector
       expect(joins).toBeGreaterThan(MIN_JOINS);
       expect(pauses).toBeGreaterThan(MIN_PAUSES);
       expect(subsetQueries).toBeGreaterThan(MIN_SUBSET_QUERIES);
+    },
+    PARITY_TIMEOUT_MS,
+  );
+  it(
+    "switches a SparseFinder with models placed and pinned to the layout module in the middle of a sliced walk, replaying what it holds and restarting the walk, and answers as the TypeScript finder before and as one reopened from what is placed after",
+    async () => {
+      const kernel = await layoutKernelOf(
+        new WebAssembly.Module(await engineModuleBytes("layout")),
+      );
+      const differences: string[] = [];
+      let pausedAcrossSwitch = 0;
+      let afterRows = 0;
+      for (const seed of SWITCH_SEEDS) {
+        const random = seeded(seed);
+        const shapes = new SnapShapes();
+        const mating = new SnapMating(shapes);
+        const tables = await officialTables(shapes);
+        const models = [
+          ...tables.map((table) => singleModel(table, mating)),
+          ...Array.from({ length: BUILT_MODELS }, () => builtModel(random, tables, mating)),
+        ];
+        const switching = new SparseFinder(mating);
+        const before = new Twins(new SparseConnectorFinder(mating), switching);
+        const edits = new Edits(random, before, models, mating);
+        for (let step = 0; step < SWITCH_STEPS; step++) edits.step();
+        const reopened = new SparseConnectorFinder(mating);
+        edits.reopenInto(reopened);
+        const model = pick(random, models);
+        const window = edits.window();
+        const walked = new CandidatePoses();
+        const progress = new ProposalProgress();
+        progress.restart();
+        if (!switching.proposeOnLattice(model, window, walked, progress, SWITCH_SLOT_BUDGET)) {
+          pausedAcrossSwitch++;
+        }
+        switching.useKernel(kernel);
+        while (!switching.proposeOnLattice(model, window, walked, progress, SWITCH_SLOT_BUDGET));
+        const whole = new CandidatePoses();
+        const wholeProgress = new ProposalProgress();
+        wholeProgress.restart();
+        reopened.proposeOnLattice(model, window, whole, wholeProgress, NO_BUDGET);
+        if (JSON.stringify(sortedPoses(walked)) !== JSON.stringify(sortedPoses(whole))) {
+          differences.push(`seed ${seed}: the walk across the switch proposed other poses`);
+        }
+        if (!switching.onKernel) differences.push(`seed ${seed}: the finder stayed on TypeScript`);
+        const after = new Twins(reopened, switching);
+        edits.twins = after;
+        for (let step = 0; step < SWITCH_STEPS; step++) edits.step();
+        for (const [half, twins] of [
+          ["before", before],
+          ["after", after],
+        ] as const) {
+          differences.push(
+            ...twins.differences.map((difference) => `seed ${seed}, ${half}: ${difference}`),
+          );
+        }
+        afterRows += after.engagedRows;
+      }
+      expect(differences.slice(0, DIFFERENCES_SHOWN)).toEqual([]);
+      expect(pausedAcrossSwitch).toBeGreaterThan(SWITCH_SEEDS.length / 2);
+      expect(afterRows).toBeGreaterThan(SWITCH_MIN_ENGAGED_ROWS);
     },
     PARITY_TIMEOUT_MS,
   );

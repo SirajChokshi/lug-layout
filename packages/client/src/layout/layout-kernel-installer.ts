@@ -60,6 +60,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
       this.loaded = await this.loader.load();
       if (this.loaded === null) {
         this.studs.withoutKernel();
+        this.sparseFinder.withoutKernel();
         this.current = ABSENT;
       } else {
         this.studs.useKernel(this.loaded);
@@ -68,6 +69,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
       }
     } catch (error) {
       this.studs.withoutKernel();
+      this.sparseFinder.withoutKernel();
       this.current = {
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),

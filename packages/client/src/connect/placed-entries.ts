@@ -1,4 +1,6 @@
-import type { LatticePose, MateFinder, ModelConnectors } from "@brr/domain";
+import type { LatticePose, MateFinder, ModelConnectors, ProposalProgress } from "@brr/domain";
+
+const NO_PROPOSAL_SLOT = -1;
 
 interface Entry {
   readonly model: ModelConnectors;
@@ -54,5 +56,24 @@ export class PlacedEntries {
     for (const { model, pose, owner } of this.entries.values()) into.insert(model, pose, owner);
     into.pinModels(this.pinned);
     into.placedChanged();
+  }
+}
+
+export class WalkGenerations {
+  private generation = 0;
+  private readonly walked = new WeakMap<ProposalProgress, number>();
+
+  advance(): void {
+    this.generation++;
+  }
+
+  restartStale(progress: ProposalProgress): void {
+    if (progress.resumed && this.walked.get(progress) !== this.generation) {
+      progress.turn = 0;
+      progress.cell = 0;
+      progress.slot = NO_PROPOSAL_SLOT;
+      progress.resumed = false;
+    }
+    this.walked.set(progress, this.generation);
   }
 }

@@ -11,12 +11,14 @@ import {
   type SnapMating,
   type SnapWindow,
 } from "@brr/domain";
+import { PlacedEntries, WalkGenerations } from "./placed-entries.ts";
 
 export class SparseFinder implements PartNamingFinder {
   readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
   private finder: PartNamingFinder;
-  private stamped = false;
+  private placed: PlacedEntries | null = new PlacedEntries();
+  private readonly walks = new WalkGenerations();
   private kernelled = false;
 
   constructor(private readonly mating: SnapMating) {
@@ -27,23 +29,32 @@ export class SparseFinder implements PartNamingFinder {
     return this.kernelled;
   }
 
-  useKernel(kernel: LayoutKernel): boolean {
-    if (this.stamped) return false;
-    this.finder = new KernelSparseConnectorFinder(kernel, this.mating);
+  useKernel(kernel: LayoutKernel): void {
+    if (this.placed === null) return;
+    const finder = new KernelSparseConnectorFinder(kernel, this.mating);
+    this.placed.replay(finder);
+    this.finder = finder;
+    this.placed = null;
+    this.walks.advance();
     this.kernelled = true;
-    return true;
+  }
+
+  withoutKernel(): void {
+    this.placed = null;
   }
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.stamped = true;
+    this.placed?.insert(model, pose, owner);
     this.finder.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.placed?.remove(model, pose, owner);
     this.finder.remove(model, pose, owner);
   }
 
   clear(): void {
+    this.placed?.clear();
     this.finder.clear();
   }
 
@@ -52,6 +63,7 @@ export class SparseFinder implements PartNamingFinder {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.placed?.pin(models);
     this.finder.pinModels(models);
   }
 
@@ -66,6 +78,7 @@ export class SparseFinder implements PartNamingFinder {
     progress: ProposalProgress,
     slotBudget: number,
   ): boolean {
+    this.walks.restartStale(progress);
     return this.finder.proposeOnLattice(model, window, out, progress, slotBudget);
   }
 
