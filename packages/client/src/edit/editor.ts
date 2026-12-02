@@ -631,6 +631,7 @@ export interface EditorSnapshot
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
+  readonly loadNote: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -946,6 +947,10 @@ function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
     }),
     first,
   );
+}
+
+function partNumber(ref: string): string {
+  return ref.slice(ref.indexOf(":") + 1);
 }
 
 function standsOnTable(model: PlacedModel): boolean {
@@ -1718,6 +1723,7 @@ export class Editor implements IEditor, IEditedWorld {
     unsavedEdits: false,
     catalogError: null,
     frameRefusal: null,
+    loadNote: null,
     coldStartMs: null,
     modelImport: null,
     studChecks: 0,
@@ -7410,7 +7416,10 @@ export class Editor implements IEditor, IEditedWorld {
   private pieceRef(record: ConsistPieceV1): TrackPieceRef | null {
     switch (record.on) {
       case "track":
-        return laidPieceRef(this.trackWorld.pieceCatalog(), record);
+        return laidPieceRef(this.trackWorld.pieceCatalog(), {
+          ...record,
+          ref: this.trackWorld.drawing()?.movedPieceId(record.ref) ?? record.ref,
+        });
       case "model": {
         const target = this.catalog.resolveRef(record.ref, record.color);
         if (!target) return null;
@@ -7595,6 +7604,7 @@ export class Editor implements IEditor, IEditedWorld {
       allowThirdParty,
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),
+      loadNote: this.movedNote(stored),
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
@@ -7664,6 +7674,35 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (issues.length > 0) return { ok: false, issues };
     return { ok: true, value: { world, handles: handles.value, consists: poses } };
+  }
+
+  private movedNote({ shards, consists }: StoredContents): string | null {
+    const moved = new Map<string, string>();
+    const track = this.trackWorld.drawing();
+    const noteCatalogRef = (ref: string): void => {
+      const to = this.catalog.movedRef(ref);
+      if (to !== null) moved.set(ref, to);
+    };
+    const noteTrackRef = (ref: string): void => {
+      const to = track?.movedPieceId(ref) ?? null;
+      if (to !== null) moved.set(ref, to);
+    };
+    for (const shard of shards) {
+      for (const { ref } of shard.placements) noteCatalogRef(ref);
+      for (const { ref } of shard.track) noteTrackRef(ref);
+    }
+    for (const consist of consists) {
+      for (const { ref } of [consist, ...(consist.coupled ?? [])]) noteCatalogRef(ref);
+      if (consist.track.on === "track") noteTrackRef(consist.track.ref);
+      else noteCatalogRef(consist.track.ref);
+    }
+    if (moved.size === 0) return null;
+    return [...moved]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(
+        ([from, to]) => `${partNumber(from)} is now ${partNumber(to)} (moved in the LDraw library)`,
+      )
+      .join("; ");
   }
 
   private trainVehicle(

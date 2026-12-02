@@ -304,6 +304,14 @@ export const LibraryEndFaces = v.strictObject({
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
+
 export const ModelSection = v.object({
   name: v.string(),
   title: v.string(),
@@ -577,6 +585,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 

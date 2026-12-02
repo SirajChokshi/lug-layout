@@ -75,6 +75,7 @@ export interface PartShapeAsset {
   readonly outline: PlanOutline | null;
   readonly glyph?: Uint8Array;
   readonly cells?: ModelCells;
+  readonly movedFrom?: ReadonlyArray<string>;
 }
 
 export interface PartAsset extends PartShapeAsset {

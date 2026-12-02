@@ -878,6 +878,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly byDef = new Map<string, KitPart>();
   private readonly byCatalogIndex = new Map<number, KitPart>();
   private readonly byPieceId = new Map<string, KitPart>();
+  private readonly movedPieceIds = new Map<string, string>();
   private readonly outlines = new Map<number, Float64Array>();
   private readonly framedScratch = new Map<number, Float64Array>();
   readonly pieceSet: TrackPieceSet;
@@ -1079,6 +1080,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (inKit) this.byDef.set(piece.id, kitPart);
       this.byCatalogIndex.set(catalogIndex, kitPart);
       this.byPieceId.set(piece.id, kitPart);
+      for (const old of part.movedFrom ?? []) this.movedPieceIds.set(old, piece.id);
       placeable.push([catalogIndex, piece]);
     });
     this.pieceSet = new TrackPieceSet(placeable);
@@ -4208,7 +4210,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (record.index !== position) {
         issues.push({ path: `track ${record.index}`, message: `is out of order at ${position}` });
       }
-      if (!this.byPieceId.has(record.ref)) {
+      if (this.pieceByRef(record.ref) === undefined) {
         issues.push({
           path: `track ${record.index}`,
           message: `"${record.ref}" isn't a placeable track piece`,
@@ -4221,7 +4223,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           message: `rises to ${record.yPlates + rise} plates, outside the int16 plate range`,
         });
       }
-      const ends = this.byPieceId.get(record.ref)?.def.connectors.length ?? 0;
+      const ends = this.pieceByRef(record.ref)?.def.connectors.length ?? 0;
       if (rise !== 0 && ends !== RAMP_CONNECTORS) {
         issues.push({
           path: `track ${record.index}`,
@@ -4231,7 +4233,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     });
     if (issues.length > 0) return { ok: false, issues };
     const lay = records.flatMap((record, index) => {
-      const part = this.byPieceId.get(record.ref);
+      const part = this.pieceByRef(record.ref);
       if (!part) return [];
       const pose = pose16(decodeTrackPosition(record.position), record.heading);
       const rise = record.rise ?? 0;
@@ -4244,9 +4246,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return { ok: true, value: lay };
   }
 
+  movedPieceId(ref: string): string | null {
+    return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
+  }
+
+  private pieceByRef(ref: string): KitPart | undefined {
+    return this.byPieceId.get(ref) ?? this.byPieceId.get(this.movedPieceIds.get(ref) ?? ref);
+  }
+
   thirdPartyIssues(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue> {
     return records.flatMap((record) => {
-      const piece = this.byPieceId.get(record.ref)?.piece;
+      const piece = this.pieceByRef(record.ref)?.piece;
       return piece?.thirdParty
         ? [{ path: `track ${record.index}`, message: thirdPartyRefusal(piece, piece.thirdParty) }]
         : [];

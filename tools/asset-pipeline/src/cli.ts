@@ -51,6 +51,7 @@ import {
   type DerivedLibraryParts,
 } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
+import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
   attachPartCategories,
   paletteCategoryProblems,
@@ -941,6 +942,10 @@ async function compileLod(
   ]);
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
+  await attachMovedFrom(
+    join(out, MANIFEST_FILE),
+    await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)),
+  );
   await addVerifiedFacts(out);
   await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
