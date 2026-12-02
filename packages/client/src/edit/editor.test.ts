@@ -1272,6 +1272,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
+const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1360,6 +1361,32 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
+
+function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
+  return lines.map((line) => `${line.quantity}× ${line.part}`).toSorted();
+}
+
+it("buys the obsolete minifig hips and legs of a user's own file under the numbers their current LDraw files map to", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-old-minifig.ldr",
+    bytes: await readFile(MY_OLD_MINIFIG),
+  });
+  const minifig = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(minifig, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    rebrickable: bought(bom.rebrickable.lines),
+    bricklink: bought(bom.bricklink.lines),
+    unmapped: [...bom.rebrickable.unmapped, ...bom.bricklink.unmapped],
+  }).toEqual({
+    rebrickable: ["1× 3022", "1× 3815", "1× 3816", "1× 3817"],
+    bricklink: ["1× 3022", "1× 970", "1× 971", "1× 972"],
+    unmapped: [],
+  });
+}, 240_000);
 
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
@@ -6916,7 +6943,6 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
   }).toEqual({
     inside: 4,
     issues: {
-      bomMapping: [expect.anything(), expect.anything()],
       fit: [expect.objectContaining({ placements: [copyFar?.key] })],
       trackOffTable: [
         expect.objectContaining({ placements: [copyFar?.key], entirelyOffTables: true }),
