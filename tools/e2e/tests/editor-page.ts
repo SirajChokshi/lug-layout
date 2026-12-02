@@ -23,7 +23,10 @@ const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
 const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
-const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
+const PINNED_LDRAW: ReadonlyArray<URL> = [
+  new URL("../../../.cache/ldraw/", import.meta.url),
+  new URL("../../../.cache/ldraw-audit/", import.meta.url),
+];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
 
@@ -31,11 +34,18 @@ function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
 }
 
+async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+  for (const root of PINNED_LDRAW) {
+    const bytes = await readFile(new URL(path, root)).catch(() => null);
+    if (bytes !== null) return bytes;
+  }
+  return null;
+}
+
 export function pinnedLdrawFetch(): FetchFunction {
   return async (url) => {
     const path = pinnedLdrawPath(url);
-    const bytes =
-      path === undefined ? null : await readFile(new URL(path, PINNED_LDRAW)).catch(() => null);
+    const bytes = path === undefined ? null : await pinnedFile(path);
     return bytes === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(bytes);
   };
 }
@@ -308,10 +318,15 @@ function libraryReference(path: string): string {
 }
 
 async function pinned(path: string): Promise<boolean> {
-  return access(new URL(path, PINNED_LDRAW)).then(
-    () => true,
-    () => false,
+  const held = await Promise.all(
+    PINNED_LDRAW.map((root) =>
+      access(new URL(path, root)).then(
+        () => true,
+        () => false,
+      ),
+    ),
   );
+  return held.includes(true);
 }
 
 async function unpinnedReference(path: string): Promise<string | null> {
@@ -875,10 +890,7 @@ export class EditorPage {
     await this.page.context().route(GITHUB_RAW, async (route) => {
       const url = route.request().url();
       const path = pinnedLdrawPath(url);
-      const text =
-        path === undefined
-          ? undefined
-          : await readFile(new URL(path, PINNED_LDRAW), "utf8").catch(() => undefined);
+      const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
       if (text !== undefined) {
         served += 1;
         await route.fulfill({ status: 200, body: text });
@@ -888,7 +900,7 @@ export class EditorPage {
       if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
         reported.add(missing);
         expect
-          .soft(false, `the editor asked for ${path ?? url}, which .cache/ldraw doesn't hold`)
+          .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
           .toBe(true);
       }
       await route.fulfill({ status: HTTP_NOT_FOUND });

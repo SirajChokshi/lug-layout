@@ -5,6 +5,7 @@ import { chooseShellMode, EditorPage } from "./editor-page.ts";
 const fixture = (name: string): string =>
   fileURLToPath(new URL(`../../../packages/test-fixtures/bluebrick/${name}`, import.meta.url));
 const CLUB_SQUARE = fixture("club-square.bbm");
+const CLUB_9V_YARD = fixture("club-9v-yard.bbm");
 const IMPORT_REF = /^import:/u;
 
 interface NoteRow {
@@ -52,22 +53,29 @@ test("a BlueBrick map picked from the world menu opens as a new world named afte
   expect(await noteKinds(page)).toEqual(["zone", "text", "ruler from model"]);
 });
 
-test("a custom BlueBrick map dropped on the canvas opens as a new world, the same as picking it, without holding anything", async ({
+test("a custom 9V yard map dropped on the canvas opens as a new world with all its track laid exactly, its point and crossing included, without holding anything", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
 
-  const opened = await editor.dropFile(CLUB_SQUARE);
-  await expect(page.locator(".menubar-title")).toHaveText("club-square");
-  await shot(page, "bluebrick-dropped-3d");
+  const opened = await editor.dropFile(CLUB_9V_YARD);
+  await expect(page.locator(".menubar-title")).toHaveText("club-9v-yard");
+  await page.getByRole("button", { name: "2D plan" }).click();
+  await shot(page, "bluebrick-dropped-yard-plan");
 
   expect(opened.status, opened.text).toBe("opened");
+  expect(opened.text).toBe(
+    "club-9v-yard.bbm opened as a world: 1 ruler end left where drawn: the part it was attached to wasn't placed.",
+  );
   expect(await editor.toolHint()).not.toContain("Pasting");
-  expect((await editor.poses()).map(({ x, z }) => [x, z])).toEqual([
-    [320, 320],
-    [760, 100],
-    [960, 320],
+  expect(await editor.poses()).toHaveLength(12);
+  const track = await editor.laidTrack();
+  expect(track).toHaveLength(34);
+  expect([...new Set(track.map(({ ref }) => ref))].toSorted()).toEqual([
+    "ldraw:32087",
+    "ldraw:74746",
+    "ldraw:74747",
+    "ldraw:75541-f1",
   ]);
-  expect(await editor.laidTrack()).toHaveLength(2);
 });
