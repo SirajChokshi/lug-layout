@@ -54,6 +54,7 @@ name = "brick-connect"
 version = "0.1.0"
 dependencies = [
  "brick-math",
+ "serde_json",
 ]
 
 [[package]]
