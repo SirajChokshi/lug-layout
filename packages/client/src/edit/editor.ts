@@ -7229,6 +7229,13 @@ export class Editor implements IEditor, IEditedWorld {
     return { models, pieces };
   }
 
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    await this.ensureStoredPlaceables({ shards, consists: [] });
+    const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
+    if (!poses.ok) return null;
+    return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
+  }
+
   private async storedMembers(
     shards: ReadonlyArray<WorldShardV2>,
   ): Promise<Decoded<Omit<Copied, "pivot">>> {
