@@ -9,7 +9,6 @@ import type {
 import { STUD_LDU } from "@brr/math";
 import type { BlueBrickBrickRef, BlueBrickRelayIssue } from "@brr/schema/bluebrick";
 import type { Decoded } from "@brr/schema/decode";
-import type { EventRecordV2 } from "@brr/schema/world";
 import type { Placeable } from "./placeable.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -186,28 +185,16 @@ function notesText(
   ];
 }
 
-function eventText(event: EventRecordV2 | null): ReadonlyArray<string> {
-  if (event === null) return [];
-  const fields = [event.event, event.club, event.startDate].filter(
-    (field): field is string => field !== undefined && field !== "",
-  );
-  return fields.length === 0
-    ? []
-    : [`The map's event details weren't applied: ${fields.join(", ")}.`];
-}
-
 export function blueBrickReport(
   layout: Pick<BlueBrickLayout, "mapping" | "trackIssues" | "notes">,
   leftOut: ReadonlyArray<BlueBrickLeftOut>,
   partIssues: ReadonlyArray<BlueBrickRelayIssue>,
   unattached: number,
-  unappliedEvent: EventRecordV2 | null,
 ): string | null {
   const sentences = [
     leftOutText(layout.mapping, leftOut),
     ...trackText([...layout.trackIssues, ...partIssues]),
     ...notesText(layout.notes.issues, unattached),
-    ...eventText(unappliedEvent),
   ].filter((sentence): sentence is string => sentence !== null);
   return sentences.length === 0 ? null : sentences.join(" ");
 }

@@ -81,7 +81,6 @@ import {
   CHUNK_LDU,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   PLATE_LDU,
-  QUARTER_TURN_16,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
@@ -310,7 +309,6 @@ import {
   footprintInside,
   latticeCentre,
   nearestStud,
-  noteTranslated,
   pieceTranslated,
   pieceTurnedAbout,
   relativePose,
@@ -801,7 +799,6 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
-  importBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
@@ -1218,8 +1215,6 @@ const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
-const ZETA16_X = 0;
-const ZETA16_Z = QUARTER_TURN_16;
 const NO_JOINTS_TO_KEEP = 0;
 const TABLE_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
@@ -1327,8 +1322,6 @@ const NOTHING_DRAWN = "nothing in the file is drawn";
 const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
-const HELD_NOTES_DONT_TURN =
-  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -2691,25 +2684,6 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  async importBlueBrickFile(file: ModelFileInput): Promise<boolean> {
-    if (this.state.readOnly) return false;
-    const shown = { file: file.name, item: null, report: null, studio: null } as const;
-    this.update({ modelImport: { ...shown, status: "importing", reason: null } });
-    const held = await this.catalog
-      .blueBrickLayout(file.bytes)
-      .then((layout) => this.blueBrickHold(file, layout, null))
-      .catch(errorText);
-    if (typeof held === "string") {
-      this.update({ modelImport: { ...shown, status: "refused", reason: held } });
-      return false;
-    }
-    this.update({ modelImport: { ...shown, status: "held", reason: held.reason } });
-    this.chooseItem(null);
-    for (const { placeable } of held.group.models) this.requestMeshes(placeable);
-    this.holdGroup(held.group);
-    return true;
-  }
-
   async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
     const shown = { file: file.name, item: null, report: null, studio: null } as const;
     this.update({ modelImport: { ...shown, status: "importing", reason: null } });
@@ -2730,7 +2704,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
     }
-    const { group, reason } = await this.blueBrickHold(file, layout, layout.notes.event);
+    const { group, reason } = await this.blueBrickGroup(file, layout);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
       group,
@@ -2747,10 +2721,9 @@ export class Editor implements IEditor, IEditedWorld {
     return { reason };
   }
 
-  private async blueBrickHold(
+  private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
-    event: EventRecordV2 | null,
   ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
     const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
     for (const { entry } of layout.parts) {
@@ -2837,7 +2810,7 @@ export class Editor implements IEditor, IEditedWorld {
       pieceLayers,
       notes: layout.notes.notes,
       anchors,
-      event,
+      event: layout.notes.event,
     };
     return {
       group: {
@@ -2851,13 +2824,7 @@ export class Editor implements IEditor, IEditedWorld {
         placement: null,
         kitName: null,
       },
-      reason: blueBrickReport(
-        layout,
-        leftOut,
-        placed.issues,
-        unattached,
-        event === null ? layout.notes.event : null,
-      ),
+      reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
     };
   }
 
@@ -6618,12 +6585,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnHeld(held: HeldGroup, direction: TurnDirection): void {
-    if (held.landing !== null && held.landing.notes.length > 0) {
-      const cursor = this.cursorShift(held);
-      const view = this.heldGroupView(held, held.placement, cursor, HELD_NOTES_DONT_TURN);
-      this.update({ gesture: view });
-      return;
-    }
     const pivot = { x: nearestStud(held.grabX), z: nearestStud(held.grabZ) };
     const models = held.models.map((member) => ({
       ...member,
@@ -7282,13 +7243,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
       return id;
     };
-    const { dx, dz } = this.landingShift(edit, placement);
     const refs = this.catalog.refs();
-    const shifted = relayeredNotes(
+    const relayered = relayeredNotes(
       { notes: landing.notes, layerIds: landing.layers.layerIds },
       ids,
-    ).map((note) => noteTranslated(note, dx, dz));
-    const anchored = shifted.map((body, index): NoteBody => {
+    );
+    const anchored = relayered.map((body, index): NoteBody => {
       if (body.kind !== "ruler") return body;
       let ruler = body;
       for (const anchor of landing.anchors) {
@@ -7322,21 +7282,6 @@ export class Editor implements IEditor, IEditedWorld {
       modelLayers: landing.modelLayers.map(layerOf),
       pieceLayers: landing.pieceLayers.map(layerOf),
     };
-  }
-
-  private landingShift(
-    edit: GroupEdit,
-    placement: GroupTargets,
-  ): { readonly dx: number; readonly dz: number } {
-    const member = edit.models[0];
-    const target = placement.modelPoses[0];
-    if (member && target) return { dx: target.x - member.pose.x, dz: target.z - member.pose.z };
-    const piece = edit.pieces[0];
-    const moved = placement.piecePoses[0];
-    if (!piece || !moved) return NO_OFFSET;
-    const along = (axis: number): number =>
-      Number((moved.position[axis] ?? 0n) - (piece.pose.position[axis] ?? 0n)) * STUD_LDU;
-    return { dx: along(ZETA16_X), dz: along(ZETA16_Z) };
   }
 
   private newGroup(name: string): GroupTableChange {
