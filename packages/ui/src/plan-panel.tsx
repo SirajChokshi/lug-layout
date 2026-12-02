@@ -1,6 +1,7 @@
 import {
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
+  boxInContext,
   MM_PER_CM,
   MM_PER_STUD,
   OBSTACLE_KINDS,
@@ -44,6 +45,7 @@ const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 const FOLDED_PAST = 8;
+const ITEM_OPENING_FRAMES = 10;
 
 function CommitInput<T>({
   value,
@@ -941,7 +943,18 @@ function itemSelector({ list, id }: PlanItem): string {
 }
 
 function focusItem(from: HTMLElement, item: PlanItem): void {
-  from.closest("details.plan-panel")?.querySelector<HTMLElement>(itemSelector(item))?.focus();
+  const panel = from.closest("details.plan-panel");
+  const list = panel?.querySelector<HTMLDetailsElement>(
+    `details.plan-items[data-list="${item.list}"]`,
+  );
+  if (list && !list.open) list.open = true;
+  let frames = 0;
+  const attempt = (): void => {
+    const target = panel?.querySelector<HTMLElement>(itemSelector(item));
+    if (target) target.focus();
+    else if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
+  };
+  attempt();
 }
 
 function IssueRow({
@@ -1014,7 +1027,7 @@ function PlanChecks({
   const show = (issue: PlanIssue): void => {
     editor.selectPlacements(issue.placements);
     const selection = editor.snapshot().selection;
-    if (selection) camera.focus(selection.box);
+    if (selection) camera.focus(boxInContext(selection.box));
   };
   return (
     <section className="plan-section" aria-label="Plan issues">

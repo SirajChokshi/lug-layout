@@ -11,7 +11,7 @@ import {
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
@@ -366,4 +366,33 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
     folded: { widths: 0, aisles: 8 },
     opened: 9,
   });
+});
+
+it("opens a folded list of tables to focus the one an issue names", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, {
+      name: `Table ${i + 2}`,
+      rect: { x: 0, z: 0, width: 400, depth: 400 },
+      heightMm: 750,
+    });
+  }
+  plans.updatePlan(planId, { roomWidthMm: 100 });
+  renderPanel(container);
+  const folded = shownFields("spinbutton", "Width in studs");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+      name: 'Table "Table 9" is not inside the room.',
+    }),
+  );
+
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-table")).not.toBeNull());
+  expect({
+    folded,
+    focused: document.getElementById(document.activeElement?.getAttribute("aria-labelledby") ?? "")
+      ?.textContent,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({ folded: 0, focused: "9 · Table 9", opened: 9 });
 });
