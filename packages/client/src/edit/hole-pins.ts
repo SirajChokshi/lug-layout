@@ -27,6 +27,7 @@ import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
 import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
 import { producedColors } from "./produced-colors.ts";
+import { StalePlacements } from "./stale-placements.ts";
 import type { IWorldSession, ModelFileInput } from "./world-session.ts";
 
 const PIN_PARTS_LOD: BundleLod = "standard";
@@ -37,6 +38,7 @@ const HELD_PLACEMENT = 2 ** 32 - 1;
 const NEAR_MARGIN_SIXTEENTHS = 16;
 const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const POSE_WORDS = 4;
+const POOL_SLICE_MS = 8;
 
 export interface PinPart {
   readonly part: string;
@@ -94,6 +96,15 @@ export interface IHolePins extends IHoleWorld {
 interface Placed {
   readonly model: FaceColumns;
   readonly pose: LatticePose;
+}
+
+function slicedPauses(): () => Promise<void> {
+  let sliceStarted = performance.now();
+  return async () => {
+    if (performance.now() - sliceStarted < POOL_SLICE_MS) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sliceStarted = performance.now();
+  };
 }
 
 function collinear(columns: PartConnectors): boolean {
@@ -232,7 +243,7 @@ export class HolePins implements IHolePins {
   private readonly pins = new Map<number, PinPart>();
   private readonly placed = new Map<number, Placed>();
   private readonly mirrored = new Map<number, Placed>();
-  private readonly stale = new Set<number>();
+  private readonly stale = new StalePlacements();
   private withheld = NO_PLACEMENTS;
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
@@ -257,45 +268,55 @@ export class HolePins implements IHolePins {
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
     this.placed.set(placement, { model, pose });
-    this.stale.add(placement);
+    this.markStale(placement);
   }
 
   remove(placement: number): void {
-    if (this.placed.delete(placement)) this.stale.add(placement);
+    this.markStale(placement);
+    this.placed.delete(placement);
   }
 
   clear(): void {
-    for (const placement of this.placed.keys()) this.stale.add(placement);
+    for (const placement of this.placed.keys()) this.markStale(placement);
     this.placed.clear();
   }
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
     this.withheld = placements;
-    for (const placement of placements) this.stale.add(placement);
+    for (const placement of placements) this.markStale(placement);
     try {
       return during();
     } finally {
       this.withheld = NO_PLACEMENTS;
-      for (const placement of placements) this.stale.add(placement);
+      for (const placement of placements) this.markStale(placement);
+    }
+  }
+
+  private markStale(placement: number): void {
+    for (const shown of [this.placed.get(placement), this.mirrored.get(placement)]) {
+      const box = shown && this.boxOf(shown.model);
+      if (shown && box) this.stale.file(placement, regionAround(box, shown.pose));
     }
   }
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
-    const kernel = this.ready();
-    const part = kernel && this.keyOf(kernel, model);
+    const kernel = this.kernel;
     const box = this.boxOf(model);
-    if (!kernel || part === null || part === undefined || box === null) return 0;
+    if (!kernel || box === null) return 0;
+    const near = regionAround(box, pose);
+    this.flush(kernel, near);
+    const part = this.keyOf(kernel, model);
+    if (part === null) return 0;
     const placement = moving ?? HELD_PLACEMENT;
-    const count = kernel.countHeld({ placement, part, pose }, regionAround(box, pose));
+    const count = kernel.countHeld({ placement, part, pose }, near);
     return count === "unknown-part" ? 0 : count;
   }
 
   countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null {
-    const kernel = this.ready();
-    const part = kernel && this.keyOf(kernel, model);
+    const kernel = this.kernel;
     const box = this.boxOf(model);
-    if (!kernel || part === null || part === undefined || box === null) return null;
+    if (!kernel || box === null) return null;
     let near: KernelRegion | null = null;
     for (let at = 0; at + POSE_WORDS <= poses.length; at += POSE_WORDS) {
       const pose = {
@@ -307,18 +328,15 @@ export class HolePins implements IHolePins {
       near = unionRegion(near, regionAround(box, pose));
     }
     if (near === null) return null;
+    this.flush(kernel, near);
+    const part = this.keyOf(kernel, model);
+    if (part === null) return null;
     const counts = kernel.countHeldPoses(
       { placement: moving ?? HELD_PLACEMENT, part },
       poses,
       near,
     );
     return counts === "unknown-part" ? null : counts;
-  }
-
-  private ready(): LayoutKernel | null {
-    const kernel = this.kernel;
-    if (kernel) this.flush(kernel);
-    return kernel;
   }
 
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
@@ -351,12 +369,13 @@ export class HolePins implements IHolePins {
     placement: number,
   ): KernelProposals | null {
     const kernel = this.kernel;
-    if (!kernel) return null;
-    this.flush(kernel);
-    const part = this.keyOf(kernel, model);
     const box = this.boxOf(model);
-    if (part === null || box === null) return null;
-    const proposals = kernel.proposeHeld({ placement, part, pose }, regionAround(box, pose));
+    if (!kernel || box === null) return null;
+    const near = regionAround(box, pose);
+    this.flush(kernel, near);
+    const part = this.keyOf(kernel, model);
+    if (part === null) return null;
+    const proposals = kernel.proposeHeld({ placement, part, pose }, near);
     return proposals === "unknown-part" ? null : proposals;
   }
 
@@ -388,17 +407,20 @@ export class HolePins implements IHolePins {
     const kernel = await this.kernels.load();
     if (!kernel || !kernel.plugins.some((plugin) => plugin.id === PINS_PLUGIN)) return false;
     const pool = await this.measurePool();
-    this.kernel = kernel;
+    const pause = slicedPauses();
     for (const { table, pin } of pool) {
+      await pause();
       const key = this.keyOf(kernel, table);
       if (key !== null) this.pins.set(key, pin);
     }
-    for (const placement of this.placed.keys()) this.stale.add(placement);
+    this.kernel = kernel;
+    for (const placement of this.placed.keys()) this.markStale(placement);
     return true;
   }
 
-  private flush(kernel: LayoutKernel): void {
-    for (const placement of this.stale) {
+  private flush(kernel: LayoutKernel, near: KernelRegion): void {
+    if (this.stale.size === 0) return;
+    for (const placement of this.stale.take(near)) {
       const wanted = this.withheld.has(placement) ? undefined : this.placed.get(placement);
       const shown = this.mirrored.get(placement);
       if (wanted === shown) continue;
@@ -412,7 +434,6 @@ export class HolePins implements IHolePins {
         this.mirrored.set(placement, wanted);
       }
     }
-    this.stale.clear();
   }
 
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {
@@ -467,19 +488,20 @@ export class HolePins implements IHolePins {
         listed.has(part.id.replace(LDRAW_PART_PREFIX, "")) &&
         (colors.get(part.id) ?? []).length > 0,
     );
-    const measured = await Promise.all(
-      offered.map(async (part) => {
-        const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part.id);
-        const [color] = colors.get(part.id) ?? [];
-        if (loaded.kind !== "loaded" || !collinear(loaded.connectors) || color === undefined) {
-          return null;
-        }
-        const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
-        return { table, pin: { part: part.id, title: part.title, color } };
-      }),
+    const measured: Array<{ table: ConnectorTable; pin: PinPart }> = [];
+    const pause = slicedPauses();
+    for (const part of offered) {
+      await pause();
+      const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part.id);
+      const [color] = colors.get(part.id) ?? [];
+      if (loaded.kind !== "loaded" || !collinear(loaded.connectors) || color === undefined) {
+        continue;
+      }
+      const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
+      measured.push({ table, pin: { part: part.id, title: part.title, color } });
+    }
+    return measured.toSorted((a, b) =>
+      a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0,
     );
-    return measured
-      .filter((entry) => entry !== null)
-      .toSorted((a, b) => (a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0));
   }
 }

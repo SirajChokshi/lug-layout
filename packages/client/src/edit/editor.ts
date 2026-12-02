@@ -2252,6 +2252,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.frames.start(canvas, (error) => this.update({ status: "error", error: String(error) }));
       void this.startFarTier();
       void this.countCreditedFiles();
+      this.startPins();
     } catch (error) {
       this.update({ status: "error", error: String(error) });
     }
