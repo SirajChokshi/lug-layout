@@ -58,10 +58,12 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  PERSISTENT_STORAGE,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   contentSha256,
   type IWorldLocks,
+  type PersistentStorage,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,
@@ -119,6 +121,8 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export type StorageKept = "persisted" | "best-effort" | "unknown";
+
 export interface WorldSessionView {
   readonly world: WorldFileView | null;
   readonly worlds: ReadonlyArray<WorldIndexEntry>;
@@ -127,6 +131,7 @@ export interface WorldSessionView {
   readonly storageError: string | null;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
+  readonly storageKept: StorageKept;
 }
 
 export interface WorldContents {
@@ -391,6 +396,7 @@ export class WorldSession implements IWorldSession {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    storageKept: "unknown",
   };
   private edited: IEditedWorld | null = null;
   private bundleVersion = "";
@@ -424,6 +430,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
   ) {}
 
   view(): WorldSessionView {
@@ -444,6 +451,15 @@ export class WorldSession implements IWorldSession {
     this.edited = edited;
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
+    void this.checkStorageKept();
+  }
+
+  private async checkStorageKept(): Promise<void> {
+    if (this.storage === null || this.state.storageError !== null) return;
+    const persisted = await this.storage.persisted().catch(() => null);
+    const storageKept: StorageKept =
+      persisted === null ? "unknown" : persisted ? "persisted" : "best-effort";
+    if (storageKept !== this.state.storageKept) this.update({ storageKept });
   }
 
   private editedWorld(): IEditedWorld {
@@ -617,6 +633,7 @@ export class WorldSession implements IWorldSession {
         dropNotes: noteChange.drop,
       });
       this.savedNotes.accept(noteChange);
+      void this.checkStorageKept();
       this.current = { ...current, pinnedBundleVersion: this.bundleVersion };
       const unsaved = this.unsavedContent() || this.cameraDirty;
       this.setWorldView(this.current, {
@@ -992,6 +1009,7 @@ export class WorldSession implements IWorldSession {
   exportWorld(): Promise<ExportedWorld> {
     return this.inFileQueue(async () => {
       await this.saveNow();
+      void this.checkStorageKept();
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();

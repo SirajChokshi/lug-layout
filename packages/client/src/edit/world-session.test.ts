@@ -43,6 +43,7 @@ import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type LibraryImport,
+  type PersistentStorage,
   type StoredImport,
   type StoredWorld,
   type WorldChange,
@@ -505,6 +506,49 @@ describe("camera saving", () => {
     });
   });
 });
+
+class AskedStorage implements PersistentStorage {
+  persistRequests = 0;
+
+  constructor(private readonly grants: boolean) {}
+
+  async persist(): Promise<boolean> {
+    this.persistRequests++;
+    return this.grants;
+  }
+
+  async persisted(): Promise<boolean> {
+    return this.grants && this.persistRequests > 0;
+  }
+}
+
+it.each([
+  ["refuses", false, "best-effort"],
+  ["grants", true, "persisted"],
+] as const)(
+  "says whether this browser keeps the saved worlds when it %s persistent storage on the first save",
+  async (_answer, grants, afterSave) => {
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    const storage = new AskedStorage(grants);
+    container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
+    container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+    const session = container.get(WORLD_SESSION);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    await vi.waitFor(() => expect(session.view().storageKept).not.toBe("unknown"));
+    const atOpen = session.view().storageKept;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(storage.persistRequests).toBe(1));
+    await vi.waitFor(() => expect(session.view().storageKept).toBe(afterSave));
+
+    expect(atOpen).toBe("best-effort");
+  },
+);
 
 async function sessionOnIndexedDb() {
   const container = new Container();

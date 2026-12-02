@@ -1710,6 +1710,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    storageKept: "unknown",
     catalogError: null,
     frameRefusal: null,
     coldStartMs: null,
