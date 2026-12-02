@@ -12,6 +12,7 @@ import {
 import { readTarGz } from "../catalog/tar.ts";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { fetchWithRetry } from "../fetch-retry.ts";
+import { collate } from "../collation.ts";
 import { parseLdraw } from "../ldraw/parse.ts";
 import { publicBucketNetwork } from "../publication/public-bucket-reads.ts";
 import { encodeObjectPath, sha256Hex, type ObjectStore } from "../r2.ts";
@@ -166,9 +167,7 @@ export async function extractLibrary(
   return {
     index: {
       ...emptyIndex(archive),
-      files: Object.fromEntries(
-        Object.entries(published).toSorted(([a], [b]) => a.localeCompare(b)),
-      ),
+      files: Object.fromEntries(Object.entries(published).toSorted(([a], [b]) => collate(a, b))),
     },
     problems,
   };

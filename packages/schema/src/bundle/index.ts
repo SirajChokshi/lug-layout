@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
@@ -810,8 +811,11 @@ export const RollingDiagnosticsFile = v.strictObject({
 });
 export type RollingDiagnosticsFile = v.InferOutput<typeof RollingDiagnosticsFile>;
 
-export const RollingDiagnosticsRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
-export type RollingDiagnosticsRef = v.InferOutput<typeof RollingDiagnosticsRef>;
+export const HashedFileRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type HashedFileRef = v.InferOutput<typeof HashedFileRef>;
+
+export const RollingDiagnosticsRef = HashedFileRef;
+export type RollingDiagnosticsRef = HashedFileRef;
 
 export const TOP_SURFACE_STEPS_PER_LDU = 16;
 
@@ -1158,6 +1162,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  elementExistence: v.optional(HashedFileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;
 
@@ -1176,14 +1181,21 @@ export type BundleManifest = v.InferOutput<typeof BundleManifest>;
 
 export const CROSSWALK_FORMAT = 1;
 const MOVED_VIA = /^moved:.+$/u;
+const OBSOLETE_VIA = /^obsolete:.+$/u;
+const VARIANTS_VIA = /^variants:.+$/u;
 
 export const RebrickableVia = v.union([
   v.picklist(["rebrickable-api", "ldraw-keyword", "bricklink-keyword"]),
   v.pipe(v.string(), v.regex(MOVED_VIA)),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
 ]);
 export type RebrickableVia = v.InferOutput<typeof RebrickableVia>;
 
-export const BrickLinkVia = v.picklist(["rebrickable-api", "ldraw-keyword"]);
+export const BrickLinkVia = v.union([
+  v.picklist(["rebrickable-api", "ldraw-keyword"]),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
+  v.pipe(v.string(), v.regex(VARIANTS_VIA)),
+]);
 export type BrickLinkVia = v.InferOutput<typeof BrickLinkVia>;
 
 export const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
@@ -1276,6 +1288,52 @@ export const LibraryPartsFile = v.pipe(
   }, "library part columns are inconsistent"),
 );
 export type LibraryPartsFile = v.InferOutput<typeof LibraryPartsFile>;
+
+export const ELEMENT_EXISTENCE_FORMAT = 1;
+
+export const ElementExistenceParts = v.strictObject({
+  rebrickable: v.array(v.string()),
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+  family: v.array(v.pipe(Integer, v.minValue(NO_ELEMENT_FAMILY))),
+});
+export type ElementExistenceParts = v.InferOutput<typeof ElementExistenceParts>;
+
+export const ElementFamilies = v.strictObject({
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+});
+export type ElementFamilies = v.InferOutput<typeof ElementFamilies>;
+
+function strictlyAscending(values: ReadonlyArray<string>): boolean {
+  return values.every((value, i) => i === 0 || (values[i - 1] ?? "") < value);
+}
+
+function summed(values: ReadonlyArray<number>): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+export const ElementExistenceFile = v.pipe(
+  v.strictObject({
+    format: v.literal(ELEMENT_EXISTENCE_FORMAT),
+    sources: v.record(v.string(), CrosswalkSourcePin),
+    relaxedRelations: v.array(v.picklist(["P", "M"])),
+    parts: ElementExistenceParts,
+    families: ElementFamilies,
+  }),
+  v.check(({ parts, families }) => {
+    const count = parts.rebrickable.length;
+    return (
+      parts.colorCount.length === count &&
+      parts.family.length === count &&
+      parts.colors.length === summed(parts.colorCount) &&
+      families.colors.length === summed(families.colorCount) &&
+      parts.family.every((family) => family < families.colorCount.length) &&
+      strictlyAscending(parts.rebrickable)
+    );
+  }, "element existence columns are inconsistent"),
+);
+export type ElementExistenceFile = v.InferOutput<typeof ElementExistenceFile>;
 
 export const OmrLibraryPin = v.strictObject({
   source: BundleSource,
@@ -2287,3 +2345,10 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+
+export {
+  ElementExistence,
+  NO_ELEMENT_FAMILY,
+  REBRICKABLE_ANY_COLOR,
+  type ElementStatus,
+} from "./element-existence.ts";
