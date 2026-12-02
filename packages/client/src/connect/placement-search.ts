@@ -418,6 +418,7 @@ class Flight implements PlacementWindow {
   coverAttempt = 0;
   coverStage = COVER_HELD;
   covering = false;
+  coverRevision = -1;
   phase = PHASE_IDLE;
   ticket = SETTLED_AT_ONCE;
 
@@ -756,6 +757,11 @@ export class PlacementSearch implements IPlacementSearch {
     this.turnedRegion.cells = NO_REGION;
   }
 
+  private placedRevision(): number {
+    this.solver.reinsertWithdrawn();
+    return this.solver.revision;
+  }
+
   private coverStep(flight: Flight, deadlineMs: number): boolean {
     for (;;) {
       const held = flight.coverStage === COVER_HELD;
@@ -790,6 +796,11 @@ export class PlacementSearch implements IPlacementSearch {
     deadlineMs: number,
   ): number {
     const proposing = this.proposing;
+    let pausable = true;
+    if (flight.covering && this.placedRevision() !== flight.coverRevision) {
+      flight.covering = false;
+      pausable = false;
+    }
     if (!flight.covering) {
       if (
         region.cells !== NO_REGION &&
@@ -809,6 +820,7 @@ export class PlacementSearch implements IPlacementSearch {
       proposing.cells = flight.cells;
       proposing.plates = flight.plates;
       this.progress.restart();
+      flight.coverRevision = this.placedRevision();
       flight.covering = true;
     }
     const model = flight.model;
@@ -817,7 +829,7 @@ export class PlacementSearch implements IPlacementSearch {
     while (
       !this.solver.proposeMatesFrom(model, proposing, proposals, this.progress, PROPOSAL_SLOTS)
     ) {
-      if (performance.now() >= deadlineMs) return COVER_RUNNING;
+      if (pausable && performance.now() >= deadlineMs) return COVER_RUNNING;
     }
     flight.covering = false;
     const lastAttempt = flight.coverAttempt >= COVER_ATTEMPTS - 1;
