@@ -61,6 +61,7 @@ import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
+import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorKeys } from "./use-editor-keys.ts";
@@ -263,6 +264,7 @@ export function EditorApp({
   });
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useStatusbarReach(root);
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);

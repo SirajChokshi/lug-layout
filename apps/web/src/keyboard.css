@@ -240,7 +240,7 @@
 
 .editor[data-layout="narrow"] .tool-hud {
   right: 0;
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   left: 0;
   width: auto;
   max-width: none;

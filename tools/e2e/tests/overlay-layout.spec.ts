@@ -274,12 +274,28 @@ async function expectLibraryHeadClickable(page: Page): Promise<void> {
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
 }
 
+function barControlsOffScreen(): string[] {
+  return [...document.querySelectorAll(".menubar :is(a, button), .editor-footer :is(a, button)")]
+    .filter((control) => {
+      const rect = control.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return false;
+      return (
+        Math.round(rect.left) < 0 ||
+        Math.round(rect.top) < 0 ||
+        Math.round(rect.right) > window.innerWidth ||
+        Math.round(rect.bottom) > window.innerHeight
+      );
+    })
+    .map((control) => `${control.textContent?.trim() ?? ""} sits off the screen`);
+}
+
 async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void> {
   await settle(page);
   const boxes = await page.evaluate(measureOverlays, CLICK_SAMPLE_STEP_PX);
   expect(boxes.length).toBeGreaterThan(1);
   expect(intersections(boxes)).toEqual([]);
   expect(offScreen(boxes, viewport)).toEqual([]);
+  expect(await page.evaluate(barControlsOffScreen)).toEqual([]);
   expect(
     boxes.filter((box) => box.spillPx > 0).map((box) => `${box.name} spills out of its box`),
   ).toEqual([]);
@@ -338,6 +354,27 @@ for (const viewport of PHONE_VIEWPORTS) {
         ];
       }
       expect(unreachable).toEqual({ build: [], plan: [], play: [] });
+    });
+
+    test("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const tipsShown: Record<string, boolean> = {};
+      for (const toggle of ["toggle-library", "toggle-side-panel"] as const) {
+        const button = page.locator(`.toolstrip [data-action="${toggle}"]`);
+        await button.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(button).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(button).toHaveAttribute("aria-expanded", "true");
+        await expect(button).toBeFocused();
+        tipsShown[toggle] = await button.locator(".tool-tip").isVisible();
+        await page.keyboard.press("Enter");
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+      }
+      expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-panel": false });
     });
   });
 }

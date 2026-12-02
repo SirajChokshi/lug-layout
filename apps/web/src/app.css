@@ -81,7 +81,8 @@ footer {
   --left-column: 272px;
   --side-column: 320px;
   --chrome-top: calc(var(--menubar-height) + var(--toolstrip-height));
-  --footer-clearance: calc(var(--statusbar-height) + var(--panel-gap));
+  --statusbar-reach: var(--statusbar-height);
+  --footer-clearance: calc(var(--statusbar-reach) + var(--panel-gap));
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
@@ -258,11 +259,10 @@ footer {
 
 .editor-footer {
   bottom: 0;
-  height: var(--statusbar-height);
+  min-height: var(--statusbar-height);
   border-top: 1px solid var(--border-chrome);
   color: var(--text-secondary);
   font-size: var(--text-caption);
-  white-space: nowrap;
 }
 
 .status-legal {
@@ -387,6 +387,10 @@ footer {
   gap: var(--space-1);
 }
 
+.drawer-toggles [aria-expanded="true"] .tool-tip {
+  display: none;
+}
+
 .drawer-toggle-side .icon {
   transform: scaleX(-1);
 }
@@ -395,7 +399,7 @@ footer {
   position: fixed;
   top: var(--chrome-top);
   right: 0;
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   box-sizing: border-box;
   width: var(--side-column);
   display: flex;

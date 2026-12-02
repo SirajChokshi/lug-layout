@@ -2,7 +2,7 @@
   position: fixed;
   top: var(--chrome-top);
   left: 0;
-  bottom: var(--statusbar-height);
+  bottom: var(--statusbar-reach);
   box-sizing: border-box;
   width: var(--left-column);
   display: flex;
