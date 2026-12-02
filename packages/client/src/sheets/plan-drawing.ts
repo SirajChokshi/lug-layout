@@ -678,7 +678,12 @@ export class PlanDrawing implements IPlanDrawing {
     return [
       ...markers.filter((marker) => marker.fits),
       ...markers.filter((marker) => !marker.fits),
-    ].flatMap((marker) => placer.placeOrForce(this.markerSpots(marker, marker.fits, placer)));
+    ].flatMap((marker) =>
+      placer.placeOrForce(this.markerSpots(marker, marker.fits, placer), {
+        inside: null,
+        items: this.markerAt(marker.placement, marker.centre),
+      }),
+    );
   }
 
   private markerAt(placement: SheetPlacement, centre: Point): DrawItem[] {
@@ -719,16 +724,12 @@ export class PlanDrawing implements IPlanDrawing {
     const radius = marker === null ? NUMBER_RADIUS_MM : marker.width / 2;
     const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
     const badge = placement.flagged ? PAINTS.numberFlagged : PAINTS.number;
-    let unfiltered = !fits;
     for (let ring = 1; ring <= MARKER_RINGS; ring++) {
       const reach = (ring + 1) * radius;
       for (const { side, ux, uy } of MARKER_DIRECTIONS) {
         const [ax, ay] = sideAnchor(box, side);
         const at: Point = [ax + ux * reach, ay + uy * reach];
-        if (!unfiltered && !placer.free(this.bounds.circleBox(at, NUMBER_RADIUS_MM, badge), true)) {
-          continue;
-        }
-        unfiltered = false;
+        if (!placer.free(this.bounds.circleBox(at, NUMBER_RADIUS_MM, badge), true)) continue;
         const beside = this.markerAt(placement, at);
         yield {
           inside: null,

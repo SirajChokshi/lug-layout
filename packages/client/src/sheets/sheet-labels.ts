@@ -104,21 +104,18 @@ export class LabelPlacer {
     return [];
   }
 
-  placeOrForce(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
-    let first: LabelSpot | undefined;
+  placeOrForce(spots: Iterable<LabelSpot>, fallback: LabelSpot): ReadonlyArray<DrawItem> {
     for (const spot of spots) {
-      first ??= spot;
       const claims = this.claims(spot);
       if (claims === null) continue;
       for (const claim of claims) this.taken.add(claim);
       return spot.items;
     }
-    if (first === undefined) return [];
-    for (const item of first.items) {
+    for (const item of fallback.items) {
       const box = this.bounds.boxOf(item);
       if (box !== null) this.taken.add({ box, solid: isSolid(item) });
     }
-    return first.items;
+    return fallback.items;
   }
 
   private clear(box: Box, solid: boolean): boolean {

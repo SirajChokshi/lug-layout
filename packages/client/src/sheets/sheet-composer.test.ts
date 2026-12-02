@@ -653,6 +653,47 @@ describe("placement markers on the plan", () => {
     };
   }
 
+  it("puts a marker with no free spot back at its own footprint's centre, with no leader, on a table tiled with footprints smaller than it", () => {
+    const side = 640;
+    const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+      number: i + 1,
+      label: `plate ${i + 1}`,
+      parts: 1,
+      segment: "model",
+      rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
+      flagged: false,
+    }));
+    const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
+    const sheet: PlanSheet = {
+      ...sheetWith(tiles),
+      room,
+      tables: [{ ...tableTops(REGION)[0], surface: room } as TableTop],
+    };
+    const layers = new Set(drawings.layersOf(sheet).filter((layer) => layer !== "dimensions"));
+    const items = walk(drawings.draw(sheet, 100, layers).layers.flatMap((layer) => layer.items));
+    const centres = new Set<string>(
+      items.flatMap(({ item, transform }) => {
+        if (item.kind !== "path" || !item.role.startsWith("model")) return [];
+        const points = item.rings.flat().map((point) => onPage(point, transform));
+        const xs = points.map(([x]) => x);
+        const ys = points.map(([, y]) => y);
+        return [
+          `${(Math.min(...xs) + Math.max(...xs)) / 2},${(Math.min(...ys) + Math.max(...ys)) / 2}`,
+        ];
+      }),
+    );
+    const markers = items.flatMap(({ item, transform }) => {
+      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
+      const [x, y] = onPage(item.center, transform);
+      return [`${x},${y}`];
+    });
+    expect({
+      markers: markers.length,
+      offTheirCentres: markers.filter((centre) => !centres.has(centre)),
+      leaders: items.filter(({ item }) => item.kind === "line" && item.role === "leader").length,
+    }).toEqual({ markers: 16, offTheirCentres: [], leaders: 0 });
+  });
+
   it("draws a marker beside a footprint smaller than it, so no marker covers a small footprint or another marker, and never drops one, at 1:50 and 1:100", () => {
     expect({ at50: measured(50), at100: measured(100) }).toEqual({
       at50: {
