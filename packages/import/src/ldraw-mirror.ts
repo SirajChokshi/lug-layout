@@ -1,3 +1,5 @@
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+
 export interface MirrorSource {
   readonly repo: string;
   readonly commit: string;
@@ -63,7 +65,9 @@ export class LdrawMirror {
   async file(path: string): Promise<string | undefined> {
     const url = this.url(path);
     this.requests++;
-    const response = await this.fetchUrl(url);
+    const response = await this.fetchUrl(url).catch((error: unknown) => {
+      throw new PartLibraryUnanswered(path, error);
+    });
     if (response.status === HTTP_NOT_FOUND) {
       this.notFound++;
       return undefined;
