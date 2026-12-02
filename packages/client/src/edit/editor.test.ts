@@ -3073,8 +3073,10 @@ describe("replacing an updated module", () => {
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
     );
     const offered = editor.snapshot().modelImport?.replaces;
+    const heldBefore = editor.snapshot().activeItem;
     editor.replacePlacedCopies(updated, 0);
     const outcome = editor.snapshot().modelImport;
+    const heldAfter = editor.snapshot().activeItem;
     const replaced = posesOf(editor);
     const history = editor.snapshot().history;
     editor.undo(0);
@@ -3106,8 +3108,9 @@ describe("replacing an updated module", () => {
         { label: MODULE_FILE, x: 1680, z: 640, reason: floating },
       ],
     });
+    expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 3 placed copies of ${MODULE_FILE}. Left 3 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 3 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3). Left 3 as they were: ${MODULE_FILE} at x 400, z 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
