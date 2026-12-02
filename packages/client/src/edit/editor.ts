@@ -6428,7 +6428,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const placement =
       atCursor.refusal !== null && assist && held.kind === "paste"
-        ? (this.nearestAcceptedGroup(held, dx, dz) ?? atCursor)
+        ? (this.nearestMatedGroup(held, dx, dz) ?? atCursor)
         : atCursor;
     this.gesture = { ...held, placement };
     const target =
@@ -6444,60 +6444,63 @@ export class Editor implements IEditor, IEditedWorld {
     return placement;
   }
 
-  private nearestAcceptedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
+  private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
     const reach = this.replayReachLdu ?? this.assistReachLdu();
-    const nearest: GroupTargets[] = [];
-    let nearestSquared = Number.POSITIVE_INFINITY;
+    const joiners = this.joiningMembers(held, shiftedTargets(held, dx, dz), reach);
+    if (joiners.length === 0) return null;
+    let best: GroupTargets | null = null;
+    let bestJoints = -1;
+    let ringSquared = Number.POSITIVE_INFINITY;
     for (const [ox, oz] of latticeOffsetsWithin(reach)) {
       const squared = ox * ox + oz * oz;
-      if (squared > nearestSquared) break;
+      if (squared > ringSquared) break;
       const targets = shiftedTargets(held, dx + ox, dz + oz);
       if (this.groupRefusal(held, targets) !== null) continue;
-      nearest.push(targets);
-      nearestSquared = squared;
+      const { mates, joints } = this.groupMates(held, joiners, targets);
+      if (mates === 0) continue;
+      ringSquared = squared;
+      if (joints > bestJoints) {
+        best = targets;
+        bestJoints = joints;
+      }
     }
-    const joiners = nearest.length > 1 ? this.joiningMembers(held, nearest, reach) : [];
-    const joints = nearest.map((targets) => this.groupJoints(held, joiners, targets));
-    const best = nearest[joints.indexOf(Math.max(...joints))];
     return best ? { ...best, refusal: null } : null;
   }
 
   private joiningMembers(
     held: HeldGroup,
-    candidates: ReadonlyArray<GroupTargets>,
+    targets: GroupTargets,
     reach: number,
   ): ReadonlyArray<number> {
     const others = this.placed.models().filter((model) => !held.exempt.has(model));
     return held.models.flatMap(({ placeable }, index) => {
-      const near = candidates.some(({ modelPoses }) => {
-        const pose = modelPoses[index];
-        if (!pose) return false;
-        const box = grownBox(
-          posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
-          reach,
-        );
-        return others.some((model) => boxesTouch(box, model.box));
-      });
-      return near ? [index] : [];
+      const pose = targets.modelPoses[index];
+      if (!pose) return [];
+      const box = grownBox(
+        posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
+        reach,
+      );
+      return others.some((model) => boxesTouch(box, model.box)) ? [index] : [];
     });
   }
 
-  private groupJoints(
+  private groupMates(
     edit: GroupEdit,
     members: ReadonlyArray<number>,
     targets: GroupTargets,
-  ): number {
-    if (members.length === 0) return 0;
+  ): { readonly mates: number; readonly joints: number } {
     return this.search.withdrawn(this.searchIdsOf(edit.exempt), () => {
+      let mates = 0;
       let joints = 0;
       for (const index of members) {
         const member = edit.models[index];
         const pose = targets.modelPoses[index];
         if (!member || !pose) continue;
         this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.snapMates);
+        mates += this.snapMates.count;
         joints += this.snapMates.jointCount;
       }
-      return joints;
+      return { mates, joints };
     });
   }
 

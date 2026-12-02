@@ -2939,8 +2939,8 @@ describe("adding a member's file to this world", () => {
     });
   }, 240_000);
 
-  it("snaps a held group the way a held model snaps: one stud into a neighbour it moves to the nearest pose that fits, and precise mode leaves it refused there", async () => {
-    const { editor, backend } = await startImportingEditor();
+  it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
+    const { editor, backend } = await startTrainImportingEditor();
     const cottage = await importUserFile(
       editor,
       COTTAGE_FILE,
@@ -2948,38 +2948,46 @@ describe("adding a member's file to this world", () => {
     );
     const place = placer(editor, backend);
     await place(BASEPLATE, 0, 0);
-    await place(BASEPLATE, 1280, 0);
-    await place(cottage, 1280, 0);
-    selectAt(editor, backend, 1280 - 240, -240);
-    toggleAt(editor, backend, [1280, 0]);
-    editor.copySelection();
-    editor.pasteClipboard();
-    const heldAt = (x: number) => {
-      backend.aim(x, 0);
+    await place(cottage, 0, 0);
+    await place(BASEPLATE, 1280, 1280);
+    await place(BASEPLATE, 0, 1280);
+    const heldAt = (x: number, z: number) => {
+      backend.aim(x, z);
       editor.pointerMove(0, 0);
       const gesture = editor.snapshot().gesture;
       return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
     };
-    const oneStudInto = heldAt(1280 - 640 - STUD);
-    editor.setPlacementMode("precise");
-    const precise = heldAt(1280 - 640 - STUD);
-    editor.setPlacementMode("assist");
-    heldAt(1280 - 640 - STUD);
-    editor.click(0, 0, 0);
+    const poses = () => groupedPoses(editor);
+    const start = poses();
 
-    expect({ oneStudInto, precise }).toEqual({
-      oneStudInto: null,
-      precise: expect.stringContaining("overlaps Baseplate 32 x 32"),
+    selectAt(editor, backend, 0, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const cottageInto = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("precise");
+    const cottagePrecise = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("assist");
+    heldAt(3 * STUD, 0);
+    editor.click(0, 0, 0);
+    const cottageLanded = poses().filter((pose) => !start.includes(pose));
+    editor.cancelGesture();
+
+    selectAt(editor, backend, 1280 - 240, 1280 - 240);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const baseplateInto = heldAt(640 - STUD, 1280);
+    editor.click(0, 0, 0);
+    const afterBaseplateClick = poses().filter((pose) => !start.includes(pose));
+
+    expect({ cottageInto, cottagePrecise, cottageLanded }).toEqual({
+      cottageInto: null,
+      cottagePrecise: expect.stringContaining(`overlaps`),
+      cottageLanded: [`${cottage} ${4 * STUD},0 in none`],
     });
-    expect(groupedPoses(editor)).toEqual(
-      [
-        `${BASEPLATE} 0,0 in none`,
-        `${BASEPLATE} 1280,0 in none`,
-        `${BASEPLATE} 640,0 in none`,
-        `${cottage} 1280,0 in none`,
-        `${cottage} 640,0 in none`,
-      ].toSorted(),
-    );
+    expect({ baseplateInto, afterBaseplateClick }).toEqual({
+      baseplateInto: expect.stringContaining("overlaps Baseplate 32 x 32"),
+      afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
+    });
   }, 120_000);
 });
 
