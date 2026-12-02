@@ -6696,6 +6696,76 @@ it("marks the held model's plan outline where its own exposed level connectors r
   });
 }, 120_000);
 
+const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
+const SEAM_ROW_Z = [320, 1600] as const;
+
+it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts the bridged pair butted again on undo", async () => {
+  const { editor, backend, container } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
+  const planId = plans.createPlan({
+    name: "Two rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 512].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  const [butted, pinnedRow] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans.issues(planId).map((issue) => issue.rule),
+    };
+  };
+
+  await place(pinless, 320, butted);
+  await place(pinless, 960, butted);
+  const pinlessPair = await settled();
+  await place(pinned, 320, pinnedRow);
+  await place(pinned, 960, pinnedRow);
+  const pinnedPair = await settled();
+  const bridged = await place(bridge, 640, butted - 120);
+  const bridgedPlan = await settled();
+  editor.undo(0);
+  const undone = await settled();
+
+  expect({ pinlessPair, pinnedPair, bridged, bridgedPlan, undone, poses: posesOf(editor) }).toEqual(
+    {
+      pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
+      pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
+      bridged: { placements: 5, refusedClicks: 0, reason: null },
+      bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+      undone: { seams: { joined: 1, butted: 1 }, issues: [] },
+      poses: [
+        `${pinless} 320,${butted} y0`,
+        `${pinless} 960,${butted} y0`,
+        `${pinned} 320,${pinnedRow} y0`,
+        `${pinned} 960,${pinnedRow} y0`,
+      ].toSorted(),
+    },
+  );
+}, 120_000);
+
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [
@@ -7712,6 +7782,38 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
       `${module} 1600,${CHAIN_ROW_Z} y0`,
       `${module} 2240,${CHAIN_ROW_Z} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const planId = plans.createPlan({
+    name: "Four tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of [0, 256].entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  const place = placer(editor, backend);
+  await place(straight, 320, 320);
+  await place(straight, 960, 320);
+  await place(straight, 320, 960);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({ poses: posesOf(editor), seams: plans.seamTally(planId) }).toEqual({
+    poses: [`${straight} 320,320 y0`, `${straight} 320,960 y0`, `${straight} 960,320 y0`],
+    seams: { joined: 1, butted: 1 },
   });
 }, 120_000);
 
@@ -9364,7 +9466,7 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
     for (const key of indexed) if (!walked.has(key)) differing.push(`extra ${key}`);
     for (const key of indexed) {
       const [px = 0, pz = 0, yPlates = 0, rot = 0] = key.split(",").map(Number);
-      solver.partneredMates(model, { x: px, z: pz, yPlates, rot }, report);
+      solver.partMates(model, { x: px, z: pz, yPlates, rot }, report);
       for (const mate of mateCounts(report, shapes, new Set(), () => null)) {
         const flaredPartner = mate.partnerKinds.some((kind) =>
           kind.sections.some((section) => section.profile === "flare"),
