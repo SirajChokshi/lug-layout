@@ -44,7 +44,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: ./.github/actions/ldraw-inputs
-      - run: pnpm turbo run build --filter=@brr/asset-pipeline --filter=@brr/engine-wasm
+      - run: pnpm turbo run build --filter=@brr/asset-pipeline
       - uses: actions/cache/save@v4
         if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' && hashFiles('tools/asset-pipeline/dist/bundle/build-key.json') != '' }}
         with:
@@ -64,6 +64,7 @@ jobs:
             .cache/held-out/ldraw
           key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: held-out-inputs-
+      - run: pnpm --filter @brr/engine-wasm build
       - run: pnpm --filter @brr/e2e held-out
         env:
           HELD_OUT_SEED: ${{ inputs.seed }}
