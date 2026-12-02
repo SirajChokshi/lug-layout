@@ -343,6 +343,7 @@ impl State {
             }
             Err(PluginLoadError::Refused(_)) | Ok(()) => {}
         }
+        let previous = self.world.faces(part).map(Box::from);
         if let Err(error) = self.world.load_part(part, words) {
             return match error {
                 WorldError::Words(refusal) => {
@@ -352,7 +353,11 @@ impl State {
                 _ => PART_PLACED,
             };
         }
-        match plugins.load(id, format, part, words) {
+        let loaded = plugins.load(id, format, part, words);
+        if loaded.is_err() {
+            self.world.restore_part(part, previous);
+        }
+        match loaded {
             Ok(()) => LOADED,
             Err(PluginLoadError::Unknown) => UNKNOWN_PLUGIN,
             Err(PluginLoadError::Format { speaks }) => {
@@ -476,6 +481,23 @@ mod tests {
         stage(&mut state, "keeps", &[9, 9]);
         assert_eq!(state.plugin_load(5, 8, 0, 2, 2), WORDS_REFUSED);
         assert_eq!(part_key(7, 1), PartKey((1 << 32) | 7));
+    }
+
+    #[test]
+    fn a_load_the_plugin_refuses_leaves_the_world_with_the_faces_it_had_before() {
+        let mut state = keeping();
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(8, 0)), None);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 0, two.len(), 2), LOADED);
+        let before = state.world.faces(part_key(7, 0)).map(<[_]>::to_vec);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 7, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(7, 0)).map(<[_]>::to_vec), before);
+        assert_eq!(before.map(|faces| faces.len()), Some(2));
     }
 
     #[test]
