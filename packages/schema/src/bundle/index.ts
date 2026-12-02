@@ -1230,14 +1230,21 @@ export type BundleManifest = v.InferOutput<typeof BundleManifest>;
 
 export const CROSSWALK_FORMAT = 1;
 const MOVED_VIA = /^moved:.+$/u;
+const OBSOLETE_VIA = /^obsolete:.+$/u;
+const VARIANTS_VIA = /^variants:.+$/u;
 
 export const RebrickableVia = v.union([
   v.picklist(["rebrickable-api", "ldraw-keyword", "bricklink-keyword"]),
   v.pipe(v.string(), v.regex(MOVED_VIA)),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
 ]);
 export type RebrickableVia = v.InferOutput<typeof RebrickableVia>;
 
-export const BrickLinkVia = v.picklist(["rebrickable-api", "ldraw-keyword"]);
+export const BrickLinkVia = v.union([
+  v.picklist(["rebrickable-api", "ldraw-keyword"]),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
+  v.pipe(v.string(), v.regex(VARIANTS_VIA)),
+]);
 export type BrickLinkVia = v.InferOutput<typeof BrickLinkVia>;
 
 export const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
