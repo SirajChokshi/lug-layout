@@ -11,12 +11,13 @@ import {
   type SnapMating,
   type SnapWindow,
 } from "@brr/domain";
+import { PlacedEntries } from "./placed-entries.ts";
 
 export class StudFinder implements PlacementNamingFinder {
   readonly namesPartnerParts = false;
   readonly proposesEveryPose = true;
   private finder: PlacementNamingFinder;
-  private stamped = false;
+  private placed: PlacedEntries | null = new PlacedEntries();
   private kernelled = false;
 
   constructor(private readonly mating: SnapMating) {
@@ -27,23 +28,31 @@ export class StudFinder implements PlacementNamingFinder {
     return this.kernelled;
   }
 
-  useKernel(kernel: LayoutKernel): boolean {
-    if (this.stamped) return false;
-    this.finder = new KernelLatticeStudFinder(kernel, this.mating);
+  useKernel(kernel: LayoutKernel): void {
+    if (this.placed === null) return;
+    const finder = new KernelLatticeStudFinder(kernel, this.mating);
+    this.placed.replay(finder);
+    this.finder = finder;
+    this.placed = null;
     this.kernelled = true;
-    return true;
+  }
+
+  withoutKernel(): void {
+    this.placed = null;
   }
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.stamped = true;
+    this.placed?.insert(model, pose, owner);
     this.finder.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.placed?.remove(model, pose, owner);
     this.finder.remove(model, pose, owner);
   }
 
   clear(): void {
+    this.placed?.clear();
     this.finder.clear();
   }
 
@@ -52,6 +61,7 @@ export class StudFinder implements PlacementNamingFinder {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.placed?.pin(models);
     this.finder.pinModels(models);
   }
 

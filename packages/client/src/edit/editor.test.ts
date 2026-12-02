@@ -139,6 +139,7 @@ import {
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
   EDITOR,
+  ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
   MODEL_IMPORTER,
@@ -170,7 +171,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
+import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
@@ -715,6 +716,38 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.farTier).toBe("unavailable");
   expect(snapshot.farTierError).toContain("Failed to fetch");
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
+}, 120_000);
+
+it("reaches ready while the layout module's fetch never answers, shows the module loading, and shows it loaded once the fetch answers", async () => {
+  const layoutUrl = "/assets/brick-layout-hanging.wasm";
+  const fetched: string[] = [];
+  const response = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", (url: string) => {
+    fetched.push(url);
+    return response.promise;
+  });
+  const { editor } = await startEditor([PLACEABLE_SET], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(ENGINE_MODULE_SOURCES)
+      .toConstantValue({ layout: { url: layoutUrl }, compiler: null }),
+  );
+
+  expect(fetched).toEqual([layoutUrl]);
+  expect(editor.snapshot().status).toBe("ready");
+  expect(editor.snapshot().engine.layout).toEqual({ state: "loading" });
+  const settled = new Promise((resolve) => {
+    const unsubscribe = editor.subscribe(() => {
+      const layout = editor.snapshot().engine.layout;
+      if (layout.state === "loading") return;
+      unsubscribe();
+      resolve(layout);
+    });
+  });
+  response.resolve(new Response(await engineModuleBytes("layout")));
+  expect(await settled).toEqual(
+    expect.objectContaining({ state: "loaded", protocol: LAYOUT_PROTOCOL }),
+  );
+  expect(editor.snapshot().status).toBe("ready");
 }, 120_000);
 
 it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
@@ -16870,15 +16903,29 @@ const KERNEL_PARITY_STEPS: ReadonlyArray<ParityStep> = [
 const KERNEL_PARITY_MIN_MATE_CALLS = 50;
 const KERNEL_PARITY_MIN_PLACEMENTS = 9;
 
-async function latticeSession(kernel: LayoutKernel | null) {
+function layoutSettled(editor: IEditor): Promise<void> {
+  return new Promise((resolve) => {
+    const check = (): void => {
+      if (editor.snapshot().engine.layout.state === "loading") return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = editor.subscribe(check);
+    check();
+  });
+}
+
+async function latticeSession(kernel: LayoutKernel | null, arrivesAfterBaseplates = false) {
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const arrival = Promise.withResolvers<LayoutKernel | null>();
+  if (!arrivesAfterBaseplates) arrival.resolve(kernel);
   try {
     const { editor, backend, frame, catalog, container } = await startEditor(
       [PLAIN_MODULE_MODEL, PLACEABLE_SET],
       new BundleDirectoryFetcher(),
       [],
       (bound) =>
-        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => Promise.resolve(kernel) }),
+        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise }),
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
@@ -16899,6 +16946,9 @@ async function latticeSession(kernel: LayoutKernel | null) {
     const place = settledPlacer(editor, backend);
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
+    const engineAtBaseplates = container.get(LAYOUT_KERNEL_INSTALLER).lattice;
+    arrival.resolve(kernel);
+    await layoutSettled(editor);
     const hovers = [];
     for (const { item, turns, cursors, clicks } of KERNEL_PARITY_STEPS) {
       await chosen(editor, item);
@@ -16918,6 +16968,7 @@ async function latticeSession(kernel: LayoutKernel | null) {
     editor.undo(0);
     editor.redo(0);
     return {
+      engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
       sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
       placed,
@@ -16947,5 +16998,18 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     expect(oracle.finderCalls["mates"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
     expect(oracle.finderCalls["sparseCount"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
     expect(oracle.placements.x.length).toBeGreaterThanOrEqual(KERNEL_PARITY_MIN_PLACEMENTS);
+  }, 600_000);
+
+  it("switches to the brick-layout lattice when the module arrives after baseplates are placed, and offers, places and calls the lattice as on the TypeScript lattice from then on", async () => {
+    const oracle = await latticeSession(null);
+    const late = await latticeSession(
+      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
+      true,
+    );
+    expect([late.engineAtBaseplates, late.lattice]).toEqual(["typescript", "rust"]);
+    expect(late.placed).toEqual(oracle.placed);
+    expect(late.hovers).toEqual(oracle.hovers);
+    expect(late.placements).toEqual(oracle.placements);
+    expect(late.finderCalls).toEqual(oracle.finderCalls);
   }, 600_000);
 });
