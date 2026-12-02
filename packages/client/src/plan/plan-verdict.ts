@@ -16,11 +16,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "seamJoins",
-    text: "Whether placements meeting at a seam join or leave a gap: stud mates name no partner, so a join through a bridging part can't be told from a gap yet",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "modelTrackOverlap",
     text: "Models overlapping laid track: refused while editing, not checked in a loaded world, where support is judged as if that track weren't there",
     owner: NOT_YET_ASSIGNED,

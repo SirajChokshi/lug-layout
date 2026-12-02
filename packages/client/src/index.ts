@@ -271,6 +271,7 @@ export type {
   PlanRegion,
   PlanRuleId,
   PlanTable,
+  SeamTally,
   TableTop,
   TableTurn,
   TableType,

@@ -3495,7 +3495,7 @@ class NamingOracle {
     const zones = new MateZones();
     if (solver.votes(piece.connectors, pose) > 0) {
       const report = new MateReport();
-      solver.partneredMates(piece.connectors, pose, report);
+      solver.partMates(piece.connectors, pose, report);
       const placed = new Map<number, PlacedParts>(
         this.history.linked.map((name) => {
           const entry = this.history.entry(name);
