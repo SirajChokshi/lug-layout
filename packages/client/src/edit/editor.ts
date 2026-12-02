@@ -1943,6 +1943,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly restingPoint = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
   private readonly planDelta = new PlanDelta();
+  private readonly selectionBodyDelta = new PlanDelta();
   private measure: MeasureTool | null = null;
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
@@ -5977,7 +5978,17 @@ export class Editor implements IEditor, IEditedWorld {
   private showSelection(): void {
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
+    this.judgeSelectionAsOneBody();
     this.update({ selection, selectionRefusal: null });
+  }
+
+  private judgeSelectionAsOneBody(): void {
+    const track = this.trackWorld.drawing();
+    if (!track?.selectBody(this.selection.pieces)) return;
+    const delta = this.selectionBodyDelta;
+    delta.reset();
+    track.writeRunBodies(delta);
+    this.plans.apply(delta);
   }
 
   private pieceView(placement: number): TrackSelectionView {
