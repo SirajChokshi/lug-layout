@@ -8,8 +8,10 @@ import {
   CreditTableFile,
   CrosswalkFile,
   decodePlanGlyph,
+  ElementExistenceFile,
   FarMeshGltfDocument,
   GltfDocument,
+  type HashedFileRef,
   LibraryBakePin,
   LibraryConnectorsPin,
   LibraryFilesFile,
@@ -43,6 +45,7 @@ export const OMR_SETS_FILE = "omr-sets.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 export const LIBRARY_FILES_FILE = "library-files.json";
+export const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
 const GLB_MAGIC = 0x46546c67;
 const GLB_JSON_LENGTH_OFFSET = 12;
@@ -213,6 +216,39 @@ export function attachLibraryParts(directory: string, libraryParts: unknown): Pr
 
 export function attachOmrSets(directory: string, omrSets: unknown): Promise<void> {
   return attachSearchFile(directory, "omrSets", OMR_SETS_FILE, omrSets);
+}
+
+export async function attachElementExistence(
+  directory: string,
+  elementExistence: unknown,
+): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const bytes = JSON.stringify(elementExistence);
+  await writeFile(join(directory, ELEMENT_EXISTENCE_FILE), bytes);
+  const ref: HashedFileRef = { file: ELEMENT_EXISTENCE_FILE, sha256: sha256(bytes) };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, elementExistence: ref }, null, 2)}\n`,
+  );
+}
+
+async function publishHashedJson(
+  directory: string,
+  schema: v.GenericSchema,
+  ref: HashedFileRef,
+  publish: (file: string) => Promise<Buffer>,
+): Promise<void> {
+  const bytes = await readFile(join(directory, ref.file));
+  const digest = sha256(bytes);
+  if (digest !== ref.sha256) {
+    throw new Error(
+      `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
+    );
+  }
+  decodeDeclared(schema, JSON.parse(bytes.toString("utf8")), ref.file);
+  await publish(ref.file);
 }
 
 function addressedFiles(raw: unknown, renamed: ReadonlyMap<string, string>): unknown {
@@ -446,6 +482,9 @@ export async function publishBundle(
   for (const [schema, ref] of searchFiles) {
     if (ref === undefined) continue;
     decodeDeclared(schema, JSON.parse((await publish(ref.file)).toString("utf8")), ref.file);
+  }
+  if (manifest.elementExistence !== undefined) {
+    await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
   }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [

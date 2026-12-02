@@ -36,11 +36,16 @@ import {
 } from "./built-bundle.ts";
 import { deriveCrosswalk, LDRAW_NAMESPACE, type LdrawPartFacts } from "./catalog/crosswalk.ts";
 import {
+  deriveElementExistence,
+  type DerivedElementExistence,
+} from "./catalog/element-existence.ts";
+import {
   catalogSources,
   crosswalkSources,
   inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
+  readElementsAndRelationships,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import {
@@ -111,6 +116,7 @@ import {
   attachLibraryConnectors,
   attachShadowLibrary,
   attachLibraryFiles,
+  attachElementExistence,
   attachLibraryParts,
   attachOmrSets,
   attachRollingDiagnostics,
@@ -880,6 +886,7 @@ interface SharedBuild {
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
   readonly libraryFiles: LibraryFilesFile;
+  readonly elementExistence: DerivedElementExistence;
   readonly omrSets: DerivedOmrSets;
   readonly outlines: ReadonlyMap<string, PlanOutline>;
 }
@@ -942,6 +949,7 @@ async function compileLod(
   await addVerifiedFacts(out);
   await attachModelTrackPieces(out, shared.ldrawParts);
   await attachCrosswalk(out, shared.crosswalk);
+  await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);
@@ -970,6 +978,12 @@ const LIBRARY_PART_SOURCES: ReadonlyArray<CatalogSourceUse> = [
 function reportOmrSets({ report }: DerivedOmrSets): void {
   process.stdout.write(
     `OMR sets: ${report.sets} Rebrickable sets listed, ${report.modelledSets} with an OMR model the palette doesn't carry, in ${report.models} model files; ${report.inPalette} pinned files left out as the palette's own\n`,
+  );
+}
+
+function reportElementExistence({ report }: DerivedElementExistence): void {
+  process.stdout.write(
+    `element existence: ${report.parts} Rebrickable parts the crosswalk maps, ${report.produced} produced (part, colour) pairs (${report.elementsOnly} found only in elements), ${report.relative} more through a print or mould relative in ${report.families} families, ${report.withoutColor} parts with no produced colour\n`,
   );
 }
 
@@ -1048,17 +1062,23 @@ async function bundleCommand(): Promise<void> {
     lockSha256: await fileSha256(lockPath),
   };
   const ldrawParts = crosswalkInputs.ldrawParts;
+  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
   const libraryParts = deriveLibraryParts(
     {
       ldrawParts,
       categories,
       crosswalk,
-      inventoryColors: await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot)),
+      inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
   reportLibraryParts(libraryParts);
+  const elementExistence = deriveElementExistence(
+    { crosswalk, inventoryColors, ...(await readElementsAndRelationships(catalog, catalogRoot)) },
+    catalogSources(catalog, ["inventory-check"]),
+  );
+  reportElementExistence(elementExistence);
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
@@ -1082,6 +1102,7 @@ async function bundleCommand(): Promise<void> {
     categories,
     libraryParts,
     libraryFiles,
+    elementExistence,
     omrSets,
     outlines,
   };

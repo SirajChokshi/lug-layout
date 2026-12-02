@@ -210,6 +210,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
+  partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
 }
 
 export interface IWorldFiles {
@@ -1234,7 +1235,7 @@ export class WorldSession implements IWorldSession {
           credits,
           imports,
         });
-        await this.storeKit(manifest, library, bytes);
+        await this.storeKit(manifest, library, bytes, await this.editedWorld().partsIn(shards));
         saved = { fileName: exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
       },
       true,
@@ -1264,7 +1265,7 @@ export class WorldSession implements IWorldSession {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const archive = await this.repository.readArchive(bytes);
         if (!archive.ok) throw new Error(issueText(archive.issues));
-        const { manifest, notes } = archive.value;
+        const { manifest, notes, shards, imports } = archive.value;
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
         }
@@ -1273,7 +1274,9 @@ export class WorldSession implements IWorldSession {
             "a kit holds parts and track only, and the file also holds trains or notes",
           );
         }
-        await this.storeKit(manifest, "club", bytes);
+        const carried = new Map(imports.map((file) => [file.sha256, file]));
+        await this.ensureImports({ shards, consists: [] }, async (sha256) => carried.get(sha256));
+        await this.storeKit(manifest, "club", bytes, await this.editedWorld().partsIn(shards));
       },
       true,
     );
@@ -1307,10 +1310,12 @@ export class WorldSession implements IWorldSession {
     manifest: WorldManifestV2,
     library: KitLibrary,
     bytes: Uint8Array,
+    parts: number | null,
   ): Promise<void> {
     const { name, placements, track } = manifest;
     const id = await contentSha256(bytes);
-    await this.repository.putKit({ id, name, library, placements, track }, bytes);
+    const counted = parts === null ? {} : { parts };
+    await this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes);
     this.update({ kits: await this.repository.kits(), fileError: null });
   }
 
