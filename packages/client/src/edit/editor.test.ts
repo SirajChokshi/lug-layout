@@ -9094,6 +9094,65 @@ it.each([
   240_000,
 );
 
+const FIRST_MODULE_TABLE = { minX: 0, minZ: 0, maxX: 640, maxZ: 640 };
+
+async function setSceneOnPlanTable(aim: SetAim): Promise<SetScene & { readonly planId: string }> {
+  const scene = await aimedSetScene(aim);
+  const plans = scene.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(FIRST_MODULE_TABLE);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return { ...scene, planId };
+}
+
+it.each([
+  ["frames stay on time, so frame slices finish it", ON_TIME_FRAME_GAP_MS, false],
+  ["frames then come 1 s apart, so between-frame slices finish it", LONG_FRAME_GAP_MS, true],
+])(
+  "settles a held set's paused assist search on a whole search's hover when saving the plan withdraws placed models between two of its slices: %s",
+  async (_label, gapAfterSaveMs, settlesBetweenFrames) => {
+    const whole = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const scene = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    let now = performance.now();
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+    try {
+      await scene.frame();
+      await scene.frame();
+      scene.editor.pointerMove(0, 0);
+      await scene.frame();
+      const unsettledBeforeSave = unsettled(scene.editor.snapshot().hover?.placement);
+      const saved = await scene.editor.exportPlan(scene.planId);
+      const unsettledAfterSave = unsettled(scene.editor.snapshot().hover?.placement);
+      now += gapAfterSaveMs;
+      await scene.frame();
+      await turnsToSettleWithoutFrames(scene.editor, TURNS_WITHOUT_FRAMES);
+      const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+      expect(scene.editor.snapshot().error).toBeNull();
+      await framesToSettle(scene.editor, scene.frame);
+
+      expect({
+        unsettledBeforeSave,
+        saved: saved !== null,
+        unsettledAfterSave,
+        settledWithoutFrames,
+        hover: scene.editor.snapshot().hover,
+      }).toEqual({
+        unsettledBeforeSave: true,
+        saved: true,
+        unsettledAfterSave: true,
+        settledWithoutFrames: settlesBetweenFrames,
+        hover: wholeHover,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+  240_000,
+);
+
 it("commits the settled assist pose for a click made before the search settles, made at once or queued while the held set's tables load", async () => {
   const setPoses = (editor: IEditor) => posesOf(editor).filter((pose) => pose.startsWith(SET));
   const atOnce = async (sliced: boolean) => {
