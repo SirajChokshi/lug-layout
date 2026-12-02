@@ -12,6 +12,7 @@ import {
 import {
   blockingObstacles,
   crewAisleRects,
+  publicAisleRects,
   floorRects,
   isMarker,
   mmRectInWorld,
@@ -47,11 +48,20 @@ import {
   SEAM_FLOATS,
   SEAM_PAIR,
   freeTableEdges,
+  type OpenFloor,
   tableSeams,
   type SeamSides,
   type TableSeams,
 } from "./plan-table-edges.ts";
 import { PIECES_PER_CUT, RECT_STRIDE, growTo, subtractCut } from "./rect-cut.ts";
+import {
+  NO_MEETINGS,
+  SEAMS_BUTTED,
+  SEAMS_JOINED,
+  SEAM_TALLY_INTS,
+  tallySeamMeetings,
+  type SeamTally,
+} from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 export type PlanRuleId =
@@ -107,6 +117,7 @@ export interface PlanPlacement {
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
+  readonly meetings?: Float64Array;
   readonly realElements?: RealElementsDescription | null;
 }
 
@@ -155,7 +166,10 @@ export interface PlanCheck {
   readonly obstacles: ReadonlyArray<LduRect>;
   readonly inside: ReadonlyArray<PlacementKey>;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly seams: SeamTally;
 }
+
+const NO_SEAM_TALLY: SeamTally = { joined: 0, butted: 0 };
 
 interface OffTable {
   readonly overhangMm: number;
@@ -389,6 +403,7 @@ interface StandingObstacle {
 
 interface ReachStanding {
   readonly standing: ReadonlyArray<LduRect>;
+  readonly open: OpenFloor | null;
   readonly obstacles: ReadonlyArray<StandingObstacle>;
   readonly limitLdu: number;
 }
@@ -440,11 +455,12 @@ function sameEdges(a: Float64Array, b: Float64Array): boolean {
 
 function obstaclesCuttingStanding(
   standing: ReadonlyArray<LduRect>,
+  open: OpenFloor | null,
   obstacles: ReadonlyArray<StandingObstacle>,
 ): ReadonlyArray<StandingObstacle> {
-  const open = freeTableEdges(standing, []);
+  const unblocked = freeTableEdges(standing, [], open);
   return obstacles.filter(
-    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect]), open),
+    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect], open), unblocked),
   );
 }
 
@@ -462,6 +478,8 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
+  const walls = region.footprint.rooms.length > 0 ? floorRects(region) : null;
+  const open = crewAisles.length > 0 ? null : { walls, closed: publicAisleRects(region) };
   const limitLdu = lduFromMm(region.maxReachMm);
   const reachable = measurable && reachLimitValid(region);
   return {
@@ -473,9 +491,9 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
-    reach: reachable ? reachContext(freeTableEdges(standing, blocking), limitLdu) : null,
+    reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
-      ? { standing, obstacles: obstaclesCuttingStanding(standing, blockers), limitLdu }
+      ? { standing, open, obstacles: obstaclesCuttingStanding(standing, open, blockers), limitLdu }
       : null,
   };
 }
@@ -846,6 +864,7 @@ function obstaclesInTheWay(
         freeTableEdges(
           standing.standing,
           present.map((obstacle) => obstacle.rect),
+          standing.open,
         ),
         standing.limitLdu,
       ),
@@ -1562,6 +1581,10 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
   }
   bomMappingIssues(rebrickable, brickLink, issues);
   for (const placement of inside) placementIssues(ctx, placement, issues);
+  const seams = new Int32Array(SEAM_TALLY_INTS);
+  for (const placement of inside) {
+    tallySeamMeetings(ctx.seams.edges, placement.meetings ?? NO_MEETINGS, 1, seams);
+  }
   return {
     regionId: region.id,
     room: ctx.room,
@@ -1569,6 +1592,7 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
     obstacles: ctx.obstacles,
     inside: inside.map((placement) => placement.key),
     issues,
+    seams: { joined: seams[SEAMS_JOINED] ?? 0, butted: seams[SEAMS_BUTTED] ?? 0 },
   };
 }
 
@@ -1587,6 +1611,7 @@ export function uncheckedPlan(
     obstacles: region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect)),
     inside,
     issues: [issue("unchecked", inside, `Plan "${region.name}" could not be checked: ${reason}`)],
+    seams: NO_SEAM_TALLY,
   };
 }
 

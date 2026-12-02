@@ -25,8 +25,18 @@ function countText(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
-function kitContents({ placements, track }: KitIndexEntry): string {
-  const parts = placements > 0 ? [countText(placements, "part", "parts")] : [];
+function modelContents({ placements, parts }: KitIndexEntry): ReadonlyArray<string> {
+  if (placements === 0) return [];
+  return [
+    parts === undefined
+      ? countText(placements, "model", "models")
+      : countText(parts, "part", "parts"),
+  ];
+}
+
+function kitContents(kit: KitIndexEntry): string {
+  const { track } = kit;
+  const parts = modelContents(kit);
   const pieces = track > 0 ? [countText(track, "track piece", "track pieces")] : [];
   return [...parts, ...pieces].join(", ");
 }
