@@ -14,6 +14,7 @@ export interface SheetPage {
 
 export interface SheetDocument {
   readonly title: string;
+  readonly description?: string;
   readonly pages: ReadonlyArray<SheetPage>;
 }
 
