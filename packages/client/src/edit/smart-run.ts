@@ -65,11 +65,11 @@ export interface SmartParts {
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
   onLaidTrack(x: number, z: number): boolean;
-  curvedOnly(near: number): boolean;
+  curved(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
 }
 
-export type NoFit = "no-exact" | "curved" | "spacing";
+export type NoFit = "no-exact" | "curved" | "spacing" | "along";
 
 type StepKind = "leave" | "cross" | "merge";
 
@@ -333,7 +333,10 @@ export class SmartRun {
     goal: StrokeGoal | null,
   ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
-    if (first === null || !this.strays(stroke)) return null;
+    if (first === null) return null;
+    if (!this.strays(stroke)) {
+      return this.refused(start.pose, followed.blocker, field.clearance.count, "along");
+    }
     if (field !== this.solvedIn) {
       this.leads.clear();
       this.wholes.clear();
@@ -369,20 +372,7 @@ export class SmartRun {
         );
         if (!crossed) {
           const noFit = this.noFitAt(kind, through, branched ? leaving : null);
-          if (this.aimedPast(branched, goal, stroke)) {
-            return this.refused(runStart, segment.blocker, base, noFit);
-          }
-          return {
-            start: runStart,
-            moves: [...moves, ...segment.moves],
-            blockedMove: segment.blocked,
-            blocker: this.mapped(segment.blocker, base),
-            closure: null,
-            withheld: null,
-            replaces: replacementsOf(replaced, replacedAt),
-            noFit,
-            goal: null,
-          };
+          return this.refused(runStart, segment.blocker, base, noFit);
         }
         if (!fixed) runStart = crossed.start;
         if (kind === "leave") branched = true;
@@ -458,7 +448,7 @@ export class SmartRun {
   private noFitAt(kind: StepKind, through: number, left: number | null): NoFit {
     const fits =
       kind === "cross" ? this.parts.crossingsNear(through) : this.parts.turnoutsNear(through);
-    if (fits.length === 0 && this.parts.curvedOnly(through)) return "curved";
+    if (fits.length === 0 && this.parts.curved(through)) return "curved";
     if (kind === "merge" && left !== null && this.parts.offCrossoverSpacing(left, through)) {
       return "spacing";
     }

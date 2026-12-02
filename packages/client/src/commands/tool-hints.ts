@@ -172,6 +172,7 @@ const SEARCH_TIMED_OUT = "search timed out";
 const NO_PART_FITS = "no part fits there exactly";
 const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
 const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
+const ALONG_TRACK = "the stroke follows the track laid there";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -237,6 +238,8 @@ function noFitText(noFit: NoFit): string {
       return STRAIGHT_TRACK_ONLY;
     case "spacing":
       return NOT_CROSSOVER_SPACING;
+    case "along":
+      return ALONG_TRACK;
     default: {
       const unhandled: never = noFit;
       throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
@@ -271,7 +274,7 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       return {
         tone: "warn",
         title: refused,
-        detail: smartDetail(blockedJoinText(drag.blocked), 0, noFit),
+        detail: noFit === null ? blockedJoinText(drag.blocked) : noFitText(noFit),
       };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
@@ -280,6 +283,9 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
     case "pending":
       return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return { tone: "warn", title: refused, detail: `would ${trackBlockText(drag.blocked)}` };
+      }
       if (drag.blocked) {
         const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withOverhangs(
@@ -320,7 +326,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return {
         tone: "warn",
         title: "Nothing laid",
-        detail: smartDetail(blockedJoinText(block), 0, track.lastNoFit),
+        detail: track.lastNoFit === null ? blockedJoinText(block) : noFitText(track.lastNoFit),
       };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };

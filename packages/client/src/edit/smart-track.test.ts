@@ -12,6 +12,7 @@ import {
   pose16,
   posesJoin16,
   zeta16,
+  zeta16Direction,
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
@@ -63,6 +64,8 @@ const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
+const CURVE = "ldraw:74747";
+const CURVE_STROKE_STUDS = 14;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -388,7 +391,7 @@ it(
 );
 
 it(
-  "crosses both lines of a double track a straight apart, and stops short saying no part fits where the second line is out of step",
+  "crosses both lines of a double track a straight apart, and where the second line is out of step lays nothing at all, saying no part fits",
   async () => {
     const inStep = drawing(true);
     layLine(inStep, [0, 0], 0, LINE_STRAIGHTS);
@@ -421,9 +424,9 @@ it(
         Array.from({ length: inStep.pieceCount }, (_v, p) => p),
       ),
     ).toEqual([]);
-    expect(first.laid.filter(isCrossing)).toHaveLength(1);
-    expect(first.view).toMatchObject({ noFit: "no-exact", blocked: { kind: "track" } });
-    expect(first.outcome).toMatchObject({ noFit: "no-exact", blocked: { kind: "track" } });
+    expect(first.outcome.change).toEqual({ lift: [], lay: [] });
+    expect(first.view).toMatchObject({ noFit: "no-exact", closure: "blocked", pieces: 0 });
+    expect(first.outcome).toMatchObject({ noFit: "no-exact", refusal: "blocked" });
     expect(
       endsJoinedOrOpen(
         outOfStep,
@@ -596,7 +599,7 @@ it(
 );
 
 it(
-  "a second crossover drawn across the first, the other half of a scissors, needs a crossing no pinned part has, so it lays nothing, saying no part fits",
+  "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
     const layout = drawing(true);
@@ -620,7 +623,7 @@ it(
     );
     const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(second.view).toMatchObject({ noFit: "no-exact", closure: "blocked", pieces: 0 });
+    expect(second.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
     expect(second.outcome.change).toEqual({ lift: [], lay: [] });
     expect(second.laid.filter(isCrossing)).toEqual([]);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
@@ -741,7 +744,7 @@ it(
         ]),
       );
 
-      expect(along.view).toMatchObject({ replaces: 0, noFit: null });
+      expect(along.view).toMatchObject({ replaces: 0, noFit: "along", pieces: 0 });
       expect(along.outcome.change).toEqual({ lift: [], lay: [] });
       expect(traced.records()).toEqual(before);
       expect(laidTurnouts(looped)).toHaveLength(1);
@@ -908,6 +911,46 @@ it(
     expect(acrossOval.outcome.change.lift).toEqual([]);
     expect(offCorner.view).toMatchObject({ noFit: "curved", replaces: 0, pieces: 0 });
     expect(corner.records()).toEqual(before);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke across track where it curves lays nothing, saying switches and crossings fit only on straight track, rather than a crossing in a straight near the curve, on a generated oval and on a user's own MILS corner module",
+  async () => {
+    const oval = drawing(true);
+    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
+    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
+    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+    const corner = drawing(true);
+    corner.setDrawingPlates(await usersMilsCornerLaid(corner));
+    for (const layout of [oval, corner]) {
+      const views = allPieces(layout).map((placement) => layout.laidPieceView(placement));
+      const landmarks = [...views.filter((other) => other.piece !== CURVE), ...layout.openEnds()];
+      const awayFromLandmarks = (view: (typeof views)[number]): number =>
+        Math.min(
+          ...landmarks.map((other) => planeHypot(other.xLdu - view.xLdu, other.zLdu - view.zLdu)),
+        );
+      const curve = views
+        .filter((view) => view.piece === CURVE)
+        .toSorted((a, b) => awayFromLandmarks(b) - awayFromLandmarks(a))[0];
+      if (!curve) throw new Error("the layout has no curve");
+      const along = zeta16Direction(curve.heading);
+      const [x, z] = [curve.xLdu / STUD_LDU, curve.zLdu / STUD_LDU];
+      const before = layout.records();
+      const across = stroke(
+        layout,
+        polyline([
+          [x + along.z * CURVE_STROKE_STUDS, z - along.x * CURVE_STROKE_STUDS],
+          [x + 0.3, z],
+          [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
+        ]),
+      );
+
+      expect(across.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
+      expect(across.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(layout.records()).toEqual(before);
+    }
   },
   TIMEOUT_MS,
 );
