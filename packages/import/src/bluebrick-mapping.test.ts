@@ -49,6 +49,7 @@ async function bundleMapper(): Promise<{ compiler: BrickCompiler; mapper: BlueBr
     new BricklinkPartsCrosswalk(crosswalk.bricklinkParts),
     new Set(manifest.colors.map((color) => color.code)),
     new Set(manifest.models.filter((model) => model.origin === "omr").map((model) => model.name)),
+    crosswalk.bluebrickParts ?? {},
   );
   return { compiler, mapper };
 }
@@ -119,6 +120,8 @@ it(
         "4093C.0",
         "60616.15",
         "2859.8",
+        "2861.8",
+        "2863.8",
         "3811.9999",
         "9VHALFCURVE.8",
         "TB CT R104BC.8",
@@ -139,7 +142,19 @@ it(
         id: "2859.8",
         bricks: 1,
         groups: 0,
-        outcome: { kind: "component", part: "2859" },
+        outcome: { kind: "part", part: "75541-f1", color: 8, via: "alias", redirects: [] },
+      },
+      {
+        id: "2861.8",
+        bricks: 1,
+        groups: 0,
+        outcome: { kind: "part", part: "75542-f1", color: 8, via: "alias", redirects: [] },
+      },
+      {
+        id: "2863.8",
+        bricks: 1,
+        groups: 0,
+        outcome: { kind: "component", part: "2863" },
       },
       {
         id: "2865.8",
