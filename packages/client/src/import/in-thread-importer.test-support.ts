@@ -35,7 +35,7 @@ async function pinnedText(path: string): Promise<string | null> {
   return null;
 }
 
-const pinnedMirror: FetchFunction = async (url) => {
+export const pinnedMirror: FetchFunction = async (url) => {
   const path = LDRAW_PATH.exec(url)?.groups?.["path"];
   const text = path === undefined ? null : await pinnedText(path);
   return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
