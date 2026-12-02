@@ -167,7 +167,12 @@ import {
 import type { ITrackPiers, PierPiece } from "./track-piers.ts";
 import type { ITallestTrain } from "../trains/tallest-train.ts";
 import type { TrackSupport } from "./track-support.ts";
-import type { FrameLoopView, FrameTimes, IEditorFrameLoop } from "./editor-frame-loop.ts";
+import type {
+  EditorStats,
+  FrameLoopView,
+  FrameTimes,
+  IEditorFrameLoop,
+} from "./editor-frame-loop.ts";
 import type { IConnectorTables, PartWithoutConnectorRecord } from "../connect/connector-tables.ts";
 import {
   type CatalogItemView,
@@ -729,6 +734,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
+  frameStats(): EditorStats | null;
+  subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -1674,7 +1681,6 @@ export class Editor implements IEditor, IEditedWorld {
     lastLatency: null,
     lastUse: null,
     latencies: [],
-    stats: null,
     studs: null,
     tier: null,
     farTier: "loading",
@@ -2040,6 +2046,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   snapshot(): EditorSnapshot {
     return this.state;
+  }
+
+  frameStats(): EditorStats | null {
+    return this.frames.stats();
+  }
+
+  subscribeFrameStats(listener: () => void): () => void {
+    return this.frames.subscribeStats(listener);
   }
 
   private update(patch: Partial<EditorSnapshot>): void {
