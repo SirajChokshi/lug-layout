@@ -7356,8 +7356,10 @@ it("settles the ghost to neutral after a click's drop until the pointer leaves t
   await settledHover(editor, frame);
   const moved = shown();
   editor.undo(0);
+  await settledHover(editor, frame);
   const undone = shown();
   editor.redo(0);
+  await settledHover(editor, frame);
   const redone = shown();
   await place(BASEPLATE, 640, 0);
   const droppedBeside = shown();
