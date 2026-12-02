@@ -82,7 +82,7 @@ export type ImportWorkerResponse =
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
-  | { readonly kind: "failed"; readonly message: string };
+  | { readonly kind: "failed"; readonly message: string; readonly unansweredPart?: string };
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";

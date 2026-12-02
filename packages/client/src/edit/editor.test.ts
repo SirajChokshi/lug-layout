@@ -28,6 +28,7 @@ import type {
   BundleManifest,
   BundleModelEntry,
   CatalogPart,
+  ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
   RollingDiagnosticsFile,
@@ -66,7 +67,7 @@ import {
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
-import { LevelCrossingFacts } from "@brr/schema/bundle";
+import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import { PLATE_LDU, STUD_LDU, pose16, zeta16, zeta16ToStuds } from "@brr/math";
@@ -163,6 +164,7 @@ import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
   InThreadModelImporter,
+  pinnedMirror,
   pinnedOmrModel,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
@@ -394,6 +396,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.loader.loadOmrSets(lod);
+  }
+
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
+    return this.loader.loadElementExistence(lod);
   }
 }
 
@@ -709,6 +715,24 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.farTier).toBe("unavailable");
   expect(snapshot.farTierError).toContain("Failed to fetch");
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
+}, 120_000);
+
+it("a failure after the editor is ready says it stopped and to reload, not that it couldn't start", async () => {
+  const { editor, backend, frame } = await startEditor([PLACEABLE_SET]);
+  expect(editor.snapshot().status).toBe("ready");
+
+  backend.onRender = () => {
+    throw new RangeError("pose NaN, NaN, 0 is not on integer LDU");
+  };
+  await frame();
+
+  const { tone, title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, tone, title, detail }).toEqual({
+    status: "stopped",
+    tone: "warn",
+    title: "The editor stopped: reload the page to reopen the world from its last save",
+    detail: "RangeError: pose NaN, NaN, 0 is not on integer LDU",
+  });
 }, 120_000);
 
 it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
@@ -1272,6 +1296,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
+const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -1360,6 +1385,32 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
+
+function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
+  return lines.map((line) => `${line.quantity}× ${line.part}`).toSorted();
+}
+
+it("buys the obsolete minifig hips and legs of a user's own file under the numbers their current LDraw files map to", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  await editor.importModelFile({
+    name: "my-old-minifig.ldr",
+    bytes: await readFile(MY_OLD_MINIFIG),
+  });
+  const minifig = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(minifig, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    rebrickable: bought(bom.rebrickable.lines),
+    bricklink: bought(bom.bricklink.lines),
+    unmapped: [...bom.rebrickable.unmapped, ...bom.bricklink.unmapped],
+  }).toEqual({
+    rebrickable: ["1× 3022", "1× 3815", "1× 3816", "1× 3817"],
+    bricklink: ["1× 3022", "1× 970", "1× 971", "1× 972"],
+    unmapped: [],
+  });
+}, 240_000);
 
 async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
   gear.select(model, 0);
@@ -1568,6 +1619,98 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   if (!item) throw new Error(`${name} didn't import`);
   return item;
 }
+
+const GLOW_IN_DARK_OPAQUE = 21;
+const TRANS_DARK_PINK = 37;
+const REBRICKABLE_TRANS_DARK_PINK = 45;
+
+function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a user's own model`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      ...bricks,
+      "",
+    ].join("\n"),
+  );
+}
+
+async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
+  const item = await importUserFile(editor, name, bytes);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  const shown = editor.snapshot().modelImport;
+  if (shown?.item !== item || !shown.realElements) throw new Error(`${name} shows no L1 check`);
+  if (shown.realElements.kind === "unchecked") return shown.realElements;
+  const { level, checked, relative, neverProduced, unverifiable } = shown.realElements.result;
+  const mapped = (element: (typeof relative)[number]) =>
+    `${element.part} in ${element.ldrawColor}: Rebrickable ${element.rebrickablePart} in ${element.rebrickableColor}`;
+  return {
+    level,
+    checked,
+    relative: relative.map(mapped),
+    neverProduced: neverProduced.map(mapped),
+    unverifiable: unverifiable.map(
+      (element) =>
+        `${isCustomPartId(element.part) ? "custom part" : element.part} in ${element.ldrawColor}: ${element.reason}`,
+    ),
+  };
+}
+
+it("checks each of a user's own files for real elements: all produced is real, naming a brick produced only as a printed or mould variant, a brick in a colour it was never produced in is named, and the user's own part can't be verified", async () => {
+  const { editor } = await startImportingEditor();
+
+  const allReal = await realElementsOfImport(
+    editor,
+    "my-red-and-white-wall.ldr",
+    usersBricks("my-red-and-white-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      `1 ${TRANS_DARK_PINK} 0 -56 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const glowing = await realElementsOfImport(
+    editor,
+    "my-glowing-wall.ldr",
+    usersBricks("my-glowing-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const ownPart = await realElementsOfImport(
+    editor,
+    "my-own-brick.mpd",
+    userFileWithOwnPart("my-own-brick.mpd", CC_BY_4),
+  );
+
+  expect(allReal).toEqual({
+    level: "real",
+    checked: 4,
+    relative: [
+      `ldraw:3001 in ${TRANS_DARK_PINK}: Rebrickable 3001 in ${REBRICKABLE_TRANS_DARK_PINK}`,
+    ],
+    neverProduced: [],
+    unverifiable: [],
+  });
+  expect(glowing).toEqual({
+    level: "never-produced",
+    checked: 1,
+    relative: [],
+    neverProduced: [
+      `ldraw:3001 in ${GLOW_IN_DARK_OPAQUE}: Rebrickable 3001 in ${GLOW_IN_DARK_OPAQUE}`,
+    ],
+    unverifiable: [],
+  });
+  expect(ownPart).toEqual({
+    level: "unverifiable",
+    checked: 1,
+    relative: [],
+    neverProduced: [],
+    unverifiable: ["custom part in 1: custom"],
+  });
+}, 120_000);
 
 const NOTES_LAYER: LayerRecordV2 = {
   id: 1,
@@ -2717,9 +2860,16 @@ describe("kits", () => {
     const boxed = boxSelect(editor, backend, [-1000, -400], [1000, 1800]).selected;
     const pivot = editor.snapshot().selection?.pivotStuds;
     if (!pivot) throw new Error("the selection has no pivot");
+    const listedParts = editor.bomInput({ kind: "selection" }).counter.total();
     expect(await editor.saveKit("Brick siding", "personal")).not.toBeNull();
     const [kit] = editor.snapshot().kits;
     if (!kit) throw new Error("the kit wasn't listed");
+    const kitFile = await editor.exportKit(kit.id);
+    const member = await storingEditor(new IDBFactory());
+    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+      throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
+    }
+    const [clubKit] = member.editor.snapshot().kits;
 
     expect(await editor.placeKit(kit.id)).toBe(true);
     clickGround(editor, backend, pivot.x * STUD, pivot.z * STUD);
@@ -2756,8 +2906,19 @@ describe("kits", () => {
 
     const shifted = (pose: string) =>
       pose.replace(/ (-?\d+),/u, (_, x: string) => ` ${Number(x) + run},`);
+    expect({ clubParts: clubKit?.parts, listedParts }).toEqual({
+      clubParts: kit.parts,
+      listedParts: (kit.parts ?? 0) + laid,
+    });
     expect({ kit, stackedOnly, outside, outsideError }).toEqual({
-      kit: { id: kit.id, name: "Brick siding", library: "personal", placements: 6, track: laid },
+      kit: {
+        id: kit.id,
+        name: "Brick siding",
+        library: "personal",
+        placements: 6,
+        track: laid,
+        parts: expect.any(Number),
+      },
       stackedOnly: [brick, brick],
       outside: null,
       outsideError: `saving the kit failed: ${USER_BRICK}: isn't joined to the kit's other models and doesn't stand on the table, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own`,
@@ -6114,6 +6275,83 @@ it("stops showing a builder's import as in progress once it fails, as when the p
   });
 }, 120_000);
 
+it("says which part the part library didn't answer for when a builder's import can't reach it, and stops saying so once the same file imports", async () => {
+  let reachable = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const notices = container.get(NOTICES);
+  const errors = () =>
+    notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text);
+  const file = {
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  };
+
+  const whileUnreachable = await editor.importModelFile(file);
+  const told = { fileError: editor.snapshot().fileError, errors: errors() };
+  reachable = true;
+  const onceReachable = await editor.importModelFile(file);
+
+  const unanswered =
+    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
+  expect({ whileUnreachable, told }).toEqual({
+    whileUnreachable: false,
+    told: { fileError: unanswered, errors: [unanswered] },
+  });
+  expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
+    onceReachable: true,
+    fileError: null,
+    errors: [],
+  });
+}, 120_000);
+
+it("keeps one file's import failure on show while a builder imports another file, and clears it once that same file imports", async () => {
+  let reachable = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const notices = container.get(NOTICES);
+  const errors = () =>
+    notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text);
+  const signalBox = {
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  };
+  const wall = {
+    name: "my-wall.ldr",
+    bytes: new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  };
+
+  const signalBoxFailed = await editor.importModelFile(signalBox);
+  const wallImported = await editor.importModelFile(wall);
+  const afterTheWall = errors();
+  reachable = true;
+  const signalBoxImported = await editor.importModelFile(signalBox);
+
+  const unanswered =
+    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
+  expect({ signalBoxFailed, wallImported, afterTheWall }).toEqual({
+    signalBoxFailed: false,
+    wallImported: true,
+    afterTheWall: [unanswered],
+  });
+  expect({ signalBoxImported, errors: errors() }).toEqual({
+    signalBoxImported: true,
+    errors: [],
+  });
+}, 120_000);
+
 const MY_TRACK_MODULE = "my-track-module.ldr";
 
 function trackModuleIn(color: number): Uint8Array {
@@ -7019,7 +7257,6 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
   }).toEqual({
     inside: 4,
     issues: {
-      bomMapping: [expect.anything(), expect.anything()],
       fit: [expect.objectContaining({ placements: [copyFar?.key] })],
       trackOffTable: [
         expect.objectContaining({ placements: [copyFar?.key], entirelyOffTables: true }),
@@ -8751,7 +8988,7 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   });
 }, 120_000);
 
-it("measures a user's model's reach from the plan's crew aisles once it has one, each aisle edit one undo step, and grows the plan around a room past it", async () => {
+it("measures a user's model's reach from the plan's crew aisles once it has one, and not from a table edge facing a public aisle before, each aisle edit one undo step, and grows the plan around a room past it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -8814,8 +9051,10 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
 
   const outOfReach =
     "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every crew aisle.";
+  const facingThePublic =
+    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every table edge you can stand at.";
   expect({ beside, fromBack, fromBoth, undone, annexed }).toEqual({
-    beside: { issues: [], planMm: [3200, 3200] },
+    beside: { issues: [facingThePublic], planMm: [3200, 3200] },
     fromBack: { issues: [outOfReach], planMm: [3200, 3200] },
     fromBoth: { issues: [], planMm: [3200, 3200] },
     undone: { issues: [outOfReach], planMm: [3200, 3200] },

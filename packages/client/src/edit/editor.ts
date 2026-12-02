@@ -262,6 +262,7 @@ import {
   RESTS_ON_TABLE_Y_PLATES,
 } from "./cursor-pick.ts";
 import { PlanFacts } from "./plan-facts.ts";
+import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -397,7 +398,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./selection.ts";
-export type EditorStatus = "loading" | "ready" | "error";
+export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
@@ -587,6 +588,7 @@ export interface ModelImportView {
   readonly report: ImportReport | null;
   readonly studio: StudioReport | null;
   readonly numbered?: NumberedName;
+  readonly realElements?: RealElementsView;
 }
 
 export interface EditorSnapshot
@@ -1119,6 +1121,8 @@ interface BoxDrag {
   readonly startNdcY: number;
   readonly additive: boolean;
 }
+
+const NO_PINNED_MODELS: ReadonlySet<ModelConnectors> = new Set();
 
 interface ModelCheck {
   readonly models: ReadonlyArray<ModelMember>;
@@ -1872,6 +1876,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
   private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
+  private readonly realElements: RealElementsCheck;
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
@@ -1964,6 +1969,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
+  private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2008,6 +2014,7 @@ export class Editor implements IEditor, IEditedWorld {
       RESTS_ON_TABLE_Y_PLATES,
       this.trackBridges,
     );
+    this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
     plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
       this.facts.keepsConnections(key, dxLdu, dzLdu),
     );
@@ -2213,7 +2220,9 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, (error) => this.update({ status: "error", error: String(error) }));
+      this.frames.start(canvas, (error) =>
+        this.update({ status: "stopped", error: String(error) }),
+      );
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
@@ -2308,6 +2317,7 @@ export class Editor implements IEditor, IEditedWorld {
           outcome.credit,
           announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
         );
+        if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
       }
       case "checking": {
@@ -2321,6 +2331,7 @@ export class Editor implements IEditor, IEditedWorld {
             ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
             : null,
         );
+        if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
@@ -2333,6 +2344,18 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled import outcome ${String(unhandled)}`);
       }
     }
+  }
+
+  private async reportRealElements(placeable: Placeable): Promise<void> {
+    let realElements: RealElementsView;
+    try {
+      realElements = await this.realElements.view(placeable);
+    } catch (error) {
+      realElements = { kind: "unchecked", reason: errorText(error) };
+    }
+    const current = this.state.modelImport;
+    if (current === null || current.item !== placeable.id) return;
+    this.update({ modelImport: { ...current, realElements } });
   }
 
   private addImportedItem(
@@ -6373,6 +6396,8 @@ export class Editor implements IEditor, IEditedWorld {
   private endGesture(): void {
     const held = this.gesture?.kind !== "box";
     this.gesture = null;
+    this.search.pinModels(NO_PINNED_MODELS);
+    this.pinnedHeld = null;
     if (held) this.backend.setGhost(null);
     this.update({ gesture: null });
     this.showSelection();
@@ -6438,6 +6463,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimHeld(held: HeldGroup): GroupPlacement {
+    this.pinHeldModels(held);
     const { dx, dz } = this.cursorShift(held);
     const placement = this.placeGroup(
       held,
@@ -6459,6 +6485,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }) });
     return placement;
+  }
+
+  private pinHeldModels(held: HeldGroup): void {
+    if (this.pinnedHeld === held.models) return;
+    const loaded = held.models.filter(({ placeable }) => this.connectorTables.loaded(placeable));
+    this.search.pinModels(
+      new Set(loaded.map(({ placeable }) => this.connectedOf(placeable).model)),
+    );
+    this.pinnedHeld = loaded.length === held.models.length ? held.models : null;
   }
 
   private placedBoxes(
@@ -7265,6 +7300,13 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return { models, pieces };
+  }
+
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    await this.ensureStoredPlaceables({ shards, consists: [] });
+    const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
+    if (!poses.ok) return null;
+    return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
   }
 
   private async storedMembers(
