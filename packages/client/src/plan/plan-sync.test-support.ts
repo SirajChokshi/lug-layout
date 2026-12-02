@@ -1,4 +1,6 @@
 import {
+  ALONG_X,
+  ALONG_Z,
   BOX_STRIDE,
   checkPlan,
   emptyFacts,
@@ -18,6 +20,7 @@ import {
   MODEL_SEGMENT,
   mmRectFromWorld,
   mmRectInWorld,
+  NO_MEETINGS,
   NO_OVERLAP_PARTNER,
   NO_ROW,
   OutlineEdges,
@@ -261,6 +264,7 @@ interface DomainExtras {
   readonly anchor: { readonly x: number; readonly z: number };
   readonly facts: PlacementFacts | undefined;
   readonly track: PieceGeometry | null;
+  readonly meetings: Float64Array;
 }
 
 interface PieceGeometry {
@@ -317,6 +321,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     anchor: extras?.anchor ?? { x: 0, z: 0 },
     ...(extras?.facts ? { facts: extras.facts } : {}),
     ...(extras?.track ? { outline: extras.track.outline, run: extras.track.run } : {}),
+    meetings: extras?.meetings ?? NO_MEETINGS,
   };
 }
 
@@ -326,6 +331,7 @@ interface TodaysModel {
   readonly handle: { readonly x: number; readonly z: number };
   readonly shape: PlanShape | null;
   readonly facts: Int32Array;
+  readonly meetings: Float64Array;
 }
 
 class TodaysPlanService {
@@ -583,6 +589,7 @@ class TodaysPlanService {
           anchor: { x: 0, z: 0 },
           facts: undefined,
           track: this.trackGeometry[i - models.length] ?? null,
+          meetings: NO_MEETINGS,
         };
       }
       return {
@@ -593,6 +600,7 @@ class TodaysPlanService {
         anchor: { x: model.handle.x, z: model.handle.z },
         facts: todaysFacts(model.facts, this.partnerLabel(placements, model.facts)),
         track: null,
+        meetings: model.meetings,
       };
     });
   }
@@ -718,6 +726,7 @@ function throwingBox(box: WorldBox, field: BoxField, message: string): WorldBox 
 
 interface TestModel extends PlanModelSource {
   readonly todays: PlacedForPlan;
+  meetings: Float64Array;
 }
 
 function todaysEntry(model: PlanModelSource): PlacedForPlan {
@@ -941,8 +950,29 @@ export class Pair {
       shape: this.next() < 0.5 ? this.pick(TEST_SHAPES) : null,
       carried: null,
       facts: this.randomFacts(),
+      meetings: this.randomMeetings(),
     };
     return { ...source, todays: todaysEntry(source) };
+  }
+
+  randomMeetings(): Float64Array {
+    if (this.next() < 0.6) return NO_MEETINGS;
+    const tables = this.today.snapshot().checks.flatMap((check) => check.tables);
+    const met: number[] = [];
+    for (let k = 1 + this.int(2); k > 0; k--) {
+      const axis = this.next() < 0.5 ? ALONG_X : ALONG_Z;
+      const table = tables.length > 0 && this.next() < 0.8 ? this.pick(tables).surface : null;
+      const [line, low, high] =
+        table === null
+          ? [this.int(120) * 20 - 1200, -1200, 1200]
+          : axis === ALONG_X
+            ? [this.next() < 0.5 ? table.minZ : table.maxZ, table.minX, table.maxX]
+            : [this.next() < 0.5 ? table.minX : table.maxX, table.minZ, table.maxZ];
+      const from = low + this.next() * (high - low) - 200;
+      const to = from + (1 + this.int(32)) * 20;
+      met.push(axis, line, from, to, this.next() < 0.5 ? 1 : 0);
+    }
+    return Float64Array.from(met);
   }
 
   randomFacts(): Int32Array {
@@ -1000,6 +1030,7 @@ export class Pair {
       const model = this.pick(this.models);
       if (updated.includes(model)) continue;
       model.facts.set(this.randomFacts());
+      if (this.next() < 0.3) model.meetings = this.randomMeetings();
       updated.push(model);
     }
     this.delta.reset();
@@ -1063,6 +1094,7 @@ export class Pair {
       shape: model.shape,
       carried: model.carried,
       facts: model.facts.slice(),
+      meetings: model.meetings,
     };
     return { ...source, todays: todaysEntry(source) };
   }
@@ -1232,6 +1264,23 @@ export class Pair {
     ]);
   }
 
+  tableBeside(planId: string): TableInput | null {
+    const tables = this.today.snapshot().plans.find((p) => p.id === planId)?.footprint.tables;
+    if (!tables || tables.length === 0) return null;
+    const { rect, heightMm } = this.pick(tables);
+    const width = 200 + this.int(2400);
+    const depth = 200 + this.int(1200);
+    const along = this.int(400) - 200;
+    return {
+      name: `Table ${this.int(9)}`,
+      rect:
+        this.next() < 0.5
+          ? { x: rect.x + rect.width, z: rect.z + along, width, depth }
+          : { x: rect.x + along, z: rect.z + rect.depth, width, depth },
+      heightMm,
+    };
+  }
+
   firstTable(planId: string): string | null {
     return (
       this.today.snapshot().plans.find((p) => p.id === planId)?.footprint.tables[0]?.id ?? null
@@ -1292,6 +1341,8 @@ export class Pair {
       (s) => s.drawTable(drawn),
       (s) => s.restore(saved),
     ];
+    const beside = this.tableBeside(planId);
+    if (beside) edits.push((s) => s.addTable(planId, beside));
     if (tableId) {
       edits.push((s) => s.updateTable(planId, tableId, { rect: table.rect }));
       edits.push((s) => s.updateTable(planId, tableId, { name }));
@@ -1384,6 +1435,7 @@ export class Pair {
         ],
         `region tallies ${id}`,
       );
+      sameObject(sut.seamTally(id), check.seams, `seam tally ${id}`);
     });
     sameObject(this.sutBackend.overlays, this.todayBackend.overlays, "overlays sent");
     sameObject(

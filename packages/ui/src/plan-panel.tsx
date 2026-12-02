@@ -27,6 +27,7 @@ import {
   type PlanRegion,
   type PlanRuleId,
   type PlanTable,
+  type SeamTally,
   type TableTop,
   type TableType,
   type TableTypeInput,
@@ -889,6 +890,19 @@ function IssueRows({
   );
 }
 
+function SeamsMet({ tally }: { readonly tally: SeamTally }) {
+  if (tally.joined + tally.butted === 0) return null;
+  return (
+    <p
+      className="plan-note plan-seams"
+      data-seams-joined={tally.joined}
+      data-seams-butted={tally.butted}
+    >
+      Seams: {tally.joined} joined · {tally.butted} butted
+    </p>
+  );
+}
+
 function PlanChecks({
   camera,
   editor,
@@ -937,6 +951,7 @@ function PlanChecks({
             >
               <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
               {PLAN_CHECKS[rule]}
+              {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
               <IssueRows issues={ruleIssues} plans={plans} onShow={show} />
             </li>
           );
