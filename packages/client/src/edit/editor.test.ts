@@ -711,6 +711,24 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
+it("a failure after the editor is ready says it stopped and to reload, not that it couldn't start", async () => {
+  const { editor, backend, frame } = await startEditor([PLACEABLE_SET]);
+  expect(editor.snapshot().status).toBe("ready");
+
+  backend.onRender = () => {
+    throw new RangeError("pose NaN, NaN, 0 is not on integer LDU");
+  };
+  await frame();
+
+  const { tone, title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, tone, title, detail }).toEqual({
+    status: "stopped",
+    tone: "warn",
+    title: "The editor stopped: reload the page to reopen the world from its last save",
+    detail: "RangeError: pose NaN, NaN, 0 is not on integer LDU",
+  });
+}, 120_000);
+
 it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
   const { editor } = await startEditor();
 
