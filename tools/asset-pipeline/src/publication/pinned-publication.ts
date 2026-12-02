@@ -1,11 +1,11 @@
-import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { httpReader, publicObjectUrl, type ObjectReader } from "../library/ldraw-library.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "../content-hash.ts";
+import { decodeJsonFile } from "../pin-file.ts";
 import { contentAddressedName } from "../publish.ts";
 import {
   R2ObjectStore,
@@ -15,6 +15,8 @@ import {
   type StoredObject,
 } from "../r2.ts";
 import { isContentAddressed, type UploadResult } from "../remote-bundle.ts";
+
+export { decodeJsonFile, pinText, writeOrCheckPin, type PinCheck } from "../pin-file.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONCURRENCY = 16;
@@ -47,14 +49,6 @@ export interface Publication<TPin> {
 }
 
 export type ServedScope = "indexes" | "all";
-
-export function decodeJsonFile<const TSchema extends v.GenericSchema>(
-  schema: TSchema,
-  bytes: Uint8Array,
-  label: string,
-): v.InferOutput<TSchema> {
-  return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), label);
-}
 
 export function publicationIndexKey<TPin>(publication: Publication<TPin>, pin: TPin): string {
   const { file, sha256 } = publication.pinnedIndex(pin);
@@ -198,28 +192,6 @@ export async function verifyServedPublication<TPin>(
     });
   }
   return problems.toSorted();
-}
-
-export type PinCheck = "written" | "matches" | "differs";
-
-export function pinText(pin: unknown): string {
-  return `${JSON.stringify(pin, null, 2)}\n`;
-}
-
-export async function writeOrCheckPin<const TSchema extends v.GenericSchema>(
-  path: string,
-  schema: TSchema,
-  rebuilt: v.InferOutput<TSchema>,
-  check: boolean,
-): Promise<PinCheck> {
-  const text = pinText(rebuilt);
-  if (!check) {
-    await writeFile(path, text);
-    return "written";
-  }
-  const bytes = await readFile(path);
-  decodeJsonFile(schema, bytes, path);
-  return bytes.toString("utf8") === text ? "matches" : "differs";
 }
 
 export interface PublicationCommands<TPin> {

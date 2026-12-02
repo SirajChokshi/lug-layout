@@ -121,7 +121,7 @@ import {
   sectionVocabularyFile,
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
-import { writeOrCheckPin } from "./publication/pinned-publication.ts";
+import { writeOrCheckPin } from "./pin-file.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
