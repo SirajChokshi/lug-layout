@@ -3,7 +3,7 @@ use brick_layout::{
     Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -29,6 +29,7 @@ pub struct State {
     pub(crate) out: Vec<u32>,
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -55,6 +56,7 @@ impl State {
             out: Vec::new(),
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
+            volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
