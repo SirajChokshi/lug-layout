@@ -11,18 +11,26 @@ export async function startWebGpu(): Promise<WebGpuStart> {
   if (gpu === undefined) return { kind: "unavailable" };
   const adapter = await gpu.requestAdapter({ featureLevel: "compatibility" });
   if (adapter === null) return { kind: "unavailable" };
+  let device: GPUDevice;
   try {
-    const device = await adapter.requestDevice({ requiredFeatures: supportedFeatures(adapter) });
-    const lost: { info: GPUDeviceLostInfo | null } = { info: null };
-    void device.lost.then((info) => {
-      lost.info = info;
+    device = await adapter.requestDevice({ requiredFeatures: supportedFeatures(adapter) });
+  } catch (error) {
+    return failed(error);
+  }
+  try {
+    const lostFirst = device.lost.then((info) => {
+      throw new Error(lostReason(info));
     });
-    await presentOnce(gpu, device);
-    if (lost.info !== null) return { kind: "failed", reason: lostReason(lost.info) };
+    await Promise.race([presentOnce(gpu, device), lostFirst]);
     return { kind: "device", device };
   } catch (error) {
-    return { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
+    device.destroy();
+    return failed(error);
   }
+}
+
+function failed(error: unknown): WebGpuStart {
+  return { kind: "failed", reason: error instanceof Error ? error.message : String(error) };
 }
 
 function supportedFeatures(adapter: GPUAdapter): GPUFeatureName[] {
