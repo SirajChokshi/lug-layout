@@ -7792,7 +7792,7 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
     async () => {
       await settledHover(editor, frame);
       const hint = toolHints(editor.snapshot()).detail ?? "";
-      expect(hint).toContain(" to join ");
+      expect(hint).toMatch(/Adds \d+ × .+ to join /u);
       return hint;
     },
     { timeout: 30_000 },

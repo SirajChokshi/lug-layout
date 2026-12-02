@@ -277,7 +277,8 @@ export class EditorPath {
 
   private async settle(x: number, z: number): Promise<void> {
     for (let frames = 0; ; frames++) {
-      const waiting = this.editor.snapshot().hover?.placement?.bridgesWaiting === true;
+      const waiting =
+        this.editor.snapshot().hover?.placement?.bridges.some((bridge) => bridge.waiting) === true;
       const unsettled = [
         ...unsettledFlags(this.placementFlags()),
         ...(waiting ? ["bridgesWaiting"] : []),

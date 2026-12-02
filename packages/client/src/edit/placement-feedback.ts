@@ -365,7 +365,8 @@ function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
   }));
 }
 
-function bridgeText({ pin, holes }: HoverBridgeCount, models: string): string {
+function bridgeText({ pin, holes, waiting }: HoverBridgeCount, models: string): string {
+  if (waiting) return `Finding pins to join ${models}`;
   return pin === null
     ? `Pin holes line up with ${models}, but no pin fits`
     : `Adds ${holes} × ${pin} to join ${models}`;

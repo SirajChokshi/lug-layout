@@ -37,6 +37,7 @@ export interface HoverBridgeCount {
   readonly pin: string | null;
   readonly holes: number;
   readonly partners: ReadonlyArray<PlacedModelView>;
+  readonly waiting: boolean;
 }
 
 export interface HoverRefusalHit {
@@ -73,7 +74,6 @@ export interface PlacementHover {
   readonly mates: ReadonlyArray<HoverMateCount>;
   readonly joints: number;
   readonly bridges: ReadonlyArray<HoverBridgeCount>;
-  readonly bridgesWaiting: boolean;
   readonly lifted: boolean;
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;

@@ -135,7 +135,6 @@ function hover(
         mates: [],
         joints: distinctJoints(placement.mates ?? []),
         bridges: [],
-        bridgesWaiting: false,
         lifted: false,
         restsOn: [],
         lifts: [],
@@ -267,7 +266,9 @@ it.each([
     placement: {
       magnetised: true,
       magnet: { dxLdu: -20, dzLdu: 0, dyPlates: 0, distanceLdu: 20 },
-      bridges: [{ pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED] }],
+      bridges: [
+        { pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED], waiting: false },
+      ],
     },
     tone: "mates",
     lines: [
@@ -278,10 +279,18 @@ it.each([
   {
     name: "empty pin holes flush with three neighbours' that no pin fits, which joins nothing",
     placement: {
-      bridges: [{ pin: null, holes: 3, partners: [HOLED, PINNED, BASEPLATE] }],
+      bridges: [{ pin: null, holes: 3, partners: [HOLED, PINNED, BASEPLATE], waiting: false }],
     },
     tone: "fits",
     lines: ["Pin holes line up with custom-modular-holes and 2 more, but no pin fits"],
+  },
+  {
+    name: "empty pin holes flush with a neighbour's while the pins that fit them are still loading",
+    placement: {
+      bridges: [{ pin: null, holes: 2, partners: [HOLED], waiting: true }],
+    },
+    tone: "fits",
+    lines: ["Finding pins to join custom-modular-holes"],
   },
   {
     name: "a settled verdict whose turn probe hasn't settled, which says nothing about turning",

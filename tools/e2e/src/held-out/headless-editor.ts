@@ -2,7 +2,6 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
   EDITOR,
-  HOLE_PINS,
   IMPORT_WORKER_POOL,
   mainThreadModules,
   PLAN_SERVICE,
@@ -401,12 +400,17 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  while (editor.snapshot().engine.layout.state === "loading") {
+    await new Promise<void>((resolve) => {
+      const stop = editor.subscribe(() => {
+        stop();
+        resolve();
+      });
+    });
+  }
   const { layout } = editor.snapshot().engine;
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
-  }
-  if (!(await container.get(HOLE_PINS).start())) {
-    throw new Error("the headless editor's layout module has no pins plugin to start");
   }
   return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
 }

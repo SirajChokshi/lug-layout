@@ -1178,6 +1178,7 @@ interface PinOffers {
   readonly counts: ReadonlyArray<HoverBridgeCount>;
   readonly seated: ReadonlyArray<PlacementPose>;
   readonly pending: ReadonlyArray<PinPlacement>;
+  readonly waiting: boolean;
 }
 
 interface PinPartnerCount {
@@ -1203,6 +1204,14 @@ const NO_PIN_OFFERS: PinOffers = {
   counts: NO_BRIDGES,
   seated: NO_PIN_POSES,
   pending: NO_PIN_PLACEMENTS,
+  waiting: false,
+};
+
+const PINS_STARTING: PinOffers = {
+  counts: [{ pin: null, holes: 0, partners: [], waiting: true }],
+  seated: NO_PIN_POSES,
+  pending: NO_PIN_PLACEMENTS,
+  waiting: true,
 };
 
 const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
@@ -1995,6 +2004,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private pinsStarted = false;
+  private pinsStarting = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
   private pinGateBumps = 0;
   private readonly framePoses: PlacementHandle[] = [];
@@ -3491,10 +3501,7 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       mateCounts: (report) =>
         mateCounts(report, this.shapes, this.studShapes, (owner) => this.placedViewOf(owner)),
-      bridgeOffers: (connected, pose) => {
-        const offers = this.pinOffers(this.active, connected, pose);
-        return { counts: offers.counts, waiting: offers.pending.length > 0 };
-      },
+      bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
       refusalHit: (overlap) => this.refusalHit(overlap),
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
@@ -4503,7 +4510,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const pins = this.pinOffers(active, this.connectedOf(active), pose);
-    if (pins.pending.length > 0) {
+    if (pins.waiting) {
       this.queueClick(this.clickedPick(active.id, eventTimeMs));
       return;
     }
@@ -4518,17 +4525,26 @@ export class Editor implements IEditor, IEditedWorld {
   private startPins(): void {
     if (this.pinsStarted) return;
     this.pinsStarted = true;
+    this.pinsStarting = true;
     this.holePins.start().then(
       (ready) => {
-        if (!ready) return;
-        this.search.bridgesChanged();
-        this.rehover();
+        this.pinsStarting = false;
+        if (ready) this.search.bridgesChanged();
+        this.replayOrRehover();
       },
       (error: unknown) => {
+        this.pinsStarting = false;
         this.pinsStarted = false;
         this.update({ catalogError: errorText(error) });
+        this.replayOrRehover();
       },
     );
+  }
+
+  private replayOrRehover(): void {
+    const queued = this.queuedClick;
+    if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
+    else this.rehover();
   }
 
   private pinOffers(
@@ -4537,6 +4553,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
+    if (this.pinsStarting) return PINS_STARTING;
     const worldRevision = this.search.revision() - this.pinGateBumps;
     const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${worldRevision}`;
     const known = this.pinOffersMemo.get(key);
@@ -4565,6 +4582,7 @@ export class Editor implements IEditor, IEditedWorld {
     pairs: ReadonlyArray<HolePair>,
   ): PinOffers {
     const byPin = new Map<string | null, PinPartnerCount>();
+    const waitingTally: PinPartnerCount = { holes: 0, partners: new Map() };
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
     const held = this.nextSearchId;
@@ -4589,26 +4607,36 @@ export class Editor implements IEditor, IEditedWorld {
             break;
           }
         }
-        if (waiting) continue;
+        const partner = this.placedViewOf(pair.partner);
+        if (waiting) {
+          waitingTally.holes++;
+          if (partner) waitingTally.partners.set(pair.partner, partner);
+          continue;
+        }
         if (chosen) seated.push(chosen.seat);
         const tally = byPin.get(chosen?.title ?? null) ?? { holes: 0, partners: new Map() };
         tally.holes++;
-        const partner = this.placedViewOf(pair.partner);
         if (partner) tally.partners.set(pair.partner, partner);
         byPin.set(chosen?.title ?? null, tally);
       }
     } finally {
       this.search.remove(held);
     }
-    return {
-      counts: [...byPin].map(([pin, { holes, partners }]) => ({
-        pin,
-        holes,
-        partners: [...partners.values()],
-      })),
-      seated,
-      pending,
-    };
+    const counts: HoverBridgeCount[] = [...byPin].map(([pin, { holes, partners }]) => ({
+      pin,
+      holes,
+      partners: [...partners.values()],
+      waiting: false,
+    }));
+    if (waitingTally.holes > 0) {
+      counts.push({
+        pin: null,
+        holes: waitingTally.holes,
+        partners: [...waitingTally.partners.values()],
+        waiting: true,
+      });
+    }
+    return { counts, seated, pending, waiting: pending.length > 0 };
   }
 
   private checkedPin(refId: number, placement: PinPlacement): PlacementPose | null {
@@ -4632,9 +4660,7 @@ export class Editor implements IEditor, IEditedWorld {
       .then(
         () => {
           this.pinOffersMemo.clear();
-          const queued = this.queuedClick;
-          if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
-          else this.rehover();
+          this.replayOrRehover();
         },
         (error: unknown) => this.update({ catalogError: errorText(error) }),
       );
