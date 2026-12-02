@@ -1585,7 +1585,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   setSmart(on: boolean): void {
-    if (on && !this.smartOn) prepareInsertions(this.graph, this.combined);
+    if (on) {
+      prepareTurnSequences(this.active.kit);
+      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
+    }
     this.smartOn = on;
   }
 

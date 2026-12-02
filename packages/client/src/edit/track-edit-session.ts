@@ -565,6 +565,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (on === this.smartOn) return;
     this.smartOn = on;
     this.smartStore.save(on);
+    this.trackWorld.drawing()?.setSmart(on);
   }
 
   start(): ReadonlyArray<CatalogItemView> {
@@ -622,6 +623,7 @@ export class TrackEditSession implements ITrackEditSession {
       (pieceIndex === null ? null : track.pieceByIndex(pieceIndex).piece.system);
     if (system === null) return false;
     if (!track.useSystem(system) && pieceIndex === null) return false;
+    track.setSmart(this.smartOn);
     const source: HeldSource | null = blueprint
       ? {
           kind: "blueprint",
