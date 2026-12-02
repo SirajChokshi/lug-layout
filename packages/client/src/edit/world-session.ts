@@ -58,9 +58,11 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  ASSET_CACHE,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   contentSha256,
+  type IAssetCache,
   type IWorldLocks,
   type IWorldRepository,
   type LibraryImport,
@@ -100,6 +102,11 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
+const STORAGE_FULL = "QuotaExceededError";
+
+function storageIsFull(error: unknown): boolean {
+  return error instanceof Error && error.name === STORAGE_FULL;
+}
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
 
@@ -424,6 +431,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
   ) {}
 
   view(): WorldSessionView {
@@ -579,6 +587,16 @@ export class WorldSession implements IWorldSession {
     void this.inFileQueue(() => this.saveNow());
   };
 
+  private async withRoomToStore<T>(store: () => Promise<T>): Promise<T> {
+    try {
+      return await store();
+    } catch (error) {
+      if (!storageIsFull(error)) throw error;
+      await this.assets.clear();
+      return store();
+    }
+  }
+
   private canSave(): boolean {
     return (
       this.current !== null &&
@@ -609,13 +627,15 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.setWorldView(current, { save: "saving" });
     try {
-      const summary = await this.repository.save(current.id, {
+      const { id } = current;
+      const worldChange = {
         header: this.header(current),
         put: change.put,
         drop: change.drop,
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
-      });
+      };
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange));
       this.savedNotes.accept(noteChange);
       this.current = { ...current, pinnedBundleVersion: this.bundleVersion };
       const unsaved = this.unsavedContent() || this.cameraDirty;

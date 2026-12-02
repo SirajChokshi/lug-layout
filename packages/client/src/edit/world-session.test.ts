@@ -38,9 +38,11 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  ASSET_CACHE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  type IAssetCache,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,
@@ -253,6 +255,7 @@ interface MemoryWorld {
 
 class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
+  storageFullSaves = 0;
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly imports = new Map<string, LibraryImport>();
   private nextId = 1;
@@ -313,6 +316,10 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     if (this.failSaves) throw new Error("QuotaExceededError");
+    if (this.storageFullSaves > 0) {
+      this.storageFullSaves--;
+      throw new DOMException("", "QuotaExceededError");
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -396,6 +403,63 @@ async function sessionWithFailingSaves() {
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
   return { session, edited, repository };
 }
+
+class CountingAssetCache implements IAssetCache {
+  cleared = 0;
+
+  async get(): Promise<undefined> {
+    return undefined;
+  }
+
+  async put(): Promise<void> {}
+
+  async clear(): Promise<void> {
+    this.cleared++;
+  }
+}
+
+async function sessionWithFullStorage(refusals: number) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new FailingSaveRepository();
+  const assets = new CountingAssetCache();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  container.rebind(ASSET_CACHE).toConstantValue(assets);
+  const session = container.get(WORLD_SESSION);
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
+  repository.storageFullSaves = refusals;
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
+  await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+  return { session, repository, assets };
+}
+
+describe("a save the browser refuses because the site's storage is full", () => {
+  it("frees the cached part files, which download again, and saves the world on a second try", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(1);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      fileError: session.view().fileError,
+    }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+  });
+
+  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
+    const { session, repository, assets } = await sessionWithFullStorage(2);
+
+    expect({
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      cleared: assets.cleared,
+      unsaved: session.view().unsavedEdits,
+    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+  });
+});
 
 describe("unsaved edits after a failed save", () => {
   it.each([
