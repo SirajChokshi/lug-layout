@@ -2957,7 +2957,8 @@ describe("adding a member's file to this world", () => {
     const heldAt = (x: number) => {
       backend.aim(x, 0);
       editor.pointerMove(0, 0);
-      return editor.snapshot().gesture?.refusal ?? null;
+      const gesture = editor.snapshot().gesture;
+      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
     };
     const oneStudInto = heldAt(1280 - 640 - STUD);
     editor.setPlacementMode("precise");
