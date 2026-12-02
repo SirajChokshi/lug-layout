@@ -301,6 +301,15 @@ function routeMatches(route: RouteEnds, ends: InsertionEnds): boolean {
   );
 }
 
+const NO_SMART_FITS: ReadonlyArray<SmartFit> = [];
+
+function onLine(line: Pose16, other: Pose16): boolean {
+  return (
+    normalizeHeading16(line.heading - other.heading) % HALF_TURN_16 === 0 &&
+    zeta16Equals(sidewaysOffset(line, other.position), ZETA16_ZERO)
+  );
+}
+
 function sidewaysOffset(from: Pose16, at: Zeta16): Zeta16 {
   const along = rotateZeta16(subtractZeta16(at, from.position), -from.heading);
   return subtractZeta16(along, conjugateZeta16(along));
@@ -1646,7 +1655,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
-        curvedOnly: (near) => this.curvedOnly(near),
+        curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
       },
       this.layout.count,
@@ -1662,11 +1671,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return null;
   }
 
-  private curvedOnly(near: number): boolean {
-    return this.runNeighbours(near).every((placement) => {
-      const placed = this.placedAt(placement);
-      return this.straightRouteStart(placed.part.catalogIndex, placed.placement) === null;
-    });
+  private curved(placement: number): boolean {
+    return this.straightLineOf(placement) === null;
   }
 
   private offCrossoverSpacing(a: number, b: number): boolean {
@@ -1754,10 +1760,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     thirdParty: boolean,
     role: SmartRole,
   ): ReadonlyArray<SmartFit> {
-    const near = this.runNeighbours(placement);
+    const line = this.straightLineOf(placement);
+    if (!line) return NO_SMART_FITS;
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
-    for (const through of near) {
+    for (const through of this.runNeighbours(placement)) {
+      const along = this.straightLineOf(through);
+      if (!along || !onLine(line, along)) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
         const key = this.fitKey(fit);
         if (seen.has(key)) continue;
@@ -1766,6 +1775,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     return fits;
+  }
+
+  private straightLineOf(placement: number): Pose16 | null {
+    const placed = this.placedAt(placement);
+    return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
   }
 
   private fitKey({ piece, placement, carries, replaces }: SmartFit): string {

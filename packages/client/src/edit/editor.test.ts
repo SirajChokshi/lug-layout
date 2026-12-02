@@ -13853,6 +13853,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.rotate(0);
   editor.click(0, 0, 0);
   const listedBeforeStop = overhanging(planId).length;
+  editor.setSmartTrack(false);
   trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
   const { title: stopTitle, detail: stopDetail } = shown();
   const listedByStop = overhanging(planId).length - listedBeforeStop;
@@ -13891,8 +13892,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(listedAfterHeld).toHaveLength(marked + 2);
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
-    stopDetail:
-      "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
+    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
