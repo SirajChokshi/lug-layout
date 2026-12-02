@@ -277,6 +277,8 @@ struct Turned {
     off_axis_phases: Option<Vec<i32>>,
     rows: Option<Rows>,
     line_shared: Vec<u8>,
+    instance: Vec<i32>,
+    instance_start: Vec<u32>,
 }
 
 impl Counted for Turned {
@@ -403,6 +405,7 @@ impl Turned {
         let exact = LineIndex::build(&position, &axis, n, 1);
         let column = LineIndex::build(&position, &axis, n, CELL);
         let line_shared = shared_lines(part);
+        let instance = part.connectors.iter().map(|c| c.instance).collect();
         Self {
             count: n,
             position,
@@ -425,6 +428,8 @@ impl Turned {
             off_axis_phases: None,
             rows: None,
             line_shared,
+            instance,
+            instance_start: part.instance_start.clone(),
         }
     }
 
@@ -1099,40 +1104,34 @@ impl SparseFinder {
         partner: PartnerFilter,
     ) -> Result<bool, SparseError> {
         let turned = self.take_turned(part)?;
-        let result = self.joins_part_with(&turned, part, pose, instance, partner);
+        let result = self.joins_part_with(&turned, pose, instance, partner);
         self.turned = Some((part, turned));
-        result
+        Ok(result)
     }
 
     fn joins_part_with(
         &mut self,
         turned: &Turned,
-        part: PartKey,
         pose: SparsePose,
         instance: u32,
         partner: PartnerFilter,
-    ) -> Result<bool, SparseError> {
+    ) -> bool {
         let skipped = lattice_key(pose);
         let first = usize::from(pose.rot) * turned.count;
         self.joints.clear();
-        let loaded = self
-            .parts
-            .get(&part)
-            .ok_or(SparseError::UnknownPart(part))?;
         let at = instance as usize;
-        let from = loaded.instance_start.get(at).copied().unwrap_or(0) as usize;
-        let to = loaded.instance_start.get(at + 1).copied().unwrap_or(0) as usize;
-        let connectors: Vec<SparseConnector> = loaded.connectors.clone();
+        let from = turned.instance_start.get(at).copied().unwrap_or(0) as usize;
+        let to = turned.instance_start.get(at + 1).copied().unwrap_or(0) as usize;
         for i in from..to {
             let m = first + i;
             if turned.connector_group_key[m] == skipped {
                 continue;
             }
-            if self.connector_mates(turned, &connectors, m, pose, None, partner) > 0 {
-                return Ok(true);
+            if self.connector_mates(turned, m, pose, None, partner) > 0 {
+                return true;
             }
         }
-        Ok(false)
+        false
     }
 
     fn mates_at(
@@ -1142,12 +1141,7 @@ impl SparseFinder {
         out: Option<&mut Vec<MateRow>>,
     ) -> Result<u32, SparseError> {
         let turned = self.take_turned(part)?;
-        let connectors = self
-            .parts
-            .get(&part)
-            .map(|loaded| loaded.connectors.clone())
-            .ok_or(SparseError::UnknownPart(part))?;
-        let n = self.mates_with(&turned, &connectors, pose, out);
+        let n = self.mates_with(&turned, pose, out);
         self.turned = Some((part, turned));
         Ok(n)
     }
@@ -1155,7 +1149,6 @@ impl SparseFinder {
     fn mates_with(
         &mut self,
         turned: &Turned,
-        connectors: &[SparseConnector],
         pose: SparsePose,
         mut out: Option<&mut Vec<MateRow>>,
     ) -> u32 {
@@ -1167,12 +1160,12 @@ impl SparseFinder {
             return 0;
         }
         let Some(near) = self.gather_near(turned, pose, own) else {
-            return self.mates_from_model(turned, connectors, pose, skipped, out);
+            return self.mates_from_model(turned, pose, skipped, out);
         };
         let mut n = 0;
         for k in 0..near {
             let slot = self.nearby[k] as usize;
-            n += self.slot_mates(turned, connectors, slot, pose, out.as_deref_mut());
+            n += self.slot_mates(turned, slot, pose, out.as_deref_mut());
         }
         n
     }
@@ -1180,7 +1173,6 @@ impl SparseFinder {
     fn mates_from_model(
         &mut self,
         turned: &Turned,
-        connectors: &[SparseConnector],
         pose: SparsePose,
         skipped: i32,
         mut out: Option<&mut Vec<MateRow>>,
@@ -1193,14 +1185,7 @@ impl SparseFinder {
             if turned.group_key[g] != skipped {
                 for k in from..to {
                     let m = turned.order[k] as usize;
-                    n += self.connector_mates(
-                        turned,
-                        connectors,
-                        m,
-                        pose,
-                        out.as_deref_mut(),
-                        EVERY_PARTNER,
-                    );
+                    n += self.connector_mates(turned, m, pose, out.as_deref_mut(), EVERY_PARTNER);
                 }
             }
             from = to;
@@ -1211,7 +1196,6 @@ impl SparseFinder {
     fn connector_mates(
         &mut self,
         turned: &Turned,
-        connectors: &[SparseConnector],
         m: usize,
         pose: SparsePose,
         mut out: Option<&mut Vec<MateRow>>,
@@ -1270,7 +1254,7 @@ impl SparseFinder {
                 match out.as_deref_mut() {
                     None => {
                         n += if turned.line_shared[i] == 1 || here.line_shared == 1 {
-                            self.new_joint(connectors[i].instance, &here, axis, at)
+                            self.new_joint(turned.instance[i], &here, axis, at)
                         } else {
                             1
                         };
@@ -1334,7 +1318,6 @@ impl SparseFinder {
     fn slot_mates(
         &mut self,
         turned: &Turned,
-        connectors: &[SparseConnector],
         slot: usize,
         pose: SparsePose,
         mut out: Option<&mut Vec<MateRow>>,
@@ -1393,7 +1376,7 @@ impl SparseFinder {
             }
             let at = Self::placed_at(turned, rot, i, pose);
             match out.as_deref_mut() {
-                None => n += self.new_joint(connectors[i].instance, &here, wanted, at),
+                None => n += self.new_joint(turned.instance[i], &here, wanted, at),
                 Some(rows) => {
                     n += 1;
                     rows.push(Self::row(i, &here, offset, wanted, at));
