@@ -6212,6 +6212,47 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
   });
 }, 120_000);
 
+it("keeps one file's import failure on show while a builder imports another file, and clears it once that same file imports", async () => {
+  let reachable = false;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const notices = container.get(NOTICES);
+  const errors = () =>
+    notices
+      .notices()
+      .filter((notice) => notice.tone === "error")
+      .map((notice) => notice.text);
+  const signalBox = {
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  };
+  const wall = {
+    name: "my-wall.ldr",
+    bytes: new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  };
+
+  const signalBoxFailed = await editor.importModelFile(signalBox);
+  const wallImported = await editor.importModelFile(wall);
+  const afterTheWall = errors();
+  reachable = true;
+  const signalBoxImported = await editor.importModelFile(signalBox);
+
+  const unanswered =
+    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
+  expect({ signalBoxFailed, wallImported, afterTheWall }).toEqual({
+    signalBoxFailed: false,
+    wallImported: true,
+    afterTheWall: [unanswered],
+  });
+  expect({ signalBoxImported, errors: errors() }).toEqual({
+    signalBoxImported: true,
+    errors: [],
+  });
+}, 120_000);
+
 const MY_TRACK_MODULE = "my-track-module.ldr";
 
 function trackModuleIn(color: number): Uint8Array {
