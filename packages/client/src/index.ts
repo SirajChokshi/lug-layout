@@ -421,7 +421,7 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
-export { trackBlockText } from "./edit/track-drag.ts";
+export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
