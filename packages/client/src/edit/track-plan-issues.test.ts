@@ -7,6 +7,7 @@ import {
 import {
   emptyFacts,
   layMoves,
+  NO_MEETINGS,
   PlanDelta,
   runMoves,
   solveClosure,
@@ -202,6 +203,7 @@ function userModel(
     shape: null,
     carried: null,
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
   };
   return {
     model,
