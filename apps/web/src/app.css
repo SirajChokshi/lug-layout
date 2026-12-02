@@ -932,27 +932,27 @@ button.plan-issue:hover {
   display: none;
 }
 
-.scene[data-table-press="draw"] {
+.scene[data-table-cursor="crosshair"] {
   cursor: crosshair;
 }
 
-.scene[data-table-press="move"] {
+.scene[data-table-cursor="move"] {
   cursor: move;
 }
 
-.scene[data-table-press="resize-x"] {
+.scene[data-table-cursor="ew-resize"] {
   cursor: ew-resize;
 }
 
-.scene[data-table-press="resize-z"] {
+.scene[data-table-cursor="ns-resize"] {
   cursor: ns-resize;
 }
 
-.scene[data-table-press="resize-xz"] {
+.scene[data-table-cursor="nwse-resize"] {
   cursor: nwse-resize;
 }
 
-.scene[data-table-press="resize-zx"] {
+.scene[data-table-cursor="nesw-resize"] {
   cursor: nesw-resize;
 }
 

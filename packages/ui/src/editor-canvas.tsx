@@ -1,10 +1,11 @@
-import type {
-  EditorOptions,
-  IEditor,
-  IEditorCamera,
-  IPaletteDrag,
-  ITrainPlay,
-  TablePress,
+import {
+  tableCursor,
+  type EditorOptions,
+  type IEditor,
+  type IEditorCamera,
+  type IPaletteDrag,
+  type ITrainPlay,
+  type TablePress,
 } from "@brr/client";
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
@@ -329,7 +330,7 @@ export function EditorCanvas({
         id={LAYOUT_ID}
         className="scene"
         tabIndex={-1}
-        data-table-press={tablePress ?? undefined}
+        data-table-cursor={tablePress ? tableCursor(tablePress, camera) : undefined}
       />
       <div ref={marqueeRef} className="marquee" hidden />
     </main>

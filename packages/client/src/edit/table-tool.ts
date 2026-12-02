@@ -50,6 +50,65 @@ const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
 
 export type TablePress = "draw" | "move" | "resize-x" | "resize-z" | "resize-xz" | "resize-zx";
 
+export type TableCursor =
+  | "crosshair"
+  | "move"
+  | "ew-resize"
+  | "ns-resize"
+  | "nwse-resize"
+  | "nesw-resize";
+
+const HANDLE_SHARE_OF_SIDE = 4;
+const STRAIGHT_ANGLE_DEGREES = 180;
+const RESIZE_CURSORS: ReadonlyArray<TableCursor> = [
+  "ew-resize",
+  "nwse-resize",
+  "ns-resize",
+  "nesw-resize",
+];
+const CURSOR_STEP_DEGREES = STRAIGHT_ANGLE_DEGREES / RESIZE_CURSORS.length;
+
+function dragAxis(press: TablePress): readonly [number, number] {
+  switch (press) {
+    case "resize-x":
+      return [1, 0];
+    case "resize-z":
+      return [0, 1];
+    case "resize-xz":
+      return [1, 1];
+    case "resize-zx":
+      return [1, -1];
+    case "draw":
+    case "move":
+      return [0, 0];
+    default: {
+      const unhandled: never = press;
+      throw new Error(`unhandled table press ${String(unhandled)}`);
+    }
+  }
+}
+
+export function tableCursor(
+  press: TablePress,
+  camera: {
+    groundDirection(rightPx: number, downPx: number): { readonly x: number; readonly z: number };
+  },
+): TableCursor {
+  if (press === "draw") return "crosshair";
+  if (press === "move") return "move";
+  const [gx, gz] = dragAxis(press);
+  const right = camera.groundDirection(1, 0);
+  const down = camera.groundDirection(0, 1);
+  const det = right.x * down.z - right.z * down.x;
+  const rightPx = (gx * down.z - gz * down.x) / det;
+  const downPx = (right.x * gz - right.z * gx) / det;
+  const degrees = (Math.atan2(downPx, rightPx) * STRAIGHT_ANGLE_DEGREES) / Math.PI;
+  const folded =
+    ((degrees % STRAIGHT_ANGLE_DEGREES) + STRAIGHT_ANGLE_DEGREES) % STRAIGHT_ANGLE_DEGREES;
+  const step = Math.round(folded / CURSOR_STEP_DEGREES) % RESIZE_CURSORS.length;
+  return RESIZE_CURSORS[step] ?? "move";
+}
+
 function snapToGuideGrid(ldu: number): number {
   return Math.round(ldu / GUIDE_GRID_LDU) * GUIDE_GRID_LDU + 0;
 }
@@ -605,8 +664,10 @@ export class TableTool {
       const inZ = z >= rect.minZ && z <= rect.maxZ;
       if (!inX || !inZ) continue;
       if (table.typed) return table;
-      const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, tolerance);
-      const [minZ, maxZ] = nearEdges(z, rect.minZ, rect.maxZ, tolerance);
+      const reachX = Math.min(tolerance, (rect.maxX - rect.minX) / HANDLE_SHARE_OF_SIDE);
+      const reachZ = Math.min(tolerance, (rect.maxZ - rect.minZ) / HANDLE_SHARE_OF_SIDE);
+      const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, reachX);
+      const [minZ, maxZ] = nearEdges(z, rect.minZ, rect.maxZ, reachZ);
       const onEdge = minX || maxX || minZ || maxZ;
       return { ...table, edges: onEdge ? { minX, maxX, minZ, maxZ } : MOVE };
     }

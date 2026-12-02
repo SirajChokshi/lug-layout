@@ -3,9 +3,9 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { PLAN_SERVICE } from "../tokens.ts";
+import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import { lengthText } from "./size-labels.ts";
-import { TableTool } from "./table-tool.ts";
+import { TableTool, tableCursor, type TablePress } from "./table-tool.ts";
 
 const WIDE = 48 * STUD_LDU;
 const DEEP = 32 * STUD_LDU;
@@ -124,8 +124,8 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
   const tool = new TableTool(plans, 0);
   const surfaces = () =>
     plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
-  const pressAt = (x: number, z: number) => {
-    tool.hoverAt(x, z, CLEAR);
+  const pressAt = (x: number, z: number, tolerance = CLEAR) => {
+    tool.hoverAt(x, z, tolerance);
     return tool.press;
   };
   const drag = (from: readonly [number, number], to: readonly [number, number]) => {
@@ -136,6 +136,8 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
   };
   const presses = {
     middle: pressAt(WIDE / 2, DEEP / 2),
+    middleAtFarZoom: pressAt(WIDE / 2, DEEP / 2, WIDE),
+    nearTheEdgeAtFarZoom: pressAt(WIDE - CLEAR, DEEP / 2, WIDE),
     rightEdge: pressAt(WIDE - 1, DEEP / 2),
     backEdge: pressAt(WIDE / 2, 1),
     backRightCorner: pressAt(WIDE, 0),
@@ -152,6 +154,8 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
   expect({ presses, beside, flipped }).toEqual({
     presses: {
       middle: "move",
+      middleAtFarZoom: "move",
+      nearTheEdgeAtFarZoom: "resize-x",
       rightEdge: "resize-x",
       backEdge: "resize-z",
       backRightCorner: "resize-zx",
@@ -161,5 +165,32 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
     },
     beside: [table(0, 0), table(WIDE, 0)],
     flipped: [{ minX: -16 * STUD_LDU, minZ: 0, maxX: 0, maxZ: DEEP }, table(WIDE, 0)],
+  });
+});
+
+const PRESSES: ReadonlyArray<TablePress> = [
+  "resize-x",
+  "resize-z",
+  "resize-xz",
+  "resize-zx",
+  "move",
+  "draw",
+];
+
+it("picks each table handle's cursor from the direction its drag takes on screen, so a camera turned a quarter turn swaps the edge cursors and the corner cursors", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const camera = container.get(EDITOR_CAMERA);
+  const cursors = () => PRESSES.map((press) => tableCursor(press, camera));
+  const northUp = cursors();
+  const yaw = camera.savedView().yaw;
+  camera.orbit(1, 0);
+  const radiansPerPx = camera.savedView().yaw - yaw;
+  camera.orbit(Math.PI / 2 / radiansPerPx - 1, 0);
+  const turned = cursors();
+
+  expect({ northUp, turned }).toEqual({
+    northUp: ["ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "crosshair"],
+    turned: ["ns-resize", "ew-resize", "nesw-resize", "nwse-resize", "move", "crosshair"],
   });
 });
