@@ -14,11 +14,20 @@ import type {
   ThumbnailRequest,
   WarmCompilerRequest,
 } from "@brr/import";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
 
 export type ImportWorkerFactory = () => Worker;
+
+type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
+
+function failureFrom(reply: FailedReply): Error {
+  return reply.unansweredPart === undefined
+    ? new Error(reply.message)
+    : new PartLibraryUnanswered(reply.unansweredPart);
+}
 
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
 
@@ -106,7 +115,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
           if (response.model.report.bakeHelpersFailed > 0) this.releaseHelpers();
           return response.model;
         case "failed":
-          throw new Error(response.message);
+          throw failureFrom(response);
         case "placed":
           throw new Error("the import worker replied with a placement instead of a result");
         case "rollingDiagnostics":
@@ -138,7 +147,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "rollingDiagnostics":
         return response.rows;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "layoutParts":
@@ -164,7 +173,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "layoutParts":
         return response.parts;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "rollingDiagnostics":
@@ -188,7 +197,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
         return response.source;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "rollingDiagnostics":

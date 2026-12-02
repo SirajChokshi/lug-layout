@@ -10,6 +10,7 @@ import {
   type ThumbnailRequest,
   type WarmCompilerRequest,
 } from "@brr/import";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
@@ -24,8 +25,13 @@ import {
   IMPORT_WORKER_SERVICE,
 } from "./tokens.ts";
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
+
+function failureOf(error: unknown): FailedReply {
+  if (error instanceof PartLibraryUnanswered) {
+    return { kind: "failed", message: error.message, unansweredPart: error.part };
+  }
+  return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
 }
 
 @injectable()
@@ -61,15 +67,13 @@ export class ImportWorkerHost {
             .then(
               (model) =>
                 this.endpoint.reply(id, { kind: "imported", model }, transferablesOf(model)),
-              (error: unknown) =>
-                this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
         case "rollingDiagnostics":
           this.service.rollingDiagnostics(message).then(
             (rows) => this.endpoint.reply(id, { kind: "rollingDiagnostics", rows }),
-            (error: unknown) =>
-              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
         case "layoutParts":
@@ -78,22 +82,19 @@ export class ImportWorkerHost {
             .then((compiler) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
-              (error: unknown) =>
-                this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
         case "studioSource":
           this.service.studioSource(message).then(
             (source) => this.endpoint.reply(id, { kind: "studioSource", source }),
-            (error: unknown) =>
-              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
         case "thumbnail":
           thumbnailDataUrl(message).then(
             (url) => this.endpoint.reply(id, { kind: "thumbnail", url }),
-            (error: unknown) =>
-              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
         case "warmCompiler":

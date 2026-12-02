@@ -90,7 +90,7 @@ export type ImportWorkerResponse =
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "thumbnail"; readonly url: string }
-  | { readonly kind: "failed"; readonly message: string };
+  | { readonly kind: "failed"; readonly message: string; readonly unansweredPart?: string };
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";

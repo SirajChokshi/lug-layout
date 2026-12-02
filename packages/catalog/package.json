@@ -12,6 +12,7 @@
     "./import-track-context": "./src/import-track-context.ts",
     "./link-progress": "./src/link-progress/index.ts",
     "./model-part-cells": "./src/model-part-cells.ts",
+    "./part-library-unanswered": "./src/part-library-unanswered.ts",
     "./thumbnail": "./src/thumbnail/index.ts"
   },
   "scripts": {

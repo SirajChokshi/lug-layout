@@ -83,6 +83,7 @@ import {
 import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
+import { startWebGpu } from "./webgpu-start.ts";
 import { GroundPlane } from "./ground-plane.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
@@ -803,10 +804,13 @@ export class ThreeSceneBackend implements ISceneBackend {
   });
 
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
+    const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
+    const webGpuFailure = webGpu?.kind === "failed" ? webGpu.reason : null;
     const renderer = new WebGPURenderer({
       canvas: config.canvas,
       antialias: config.antialias,
-      forceWebGL: config.api === "webgl2",
+      forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+      ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
     });
     await renderer.init();
     this.watchForFailure(renderer, config.canvas);
@@ -854,6 +858,7 @@ export class ThreeSceneBackend implements ISceneBackend {
       activeApi: this.isWebGpu(renderer) ? "webgpu" : "webgl2",
       adapter: this.describeAdapter(renderer),
       look: config.look,
+      ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
   }
 
