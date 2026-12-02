@@ -12,6 +12,7 @@ import {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -177,6 +178,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     unmappedRebrickable: facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0,
     neverProduced: facts[at + FACT_NEVER_PRODUCED] ?? 0,
+    explainedNeverProduced: facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
 }

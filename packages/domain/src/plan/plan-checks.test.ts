@@ -87,6 +87,7 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
       unmappedRebrickable: 0,
       unmappedBrickLink: 0,
       neverProduced: 0,
+      explainedNeverProduced: 0,
       unverifiableElements: 0,
       ...shaped.facts,
     },
@@ -209,7 +210,7 @@ describe("reach from crew aisles", () => {
 });
 
 describe("measured facts on a placement", () => {
-  it("reports the footprint first, then unmapped parts per catalog as warnings, then each placement's support, overlap, road and real-element issues in rule order, listing the pairs it was given", () => {
+  it("reports the footprint first, then unmapped parts per catalog as warnings, then each placement's support, overlap, road and real-element issues in rule order, listing the pairs it was given, a pair the set's inventory explains as a warning", () => {
     const plan = region([table("A", 0, 0, 1000, 1000)], { maxReachMm: -1 });
     const loose = placed(0, 200, 200, {
       unsupported: true,
@@ -218,8 +219,15 @@ describe("measured facts on a placement", () => {
         roadMismatchedCells: 3,
         unmappedRebrickable: 2,
         neverProduced: 1,
+        explainedNeverProduced: 1,
       },
-      realElements: { neverProduced: ["3001 in Glow In Dark Opaque ×2"], unverifiable: [] },
+      realElements: {
+        neverProduced: ["3001 in Glow In Dark Opaque ×2"],
+        explained: [
+          "3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for)",
+        ],
+        unverifiable: [],
+      },
     });
     const pending = placed(1, 600, 600, {
       carriedTrackUnsupported: true,
@@ -260,6 +268,11 @@ describe("measured facts on a placement", () => {
         "realElements",
         "error",
         "brick 0 uses 1 part and colour pair that was never produced: 3001 in Glow In Dark Opaque ×2.",
+      ],
+      [
+        "realElements",
+        "warning",
+        "brick 0 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
       ],
       [
         "unsupported",

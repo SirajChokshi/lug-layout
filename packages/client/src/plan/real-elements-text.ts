@@ -34,12 +34,26 @@ function pairText(element: MappedElement | UnverifiableElement, colorName: Color
   return `${partText(element.part)} in ${colorText(element.ldrawColor, colorName)} ×${element.quantity}`;
 }
 
-function gapText(
-  element: MappedElement,
-  colorName: ColorName,
-  realSet: RealSetMatch | null,
-): string {
-  if (realSet === null) return "";
+type SetLine = RealSetMatch["surplus"][number];
+
+interface SetGap {
+  readonly element: MappedElement;
+  readonly set: string;
+  readonly line: SetLine;
+}
+
+interface NeverProducedSplit {
+  readonly unexplained: ReadonlyArray<MappedElement>;
+  readonly explained: ReadonlyArray<SetGap>;
+}
+
+export interface ElementCounts {
+  readonly neverProduced: number;
+  readonly explained: number;
+  readonly unverifiable: number;
+}
+
+function setLineExplaining(element: MappedElement, realSet: RealSetMatch): SetLine | null {
   const counterparts = realSet.surplus.filter(
     (line) =>
       line.ldraw === null &&
@@ -47,8 +61,34 @@ function gapText(
       line.quantity === element.quantity,
   );
   const [only] = counterparts;
-  if (counterparts.length !== 1 || !only) return "";
-  return ` (set ${realSet.set} lists ${only.part} in ${colorText(element.ldrawColor, colorName)} ×${only.quantity}, which LDraw has no part for)`;
+  return counterparts.length === 1 && only ? only : null;
+}
+
+function splitNeverProduced(
+  result: RealElements,
+  realSet: RealSetMatch | null,
+): NeverProducedSplit {
+  const unexplained: MappedElement[] = [];
+  const explained: SetGap[] = [];
+  for (const element of result.neverProduced) {
+    const line = realSet === null ? null : setLineExplaining(element, realSet);
+    if (realSet === null || line === null) unexplained.push(element);
+    else explained.push({ element, set: realSet.set, line });
+  }
+  return { unexplained, explained };
+}
+
+export function elementCounts(result: RealElements, realSet: RealSetMatch | null): ElementCounts {
+  const { unexplained, explained } = splitNeverProduced(result, realSet);
+  return {
+    neverProduced: unexplained.length,
+    explained: explained.length,
+    unverifiable: result.unverifiable.length,
+  };
+}
+
+function gapText({ element, set, line }: SetGap, colorName: ColorName): string {
+  return `${pairText(element, colorName)} (set ${set} lists ${line.part} in ${colorText(element.ldrawColor, colorName)} ×${line.quantity}, which LDraw has no part for)`;
 }
 
 export function describeRealElements(
@@ -56,10 +96,10 @@ export function describeRealElements(
   colorName: ColorName,
   realSet: RealSetMatch | null,
 ): RealElementsDescription {
+  const { unexplained, explained } = splitNeverProduced(result, realSet);
   return {
-    neverProduced: result.neverProduced.map(
-      (element) => `${pairText(element, colorName)}${gapText(element, colorName, realSet)}`,
-    ),
+    neverProduced: unexplained.map((element) => pairText(element, colorName)),
+    explained: explained.map((gap) => gapText(gap, colorName)),
     unverifiable: result.unverifiable.map(
       (element) => `${pairText(element, colorName)} (${UNVERIFIABLE_REASON_TEXT[element.reason]})`,
     ),

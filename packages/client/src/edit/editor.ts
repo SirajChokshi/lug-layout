@@ -261,7 +261,11 @@ import {
 } from "./cursor-pick.ts";
 import { PlanFacts } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
-import { describeRealElements } from "../plan/real-elements-text.ts";
+import {
+  describeRealElements,
+  elementCounts,
+  type ElementCounts,
+} from "../plan/real-elements-text.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -5577,7 +5581,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.facts.mapWith(await this.loader.loadCrosswalk(EDITOR_LOD));
       this.queueFactFlush();
       if (!(await this.realElements.load())) return;
-      this.facts.checkElementsWith((placeable) => this.realElements.checked(placeable));
+      this.facts.checkElementsWith((placeable) => this.elementCountsOf(placeable));
       this.plans.describeElementsWith((ref) => this.describeElements(ref));
       this.plans.realSetsWith((ref) => this.catalog.realSetOf(ref));
       this.queueFactFlush();
@@ -5585,6 +5589,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.mappingRequested = false;
       this.update({ catalogError: `part mappings can't be read: ${errorText(error)}` });
     }
+  }
+
+  private elementCountsOf(placeable: Placeable): ElementCounts | null {
+    const result = this.realElements.checked(placeable);
+    return result && elementCounts(result, this.catalog.realSetOf(placeable.group));
   }
 
   private describeElements(ref: string): RealElementsDescription | null {

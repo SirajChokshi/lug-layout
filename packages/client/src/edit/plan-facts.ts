@@ -12,6 +12,7 @@ import {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_UNMEASURED,
   MODEL_SEGMENT,
   NO_OVERLAP_PARTNER,
@@ -23,7 +24,6 @@ import {
   type CatalogSystem,
   type Crosswalk,
   type PlacementKey,
-  type RealElements,
   type RoadJoinReport,
 } from "@brr/domain";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -31,10 +31,11 @@ import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
+import type { ElementCounts } from "../plan/real-elements-text.ts";
 
 const NOT_PLACED = -1;
 
-export type ElementsCheck = (placeable: Placeable) => RealElements | null;
+export type ElementsCheck = (placeable: Placeable) => ElementCounts | null;
 
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
@@ -266,8 +267,9 @@ export class PlanFacts {
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
     facts[FACT_CUSTOM_PARTS] = this.customPartsOf(model.placeable);
-    facts[FACT_NEVER_PRODUCED] = elements?.neverProduced.length ?? 0;
-    facts[FACT_UNVERIFIABLE_ELEMENTS] = elements?.unverifiable.length ?? 0;
+    facts[FACT_NEVER_PRODUCED] = elements?.neverProduced ?? 0;
+    facts[FACT_EXPLAINED_NEVER_PRODUCED] = elements?.explained ?? 0;
+    facts[FACT_UNVERIFIABLE_ELEMENTS] = elements?.unverifiable ?? 0;
     for (let k = 0; k < FACT_STRIDE; k++) {
       if (facts[k] !== before[k]) return true;
     }

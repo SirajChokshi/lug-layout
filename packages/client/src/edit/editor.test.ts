@@ -180,7 +180,7 @@ import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { UNCHECKED_PLAN_RULES, blockingIssueCount } from "../plan/plan-verdict.ts";
+import { UNCHECKED_PLAN_RULES, blockingIssueCount, blocksBuilding } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
@@ -1739,13 +1739,13 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
   });
 }, 120_000);
 
-it("names the set line that explains a palette model's never-produced pair, and gives the model's Real set verdict beside the issues, never as one", async () => {
-  const set = "2150-1";
-  const station = `omr:${set}`;
-  const { editor, backend, catalog, container } = await startEditor([set]);
+it("warns without blocking when a palette set's own inventory explains a never-produced pair with a part LDraw lacks, and keeps it an error when two such set lines could, giving each model's Real set verdict beside the issues", async () => {
+  const explained = "2150-1";
+  const ambiguous = "4554-1";
+  const { editor, backend, catalog, container } = await startEditor([explained, ambiguous]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
-    name: "Station",
+    name: "Stations",
     roomWidthMm: 4000,
     roomDepthMm: 4000,
     originChunkX: 0,
@@ -1756,21 +1756,37 @@ it("names the set line that explains a palette model's never-produced pair, and 
     rect: { x: 0, z: 0, width: 4000, depth: 4000 },
     heightMm: 750,
   });
-  await loadCatalogItem(catalog, station);
-  await placer(editor, backend)(station, 4000, 4000);
+  const place = placer(editor, backend);
+  for (const [set, z] of [
+    [explained, 2000],
+    [ambiguous, 6000],
+  ] as const) {
+    await loadCatalogItem(catalog, `omr:${set}`);
+    await place(`omr:${set}`, 4000, z);
+  }
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
 
   expect({
     neverProduced: plans
       .issues(planId)
       .filter((issue) => issue.rule === "realElements")
-      .map((issue) => issue.message),
+      .map((issue) => [issue.severity, blocksBuilding(issue), issue.message]),
     realSet: realSetsText(plans.realSets(planId)),
   }).toEqual({
     neverProduced: [
-      "2150-1 Train Station (1996) at stud 200, 200 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      [
+        "warning",
+        false,
+        "2150-1 Train Station (1996) at stud 200, 100 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+      [
+        "error",
+        true,
+        "4554-1 Metro Station (1991) at stud 200, 300 uses 1 part and colour pair that was never produced: 3897 in White ×2.",
+      ],
     ],
-    realSet: "2150-1 Train Station (1996) at stud 200, 200: 59 pieces aren't in set 2150-1",
+    realSet:
+      "2150-1 Train Station (1996) at stud 200, 100: 59 pieces aren't in set 2150-1; 4554-1 Metro Station (1991) at stud 200, 300: 39 pieces aren't in set 4554-1",
   });
 }, 120_000);
 

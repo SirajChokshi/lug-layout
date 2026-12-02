@@ -74,13 +74,14 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
   return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
-const NON_BLOCKING_RULES: ReadonlySet<PlanIssue["rule"]> = new Set([
+const RULES_WHOSE_WARNINGS_DONT_BLOCK: ReadonlySet<PlanIssue["rule"]> = new Set([
   "bomMapping",
+  "realElements",
   "realElementsUnverifiable",
 ]);
 
-function blocksBuilding(issue: PlanIssue): boolean {
-  return !NON_BLOCKING_RULES.has(issue.rule);
+export function blocksBuilding(issue: PlanIssue): boolean {
+  return issue.severity === "error" || !RULES_WHOSE_WARNINGS_DONT_BLOCK.has(issue.rule);
 }
 
 export function blockingIssueCount(plans: IPlanService, planId: string): number {

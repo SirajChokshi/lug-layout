@@ -30,6 +30,7 @@ import {
   FACT_ROAD_MISMATCHED,
   FACT_STRIDE,
   FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   type PlacementFacts,
 } from "./plan-facts.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
@@ -118,6 +119,7 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export interface RealElementsDescription {
   readonly neverProduced: ReadonlyArray<string>;
+  readonly explained: ReadonlyArray<string>;
   readonly unverifiable: ReadonlyArray<string>;
 }
 
@@ -938,6 +940,7 @@ export function placementIssueCount(
   if ((facts[at + FACT_OVERLAP_SEGMENT] ?? -1) >= 0) count++;
   if ((facts[at + FACT_ROAD_MISMATCHED] ?? 0) > 0) count++;
   if ((facts[at + FACT_NEVER_PRODUCED] ?? 0) > 0) count++;
+  if ((facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0) > 0) count++;
   if ((facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0) > 0) count++;
   return count;
 }
@@ -1482,6 +1485,14 @@ function listedText(pairs: ReadonlyArray<string> | undefined): string {
   return pairs && pairs.length > 0 ? `: ${pairs.join("; ")}` : "";
 }
 
+function neverProducedText(
+  label: string,
+  count: number,
+  pairs: ReadonlyArray<string> | undefined,
+): string {
+  return `${label} uses ${pairsText(count, "was never produced", "were never produced")}${listedText(pairs)}.`;
+}
+
 function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): void {
   const { key, label, facts } = placement;
   const never = facts?.neverProduced ?? 0;
@@ -1490,9 +1501,20 @@ function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): void {
       issue(
         "realElements",
         [key],
-        `${label} uses ${pairsText(never, "was never produced", "were never produced")}${listedText(placement.realElements?.neverProduced)}.`,
+        neverProducedText(label, never, placement.realElements?.neverProduced),
       ),
     );
+  }
+  const explained = facts?.explainedNeverProduced ?? 0;
+  if (explained > 0) {
+    out.push({
+      ...issue(
+        "realElements",
+        [key],
+        neverProducedText(label, explained, placement.realElements?.explained),
+      ),
+      severity: "warning",
+    });
   }
   const unverifiable = facts?.unverifiableElements ?? 0;
   if (unverifiable > 0) {
