@@ -285,7 +285,16 @@ class PartResolver {
       ...rejections.summary(),
       ...this.components(id, rebrickable, bricklink),
       ...(this.namesItsSheet(id, via) ? { stickerSheet: true as const } : {}),
+      ...(this.isUnsoldSticker(id, rebrickable, bricklink) ? { notSoldAlone: true as const } : {}),
     };
+  }
+
+  private isUnsoldSticker(
+    id: string,
+    rebrickable: string | null,
+    bricklink: string | null,
+  ): boolean {
+    return this.inputs.stickers.has(id) && rebrickable === null && bricklink === null;
   }
 
   private namesItsSheet(id: string, via: CrosswalkPart["via"]): boolean {
@@ -470,7 +479,8 @@ export function deriveCrosswalk(
         part.bricklink !== null ||
         part.components !== undefined ||
         part.rebrickableAlternatives !== undefined ||
-        part.rejectedAssemblyIds !== undefined;
+        part.rejectedAssemblyIds !== undefined ||
+        part.notSoldAlone !== undefined;
       return listed ? [[LDRAW_NAMESPACE + id, part] as const] : [];
     }),
   );
