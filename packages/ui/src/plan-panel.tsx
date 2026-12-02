@@ -42,7 +42,6 @@ import { usePlanVersion } from "./use-plan-version.ts";
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
-const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 
 function CommitInput<T>({
   value,
@@ -703,6 +702,7 @@ function VenueSection<L extends VenueList, T extends string>({
   noun,
   newItem,
   choice,
+  action,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
@@ -710,8 +710,9 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly items: ReadonlyArray<VenueItems[L]>;
   readonly title: string;
   readonly noun: string;
-  readonly newItem: (name: string) => VenueInput<L>;
+  readonly newItem?: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
+  readonly action?: ReactNode;
 }) {
   return (
     <section className="plan-section" aria-label={title}>
@@ -746,13 +747,18 @@ function VenueSection<L extends VenueList, T extends string>({
           </div>
         </div>
       ))}
-      <button
-        type="button"
-        data-action={`add-${list}`}
-        onClick={() => plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))}
-      >
-        Add {noun.toLowerCase()}
-      </button>
+      {action ??
+        (newItem && (
+          <button
+            type="button"
+            data-action={`add-${list}`}
+            onClick={() =>
+              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
+            }
+          >
+            Add {noun.toLowerCase()}
+          </button>
+        ))}
     </section>
   );
 }
@@ -760,9 +766,13 @@ function VenueSection<L extends VenueList, T extends string>({
 function VenueEditors({
   plan,
   plans,
+  editor,
+  drawingAisles,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
+  readonly editor: IEditor;
+  readonly drawingAisles: boolean;
 }) {
   const { rooms, obstacles, aisles, roomWidthMm, roomDepthMm } = plan.footprint;
   return (
@@ -798,7 +808,16 @@ function VenueEditors({
         items={aisles}
         title="Aisles"
         noun="Aisle"
-        newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
+        action={
+          <button
+            type="button"
+            data-action="draw-aisles"
+            aria-pressed={drawingAisles}
+            onClick={() => editor.armAisles(!drawingAisles)}
+          >
+            {drawingAisles ? "Done drawing aisles" : "Draw aisles"}
+          </button>
+        }
         choice={{
           label: "Side",
           options: AISLE_SIDES,
@@ -979,10 +998,12 @@ function ActivePlan({
   plan,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1056,7 +1077,7 @@ function ActivePlan({
           tops={plans.regionView(plan.id).tables}
           plans={plans}
         />
-        <VenueEditors plan={plan} plans={plans} />
+        <VenueEditors plan={plan} plans={plans} editor={editor} drawingAisles={drawingAisles} />
       </PlanEdits>
       <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
       <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
@@ -1138,10 +1159,12 @@ export function PlanPanel({
   ready,
   readOnly,
   armedType,
+  drawingAisles,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly drawing: boolean;
+  readonly drawingAisles: boolean;
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
@@ -1199,6 +1222,7 @@ export function PlanPanel({
           plan={active}
           readOnly={readOnly}
           armedType={armedType}
+          drawingAisles={drawingAisles}
         />
       ) : (
         <>

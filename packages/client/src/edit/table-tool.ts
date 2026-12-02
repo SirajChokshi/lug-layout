@@ -33,10 +33,11 @@ interface TableEdges {
 
 interface TableHandle {
   readonly planId: string;
-  readonly tableId: string;
+  readonly id: string;
   readonly rect: LduRect;
   readonly edges: TableEdges;
   readonly typed: boolean;
+  readonly aisle: boolean;
 }
 
 interface TableDrag {
@@ -206,7 +207,7 @@ function sameHandle(a: TableHandle | null, b: TableHandle | null): boolean {
   const { edges } = a;
   return (
     a.planId === b.planId &&
-    a.tableId === b.tableId &&
+    a.id === b.id &&
     edges.minX === b.edges.minX &&
     edges.maxX === b.edges.maxX &&
     edges.minZ === b.edges.minZ &&
@@ -432,6 +433,7 @@ export class TableTool {
   private armed: ArmedTable | null = null;
   private stamp: LduRect | null = null;
   private stamping = false;
+  private aisles = false;
   private cursorX = 0;
   private cursorZ = 0;
 
@@ -445,7 +447,8 @@ export class TableTool {
   }
 
   get hoveredTable(): string | null {
-    return this.hover?.tableId ?? null;
+    const hover = this.hover;
+    return hover && !hover.aisle ? hover.id : null;
   }
 
   get press(): TablePress | null {
@@ -461,6 +464,20 @@ export class TableTool {
     this.cancel();
     this.armed = typeId === null ? null : { typeId, turn: 0 };
     this.stamp = null;
+    if (typeId !== null) this.aisles = false;
+  }
+
+  armAisles(on: boolean): void {
+    this.cancel();
+    this.aisles = on;
+    if (on) {
+      this.armed = null;
+      this.stamp = null;
+    }
+  }
+
+  get drawingAisles(): boolean {
+    return this.aisles;
   }
 
   turn(): boolean {
@@ -471,9 +488,9 @@ export class TableTool {
       return true;
     }
     const hover = this.hover;
-    if (!hover || this.drag) return false;
+    if (!hover || hover.aisle || this.drag) return false;
     this.hover = null;
-    this.plans.turnTable(hover.planId, hover.tableId);
+    this.plans.turnTable(hover.planId, hover.id);
     return true;
   }
 
@@ -532,7 +549,7 @@ export class TableTool {
     if (this.armed) return this.hoverAt(x, z, 0);
     const drag = this.drag;
     if (!drag) return false;
-    const others = this.otherSurfaces(drag.handle?.tableId ?? null);
+    const others = this.snapSurfaces(drag.handle?.id ?? null);
     const rect = drag.handle
       ? movedRect(drag.handle.rect, drag.handle.edges, x - drag.startX, z - drag.startZ, others)
       : drawnRect(drag.startX, drag.startZ, x, z, others);
@@ -555,9 +572,9 @@ export class TableTool {
     if (!drag || !rect) return;
     this.hover = null;
     const { handle } = drag;
-    if (handle === null) this.plans.drawTable(rect);
-    else if (!sameRect(rect, handle.rect))
-      this.plans.placeTable(handle.planId, handle.tableId, rect);
+    if (handle === null && this.aisles) this.plans.drawAisle(rect);
+    else if (handle === null) this.plans.drawTable(rect);
+    else if (!sameRect(rect, handle.rect)) this.placed(handle, rect);
   }
 
   cancel(): void {
@@ -568,9 +585,9 @@ export class TableTool {
 
   removeHovered(): void {
     const hover = this.hover;
-    if (!hover) return;
+    if (!hover || hover.aisle) return;
     this.hover = null;
-    this.plans.removeTable(hover.planId, hover.tableId);
+    this.plans.removeTable(hover.planId, hover.id);
   }
 
   guides(): ReadonlyArray<GuideSegment> {
@@ -589,7 +606,7 @@ export class TableTool {
     const out: LabelView[] = [];
     const drag = this.drag;
     for (const top of this.tops()) {
-      const dragged = drag?.rect && drag.handle?.tableId === top.id ? drag.rect : top.surface;
+      const dragged = drag?.rect && drag.handle?.id === top.id ? drag.rect : top.surface;
       out.push(numberLabel(top, dragged, this.y));
     }
     const plan = this.plans.plans().find((p) => p.id === this.plans.activePlanId());
@@ -610,16 +627,27 @@ export class TableTool {
 
   private otherSurfaces(tableId: string | null): ReadonlyArray<LduRect> {
     return this.tables()
-      .filter((table) => table.tableId !== tableId)
+      .filter((table) => table.id !== tableId)
       .map((table) => table.rect);
+  }
+
+  private snapSurfaces(draggedId: string | null): ReadonlyArray<LduRect> {
+    if (!this.aisles) return this.otherSurfaces(draggedId);
+    const aisles = this.aisleHandles().filter((aisle) => aisle.id !== draggedId);
+    return [...this.otherSurfaces(null), ...aisles.map((aisle) => aisle.rect)];
+  }
+
+  private placed(handle: TableHandle, rect: LduRect): void {
+    if (handle.aisle) this.plans.placeAisle(handle.planId, handle.id, rect);
+    else this.plans.placeTable(handle.planId, handle.id, rect);
   }
 
   private shown(): ReadonlyArray<{ readonly id: string; readonly rect: LduRect }> {
     const drag = this.drag;
-    const draggedId = drag?.handle?.tableId ?? null;
-    const shown = this.tables().map(({ tableId, rect }) => ({
-      id: tableId,
-      rect: drag?.rect && tableId === draggedId ? drag.rect : rect,
+    const draggedId = drag?.handle?.id ?? null;
+    const shown = this.tables().map(({ id, rect }) => ({
+      id,
+      rect: drag?.rect && id === draggedId ? drag.rect : rect,
     }));
     if (drag?.rect && draggedId === null) shown.push({ id: DRAFT_TABLE_ID, rect: drag.rect });
     if (this.stamp) shown.push({ id: STAMP_TABLE_ID, rect: this.stamp });
@@ -650,15 +678,30 @@ export class TableTool {
     if (planId === null) return [];
     return this.tops().map((top) => ({
       planId,
-      tableId: top.id,
+      id: top.id,
       rect: top.surface,
       edges: MOVE,
       typed: top.typeId !== undefined,
+      aisle: false,
+    }));
+  }
+
+  private aisleHandles(): ReadonlyArray<TableHandle> {
+    const planId = this.plans.activePlanId();
+    const plan = this.plans.plans().find((region) => region.id === planId);
+    if (planId === null || !plan) return [];
+    return plan.footprint.aisles.map((aisle) => ({
+      planId,
+      id: aisle.id,
+      rect: mmRectInWorld(plan, aisle.rect),
+      edges: MOVE,
+      typed: false,
+      aisle: true,
     }));
   }
 
   private handleAt(x: number, z: number, tolerance: number): TableHandle | null {
-    for (const table of this.tables()) {
+    for (const table of this.aisles ? this.aisleHandles() : this.tables()) {
       const { rect } = table;
       const inX = x >= rect.minX && x <= rect.maxX;
       const inZ = z >= rect.minZ && z <= rect.maxZ;
