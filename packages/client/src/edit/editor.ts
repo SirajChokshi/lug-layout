@@ -2173,7 +2173,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       this.frames.forceTier(options.tier);
       const index = await this.loader.loadIndex(EDITOR_LOD);
-      const layoutInstalled = this.layoutKernel.install();
+      void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
@@ -2198,7 +2198,6 @@ export class Editor implements IEditor, IEditedWorld {
         ],
       });
       const loadMs = performance.now() - started;
-      this.update({ engine: { layout: await layoutInstalled } });
       await this.session.start(this, index.bundleVersion);
       this.update({
         status: "ready",
@@ -2215,6 +2214,10 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       this.update({ status: "error", error: String(error) });
     }
+  }
+
+  private async installLayoutModule(): Promise<void> {
+    this.update({ engine: { layout: await this.layoutKernel.install() } });
   }
 
   private async startFarTier(): Promise<void> {
