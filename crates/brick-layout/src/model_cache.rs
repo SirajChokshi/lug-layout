@@ -11,6 +11,7 @@ pub(crate) trait Counted {
 
 pub(crate) struct ModelCache<T> {
     built: FxHashMap<PartKey, T>,
+    sizes: FxHashMap<PartKey, usize>,
     order: Vec<PartKey>,
     connectors: usize,
     pinned: FxHashSet<PartKey>,
@@ -20,6 +21,7 @@ impl<T> Default for ModelCache<T> {
     fn default() -> Self {
         Self {
             built: FxHashMap::default(),
+            sizes: FxHashMap::default(),
             order: Vec::new(),
             connectors: 0,
             pinned: FxHashSet::default(),
@@ -33,7 +35,7 @@ impl<T: Counted> ModelCache<T> {
     }
 
     pub(crate) fn touch(&mut self, part: PartKey) -> bool {
-        if !self.built.contains_key(&part) {
+        if !self.sizes.contains_key(&part) {
             return false;
         }
         if let Some(at) = self.order.iter().position(|&kept| kept == part) {
@@ -43,19 +45,28 @@ impl<T: Counted> ModelCache<T> {
         true
     }
 
+    pub(crate) fn checkout(&mut self, part: PartKey) -> Option<T> {
+        self.built.remove(&part)
+    }
+
+    pub(crate) fn checkin(&mut self, part: PartKey, entry: T) {
+        if self.sizes.contains_key(&part) {
+            self.built.insert(part, entry);
+        }
+    }
+
     pub(crate) fn take(&mut self, part: PartKey) -> Option<T> {
-        let entry = self.built.remove(&part)?;
-        self.connectors -= entry.connectors();
+        let size = self.sizes.remove(&part)?;
+        self.connectors -= size;
         self.order.retain(|&kept| kept != part);
-        Some(entry)
+        self.built.remove(&part)
     }
 
     pub(crate) fn keep(&mut self, part: PartKey, entry: T) {
-        if let Some(replaced) = self.built.remove(&part) {
-            self.connectors -= replaced.connectors();
-            self.order.retain(|&kept| kept != part);
-        }
-        self.connectors += entry.connectors();
+        self.take(part);
+        let size = entry.connectors();
+        self.connectors += size;
+        self.sizes.insert(part, size);
         self.built.insert(part, entry);
         self.order.push(part);
         let mut at = 0;
@@ -68,9 +79,10 @@ impl<T: Counted> ModelCache<T> {
                 continue;
             }
             self.order.remove(at);
-            if let Some(dropped) = self.built.remove(&oldest) {
-                self.connectors -= dropped.connectors();
+            if let Some(size) = self.sizes.remove(&oldest) {
+                self.connectors -= size;
             }
+            self.built.remove(&oldest);
         }
     }
 
@@ -139,5 +151,25 @@ mod tests {
         assert_eq!(cache.connectors, 50);
         assert_eq!(cache.take(PartKey(2)).map(|entry| entry.0), Some(20));
         assert_eq!(cache.connectors, 30);
+    }
+
+    #[test]
+    fn a_checked_out_part_still_counts_and_comes_back_unless_it_was_evicted_meanwhile() {
+        let mut cache = ModelCache::<Weighs>::default();
+        cache.keep(PartKey(1), Weighs(KEPT_CONNECTORS / 2));
+        let out = cache.checkout(PartKey(1)).unwrap();
+        cache.keep(PartKey(2), Weighs(KEPT_CONNECTORS / 4));
+        assert_eq!(kept(&cache), vec![1, 2]);
+        cache.checkin(PartKey(1), out);
+        assert_eq!(
+            cache.get(PartKey(1)).map(|entry| entry.0),
+            Some(KEPT_CONNECTORS / 2)
+        );
+        let out = cache.checkout(PartKey(1)).unwrap();
+        cache.keep(PartKey(3), Weighs(KEPT_CONNECTORS / 2));
+        assert_eq!(kept(&cache), vec![2, 3]);
+        cache.checkin(PartKey(1), out);
+        assert!(cache.get(PartKey(1)).is_none());
+        assert!(!cache.touch(PartKey(1)));
     }
 }

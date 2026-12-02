@@ -727,11 +727,11 @@ impl SparseFinder {
             if key == part {
                 return Ok(turned);
             }
-            self.shelve(key, turned);
+            self.cache.checkin(key, turned);
         }
         let class_count = self.classes.classes();
         let cached = if self.cache.touch(part) {
-            self.cache.take(part)
+            self.cache.checkout(part)
         } else {
             None
         };
@@ -742,21 +742,19 @@ impl SparseFinder {
                     .parts
                     .get(&part)
                     .ok_or(SparseError::UnknownPart(part))?;
-                Turned::build(loaded, &self.classes)
+                let built = Turned::build(loaded, &self.classes);
+                if loaded.transient {
+                    built
+                } else {
+                    self.cache.keep(part, built);
+                    self.cache
+                        .checkout(part)
+                        .ok_or(SparseError::UnknownPart(part))?
+                }
             }
         };
         self.gathered_revision = [None; QUARTER_TURNS];
         Ok(turned)
-    }
-
-    fn shelve(&mut self, part: PartKey, turned: Turned) {
-        if self
-            .parts
-            .get(&part)
-            .is_some_and(|loaded| !loaded.transient)
-        {
-            self.cache.keep(part, turned);
-        }
     }
 
     fn allocate(&mut self) -> usize {
