@@ -206,7 +206,7 @@ import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
-import type { PlacementHover } from "./placement-hover.ts";
+import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
@@ -8058,6 +8058,147 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
     allDeleted: [],
   });
 }, 120_000);
+
+const TWO_ROW_HOLE_MODULE = "two-row-hole-module.ldr";
+const ONE_ROW_HOLE_MODULE = "one-row-hole-module.ldr";
+const SMOOTH_STEP = "smooth-step.ldr";
+
+function edgeRow(
+  part: string,
+  edgeX: number,
+  y: number,
+  zs: ReadonlyArray<number>,
+): ReadonlyArray<string> {
+  return zs.map((z) => `1 0 ${edgeX} ${y} ${z} 0 0 1 0 1 0 -1 0 0 ${part}`);
+}
+
+function userModule(name: string, title: string, lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [`0 ${title}`, `0 Name: ${name}`, "0 Author: Brick Railroad tests", ...lines, ""].join("\n"),
+  );
+}
+
+const TWO_ROW_HOLE_MODULE_BYTES = userModule(
+  TWO_ROW_HOLE_MODULE,
+  "Module with empty Technic holes two bricks apart and a brick sticking out at one edge",
+  [
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ...edgeRow("3701.dat", -310, -24, [-40, 40]),
+    ...edgeRow("3010.dat", -310, -48, [-40, 40]),
+    ...edgeRow("3701.dat", -310, -72, [-40, 40]),
+    ...edgeRow("3004.dat", -330, -28, [-120]),
+  ],
+);
+
+const ONE_ROW_HOLE_MODULE_BYTES = userModule(
+  ONE_ROW_HOLE_MODULE,
+  "Module with one long row of empty Technic holes at one edge",
+  ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat", ...edgeRow("3701.dat", 310, -24, [-120, -40, 40, 120])],
+);
+
+const SMOOTH_STEP_BYTES = userModule(SMOOTH_STEP, "Step two bricks tall with a smooth top", [
+  "1 71 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 71 0 -32 0 1 0 0 0 1 0 0 0 1 3022.dat",
+  "1 71 0 -40 0 1 0 0 0 1 0 0 0 1 3022.dat",
+  "1 71 0 -48 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+]);
+
+async function settledPins(editor: IEditor, frame: () => Promise<void>) {
+  return vi.waitFor(
+    async () => {
+      const hover = await settledHover(editor, frame);
+      expect(hover?.placement?.bridges.some((bridge) => bridge.waiting)).toBe(false);
+      return hover;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const twoRows = await importUserFile(editor, TWO_ROW_HOLE_MODULE, TWO_ROW_HOLE_MODULE_BYTES);
+  const oneRow = await importUserFile(editor, ONE_ROW_HOLE_MODULE, ONE_ROW_HOLE_MODULE_BYTES);
+  const step = await importUserFile(editor, SMOOTH_STEP, SMOOTH_STEP_BYTES);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(twoRows, 0, 0);
+  await container.get(HOLE_PINS).start();
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 640, maxZ: 640 });
+  const flushX = -640;
+  const hovered = async (mode: PlacementMode, z: number) => {
+    await chosen(editor, oneRow);
+    editor.setPlacementMode(mode);
+    backend.aim(flushX, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledPins(editor, frame);
+    const placement = hover?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      pins: (placement?.bridges ?? []).map((bridge) => bridge.holes),
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const both = async (z: number) => ({
+    assist: await hovered("assist", z),
+    precise: await hovered("precise", z),
+  });
+  const withinReach = await both(0);
+  const reach = editor.snapshot().hover?.placement?.assistNeighbourhood.ldu;
+  const beyondReach = await both(3 * STUD_LDU);
+
+  editor.setPlacementMode("precise");
+  await place(step, flushX, 0);
+  const onStep = await both(0);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const unsupported = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "unsupported")
+    .map((issue) => issue.message);
+  const placed = posesOf(editor);
+  const pinItem =
+    placed.find((line) => !line.startsWith(oneRow) && !line.startsWith(twoRows))?.split(" ")[0] ??
+    "";
+
+  const overlap = `${ONE_ROW_HOLE_MODULE} overlaps Brick 1 x 2 in ${TWO_ROW_HOLE_MODULE}`;
+  const refusedAt = (z: number, pins: number) => ({
+    pose: { x: flushX, z, yPlates: 0, rot: 0 },
+    accepted: false,
+    pins: [pins],
+    refusal: overlap,
+  });
+  const onStepVerdict = {
+    pose: { x: flushX, z: 0, yPlates: 6, rot: 0 },
+    accepted: true,
+    pins: [6],
+    refusal: null,
+  };
+  expect({ reach, withinReach, beyondReach, onStep, unsupported }).toEqual({
+    reach: 3 * STUD_LDU,
+    withinReach: {
+      assist: {
+        pose: { x: flushX, z: -3 * STUD_LDU, yPlates: 0, rot: 0 },
+        accepted: true,
+        pins: [4],
+        refusal: null,
+      },
+      precise: refusedAt(0, 6),
+    },
+    beyondReach: { assist: refusedAt(3 * STUD_LDU, 4), precise: refusedAt(3 * STUD_LDU, 4) },
+    onStep: { assist: onStepVerdict, precise: onStepVerdict },
+    unsupported: [],
+  });
+  expect(placed).toEqual(
+    [
+      `${twoRows} 0,0 y0`,
+      `${oneRow} ${flushX},0 y6`,
+      ...[-60, -40, -20, 20, 40, 60].map((z) => `${pinItem} -320,${z} y7`),
+    ].toSorted(),
+  );
+}, 180_000);
 
 it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
   const { editor, backend, frame, container } = await startPinEditor();

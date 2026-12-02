@@ -52,9 +52,14 @@ const Z = 2;
 const HANGS = 0;
 const RESTS = 1;
 const RESTS_PRESSING_UP = 2;
+const RESTS_ON_ADDED_PINS = 3;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
+
+function standsWithoutAddedPins(support: number): boolean {
+  return support === RESTS || support === RESTS_PRESSING_UP;
+}
 
 function bearsAcrossItsAxis(axis: number): boolean {
   return axis !== AXIS_FREE && axisDimension(axis) !== Y;
@@ -670,7 +675,7 @@ export class PlacementSearch implements IPlacementSearch {
     const matedAtCursor = out.accepted && out.votes > 0;
     if (
       !reachesBeyondCursor(window) ||
-      (matedAtCursor && this.support(model, this.pose, tableYPlates) !== HANGS)
+      (matedAtCursor && standsWithoutAddedPins(this.support(model, this.pose, tableYPlates)))
     ) {
       this.moving = NO_PLACEMENT;
       return SETTLED_AT_ONCE;
@@ -993,8 +998,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       if (axis !== undefined && bearsAcrossItsAxis(axis)) carried = true;
     }
-    if (!carried && this.bridged(model, pose) > 0) carried = true;
-    if (!carried) return HANGS;
+    if (!carried) return this.bridged(model, pose) > 0 ? RESTS_ON_ADDED_PINS : HANGS;
     return pressesUp ? RESTS_PRESSING_UP : RESTS;
   }
 
