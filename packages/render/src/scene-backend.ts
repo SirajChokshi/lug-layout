@@ -28,6 +28,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly webGpuFailure?: string;
 }
 
 export interface GeometrySet {
