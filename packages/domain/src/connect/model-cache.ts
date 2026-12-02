@@ -21,6 +21,7 @@ export class ModelCache<T> {
   }
 
   set(model: ModelConnectors, entry: T): void {
+    if (model.transient) return;
     if (this.entries.delete(model)) this.connectors -= model.count;
     this.entries.set(model, entry);
     this.connectors += model.count;
