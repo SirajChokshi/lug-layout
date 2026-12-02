@@ -71,6 +71,17 @@ impl World {
         Ok(count)
     }
 
+    pub fn restore_part(&mut self, part: PartKey, previous: Option<Box<[Face]>>) {
+        match previous {
+            Some(faces) => {
+                self.parts.insert(part, faces);
+            }
+            None => {
+                self.unload_part(part);
+            }
+        }
+    }
+
     pub fn unload_part(&mut self, part: PartKey) -> bool {
         if self.is_placed(part) {
             return false;
