@@ -235,6 +235,40 @@ function unreachableToolstripControls(): string[] {
   return found;
 }
 
+interface FocusStop {
+  readonly name: string;
+  readonly inStrip: boolean;
+  readonly left: number;
+  readonly right: number;
+}
+
+function focusStop(): FocusStop {
+  const focused = document.activeElement;
+  const rect = focused?.getBoundingClientRect();
+  return {
+    name: focused?.getAttribute("aria-label") ?? focused?.textContent?.trim() ?? "",
+    inStrip: focused?.closest(".toolstrip") !== null,
+    left: rect?.left ?? 0,
+    right: rect?.right ?? 0,
+  };
+}
+
+async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<string>> {
+  await page.locator(".toolstrip").locator("button, select").first().focus();
+  const clipped: string[] = [];
+  const width = page.viewportSize()?.width ?? 0;
+  for (
+    let stop = await page.evaluate(focusStop);
+    stop.inStrip;
+    stop = await page.evaluate(focusStop)
+  ) {
+    if (Math.round(stop.left) < 0 || Math.round(stop.right) > width)
+      clipped.push(`${stop.name} is clipped when Tab reaches it`);
+    await page.keyboard.press("Tab");
+  }
+  return clipped;
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -290,7 +324,7 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
 for (const viewport of PHONE_VIEWPORTS) {
   test.describe(`phone ${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport, hasTouch: true, actionTimeout: ACTION_TIMEOUT_MS });
-    test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, in Build, Plan and Play", async ({
+    test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
       await openEditor(page, "station-stop");
@@ -298,7 +332,10 @@ for (const viewport of PHONE_VIEWPORTS) {
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
         await settle(page);
-        unreachable[mode] = await page.evaluate(unreachableToolstripControls);
+        unreachable[mode] = [
+          ...(await page.evaluate(unreachableToolstripControls)),
+          ...(await toolstripStopsClippedByTab(page)),
+        ];
       }
       expect(unreachable).toEqual({ build: [], plan: [], play: [] });
     });
