@@ -13,7 +13,6 @@ import {
 } from "@brr/catalog";
 import {
   ConnectionSolver,
-  LatticeStudFinder,
   SnapMating,
   SnapShapes,
   SparseConnectorFinder,
@@ -44,6 +43,7 @@ import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
@@ -246,7 +246,7 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new LatticeStudFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))

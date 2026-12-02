@@ -3,7 +3,7 @@ use brick_layout::{
     Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -24,9 +24,10 @@ const POSE_WORDS: usize = 4;
 
 pub struct State {
     plugins: Option<LayoutPlugins>,
-    words: Vec<u32>,
+    pub(crate) words: Vec<u32>,
     text: Vec<u8>,
-    out: Vec<u32>,
+    pub(crate) out: Vec<u32>,
+    pub(crate) lattices: crate::lattice::Lattices,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -51,6 +52,7 @@ impl State {
             words: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            lattices: crate::lattice::Lattices::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
