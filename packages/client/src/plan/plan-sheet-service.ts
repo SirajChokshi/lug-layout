@@ -59,21 +59,19 @@ export interface IPlanSheetSource extends IBomSource {
   worldName(): string;
 }
 
+export type SheetDownload =
+  | { readonly ok: true; readonly file: SheetFile }
+  | { readonly ok: false; readonly refused: ReadonlyArray<string> };
+
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string): string;
-  problems(
-    source: IPlanSheetSource,
-    planId: string,
-    requests: ReadonlyArray<SheetRequest>,
-    format: SheetFormat,
-  ): ReadonlyArray<string>;
-  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetFile>;
+  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
   downloadAll(
     source: IPlanSheetSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile>;
+  ): Promise<SheetDownload>;
 }
 
 function flaggedKeys(issues: ReadonlyArray<PlanIssue>): ReadonlySet<string> {
@@ -153,32 +151,18 @@ export class PlanSheetService implements IPlanSheetService {
     return this.svg.pageSvg(page, sheet.name);
   }
 
-  problems(
-    source: IPlanSheetSource,
-    planId: string,
-    requests: ReadonlyArray<SheetRequest>,
-    format: SheetFormat,
-  ): ReadonlyArray<string> {
-    if (format !== "pdf") return [];
-    const sheet = this.sheetOf(source, planId);
-    return requests.flatMap((request) =>
-      pdfPageProblems(
-        this.composer.compose(sheet, request.layout, request.selection).pages,
-        requests.length > 1 ? request.selection.name : null,
-      ),
-    );
-  }
-
   async download(
     source: IPlanSheetSource,
     planId: string,
     request: SheetRequest,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
     const document = this.composer.compose(sheet, layout, request.selection);
+    const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
+    if (refused.length > 0) return { ok: false, refused };
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
-    return this.writer(request.format).write(document, base);
+    return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
   async downloadAll(
@@ -186,18 +170,33 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    const composed = requests.map((request) => ({
+      request,
+      pages: this.composer.compose(sheet, request.layout, request.selection).pages,
+    }));
+    const refused =
+      format === "pdf"
+        ? composed.flatMap(({ request, pages }) =>
+            pdfPageProblems(pages, requests.length > 1 ? request.selection.name : null),
+          )
+        : [];
+    if (refused.length > 0) return { ok: false, refused };
     const document: SheetDocument = {
       title: sheet.name,
-      pages: requests.flatMap((request) =>
-        this.composer.compose(sheet, request.layout, request.selection).pages.map((page) => ({
+      pages: composed.flatMap(({ request, pages }) =>
+        pages.map((page) => ({
           ...page,
           name: `${pageFilePrefix(request.selection.name)}-${page.name}`,
         })),
       ),
     };
-    return this.writer(format).write(document, sheetSetFileBase(source.worldName(), sheet.name));
+    const file = await this.writer(format).write(
+      document,
+      sheetSetFileBase(source.worldName(), sheet.name),
+    );
+    return { ok: true, file };
   }
 
   private writer(format: SheetFormat): ISheetWriter {

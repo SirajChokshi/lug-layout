@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp(problems: IPlanSheetService["problems"] = () => []) {
+function setUp(refusing: () => ReadonlyArray<string> = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -67,14 +67,20 @@ function setUp(problems: IPlanSheetService["problems"] = () => []) {
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {
     printable: () => "",
-    problems,
     download: async (_source, _planId, request) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       single.push(request);
-      return file(`${request.selection.name}.${request.format}`, 3, request.format);
+      return {
+        ok: true,
+        file: file(`${request.selection.name}.${request.format}`, 3, request.format),
+      };
     },
     downloadAll: async (_source, _planId, requests, format) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       all.push({ requests, format });
-      return file(`all.${format}`, 9, format);
+      return { ok: true, file: file(`all.${format}`, 9, format) };
     },
   };
   const downloads: string[] = [];
@@ -254,6 +260,7 @@ it("shows why a sheet can't be written and downloads nothing, then downloads onc
 
   fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
   fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  await screen.findByText(tooLarge);
   const refused = [...document.querySelectorAll("[data-sheet-refused]")].map(
     (line) => line.textContent,
   );

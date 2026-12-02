@@ -179,6 +179,8 @@ import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
+import type { SheetDownload } from "../plan/plan-sheet-service.ts";
+import type { SheetFile } from "../sheets/sheet-document.ts";
 import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
@@ -202,6 +204,15 @@ const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", impo
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
 const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
+
+function sheetRefusals(outcome: SheetDownload): ReadonlyArray<string> {
+  return outcome.ok ? [] : outcome.refused;
+}
+
+function written(outcome: SheetDownload): SheetFile {
+  if (!outcome.ok) throw new Error(outcome.refused.join("\n"));
+  return outcome.file;
+}
 
 function isUserFileModel(name: string): boolean {
   return USER_FILE_MODELS.includes(name);
@@ -3066,10 +3077,10 @@ it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its siz
   } as const;
 
   expect({
-    whole: sheets.problems(editor, planId, [whole], "pdf"),
-    wholeSvg: sheets.problems(editor, planId, [whole], "svg"),
-    tiled: sheets.problems(editor, planId, [tiled], "pdf"),
-    all: sheets.problems(editor, planId, [tiled, whole], "pdf"),
+    whole: sheetRefusals(await sheets.download(editor, planId, whole)),
+    wholeSvg: sheetRefusals(await sheets.download(editor, planId, { ...whole, format: "svg" })),
+    tiled: sheetRefusals(await sheets.download(editor, planId, tiled)),
+    all: sheetRefusals(await sheets.downloadAll(editor, planId, [tiled, whole], "pdf")),
   }).toEqual({
     whole: [
       expect.stringMatching(
@@ -3084,10 +3095,7 @@ it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its siz
       ),
     ],
   });
-  await expect(sheets.download(editor, planId, whole)).rejects.toThrow(
-    /^Too big for one PDF page \(Main plan · Hall, 6,\d{3} × 4,\d{3} mm\)/u,
-  );
-  expect((await sheets.download(editor, planId, tiled)).pages).toBeGreaterThan(1);
+  expect(written(await sheets.download(editor, planId, tiled)).pages).toBeGreaterThan(1);
 }, 120_000);
 
 it("names every export after the world, filesystem-safe: the world file, the plan file, a plan sheet alone and all the sheets together, and the parts lists of the world, a region, the selection and the plan", async () => {
@@ -3110,8 +3118,8 @@ it("names every export after the world, filesystem-safe: the world file, the pla
   const named = {
     world: (await editor.exportWorld()).fileName,
     plan: (await editor.exportPlan(planId))?.fileName,
-    sheet: (await sheets.download(editor, planId, fitToA3)).fileName,
-    sheets: (await sheets.downloadAll(editor, planId, [fitToA3], "pdf")).fileName,
+    sheet: written(await sheets.download(editor, planId, fitToA3)).fileName,
+    sheets: written(await sheets.downloadAll(editor, planId, [fitToA3], "pdf")).fileName,
     worldParts: await partsList({ kind: "world" }),
     regionParts: await partsList({
       kind: "region",
@@ -13539,12 +13547,12 @@ it("prints the event's title and dates under a plan sheet's name once they're se
   const printed = async () =>
     sheetTexts(
       new TextDecoder().decode(
-        (
+        written(
           await sheets.download(editor, planId, {
             selection: WHOLE_PLAN_SELECTION,
             layout: { kind: "whole" },
             format: "svg",
-          })
+          }),
         ).bytes,
       ),
     );
@@ -13708,11 +13716,13 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(svg).toContain('class="roadway"');
   expect(sheetPaths(svg, "ramp")).toHaveLength(4);
 
-  const tiled = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
-    selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
-    format: "svg",
-    layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: 10 },
-  });
+  const tiled = written(
+    await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+      selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
+      format: "svg",
+      layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: 10 },
+    }),
+  );
   const zip = await readZip(tiled.bytes);
   const pages = new Map(
     [...(zip.ok ? zip.value : [])].map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]),
@@ -13737,11 +13747,13 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
     .get(SHEET_SETS)
     .sets(planId)
     .map(({ layout, ...selection }) => ({ selection, layout, format: selection.format }));
-  const pack = await readZip((await sheets.downloadAll(editor, planId, requests, "svg")).bytes);
+  const pack = await readZip(
+    written(await sheets.downloadAll(editor, planId, requests, "svg")).bytes,
+  );
   const packPages = [...(pack.ok ? pack.value.keys() : [])];
-  const pdfPack = await sheets.downloadAll(editor, planId, requests, "pdf");
+  const pdfPack = written(await sheets.downloadAll(editor, planId, requests, "pdf"));
   const separately = await Promise.all(
-    requests.map(async (request) => (await sheets.download(editor, planId, request)).pages),
+    requests.map(async (request) => written(await sheets.download(editor, planId, request)).pages),
   );
   expect(packPages[0]).toBe("01-main-plan-sheet.svg");
   expect(packPages.filter((name) => /^\d+-table-plan-/u.test(name))).toEqual([
