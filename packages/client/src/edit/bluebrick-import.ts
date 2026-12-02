@@ -201,12 +201,13 @@ export function blueBrickReport(
   leftOut: ReadonlyArray<BlueBrickLeftOut>,
   partIssues: ReadonlyArray<BlueBrickRelayIssue>,
   unattached: number,
+  unappliedEvent: EventRecordV2 | null,
 ): string | null {
   const sentences = [
     leftOutText(layout.mapping, leftOut),
     ...trackText([...layout.trackIssues, ...partIssues]),
     ...notesText(layout.notes.issues, unattached),
-    ...eventText(layout.notes.event),
+    ...eventText(unappliedEvent),
   ].filter((sentence): sentence is string => sentence !== null);
   return sentences.length === 0 ? null : sentences.join(" ");
 }

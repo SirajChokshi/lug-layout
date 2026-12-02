@@ -1,13 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import { EditorPage, type LatticePoint } from "./editor-page.ts";
+import { chooseShellMode, EditorPage } from "./editor-page.ts";
 
-const CLUB_SQUARE = fileURLToPath(
-  new URL("../../../packages/test-fixtures/bluebrick/club-square.bbm", import.meta.url),
-);
-const DROP: LatticePoint = { x: 0, z: 0 };
-const HELD_NOTES_DONT_TURN =
-  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
+const fixture = (name: string): string =>
+  fileURLToPath(new URL(`../../../packages/test-fixtures/bluebrick/${name}`, import.meta.url));
+const CLUB_SQUARE = fixture("club-square.bbm");
 const IMPORT_REF = /^import:/u;
 
 interface NoteRow {
@@ -22,45 +19,55 @@ async function noteKinds(page: Page): Promise<ReadonlyArray<string>> {
   );
 }
 
-test("a BlueBrick map imported from the world menu is held as one paste, refuses to turn while its notes ride along, and drops its parts, track and notes together", async ({
+async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+}
+
+test("a BlueBrick map picked from the world menu opens as a new world named after its file, with its parts, track and notes where the map draws them, the map's event as the world's event, and its report", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
 
-  const held = await editor.importBlueBrickMap(CLUB_SQUARE);
-  expect(held.status, held.text).toBe("held");
-  expect(held.text).toContain("Left out: 3811.14 (1): colour not offered (Yellow).");
-  await editor.zoom(400);
-  const drop = await editor.screenOf(DROP);
-  await expect
-    .poll(
-      async () => {
-        await editor.hoverAt(drop);
-        return editor.toolHint();
-      },
-      { timeout: 60_000 },
-    )
-    .toContain("Pasting 3 models and 2 track pieces Click");
-  await page.screenshot({ path: test.info().outputPath("bluebrick-held.png") });
-  await editor.press("r");
-  expect(await editor.toolHint()).toContain(HELD_NOTES_DONT_TURN);
-  await page.screenshot({ path: test.info().outputPath("bluebrick-turn-refused.png") });
-
-  await editor.clickAt(DROP);
-  await editor.escape();
-  await page.screenshot({ path: test.info().outputPath("bluebrick-dropped-3d.png") });
+  const opened = await editor.importBlueBrickMap(CLUB_SQUARE);
+  await expect(page.locator(".menubar-title")).toHaveText("club-square");
+  await shot(page, "bluebrick-opened-3d");
   await page.getByRole("button", { name: "2D plan" }).click();
-  await editor.goTo(DROP);
-  await page.screenshot({ path: test.info().outputPath("bluebrick-dropped-plan.png") });
+  await shot(page, "bluebrick-opened-plan");
+  await chooseShellMode(page, "plan");
+  await expect(page.locator(".event-panel .event-glance")).toHaveText("Station square");
+  await shot(page, "bluebrick-opened-event");
 
+  expect(opened.status, opened.text).toBe("opened");
+  expect(opened.text).toBe(
+    "club-square.bbm opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).",
+  );
   const poses = await editor.poses();
-  expect(poses.map(({ item }) => item)).toEqual([
-    "ldraw:3811@2",
-    expect.stringMatching(IMPORT_REF),
-    "ldraw:3811@2",
+  expect(poses.map(({ item, x, z, rot }) => [item, x, z, rot])).toEqual([
+    ["ldraw:3811@2", 320, 320, 0],
+    [expect.stringMatching(IMPORT_REF), 760, 100, 0],
+    ["ldraw:3811@2", 960, 320, 0],
   ]);
-  expect(poses.map(({ rot }) => rot)).toEqual([0, 0, 0]);
   expect(await editor.laidTrack()).toHaveLength(2);
   expect(await noteKinds(page)).toEqual(["zone", "text", "ruler from model"]);
+});
+
+test("a custom BlueBrick map dropped on the canvas opens as a new world, the same as picking it, without holding anything", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const opened = await editor.dropFile(CLUB_SQUARE);
+  await expect(page.locator(".menubar-title")).toHaveText("club-square");
+  await shot(page, "bluebrick-dropped-3d");
+
+  expect(opened.status, opened.text).toBe("opened");
+  expect(await editor.toolHint()).not.toContain("Pasting");
+  expect((await editor.poses()).map(({ x, z }) => [x, z])).toEqual([
+    [320, 320],
+    [760, 100],
+    [960, 320],
+  ]);
+  expect(await editor.laidTrack()).toHaveLength(2);
 });

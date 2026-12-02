@@ -2,7 +2,7 @@ import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } 
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import { carriesFiles, importModelFiles } from "./model-files.ts";
+import { blueBrickFile, carriesFiles, importModelFiles, openBlueBrickFile } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const CLICK_SLOP_PX = 4;
@@ -238,8 +238,14 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     const onDrop = (event: DragEvent): void => {
       if (carriesFiles(event)) {
         event.preventDefault();
+        const files = event.dataTransfer?.files ?? [];
+        const map = blueBrickFile(files);
+        if (map) {
+          void openBlueBrickFile(editor, map);
+          return;
+        }
         const [x, y] = ndc(canvas, event);
-        void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
+        void importModelFiles(editor, files).then((imported) => {
           if (!imported) return;
           editor.pointerMove(x, y);
           editor.click(x, y, performance.now());

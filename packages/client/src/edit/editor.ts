@@ -119,7 +119,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { NoteRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -589,7 +589,8 @@ export type ModelImportStatus =
   | "placeable"
   | "check-failed"
   | "refused"
-  | "held";
+  | "held"
+  | "opened";
 
 export interface NotRunningModelView {
   readonly item: string;
@@ -801,6 +802,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
   importBlueBrickFile(file: ModelFileInput): Promise<boolean>;
+  openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -1157,6 +1159,7 @@ interface HeldLanding {
   readonly pieceLayers: ReadonlyArray<number>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly anchors: ReadonlyArray<RulerAnchor>;
+  readonly event: EventRecordV2 | null;
 }
 
 interface LandedDocument {
@@ -1321,6 +1324,7 @@ const SEATS_KEPT: SeatsAfter = { kind: "kept" };
 const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
+const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
 const HELD_NOTES_DONT_TURN =
@@ -2691,7 +2695,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.readOnly) return false;
     const shown = { file: file.name, item: null, report: null, studio: null } as const;
     this.update({ modelImport: { ...shown, status: "importing", reason: null } });
-    const held = await this.blueBrickHold(file).catch(errorText);
+    const held = await this.catalog
+      .blueBrickLayout(file.bytes)
+      .then((layout) => this.blueBrickHold(file, layout, null))
+      .catch(errorText);
     if (typeof held === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: held } });
       return false;
@@ -2703,10 +2710,48 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
+    const shown = { file: file.name, item: null, report: null, studio: null } as const;
+    this.update({ modelImport: { ...shown, status: "importing", reason: null } });
+    const opened = await this.openedBlueBrick(file).catch(errorText);
+    if (typeof opened === "string") {
+      this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
+      return false;
+    }
+    this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
+    return true;
+  }
+
+  private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
+    const layout = await this.catalog.blueBrickLayout(file.bytes);
+    if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
+    const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
+    const name = this.worldNameIssue(stem) === null ? stem : "";
+    if (!(await this.newWorld(name))) {
+      throw new Error(this.state.fileError ?? "a new world couldn't be made");
+    }
+    const { group, reason } = await this.blueBrickHold(file, layout, layout.notes.event);
+    for (const { placeable } of group.models) this.requestMeshes(placeable);
+    const placement = this.placeGroup(
+      group,
+      {
+        modelPoses: group.models.map(({ pose }) => pose),
+        piecePoses: group.pieces.map(({ pose }) => pose),
+      },
+      false,
+    );
+    if (placement.refusal) throw new Error(placement.refusal.reason);
+    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+    this.select([]);
+    this.camera.fitAll();
+    return { reason };
+  }
+
   private async blueBrickHold(
     file: ModelFileInput,
+    layout: BlueBrickLayout,
+    event: EventRecordV2 | null,
   ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
-    const layout = await this.catalog.blueBrickLayout(file.bytes);
     const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
     for (const { entry } of layout.parts) {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
@@ -2792,6 +2837,7 @@ export class Editor implements IEditor, IEditedWorld {
       pieceLayers,
       notes: layout.notes.notes,
       anchors,
+      event,
     };
     return {
       group: {
@@ -2805,7 +2851,13 @@ export class Editor implements IEditor, IEditedWorld {
         placement: null,
         kitName: null,
       },
-      reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
+      reason: blueBrickReport(
+        layout,
+        leftOut,
+        placed.issues,
+        unattached,
+        event === null ? layout.notes.event : null,
+      ),
     };
   }
 
@@ -7264,6 +7316,8 @@ export class Editor implements IEditor, IEditedWorld {
       document: {
         notes: anchored.length === 0 ? null : notes.value,
         layers: created ? { action: "create", layer: created.id, before, after: table } : null,
+        event:
+          landing.event === null ? null : { before: this.events.event(), after: landing.event },
       },
       modelLayers: landing.modelLayers.map(layerOf),
       pieceLayers: landing.pieceLayers.map(layerOf),

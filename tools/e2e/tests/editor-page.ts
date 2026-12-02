@@ -917,6 +917,18 @@ export class EditorPage {
     return this.importOutcome(basename(file));
   }
 
+  async dropFile(file: string): Promise<ModelImport> {
+    const dropped = { name: basename(file), bytes: [...(await readFile(file))] };
+    const transfer = await this.page.evaluateHandle(({ name, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name));
+      return data;
+    }, dropped);
+    await this.canvas.dispatchEvent("dragover", { dataTransfer: transfer });
+    await this.canvas.dispatchEvent("drop", { dataTransfer: transfer });
+    return this.importOutcome(dropped.name);
+  }
+
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page

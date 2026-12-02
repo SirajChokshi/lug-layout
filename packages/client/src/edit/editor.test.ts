@@ -16922,6 +16922,59 @@ describe("BlueBrick maps", () => {
     });
   }, 240_000);
 
+  it("open a map as a new world named after its file, with its parts, track and notes where the map draws them and the map's event as the world's event, in one undo step, leaving the open world as it was", async () => {
+    const { editor, container } = await startImportingEditor();
+    const left = editor.snapshot().world;
+    const worlds = editor.snapshot().worlds.length;
+
+    const opened = await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    const world = editor.snapshot().world;
+
+    expect(opened).toBe(true);
+    expect(world?.name).toBe("club-square");
+    expect(world?.id).not.toBe(left?.id);
+    expect(editor.snapshot().worlds).toHaveLength(worlds + 1);
+    expect(editor.snapshot().modelImport).toMatchObject({
+      file: "club-square.bbm",
+      status: "opened",
+      reason: "Left out: 3811.14 (1): colour not offered (Yellow).",
+    });
+    expect(landedAsDrawn(editor, container)).toEqual({
+      shiftStuds: [0, 0],
+      ...CLUB_SQUARE_AS_DRAWN,
+    });
+    expect(container.get(EVENT_DETAILS).event()).toMatchObject({
+      author: "Brick Railroad",
+      club: "Example LUG",
+      event: "Station square",
+      startDate: "2026-12-02",
+    });
+    expect(editor.snapshot().history.undoDepth).toBe(1);
+    expect(editor.snapshot().selection).toBeNull();
+  }, 240_000);
+
+  it("refuse a map that draws nothing, or a file that isn't a map, without making a world", async () => {
+    const { editor } = await startImportingEditor();
+    const world = editor.snapshot().world?.id;
+    const worlds = editor.snapshot().worlds.length;
+    const empty = new TextEncoder().encode(
+      '<?xml version="1.0"?><Map><Version>9</Version><Layers></Layers></Map>',
+    );
+
+    const refused = [
+      await editor.openBlueBrickFile({ name: "empty.bbm", bytes: empty }),
+      await editor.openBlueBrickFile({
+        name: "notes.bbm",
+        bytes: new TextEncoder().encode("not a map"),
+      }),
+    ];
+
+    expect(refused).toEqual([false, false]);
+    expect(editor.snapshot().modelImport?.status).toBe("refused");
+    expect(editor.snapshot().world?.id).toBe(world);
+    expect(editor.snapshot().worlds).toHaveLength(worlds);
+  }, 240_000);
+
   it("attach a ruler end drawn on a part to that part, so it follows the part after the drop", async () => {
     const { editor, backend, container } = await heldBlueBrickSquare();
     await drop(editor);

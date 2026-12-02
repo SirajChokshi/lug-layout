@@ -62,6 +62,7 @@ export interface PlanChange {
 export interface DocumentChange {
   readonly notes: NoteChange | null;
   readonly layers: LayerChange | null;
+  readonly event: EventChange | null;
 }
 
 export interface EventChange {
@@ -504,7 +505,7 @@ export class EditHistory {
       track,
       plan,
       notes: document?.notes ?? this.follower.follow(changes),
-      event: null,
+      event: document?.event ?? null,
       layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
     });
