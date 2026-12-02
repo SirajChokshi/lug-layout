@@ -1,9 +1,10 @@
+use crate::track::Tracks;
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes,
     Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -24,9 +25,11 @@ const POSE_WORDS: usize = 4;
 
 pub struct State {
     plugins: Option<LayoutPlugins>,
-    words: Vec<u32>,
+    pub(crate) words: Vec<u32>,
+    pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
-    out: Vec<u32>,
+    pub(crate) out: Vec<u32>,
+    pub(crate) tracks: Tracks,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -49,8 +52,10 @@ impl State {
         Self {
             plugins,
             words: Vec::new(),
+            floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            tracks: Tracks::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -268,6 +273,13 @@ impl State {
             self.words.resize(length, 0);
         }
         self.words.as_mut_ptr() as usize
+    }
+
+    pub fn floats(&mut self, length: usize) -> usize {
+        if self.floats.len() < length {
+            self.floats.resize(length, 0.0);
+        }
+        self.floats.as_mut_ptr() as usize
     }
 
     pub fn text(&mut self, length: usize) -> usize {

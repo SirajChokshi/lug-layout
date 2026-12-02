@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 4;
+export const LAYOUT_PROTOCOL = 5;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -16,6 +16,16 @@ const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const POSE_WORDS = 4;
 const HIGH_WORD = 2 ** 32;
+const CLOSURE_EXACT = 0;
+const CLOSURE_BLOCKED = 1;
+const CLOSURE_LIMIT = 2;
+const CLOSURE_NEEDS_SUPPORT = 3;
+const CLOSURE_PENDING = 4;
+const CELL_OUT_OF_RANGE = -44;
+const NO_RUN = 0xffffffff;
+const KIT_HEADINGS = 16;
+const ZETA_COEFFICIENTS = 8;
+const SUPPORT_QUERY_WORDS = 2 + ZETA_COEFFICIENTS;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -40,6 +50,18 @@ export interface LayoutExports {
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
   readonly brr_layout_count_held_poses: Call;
+  readonly brr_layout_floats: Call;
+  readonly brr_layout_clearance_new: Call;
+  readonly brr_layout_clearance_drop: Call;
+  readonly brr_layout_clearance_count: Call;
+  readonly brr_layout_clearance_truncate: Call;
+  readonly brr_layout_clearance_add: Call;
+  readonly brr_layout_track_kit_new: Call;
+  readonly brr_layout_track_kit_drop: Call;
+  readonly brr_layout_closure_begin: Call;
+  readonly brr_layout_closure_advance: Call;
+  readonly brr_layout_closure_answer: Call;
+  readonly brr_layout_closure_drop: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -63,6 +85,18 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose_held",
   "brr_layout_count_held",
   "brr_layout_count_held_poses",
+  "brr_layout_floats",
+  "brr_layout_clearance_new",
+  "brr_layout_clearance_drop",
+  "brr_layout_clearance_count",
+  "brr_layout_clearance_truncate",
+  "brr_layout_clearance_add",
+  "brr_layout_track_kit_new",
+  "brr_layout_track_kit_drop",
+  "brr_layout_closure_begin",
+  "brr_layout_closure_advance",
+  "brr_layout_closure_answer",
+  "brr_layout_closure_drop",
 ];
 
 export interface LayoutPluginInfo {
@@ -100,6 +134,50 @@ export interface KernelHeldPart {
 export interface KernelHeld extends KernelHeldPart {
   readonly pose: KernelPose;
 }
+
+export interface KernelKitFrame {
+  readonly delta: ArrayLike<number>;
+  readonly turn: number;
+  readonly lengthLdu: number;
+  readonly boxes: ArrayLike<number>;
+  readonly outlines: ReadonlyArray<ArrayLike<number>>;
+}
+
+export interface KernelKit {
+  readonly frames: ReadonlyArray<KernelKitFrame>;
+  readonly maxStepLdu: number;
+  readonly minLengthLdu: number;
+  readonly basisX: ArrayLike<number>;
+  readonly basisZ: ArrayLike<number>;
+}
+
+export interface KernelClosureBegin {
+  readonly kit: number;
+  readonly clearance: number;
+  readonly studlessTops: number;
+  readonly startHeading: number;
+  readonly originX: number;
+  readonly originZ: number;
+  readonly finalCoefficients: ArrayLike<number>;
+  readonly finalHeading: number;
+  readonly startOwner: number;
+  readonly goalOwner: number;
+  readonly run: ReadonlyArray<number> | null;
+  readonly fewestPieces: number;
+  readonly withinTurns: ReadonlyArray<ReadonlyArray<number>>;
+}
+
+export type KernelClosureStep =
+  | { readonly kind: "exact"; readonly frames: ReadonlyArray<number> }
+  | { readonly kind: "blocked"; readonly blocker: number }
+  | { readonly kind: "limit" }
+  | { readonly kind: "pending" }
+  | {
+      readonly kind: "support";
+      readonly frame: number;
+      readonly heading: number;
+      readonly coefficients: ReadonlyArray<number>;
+    };
 
 export interface KernelRegion {
   readonly min: readonly [number, number, number];
@@ -305,6 +383,159 @@ export class LayoutKernel {
     return { completions: found, unmet };
   }
 
+  clearanceNew(): number {
+    const handle = this.exports.brr_layout_clearance_new();
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  clearanceDrop(handle: number): void {
+    this.exports.brr_layout_clearance_drop(handle);
+  }
+
+  clearanceCount(handle: number): number {
+    const count = this.exports.brr_layout_clearance_count(handle);
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  clearanceTruncate(handle: number, count: number): number {
+    const kept = this.exports.brr_layout_clearance_truncate(handle, count);
+    if (kept < 0) throw this.failure(kept);
+    return kept;
+  }
+
+  clearanceAdd(handle: number, outlines: ReadonlyArray<ArrayLike<number>>): number {
+    const lengths = new Uint32Array(outlines.length);
+    let floats = 0;
+    outlines.forEach((outline, i) => {
+      lengths[i] = outline.length;
+      floats += outline.length;
+    });
+    const points = this.floatsView(floats);
+    let at = 0;
+    for (const outline of outlines) {
+      for (let p = 0; p < outline.length; p++) points[at++] = outline[p] ?? 0;
+    }
+    this.stageWords(lengths);
+    const count = this.exports.brr_layout_clearance_add(handle, outlines.length, floats);
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  trackKitNew(kit: KernelKit): number {
+    const frameFloats = ZETA_COEFFICIENTS + 2 + KIT_HEADINGS * 4;
+    const lengths = new Uint32Array(kit.frames.length * KIT_HEADINGS);
+    let outlineFloats = 0;
+    kit.frames.forEach((frame, f) => {
+      frame.outlines.forEach((outline, heading) => {
+        lengths[f * KIT_HEADINGS + heading] = outline.length;
+        outlineFloats += outline.length;
+      });
+    });
+    const header = 2 + 2 * ZETA_COEFFICIENTS;
+    const total = header + kit.frames.length * frameFloats + outlineFloats;
+    const floats = this.floatsView(total);
+    floats[0] = kit.maxStepLdu;
+    floats[1] = kit.minLengthLdu;
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      floats[2 + k] = kit.basisX[k] ?? 0;
+      floats[2 + ZETA_COEFFICIENTS + k] = kit.basisZ[k] ?? 0;
+    }
+    let at = header;
+    for (const frame of kit.frames) {
+      for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at + k] = frame.delta[k] ?? 0;
+      floats[at + ZETA_COEFFICIENTS] = frame.turn;
+      floats[at + ZETA_COEFFICIENTS + 1] = frame.lengthLdu;
+      for (let b = 0; b < KIT_HEADINGS * 4; b++) {
+        floats[at + ZETA_COEFFICIENTS + 2 + b] = frame.boxes[b] ?? 0;
+      }
+      at += frameFloats;
+    }
+    for (const frame of kit.frames) {
+      for (const outline of frame.outlines) {
+        for (let p = 0; p < outline.length; p++) floats[at++] = outline[p] ?? 0;
+      }
+    }
+    this.stageWords(lengths);
+    const handle = this.exports.brr_layout_track_kit_new(kit.frames.length, total);
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  trackKitDrop(handle: number): void {
+    this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  closureBegin(begin: KernelClosureBegin): number {
+    const floats = this.floatsView(2 + ZETA_COEFFICIENTS + 1);
+    floats[0] = begin.originX;
+    floats[1] = begin.originZ;
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[2 + k] = begin.finalCoefficients[k] ?? 0;
+    floats[2 + ZETA_COEFFICIENTS] = begin.fewestPieces;
+    const words: number[] = [];
+    if (begin.run === null) words.push(NO_RUN);
+    else words.push(begin.run.length, ...begin.run);
+    words.push(begin.withinTurns.length);
+    for (const run of begin.withinTurns) words.push(run.length, ...run);
+    this.stageWords(Uint32Array.from(words));
+    const handle = this.exports.brr_layout_closure_begin(
+      begin.kit,
+      begin.clearance,
+      begin.studlessTops,
+      begin.startHeading,
+      begin.finalHeading,
+      begin.startOwner,
+      begin.goalOwner,
+      words.length,
+    );
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  closureAdvance(handle: number, budget: number): KernelClosureStep {
+    const status = this.exports.brr_layout_closure_advance(handle, budget);
+    const out = (count: number): Int32Array =>
+      new Int32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, count);
+    switch (status) {
+      case CLOSURE_EXACT: {
+        const length = out(1)[0] ?? 0;
+        return { kind: "exact", frames: Array.from(out(1 + length).subarray(1)) };
+      }
+      case CLOSURE_BLOCKED:
+        return { kind: "blocked", blocker: out(1)[0] ?? 0 };
+      case CLOSURE_LIMIT:
+        return { kind: "limit" };
+      case CLOSURE_PENDING:
+        return { kind: "pending" };
+      case CLOSURE_NEEDS_SUPPORT: {
+        const query = out(SUPPORT_QUERY_WORDS);
+        return {
+          kind: "support",
+          frame: query[0] ?? 0,
+          heading: query[1] ?? 0,
+          coefficients: Array.from(query.subarray(2)),
+        };
+      }
+      default:
+        throw this.failure(status);
+    }
+  }
+
+  closureAnswer(handle: number, supported: boolean): void {
+    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0);
+    if (status < 0) throw this.failure(status);
+  }
+
+  closureDrop(handle: number): void {
+    this.exports.brr_layout_closure_drop(handle);
+  }
+
+  private floatsView(count: number): Float64Array {
+    const at = this.exports.brr_layout_floats(count) >>> 0;
+    return new Float64Array(this.exports.memory.buffer, at, count);
+  }
+
   private stageWords(words: Uint32Array): void {
     const at = this.exports.brr_layout_words(words.length) >>> 0;
     new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
@@ -342,6 +573,8 @@ export class LayoutKernel {
         return new Error("the layout module's plugin profile did not seal");
       case BAD_POSE:
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
+      case CELL_OUT_OF_RANGE:
+        return new RangeError("the layout module refused an outline outside the int32 LDU world");
       default:
         return new Error(`the layout module answered ${status}`);
     }

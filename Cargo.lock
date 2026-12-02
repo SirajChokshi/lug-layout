@@ -59,12 +59,20 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
  "lug-engine",
 ]
 
 [[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-track"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
 
 [[package]]
 name = "itoa"

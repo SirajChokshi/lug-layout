@@ -7,6 +7,7 @@ import {
 import {
   ConnectorTable,
   EditHistory,
+  KernelClearClosure,
   KitOutlines,
   PlanDelta,
   NO_STUD,
@@ -17,6 +18,7 @@ import {
   layMoves,
   runMoves,
   solveClosure,
+  type ResumableClearClosure,
   type TrackSegment,
   type TurnSign,
 } from "@brr/domain";
@@ -40,10 +42,12 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -3129,7 +3133,7 @@ it("returns the same solve for the same field, poses and owners, and solves agai
   const anotherGoalOwner = closures.closeWhole(start, goal, field, NO_OWNER, ANOTHER_OWNER);
   const anotherCache = other.closeWhole(start, goal, field, NO_OWNER, NO_OWNER);
 
-  expect(solved.kind).toBe("exact");
+  expect(solved?.kind).toBe("exact");
   expect(again).toBe(solved);
   for (const resolved of [onTwin, anotherOwner, anotherGoalOwner, anotherCache]) {
     expect(resolved).not.toBe(solved);
@@ -3579,3 +3583,148 @@ it(
   },
   SWEEP_TIMEOUT_MS,
 );
+
+const SEARCH_SCENES = 10;
+const SEARCH_SCENE_SEED = 20261201;
+const SEARCH_DRAG_MOVES = 40;
+const SEARCH_WALLS = 6;
+const SEARCH_WALL_BRICKS = 12;
+const SEARCH_AREA_STUDS: StudPoint = [96, 80];
+const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
+
+async function searchingClosures(): Promise<ResumableClearClosure> {
+  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  const search = new KernelClearClosure(kernel);
+  return {
+    begin: (...closure) => {
+      const job = search.begin(...closure);
+      return { advance: () => job.advance(1), drop: () => job.drop() };
+    },
+  };
+}
+
+async function searchScene(seed: number): Promise<ReadonlyArray<PlacedModel>> {
+  const random = seeded(seed);
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const road = await loosePart(ROAD_BASEPLATE_32);
+  const [width, depth] = SEARCH_AREA_STUDS;
+  const at = (span: number) => Math.round(random() * span);
+  const items: GroundItem[] = [
+    { placeable: road, x: at(width) * STUD_LDU, z: at(depth) * STUD_LDU },
+  ];
+  for (let wall = 0; wall < SEARCH_WALLS; wall++) {
+    const [x, z] = [at(width), at(depth)];
+    const along = random() < 0.5;
+    const bricks = 1 + at(SEARCH_WALL_BRICKS);
+    for (let b = 0; b < bricks; b++) {
+      const step = b * BRICK_STEP_STUDS;
+      items.push({
+        placeable: brick,
+        x: (along ? x + step : x) * STUD_LDU,
+        z: (along ? z : z + step) * STUD_LDU,
+      });
+    }
+  }
+  return placeGround(items);
+}
+
+async function searchLayout(
+  ground: ReadonlyArray<PlacedModel>,
+  closures?: () => ResumableClearClosure,
+): Promise<TrackDrawing> {
+  const bundle = await trackAndRoadBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), closures);
+  layout.setBands(bandsOver(ground, layout));
+  layout.setSupport(await kitSupport(layout));
+  const straights: Run = [{ kind: "straight", count: 3 }];
+  layRun(layout, studPose(-48, 0, EAST), straights);
+  layRun(layout, studPose(SEARCH_AREA_STUDS[0] + 48, SEARCH_AREA_STUDS[1], WEST), straights);
+  return layout;
+}
+
+function searchDrag(layout: TrackDrawing, move: (layout: TrackDrawing) => void): void {
+  const from = endAt(layout, 0, 0);
+  const to = endAt(layout, SEARCH_AREA_STUDS[0], SEARCH_AREA_STUDS[1]);
+  layout.beginDrag(from.xLdu, from.zLdu, from.xLdu, from.zLdu);
+  for (let step = 1; step <= SEARCH_DRAG_MOVES; step++) {
+    const t = step / SEARCH_DRAG_MOVES;
+    layout.moveDrag(from.xLdu + (to.xLdu - from.xLdu) * t, from.zLdu + (to.zLdu - from.zLdu) * t);
+    move(layout);
+  }
+}
+
+function shownDrag(layout: TrackDrawing) {
+  const view = layout.dragView();
+  return {
+    view: view ? { ...view, solveMs: 0 } : null,
+    target: layout.dragTarget(),
+    ghost: layout.ghost(),
+  };
+}
+
+it("lays the closure the TypeScript search lays, move for move and on release, when the layout module searches around custom bricks and a road plate's studless roadway", async () => {
+  const searching = await searchingClosures();
+  let searchedMoves = 0;
+  const closures = new Set<ClosureState>();
+  for (let scene = 0; scene < SEARCH_SCENES; scene++) {
+    const ground = await searchScene(SEARCH_SCENE_SEED + scene);
+    const oracle = await searchLayout(ground);
+    const kernel = await searchLayout(ground, () => searching);
+    const expected: ReturnType<typeof shownDrag>[] = [];
+    const seen: ReturnType<typeof shownDrag>[] = [];
+    searchDrag(oracle, (layout) => expected.push(shownDrag(layout)));
+    searchDrag(kernel, (layout) => {
+      if (layout.dragSearching()) searchedMoves++;
+      while (layout.dragSearching()) layout.continueDragClosure(Number.POSITIVE_INFINITY);
+      seen.push(shownDrag(layout));
+    });
+    for (const shown of expected) closures.add(shown.view?.closure ?? null);
+
+    expect({ scene, moves: seen }).toEqual({ scene, moves: expected });
+    expect({ scene, outcome: kernel.endDrag() }).toEqual({ scene, outcome: oracle.endDrag() });
+  }
+  expect(searchedMoves).toBeGreaterThan(0);
+  expect(closures).toContain("exact");
+  expect(closures).toContain("blocked");
+});
+
+function unjoined(layout: TrackDrawing) {
+  return {
+    searching: layout.dragSearching(),
+    closure: layout.dragView()?.closure ?? null,
+    joins: layout.dragTarget()?.joins ?? false,
+  };
+}
+
+it("shows the stroke unjoined while the layout module searches for its closure, frame by frame, and lays the closure it finds on release", async () => {
+  const searching = await searchingClosures();
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const wall: GroundItem[] = [];
+  const [from, to] = SEARCH_WALL_SPAN_STUDS;
+  for (let z = from; z <= to; z += BRICK_STEP_STUDS) {
+    wall.push({ placeable: brick, x: (SEARCH_AREA_STUDS[0] / 2) * STUD_LDU, z: z * STUD_LDU });
+  }
+  const ground = placeGround(wall);
+  const oracle = await searchLayout(ground);
+  const framed = await searchLayout(ground, () => searching);
+  const released = await searchLayout(ground, () => searching);
+  const UNJOINED = { searching: true, closure: null, joins: false };
+
+  searchDrag(oracle, () => {});
+  searchDrag(framed, () => {});
+  searchDrag(released, () => {});
+  const shownFrames: Array<ReturnType<typeof unjoined>> = [];
+  while (!framed.continueDragClosure(Number.NEGATIVE_INFINITY)) shownFrames.push(unjoined(framed));
+
+  expect(shownDrag(oracle).view?.closure).toBe("exact");
+  expect(unjoined(released)).toEqual(UNJOINED);
+  expect(shownFrames.length).toBeGreaterThan(0);
+  expect(new Set(shownFrames.map((frame) => JSON.stringify(frame)))).toEqual(
+    new Set([JSON.stringify(UNJOINED)]),
+  );
+  expect(shownDrag(framed)).toEqual(shownDrag(oracle));
+  const outcome = oracle.endDrag();
+  expect(outcome.goal).not.toBeNull();
+  expect(released.endDrag()).toEqual(outcome);
+  expect(framed.endDrag()).toEqual(outcome);
+});

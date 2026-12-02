@@ -230,6 +230,7 @@ export interface ITrackEditSession {
   repaint(trackMode: boolean, hovering: boolean, hitX: number, hitZ: number): TrackEditView | null;
   beginDrag(hitX: number, hitZ: number, latticeX: number, latticeZ: number): void;
   moveDrag(hitX: number, hitZ: number): TrackEditView;
+  continueClosure(deadlineMs: number): TrackEditView | null;
   endDrag(
     hit: boolean,
     hitX: number,
@@ -769,6 +770,16 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return this.view();
     track.moveDrag(hitX, hitZ);
+    return this.dragShown(track);
+  }
+
+  continueClosure(deadlineMs: number): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track?.dragSearching() || !track.continueDragClosure(deadlineMs)) return null;
+    return this.dragShown(track);
+  }
+
+  private dragShown(track: TrackDrawing): TrackEditView {
     this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
