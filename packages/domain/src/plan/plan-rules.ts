@@ -291,37 +291,7 @@ function offTableMessage(
     : `${reach} It is entirely off the tables, ${shown.nearestTenths} mm from the nearest one along x or z (the larger of the two axis gaps).`;
 }
 
-const KNOWN_OFF_TABLES_PER_GENERATION = 4096;
-
-interface KnownOffTables {
-  current: Map<string, PlanIssue | null>;
-  previous: Map<string, PlanIssue | null>;
-}
-
-const knownOffTables = new WeakMap<ReadonlyArray<LduRect>, KnownOffTables>();
-
 function offTableIssue(
-  placement: PlanPlacement,
-  surfaces: ReadonlyArray<LduRect>,
-  limitMm: number,
-): PlanIssue | null {
-  const known = knownOffTables.get(surfaces) ?? { current: new Map(), previous: new Map() };
-  knownOffTables.set(surfaces, known);
-  const { key, label, box } = placement;
-  const asked = `${limitMm} ${key.chunkKey} ${key.slot} ${box.minX} ${box.minZ} ${box.maxX} ${box.maxZ} ${label}`;
-  const recent = known.current.get(asked);
-  if (recent !== undefined) return recent;
-  const older = known.previous.get(asked);
-  const found = older !== undefined ? older : measuredOffTableIssue(placement, surfaces, limitMm);
-  if (known.current.size >= KNOWN_OFF_TABLES_PER_GENERATION) {
-    known.previous = known.current;
-    known.current = new Map();
-  }
-  known.current.set(asked, found);
-  return found;
-}
-
-function measuredOffTableIssue(
   placement: PlanPlacement,
   surfaces: ReadonlyArray<LduRect>,
   limitMm: number,
