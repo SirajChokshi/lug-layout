@@ -2938,6 +2938,48 @@ describe("adding a member's file to this world", () => {
       note: "World-1.plan-1 is held without the room and 1 table of Plan 1.",
     });
   }, 240_000);
+
+  it("snaps a held group the way a held model snaps: one stud into a neighbour it moves to the nearest pose that fits, and precise mode leaves it refused there", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(BASEPLATE, 1280, 0);
+    await place(cottage, 1280, 0);
+    selectAt(editor, backend, 1280 - 240, -240);
+    toggleAt(editor, backend, [1280, 0]);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const heldAt = (x: number) => {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      return editor.snapshot().gesture?.refusal ?? null;
+    };
+    const oneStudInto = heldAt(1280 - 640 - STUD);
+    editor.setPlacementMode("precise");
+    const precise = heldAt(1280 - 640 - STUD);
+    editor.setPlacementMode("assist");
+    heldAt(1280 - 640 - STUD);
+    editor.click(0, 0, 0);
+
+    expect({ oneStudInto, precise }).toEqual({
+      oneStudInto: null,
+      precise: expect.stringContaining("overlaps Baseplate 32 x 32"),
+    });
+    expect(groupedPoses(editor)).toEqual(
+      [
+        `${BASEPLATE} 0,0 in none`,
+        `${BASEPLATE} 1280,0 in none`,
+        `${BASEPLATE} 640,0 in none`,
+        `${cottage} 1280,0 in none`,
+        `${cottage} 640,0 in none`,
+      ].toSorted(),
+    );
+  }, 120_000);
 });
 
 it("lists a user's own file in the catalog by its name when a fresh editor reopens the world that places it", async () => {

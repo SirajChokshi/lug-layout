@@ -842,6 +842,38 @@ function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean
 }
 const ORIGIN_INTS = 3;
 
+function shiftedTargets(held: HeldGroup, dx: number, dz: number): GroupTargets {
+  return {
+    modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
+    piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
+  };
+}
+
+function latticeOffsetsWithin(reachLdu: number): ReadonlyArray<readonly [number, number]> {
+  const studs = Math.floor(reachLdu / STUD_LDU);
+  const offsets: Array<readonly [number, number]> = [];
+  for (let across = -studs; across <= studs; across++) {
+    for (let along = -studs; along <= studs; along++) {
+      const ox = across * STUD_LDU;
+      const oz = along * STUD_LDU;
+      if ((ox !== 0 || oz !== 0) && ox * ox + oz * oz <= reachLdu * reachLdu)
+        offsets.push([ox, oz]);
+    }
+  }
+  return offsets.toSorted(([ax, az], [bx, bz]) => ax * ax + az * az - (bx * bx + bz * bz));
+}
+
+function grownBox(box: WorldBox, by: number): WorldBox {
+  return {
+    minX: box.minX - by,
+    minY: box.minY - by,
+    minZ: box.minZ - by,
+    maxX: box.maxX + by,
+    maxY: box.maxY + by,
+    maxZ: box.maxZ + by,
+  };
+}
+
 function cellsWithin(reachLdu: number): number {
   return Math.ceil(reachLdu / STUD_LDU);
 }
@@ -6388,14 +6420,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   private aimHeld(held: HeldGroup): GroupPlacement {
     const { dx, dz } = this.cursorShift(held);
-    const placement = this.placeGroup(
+    const assist = this.placementMode() === "assist";
+    const atCursor = this.placeGroup(
       held,
-      {
-        modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
-        piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
-      },
-      this.state.snapRoads && this.placementMode() === "assist",
+      shiftedTargets(held, dx, dz),
+      this.state.snapRoads && assist,
     );
+    const placement =
+      atCursor.refusal !== null && assist && held.kind === "paste"
+        ? (this.nearestAcceptedGroup(held, dx, dz) ?? atCursor)
+        : atCursor;
     this.gesture = { ...held, placement };
     const target =
       held.frameModel === null
@@ -6408,6 +6442,63 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }) });
     return placement;
+  }
+
+  private nearestAcceptedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
+    const reach = this.replayReachLdu ?? this.assistReachLdu();
+    const nearest: GroupTargets[] = [];
+    let nearestSquared = Number.POSITIVE_INFINITY;
+    for (const [ox, oz] of latticeOffsetsWithin(reach)) {
+      const squared = ox * ox + oz * oz;
+      if (squared > nearestSquared) break;
+      const targets = shiftedTargets(held, dx + ox, dz + oz);
+      if (this.groupRefusal(held, targets) !== null) continue;
+      nearest.push(targets);
+      nearestSquared = squared;
+    }
+    const joiners = nearest.length > 1 ? this.joiningMembers(held, nearest, reach) : [];
+    const joints = nearest.map((targets) => this.groupJoints(held, joiners, targets));
+    const best = nearest[joints.indexOf(Math.max(...joints))];
+    return best ? { ...best, refusal: null } : null;
+  }
+
+  private joiningMembers(
+    held: HeldGroup,
+    candidates: ReadonlyArray<GroupTargets>,
+    reach: number,
+  ): ReadonlyArray<number> {
+    const others = this.placed.models().filter((model) => !held.exempt.has(model));
+    return held.models.flatMap(({ placeable }, index) => {
+      const near = candidates.some(({ modelPoses }) => {
+        const pose = modelPoses[index];
+        if (!pose) return false;
+        const box = grownBox(
+          posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
+          reach,
+        );
+        return others.some((model) => boxesTouch(box, model.box));
+      });
+      return near ? [index] : [];
+    });
+  }
+
+  private groupJoints(
+    edit: GroupEdit,
+    members: ReadonlyArray<number>,
+    targets: GroupTargets,
+  ): number {
+    if (members.length === 0) return 0;
+    return this.search.withdrawn(this.searchIdsOf(edit.exempt), () => {
+      let joints = 0;
+      for (const index of members) {
+        const member = edit.models[index];
+        const pose = targets.modelPoses[index];
+        if (!member || !pose) continue;
+        this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.snapMates);
+        joints += this.snapMates.jointCount;
+      }
+      return joints;
+    });
   }
 
   private placedBoxes(
