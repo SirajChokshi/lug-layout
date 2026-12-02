@@ -236,3 +236,24 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
     { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
   ]);
 });
+
+it("moves focus to the new plan's name field after New plan here, and not again on switching back to it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  renderPanel(container);
+
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  const afterFirst = document.activeElement;
+  const firstName = screen.getByRole("textbox", { name: "Plan name" });
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  const afterSecond = (document.activeElement as HTMLInputElement | null)?.value;
+  const [first] = plans.plans();
+  screen.getByRole("button", { name: "New plan here" }).focus();
+  act(() => plans.activatePlan(first?.id ?? ""));
+
+  expect({
+    afterFirst: afterFirst === firstName,
+    afterSecond,
+    afterSwitch: document.activeElement?.textContent,
+  }).toEqual({ afterFirst: true, afterSecond: "Plan 2", afterSwitch: "New plan here" });
+});

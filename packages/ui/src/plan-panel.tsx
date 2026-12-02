@@ -34,7 +34,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -52,6 +52,7 @@ function CommitInput<T>({
   maxLength,
   className,
   ariaLabel,
+  inputRef,
   parse,
   onCommit,
 }: {
@@ -62,6 +63,7 @@ function CommitInput<T>({
   readonly maxLength?: number;
   readonly className?: string;
   readonly ariaLabel?: string;
+  readonly inputRef?: Ref<HTMLInputElement>;
   readonly parse: (text: string) => T | null;
   readonly onCommit: (parsed: T) => void;
 }) {
@@ -84,6 +86,7 @@ function CommitInput<T>({
   };
   return (
     <input
+      ref={inputRef}
       type={type}
       step={step}
       maxLength={maxLength}
@@ -343,9 +346,11 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string {
 function NewPlanForm({
   camera,
   plans,
+  onMade,
 }: {
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly onMade: (planId: string) => void;
 }) {
   const [width, setWidth] = useState<number>(DEFAULT_ROOM_MM.width);
   const [depth, setDepth] = useState<number>(DEFAULT_ROOM_MM.depth);
@@ -365,6 +370,7 @@ function NewPlanForm({
             ...roomOriginCentredOn(target.x, target.z, width, depth),
           });
           camera.viewPlan(id);
+          onMade(id);
         }}
       >
         New plan here
@@ -979,6 +985,7 @@ function ActivePlan({
   plan,
   readOnly,
   armedType,
+  nameField,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -991,6 +998,7 @@ function ActivePlan({
   readonly plan: PlanRegion;
   readonly readOnly: boolean;
   readonly armedType: number | null;
+  readonly nameField: Ref<HTMLInputElement>;
 }) {
   return (
     <>
@@ -1001,6 +1009,7 @@ function ActivePlan({
           className="plan-name"
           name="plan-name"
           ariaLabel="Plan name"
+          inputRef={nameField}
           value={plan.name}
           maxLength={editor.worldNameMaxLength}
           parse={namedText}
@@ -1158,6 +1167,13 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
+  const nameField = useRef<HTMLInputElement>(null);
+  const nameToFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (nameToFocus.current === null || nameToFocus.current !== activeId) return;
+    nameToFocus.current = null;
+    nameField.current?.focus();
+  });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
@@ -1199,6 +1215,7 @@ export function PlanPanel({
           plan={active}
           readOnly={readOnly}
           armedType={armedType}
+          nameField={nameField}
         />
       ) : (
         <>
@@ -1218,7 +1235,13 @@ export function PlanPanel({
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
-        <NewPlanForm camera={camera} plans={plans} />
+        <NewPlanForm
+          camera={camera}
+          plans={plans}
+          onMade={(planId) => {
+            nameToFocus.current = planId;
+          }}
+        />
       </PlanEdits>
     </details>
   );
