@@ -3,13 +3,18 @@ import {
   ConnectorTable,
   GENDER_FEMALE,
   WORLD_TRACK_FRAME,
+  type LatticePose,
   type PlacementFrame,
   type TrackClearance,
 } from "@brr/domain";
 import {
+  PLATE_LDU,
   QUARTER_TURN_16,
   STUD_LDU,
   isLatticePose16,
+  isRot90,
+  rot90Cos,
+  rot90Sin,
   normalizeHeading16,
   zeta16Direction,
   zeta16ToStuds,
@@ -30,27 +35,68 @@ const ORIGIN_FLOATS = 3;
 const ROW_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
 export interface TrackUnderside {
-  readonly table: ConnectorTable;
-  readonly antiStuds: Int32Array;
+  readonly seats: ConnectorTable;
+  readonly undersideSixteenths: number;
   readonly origins: Int32Array;
 }
 
+export interface SeatAt {
+  readonly table: ConnectorTable;
+  readonly pose: LatticePose;
+}
+
 const NO_UNREADABLE: ReadonlyArray<string> = [];
+const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
+const IDENTITY_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const ROTATIONS = [0, 1, 2, 3] as const;
+
+function rowsOf(table: ConnectorTable, rows: Int32Array, origin: Int32Array): ConnectorTable {
+  return new ConnectorTable(
+    Uint16Array.from(rows, (c) => table.shape[c] ?? 0),
+    Uint8Array.from(rows, (c) => table.gender[c] ?? 0),
+    Uint8Array.from(rows, (c) => table.source[c] ?? 0),
+    Uint8Array.from(rows, (c) => table.status[c] ?? 0),
+    origin,
+    Int8Array.from(rows, (c) => table.axis[c] ?? 0),
+    Float64Array.from({ length: rows.length * ORIGIN_FLOATS }, (_, k) => {
+      const c = rows[Math.floor(k / ORIGIN_FLOATS)] ?? 0;
+      return table.axisFree[c * ORIGIN_FLOATS + (k % ORIGIN_FLOATS)] ?? 0;
+    }),
+    Uint16Array.from(rows, (c) => table.piece[c] ?? 0),
+    Float64Array.from({ length: rows.length * ORIGIN_FLOATS }, (_, k) => {
+      const c = rows[Math.floor(k / ORIGIN_FLOATS)] ?? 0;
+      return table.originFree[c * ORIGIN_FLOATS + (k % ORIGIN_FLOATS)] ?? 0;
+    }),
+    NO_UNREADABLE,
+  );
+}
 
 export function undersideOf(table: ConnectorTable, undersideLdu: number): TrackUnderside {
   const underside = undersideLdu * SIXTEENTHS_PER_LDU;
-  const antiStuds: number[] = [];
+  const found: number[] = [];
   for (let c = 0; c < table.count; c++) {
     if (table.gender[c] !== GENDER_FEMALE || table.axis[c] !== AXIS_NEG_Y) continue;
-    if (table.origin[c * ORIGIN_FLOATS + 1] === underside) antiStuds.push(c);
+    if (table.origin[c * ORIGIN_FLOATS + 1] === underside) found.push(c);
   }
+  const rows = Int32Array.from(found);
+  const origin = Int32Array.from(
+    found.flatMap((c) => [
+      table.origin[c * ORIGIN_FLOATS] ?? 0,
+      underside,
+      table.origin[c * ORIGIN_FLOATS + 2] ?? 0,
+    ]),
+  );
   const origins = Int32Array.from(
-    antiStuds.flatMap((c) => [
+    found.flatMap((c) => [
       table.origin[c * ORIGIN_FLOATS] ?? 0,
       table.origin[c * ORIGIN_FLOATS + 2] ?? 0,
     ]),
   );
-  return { table, antiStuds: Int32Array.from(antiStuds), origins };
+  return { seats: rowsOf(table, rows, origin), undersideSixteenths: underside, origins };
+}
+
+function latticeTurn(part: PartPose): number | null {
+  return ROTATIONS.find((rot) => rot90Cos(rot) === part.cos && rot90Sin(rot) === -part.sin) ?? null;
 }
 
 interface PartPose {
@@ -151,50 +197,51 @@ function nearestAlong(origins: Int32Array, part: PartPose, end: TrackEndAt): num
   return nearest;
 }
 
+function worldSeats(seats: ConnectorTable, part: PartPose, y16: number): ConnectorTable {
+  const origin = new Int32Array(seats.count * ORIGIN_FLOATS);
+  for (let c = 0; c < seats.count; c++) {
+    const ox = seats.origin[c * ORIGIN_FLOATS] ?? 0;
+    const oz = seats.origin[c * ORIGIN_FLOATS + 2] ?? 0;
+    origin[c * ORIGIN_FLOATS] = part.x + part.cos * ox - part.sin * oz;
+    origin[c * ORIGIN_FLOATS + 1] = y16;
+    origin[c * ORIGIN_FLOATS + 2] = part.z + part.sin * ox + part.cos * oz;
+  }
+  return rowsOf(
+    seats,
+    Int32Array.from({ length: seats.count }, (_, c) => c),
+    origin,
+  );
+}
+
 export class TrackSupport {
   constructor(private readonly undersides: ReadonlyMap<number, TrackUnderside>) {}
 
-  seatTable(
+  seatAt(
     catalogIndex: number,
     frame: TrackPartFrame,
     placement: Pose16,
     undersideLdu: number,
-  ): ConnectorTable | null {
+  ): SeatAt | null {
     const underside = this.undersides.get(catalogIndex);
     const part = exactPartPose(frame, placement);
     const y16 = undersideLdu * SIXTEENTHS_PER_LDU;
-    if (!underside || !part || !Number.isInteger(y16) || underside.antiStuds.length === 0) {
-      return null;
+    if (!underside || !part || !Number.isInteger(y16) || underside.seats.count === 0) return null;
+    const rot = latticeTurn(part);
+    const pose = {
+      x: part.x / SIXTEENTHS_PER_LDU,
+      z: part.z / SIXTEENTHS_PER_LDU,
+      yPlates: (y16 - underside.undersideSixteenths) / PLATE_SIXTEENTHS,
+    };
+    if (
+      rot !== null &&
+      isRot90(rot) &&
+      Number.isInteger(pose.x) &&
+      Number.isInteger(pose.z) &&
+      Number.isInteger(pose.yPlates)
+    ) {
+      return { table: underside.seats, pose: { ...pose, rot } };
     }
-    const { table, antiStuds } = underside;
-    const count = antiStuds.length;
-    const origin = new Int32Array(count * ORIGIN_FLOATS);
-    const axisFree = new Float64Array(count * ORIGIN_FLOATS);
-    const originFree = new Float64Array(count * ORIGIN_FLOATS);
-    for (let k = 0; k < count; k++) {
-      const c = antiStuds[k] ?? 0;
-      const ox = table.origin[c * ORIGIN_FLOATS] ?? 0;
-      const oz = table.origin[c * ORIGIN_FLOATS + 2] ?? 0;
-      origin[k * ORIGIN_FLOATS] = part.x + part.cos * ox - part.sin * oz;
-      origin[k * ORIGIN_FLOATS + 1] = y16;
-      origin[k * ORIGIN_FLOATS + 2] = part.z + part.sin * ox + part.cos * oz;
-      for (let axis = 0; axis < ORIGIN_FLOATS; axis++) {
-        axisFree[k * ORIGIN_FLOATS + axis] = table.axisFree[c * ORIGIN_FLOATS + axis] ?? 0;
-        originFree[k * ORIGIN_FLOATS + axis] = table.originFree[c * ORIGIN_FLOATS + axis] ?? 0;
-      }
-    }
-    return new ConnectorTable(
-      Uint16Array.from(antiStuds, (c) => table.shape[c] ?? 0),
-      Uint8Array.from(antiStuds, (c) => table.gender[c] ?? 0),
-      Uint8Array.from(antiStuds, (c) => table.source[c] ?? 0),
-      Uint8Array.from(antiStuds, (c) => table.status[c] ?? 0),
-      origin,
-      Int8Array.from(antiStuds, (c) => table.axis[c] ?? 0),
-      axisFree,
-      Uint16Array.from(antiStuds, (c) => table.piece[c] ?? 0),
-      originFree,
-      NO_UNREADABLE,
-    );
+    return { table: worldSeats(underside.seats, part, y16), pose: IDENTITY_POSE };
   }
 
   antiStudCells(catalogIndex: number, frame: TrackPartFrame, placement: Pose16): Int32Array {

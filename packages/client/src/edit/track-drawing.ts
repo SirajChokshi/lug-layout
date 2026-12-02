@@ -98,7 +98,6 @@ import {
   type TrackPieceDef,
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
-  type ConnectorTable,
   boxesOverlap,
   outlinesOverlap,
   rampRises,
@@ -160,7 +159,7 @@ import {
   type TrackDragView,
 } from "./track-drag.ts";
 import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
-import type { TrackSupport } from "./track-support.ts";
+import type { SeatAt, TrackSupport } from "./track-support.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
   TrackBands,
@@ -318,7 +317,7 @@ export interface PlacedTrackPiece {
 interface Seated {
   readonly key: string;
   readonly box: WorldBox;
-  readonly table: ConnectorTable;
+  readonly seat: SeatAt;
 }
 
 export interface SeatPiece extends Seated {
@@ -1322,13 +1321,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const outline = this.framed[p];
     const bottomLdu = this.spanBottom[p] ?? Number.NaN;
     if (!piece || !outline) return null;
-    const table = support.seatTable(entry.piece, piece.partFrame, entry.pose, bottomLdu);
-    if (!table) return null;
+    const seat = support.seatAt(entry.piece, piece.partFrame, entry.pose, bottomLdu);
+    if (!seat) return null;
     const box = new Float64Array(OUTLINE_BOX_FLOATS);
     outlineBox(outline, box, 0);
     return {
       key: `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`,
-      table,
+      seat,
       box: {
         minX: box[0] ?? 0,
         minY: bottomLdu,

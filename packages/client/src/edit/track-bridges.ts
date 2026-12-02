@@ -86,7 +86,10 @@ export class TrackBridges {
     if (known) return known;
     const seats = new Set<number>();
     const piece = this.pieces[p];
-    if (piece) this.search.partnersOfConnectors(this.modelOf(piece.table), seats);
+    if (piece) {
+      const { table, pose } = piece.seat;
+      this.search.partnersOfConnectors(this.modelOf(table), pose, seats);
+    }
     this.seats.set(p, seats);
     return seats;
   }
