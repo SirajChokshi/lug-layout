@@ -55,22 +55,38 @@ function tilingNote(name: string, grid: TileGrid): string {
   return `Page ${name} is split into ${plural(grid.columns, "column", "columns")} and ${plural(grid.rows, "row", "rows")} of ${pixels(widthMm)} × ${pixels(heightMm + TILE_FOOTER_MM)} px tiles, ${name}-A1 to ${name}-${grid.name(grid.columns - 1, grid.rows - 1)}, each with ${pixels(heightMm)} px of the page above a ${pixels(TILE_FOOTER_MM)} px footer, so no tile is over ${MAX_IMAGE_PX} px a side.`;
 }
 
-async function rasterized(svg: string): Promise<Uint8Array> {
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+class TileRasterizer {
+  private canvas: OffscreenCanvas | null = null;
+
+  async png(svg: string): Promise<Uint8Array> {
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      await nextTask();
+      const context = this.cleared(image.naturalWidth, image.naturalHeight);
+      context.drawImage(image, 0, 0);
+      context.getImageData(0, 0, 1, 1);
+      await nextTask();
+      const blob = await context.canvas.convertToBlob({ type: "image/png" });
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  private cleared(width: number, height: number): OffscreenCanvasRenderingContext2D {
+    this.canvas ??= new OffscreenCanvas(width, height);
+    const canvas = this.canvas;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("this browser has no 2D canvas to draw a PNG on");
-    context.drawImage(image, 0, 0);
-    context.getImageData(0, 0, 1, 1);
-    await nextTask();
-    const blob = await canvas.convertToBlob({ type: "image/png" });
-    return new Uint8Array(await blob.arrayBuffer());
-  } finally {
-    URL.revokeObjectURL(url);
+    context.clearRect(0, 0, width, height);
+    return context;
   }
 }
 
@@ -89,6 +105,7 @@ export class PngSheetWriter implements ISheetWriter {
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
     const entries: SheetEntry[] = [];
     const notes: string[] = [];
+    const rasterizer = new TileRasterizer();
     for (const page of document.pages) {
       const grid = pixelGrid(page.size);
       if (grid.count > 1) notes.push(tilingNote(page.name, grid));
@@ -100,7 +117,7 @@ export class PngSheetWriter implements ISheetWriter {
           await nextTask();
           entries.push({
             name: grid.count === 1 ? page.name : `${page.name}-${grid.name(column, row)}`,
-            bytes: await rasterized(svg),
+            bytes: await rasterizer.png(svg),
           });
         }
       }
