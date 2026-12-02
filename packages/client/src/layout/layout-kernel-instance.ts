@@ -58,6 +58,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_lattice_classes: take("brr_layout_lattice_classes"),
     brr_layout_lattice_load: take("brr_layout_lattice_load"),
     brr_layout_lattice_unload: take("brr_layout_lattice_unload"),
+    brr_layout_lattice_pin: take("brr_layout_lattice_pin"),
     brr_layout_lattice_insert: take("brr_layout_lattice_insert"),
     brr_layout_lattice_remove: take("brr_layout_lattice_remove"),
     brr_layout_lattice_clear: take("brr_layout_lattice_clear"),

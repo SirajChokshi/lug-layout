@@ -69,6 +69,12 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
 
   placedChanged(): void {}
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    const parts: number[] = [];
+    for (const model of models) parts.push(this.keyOf(model));
+    this.kernel.latticePin(this.finder, parts);
+  }
+
   proposeOnLattice(
     model: ModelConnectors,
     window: SnapWindow,

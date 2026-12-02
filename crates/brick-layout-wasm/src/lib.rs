@@ -267,6 +267,12 @@ pub extern "C" fn brr_layout_lattice_unload(handle: u32, part_low: u32, part_hig
     STATE.with_borrow_mut(|state| state.lattice_unload(handle, part_key(part_low, part_high)))
 }
 
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_pin(handle: u32, count: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_pin(handle, count as usize))
+}
+
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn brr_layout_lattice_insert(

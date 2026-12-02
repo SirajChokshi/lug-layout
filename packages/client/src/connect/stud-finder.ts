@@ -51,6 +51,10 @@ export class StudFinder implements PlacementNamingFinder {
     this.finder.placedChanged();
   }
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.finder.pinModels(models);
+  }
+
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     this.finder.propose(model, window, out);
   }

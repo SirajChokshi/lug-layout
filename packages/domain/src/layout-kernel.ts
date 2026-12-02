@@ -53,6 +53,7 @@ export interface LayoutExports {
   readonly brr_layout_lattice_classes: Call;
   readonly brr_layout_lattice_load: Call;
   readonly brr_layout_lattice_unload: Call;
+  readonly brr_layout_lattice_pin: Call;
   readonly brr_layout_lattice_insert: Call;
   readonly brr_layout_lattice_remove: Call;
   readonly brr_layout_lattice_clear: Call;
@@ -87,6 +88,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_lattice_classes",
   "brr_layout_lattice_load",
   "brr_layout_lattice_unload",
+  "brr_layout_lattice_pin",
   "brr_layout_lattice_insert",
   "brr_layout_lattice_remove",
   "brr_layout_lattice_clear",
@@ -377,6 +379,13 @@ export class LayoutKernel {
   latticeLoad(finder: number, part: number, connectors: Uint32Array, count: number): void {
     this.stageWords(connectors);
     this.lattice(this.exports.brr_layout_lattice_load(finder, ...partHalves(part), count));
+  }
+
+  latticePin(finder: number, parts: ReadonlyArray<number>): void {
+    const words = new Uint32Array(parts.length * 2);
+    parts.forEach((part, i) => words.set(partHalves(part), i * 2));
+    this.stageWords(words);
+    this.lattice(this.exports.brr_layout_lattice_pin(finder, parts.length));
   }
 
   latticeUnload(finder: number, part: number): void {

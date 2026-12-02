@@ -4,7 +4,7 @@ use brick_layout::stud_lattice::{
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
 
-use crate::state::State;
+use crate::state::{part_key, State};
 
 pub const UNKNOWN_FINDER: i32 = -20;
 pub const UNKNOWN_PART: i32 = -21;
@@ -185,6 +185,25 @@ impl State {
                 Ok(()) => 0,
                 Err(error) => report(&mut self.out, error),
             },
+        }
+    }
+
+    pub fn lattice_pin(&mut self, handle: u32, count: usize) -> i32 {
+        let Some(words) = count.checked_mul(2).and_then(|end| self.words.get(..end)) else {
+            return BAD_STAGING;
+        };
+        let parts: Vec<PartKey> = words
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[low, high]| part_key(low, high))
+            .collect();
+        match self.lattices.finder_mut(handle) {
+            None => UNKNOWN_FINDER,
+            Some(finder) => {
+                finder.pin(&parts);
+                0
+            }
         }
     }
 
