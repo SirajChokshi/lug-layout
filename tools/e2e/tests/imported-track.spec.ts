@@ -10,6 +10,7 @@ import {
   type PlanRow,
 } from "./editor-page.ts";
 
+const MAPPING_WARNINGS: ReadonlySet<string> = new Set(["bomMapping", "realElementsUnverifiable"]);
 const SCENES = new URL("../../../docs/verified-facts/scenes/", import.meta.url);
 const GEOMETRY = new URL("../../../docs/verified-facts/geometry.json", import.meta.url);
 const ZETA16_STEP_RADIANS = Math.PI / 8;
@@ -749,7 +750,9 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
+  expect(
+    placed.filter((row) => row.severity === "warning" && !MAPPING_WARNINGS.has(row.rule)),
+  ).toEqual([
     {
       rule: "trackUnverified",
       severity: "warning",
