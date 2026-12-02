@@ -70,6 +70,28 @@ export function trackBlockText(block: TrackBlockView): string {
   }
 }
 
+const NO_PART_FITS = "no part fits there exactly";
+const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
+const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
+const ALONG_TRACK = "the stroke follows the track laid there";
+
+export function noFitText(noFit: NoFit): string {
+  switch (noFit) {
+    case "no-exact":
+      return NO_PART_FITS;
+    case "curved":
+      return STRAIGHT_TRACK_ONLY;
+    case "spacing":
+      return NOT_CROSSOVER_SPACING;
+    case "along":
+      return ALONG_TRACK;
+    default: {
+      const unhandled: never = noFit;
+      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
+    }
+  }
+}
+
 export interface TrackDragView {
   readonly pieces: number;
   readonly straights: number;

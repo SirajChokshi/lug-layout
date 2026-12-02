@@ -29,7 +29,7 @@ import type {
   TrackRefusal,
 } from "../edit/track-drawing.ts";
 import type { NoFit } from "../edit/smart-run.ts";
-import { trackBlockText } from "../edit/track-drag.ts";
+import { noFitText, trackBlockText } from "../edit/track-drag.ts";
 import type {
   TrackChoicePiece,
   TrackChoiceView,
@@ -170,10 +170,6 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
-const NO_PART_FITS = "no part fits there exactly";
-const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
-const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
-const ALONG_TRACK = "the stroke follows the track laid there";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -229,23 +225,6 @@ function withLaidOverhangs(
 ): Omit<HintView, "hints"> {
   if (overhangs === 0) return shown;
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
-}
-
-function noFitText(noFit: NoFit): string {
-  switch (noFit) {
-    case "no-exact":
-      return NO_PART_FITS;
-    case "curved":
-      return STRAIGHT_TRACK_ONLY;
-    case "spacing":
-      return NOT_CROSSOVER_SPACING;
-    case "along":
-      return ALONG_TRACK;
-    default: {
-      const unhandled: never = noFit;
-      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
-    }
-  }
 }
 
 function smartDetail(detail: string | null, replaces: number, noFit: NoFit | null): string | null {
