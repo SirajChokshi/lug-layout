@@ -363,6 +363,7 @@ footer {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   border-left: 1px solid var(--border-chrome);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
