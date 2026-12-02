@@ -250,6 +250,12 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../config
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../engine-wasm
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5

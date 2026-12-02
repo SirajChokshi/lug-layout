@@ -39,12 +39,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: ./.github/actions/ldraw-inputs
-      - run: pnpm turbo run build --filter=@brr/asset-pipeline
+      - run: pnpm turbo run build --filter=@brr/asset-pipeline --filter=@brr/engine-wasm
       - uses: actions/cache/save@v4
         if: ${{ steps.bundle-cache.outputs.cache-hit != 'true' && hashFiles('tools/asset-pipeline/dist/bundle/build-key.json') != '' }}
         with:

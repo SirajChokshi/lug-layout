@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import {
   BrickCompiler,
@@ -101,9 +102,7 @@ let identical = 0;
 for (const lod of lods) {
   const directory = join(values.bundle, lod);
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(join(directory, manifest.compiler.file))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const vocabularyPath = join(directory, manifest.compiler.sectionVocabulary.file);
   const { sizes, lengths } = decodedOrThrow(
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyPath, "utf8"))),
@@ -259,9 +258,7 @@ const standard = join(values.bundle, "standard");
 const standardManifest = JSON.parse(
   await readFile(join(standard, "manifest.json"), "utf8"),
 ) as Manifest;
-const baker = new BrickCompiler(
-  new WebAssembly.Module(await readFile(join(standard, standardManifest.compiler.file))),
-);
+const baker = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
 const library = { key: LIBRARY_KEY, files, absent: new Set<string>() };
 const connectorRecords = new ConnectorRecords(
   async (path) => JSON.parse(await readFile(join(standard, path), "utf8")),

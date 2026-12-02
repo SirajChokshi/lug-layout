@@ -47,6 +47,14 @@ afterEach(() => {
 });
 
 describe("engine modules from the sources a composition root passes", () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, nothing for the layout module", async () => {
+    const imports = async (name: "compiler" | "layout") =>
+      WebAssembly.Module.imports(new WebAssembly.Module(await engineModuleBytes(name)));
+
+    expect(await imports("compiler")).toEqual([{ module: "brr", name: "now", kind: "function" }]);
+    expect(await imports("layout")).toEqual([]);
+  });
+
   it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
     const bytes = await engineModuleBytes("layout");
     const url = `data:application/wasm;base64,${Buffer.from(bytes).toString("base64")}`;
