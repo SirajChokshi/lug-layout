@@ -394,7 +394,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./selection.ts";
-export type EditorStatus = "loading" | "ready" | "error";
+export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
@@ -2196,7 +2196,9 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, (error) => this.update({ status: "error", error: String(error) }));
+      this.frames.start(canvas, (error) =>
+        this.update({ status: "stopped", error: String(error) }),
+      );
       void this.startFarTier();
       void this.countCreditedFiles();
     } catch (error) {
