@@ -2973,11 +2973,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
     const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
     const lift = lifted.map((p) => this.laidPiece(p));
-    const first = this.layout.count - lift.length;
+    const count = this.layout.count;
     return {
       lift,
       lay: entries.map((entry, i) => ({
-        index: first + i,
+        index: lifted[i] ?? count + i - lifted.length,
         piece: entry.part.catalogIndex,
         pose: entry.placement,
         yPlates: entry.yPlates,
