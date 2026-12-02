@@ -7,6 +7,7 @@ import {
   withNote,
   withReplacedNote,
   withoutNote,
+  type LayerTable,
   type NoteBody,
   type NoteChange,
   type NoteEntry,
@@ -49,6 +50,11 @@ export interface IAnnotationService extends PlacementFollower {
   records(): ReadonlyArray<NoteRecordV2>;
   rulerSpan(id: string): NoteSpan | null;
   add(body: NoteBody): Decoded<string>;
+  landing(
+    bodies: ReadonlyArray<NoteBody>,
+    layers: LayerTable,
+    placed: ReadonlyArray<PlacementPose>,
+  ): Decoded<NoteChange>;
   update(id: string, body: NoteBody): ReadonlyArray<Issue>;
   remove(id: string): ReadonlyArray<Issue>;
   onEdit(listener: (change: NoteChange) => void): () => void;
@@ -119,6 +125,31 @@ export class AnnotationService implements IAnnotationService {
     const id = `note-${this.nextId++}`;
     this.edit(withNote(this.entries, id, checked.value));
     return { ok: true, value: id };
+  }
+
+  landing(
+    bodies: ReadonlyArray<NoteBody>,
+    layers: LayerTable,
+    placed: ReadonlyArray<PlacementPose>,
+  ): Decoded<NoteChange> {
+    if (this.session.view().readOnly) {
+      return { ok: false, issues: [{ path: NEW_NOTE_PATH, message: READ_ONLY }] };
+    }
+    const index = new WorldDocumentIndex({ ...this.openDocument, layers: [...layers.layers] });
+    const issues: Issue[] = [];
+    let after = this.entries;
+    bodies.forEach((body, item) => {
+      const path = `${NEW_NOTE_PATH}[${item}]`;
+      const decoded = decode(NoteRecordV2, noteAt(body, 0), path);
+      if (!decoded.ok) {
+        issues.push(...decoded.issues);
+        return;
+      }
+      issues.push(...this.referenceIssues(decoded.value, path, index, this.world, placed));
+      after = withNote(after, `note-${this.nextId++}`, canonicalBody(body));
+    });
+    if (issues.length > 0) return { ok: false, issues };
+    return { ok: true, value: { before: this.entries, after } };
   }
 
   update(id: string, body: NoteBody): ReadonlyArray<Issue> {
@@ -213,6 +244,7 @@ export class AnnotationService implements IAnnotationService {
     path: string,
     index: WorldDocumentIndex,
     world: World,
+    landing: ReadonlyArray<PlacementPose> = [],
   ): Issue[] {
     const issues: Issue[] = [];
     const layer = index.layerIssue(note.layer, "notes");
@@ -224,17 +256,30 @@ export class AnnotationService implements IAnnotationService {
         ["from", note.from],
         ["to", note.to],
       ] as const) {
-        const unplaced = end.on === "model" ? this.unplacedEnd(end, world) : null;
+        const unplaced = end.on === "model" ? this.unplacedEnd(end, world, landing) : null;
         if (unplaced !== null) issues.push({ path: `${path}.${field}`, message: unplaced });
       }
     }
     return issues;
   }
 
-  private unplacedEnd(end: ModelEndV2, world: World): string | null {
+  private unplacedEnd(
+    end: ModelEndV2,
+    world: World,
+    landing: ReadonlyArray<PlacementPose>,
+  ): string | null {
     const target = this.catalog.resolveRef(end.ref, end.color);
     if (!target) return `names "${end.ref}" in colour ${end.color}, which isn't in the catalog`;
-    return world.has(target.refId, target.colorId, end.x, end.z, end.yPlates, end.rot)
+    const lands = landing.some(
+      (pose) =>
+        pose.refId === target.refId &&
+        pose.colorId === target.colorId &&
+        pose.x === end.x &&
+        pose.z === end.z &&
+        pose.yPlates === end.yPlates &&
+        pose.rot === end.rot,
+    );
+    return lands || world.has(target.refId, target.colorId, end.x, end.z, end.yPlates, end.rot)
       ? null
       : `names "${end.ref}" at (${end.x}, ${end.yPlates}, ${end.z}) turned ${end.rot}, which the world doesn't place`;
   }

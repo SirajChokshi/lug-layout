@@ -36,6 +36,7 @@ export {
   type ConsistRef,
   type EditKind,
   type EditSummary,
+  type DocumentChange,
   type EventChange,
   type HistoryStep,
   type LayerLocks,

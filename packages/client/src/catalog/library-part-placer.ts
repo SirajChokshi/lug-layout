@@ -3,6 +3,7 @@ import type { IEditor } from "../edit/editor.ts";
 import type { ModelFileInput } from "../edit/world-session.ts";
 import { EDITOR } from "../tokens.ts";
 import type { LibraryPartView } from "./library-part-index.ts";
+import { libraryPartBytes } from "./library-part-file.ts";
 import { colorDisplayName } from "./palette-index.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 
@@ -28,7 +29,6 @@ export interface ILibraryPartPlacer {
   place(part: LibraryPartView, color: CatalogColorView): Promise<boolean>;
 }
 
-const IDENTITY_AT_ORIGIN = "0 0 0 1 0 0 0 1 0 0 0 1";
 const UNREADABLE_REFUSAL = "it could not be imported";
 
 export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: string): string {
@@ -41,10 +41,9 @@ export function libraryPartFile(
   part: Pick<LibraryPartView, "id" | "title">,
   color: CatalogColorView,
 ): ModelFileInput {
-  const line = `1 ${color.code} ${IDENTITY_AT_ORIGIN} ${part.id}.dat\n`;
   return {
     name: `${part.id} ${part.title} in ${colorDisplayName(color.name)}.ldr`,
-    bytes: new TextEncoder().encode(line),
+    bytes: libraryPartBytes(part.id, color.code),
   };
 }
 

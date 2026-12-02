@@ -59,6 +59,11 @@ export interface PlanChange {
   readonly after: PlanState;
 }
 
+export interface DocumentChange {
+  readonly notes: NoteChange | null;
+  readonly layers: LayerChange | null;
+}
+
 export interface EventChange {
   readonly before: EventRecordV2 | null;
   readonly after: EventRecordV2 | null;
@@ -472,6 +477,7 @@ export class EditHistory {
     track: TrackChange = NO_TRACK_CHANGE,
     plan: PlanChange | null = null,
     groups: GroupTableChange | null = null,
+    document: DocumentChange | null = null,
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -497,9 +503,9 @@ export class EditHistory {
       consists: [],
       track,
       plan,
-      notes: this.follower.follow(changes),
+      notes: document?.notes ?? this.follower.follow(changes),
       event: null,
-      layers: null,
+      layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
     });
   }
