@@ -876,6 +876,7 @@ export function EditorHud({
       ],
       ["Adapter", backend.adapter],
     );
+    if (backend.webGpuFailure !== undefined) rows.push(["WebGPU failed", backend.webGpuFailure]);
   }
   if (snapshot.loadMs !== null) rows.push(["Load", `${integer.format(snapshot.loadMs)} ms`]);
   if (snapshot.world) {
