@@ -282,6 +282,8 @@ RC, Power Functions and Powered Up trains all run on the same plastic pieces, so
 
 The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails when a catalog system is in no brush, a brush names a system the catalog doesn't have or another brush claims, or a brush's piece is made in none of its colours, so a catalog change can't leave a piece out of every brush.
 
+`trackBrushes` is optional, so a manifest published before brushes still loads (a preview, or production while `publish` and `pointer` catch up, *Skew* in `docs/part-bundle.md`). With no brushes the track tool works as it did before them (decided Dec 3, 2026, pending owner review): there's no Track system panel, there's one track tool for each system with a straight and a curve, named from the words its straight's and curve's titles share less the leading words every such system's titles share ("9V", "6 Studs Wide"), and each piece is listed under its own system's tool, or under none when its system has no tool. The library's Track section asks for no brush first and lists every system's tools, pieces and blueprints.
+
 **At the pin (S13, 2026-11-14):**
 
 | Brush | Sets | Systems | Colours, pieces |

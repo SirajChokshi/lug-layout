@@ -146,7 +146,7 @@ function trackCategories(
   category: PaletteCategory,
   { trackBrushes, trackCategory }: PaletteCatalogSnapshot,
 ): PaletteTrackCategories | null {
-  if (category !== "track") return null;
+  if (category !== "track" || trackBrushes.length === 0) return null;
   return {
     brushes: trackBrushes,
     chosen: trackBrushes.find((brush) => brush.brush === trackCategory) ?? null,
