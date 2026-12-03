@@ -337,6 +337,31 @@ it("never lets a resize deepen an overlap a whole-table move left: the edges gro
   });
 });
 
+it("holds a corner drag's edge that would push deeper into a table it already overlaps even when the other edge gives back the same overlap area, and still moves the other edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const SIDE = 48 * STUD_LDU;
+  const DEPTH = 8 * STUD_LDU;
+  plans.drawTable({ minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE });
+  plans.drawTable({ minX: SIDE - DEPTH, minZ: 0, maxX: 2 * SIDE, maxZ: SIDE });
+  const tool = new TableTool(plans, 0);
+  const corner = [SIDE - 1, SIDE - 1] as const;
+  tool.hoverAt(...corner, CLEAR);
+  tool.begin(...corner, CLEAR);
+  tool.move(SIDE + DEPTH, SIDE / 2);
+  const stoppedAt = tool.stoppedAt;
+  tool.end();
+
+  expect({
+    stoppedAt,
+    first: plans.regionView(plans.activePlanId() ?? "").tables[0]?.surface,
+  }).toEqual({
+    stoppedAt: 2,
+    first: { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE / 2 },
+  });
+});
+
 const PRESSES: ReadonlyArray<TablePress> = [
   "resize-x",
   "resize-z",
