@@ -1,5 +1,5 @@
 import {
-  MARKER_COLORS,
+  type CanvasCue,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
@@ -7,13 +7,12 @@ import {
   type RoadIssueView,
   type RoadJoinView,
 } from "@brr/client";
+import { CueGlyph } from "./canvas-key.tsx";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const HEX_DIGITS = 6;
-const HEX_RADIX = 16;
 
-type EdgeKind = "joined" | "flush" | "open" | "mismatch" | "ramp";
+type EdgeKind = "joined" | "flush" | "open" | "mismatch";
 
 interface KeyEntry {
   readonly kind: EdgeKind;
@@ -50,9 +49,12 @@ const KEY: ReadonlyArray<KeyEntry> = [
   },
 ];
 
-function swatch(kind: EdgeKind): string {
-  return `#${MARKER_COLORS[kind].toString(HEX_RADIX).padStart(HEX_DIGITS, "0")}`;
-}
+const EDGE_CUES: Readonly<Record<EdgeKind, CanvasCue>> = {
+  joined: "edge-joined",
+  flush: "edge-flush",
+  open: "edge-open",
+  mismatch: "edge-mismatch",
+};
 
 function shortName(snapshot: EditorSnapshot, item: string): string {
   const entry = snapshot.catalog.find((candidate) => candidate.id === item);
@@ -106,7 +108,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
       <ul className="road-key" aria-label="Road and sidewalk edges, in studs">
         {KEY.map(({ kind, label, meaning, cells }) => (
           <li key={kind} data-kind={kind} title={`${label}: ${meaning}`}>
-            <span className="road-swatch" style={{ background: swatch(kind) }} aria-hidden="true" />
+            <CueGlyph cue={EDGE_CUES[kind]} />
             <span>{label}</span>
             <strong>{integer.format(cells(roads))}</strong>
           </li>
@@ -127,11 +129,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
               key={`${issue.item}-${issue.side}-${issue.line}-${issue.from}`}
               data-status={issue.status}
             >
-              <span
-                className="road-swatch"
-                style={{ background: swatch(issue.status) }}
-                aria-hidden="true"
-              />
+              <CueGlyph cue={EDGE_CUES[issue.status]} />
               <span>{issueText(snapshot, issue)}</span>
               <button type="button" onClick={() => camera.focus(issue.frame)}>
                 Show

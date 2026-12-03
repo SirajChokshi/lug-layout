@@ -43,7 +43,7 @@
   padding: var(--space-6) var(--space-7);
 }
 
-.shortcut-sheet header {
+.shortcut-sheet-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
