@@ -1025,6 +1025,10 @@ class PlacedEntry implements PlacedModel {
 
 export const NO_MODELS: ReadonlySet<PlacedModel> = new Set();
 const NO_ENTRIES: ReadonlyArray<PlacedEntry> = [];
+const PLAN_ROUNDING_LDU = 1e-6;
+const AIMED_T = 0;
+const AIMED_TOP = 1;
+const AIMED_FACE = 2;
 
 export interface RebuildReport {
   readonly chunks: number;
@@ -1103,6 +1107,8 @@ export class PlacedChunks {
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private touchEpoch = 0;
+  private lowestY = Number.POSITIVE_INFINITY;
+  private highestY = Number.NEGATIVE_INFINITY;
   private readonly farModels = new Map<Placeable, number>();
   private readonly hasAntiStudCovers = (key: number): boolean =>
     (this.byAntiStudChunk.get(key)?.size ?? 0) > 0;
@@ -1227,6 +1233,8 @@ export class PlacedChunks {
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
     this.byBoxChunk.clear();
+    this.lowestY = Number.POSITIVE_INFINITY;
+    this.highestY = Number.NEGATIVE_INFINITY;
     for (const entry of this.entries) this.index(entry);
   }
 
@@ -1256,6 +1264,79 @@ export class PlacedChunks {
         }
       }
     }
+  }
+
+  aimedTop(
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    surface: Float64Array,
+    out: Float64Array,
+  ): boolean {
+    if (this.lowestY > this.highestY) return false;
+    const down = ray[4] ?? 0;
+    if (down === 0) return this.aimedTopOfAll(ray, groundX, groundZ, surface, out);
+    const originY = ray[1] ?? 0;
+    const enter = Math.max(0, ((down < 0 ? this.highestY : this.lowestY) - originY) / down);
+    const leave = ((down < 0 ? this.lowestY : this.highestY) - originY) / down;
+    if (leave < enter) return false;
+    const x0 = (ray[0] ?? 0) + (ray[3] ?? 0) * enter;
+    const z0 = (ray[2] ?? 0) + (ray[5] ?? 0) * enter;
+    const spanX = (ray[3] ?? 0) * (leave - enter);
+    const spanZ = (ray[5] ?? 0) * (leave - enter);
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(spanX), Math.abs(spanZ)) / CHUNK_LDU));
+    const epoch = ++this.touchEpoch;
+    let found = false;
+    let bestId = -1;
+    for (let step = 0; step < steps; step++) {
+      const ax = x0 + (spanX * step) / steps;
+      const az = z0 + (spanZ * step) / steps;
+      const bx = x0 + (spanX * (step + 1)) / steps;
+      const bz = z0 + (spanZ * (step + 1)) / steps;
+      const cx1 = chunkOf(Math.max(ax, bx) + PLAN_ROUNDING_LDU);
+      const cz1 = chunkOf(Math.max(az, bz) + PLAN_ROUNDING_LDU);
+      for (let cz = chunkOf(Math.min(az, bz) - PLAN_ROUNDING_LDU); cz <= cz1; cz++) {
+        for (let cx = chunkOf(Math.min(ax, bx) - PLAN_ROUNDING_LDU); cx <= cx1; cx++) {
+          const entries = this.byBoxChunk.get(cx)?.get(cz) ?? NO_ENTRIES;
+          for (let e = 0; e < entries.length; e++) {
+            const entry = entries[e];
+            if (!entry || entry.touchedIn === epoch) continue;
+            entry.touchedIn = epoch;
+            if (!entry.aimedTop(ray, groundX, groundZ, surface)) continue;
+            const t = surface[AIMED_T] ?? Number.POSITIVE_INFINITY;
+            const nearest = out[AIMED_T] ?? Number.POSITIVE_INFINITY;
+            if (found && (t > nearest || (t === nearest && entry.id > bestId))) continue;
+            out[AIMED_T] = t;
+            out[AIMED_TOP] = surface[AIMED_TOP] ?? Number.NaN;
+            out[AIMED_FACE] = surface[AIMED_FACE] ?? THROUGH_SIDE;
+            bestId = entry.id;
+            found = true;
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  private aimedTopOfAll(
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    surface: Float64Array,
+    out: Float64Array,
+  ): boolean {
+    let found = false;
+    for (let e = 0; e < this.entries.length; e++) {
+      const entry = this.entries[e];
+      if (!entry?.aimedTop(ray, groundX, groundZ, surface)) continue;
+      const t = surface[AIMED_T] ?? Number.POSITIVE_INFINITY;
+      if (found && t >= (out[AIMED_T] ?? Number.POSITIVE_INFINITY)) continue;
+      out[AIMED_T] = t;
+      out[AIMED_TOP] = surface[AIMED_TOP] ?? Number.NaN;
+      out[AIMED_FACE] = surface[AIMED_FACE] ?? THROUGH_SIDE;
+      found = true;
+    }
+    return found;
   }
 
   over(box: WorldBox, out: PlacedModel[]): number {
@@ -1349,6 +1430,8 @@ export class PlacedChunks {
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
     this.byBoxChunk.clear();
+    this.lowestY = Number.POSITIVE_INFINITY;
+    this.highestY = Number.NEGATIVE_INFINITY;
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
@@ -1380,6 +1463,8 @@ export class PlacedChunks {
 
   private index(entry: PlacedEntry): void {
     this.live.add(entry);
+    this.lowestY = Math.min(this.lowestY, entry.box.minY);
+    this.highestY = Math.max(this.highestY, entry.box.maxY);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
       const key = chunks.keyAt(row);
