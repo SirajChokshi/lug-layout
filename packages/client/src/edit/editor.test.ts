@@ -190,7 +190,7 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile } from "../sheets/sheet-document.ts";
-import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
+import { issueTallyText, planTally, UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
@@ -15140,8 +15140,8 @@ function sheetPaths(svg: string, kind: string): string[] {
     .map((match) => match[2] ?? "");
 }
 
-it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings and closes the table plan's schedule with it", async () => {
-  const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
+it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings as the panel does and closes the table plan's schedule with it, with a user's own module on a table and a table drawn by hand beside them", async () => {
+  const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType({
     name: "Show table",
@@ -15154,6 +15154,10 @@ it("lists a library table placed more often than the club owns it as a warning a
   if (!added.ok) throw new Error("the table type was refused");
   const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 4500, maxZ: 1900 }, added.value);
   plans.drawTable({ minX: 4800, minZ: 0, maxX: 9300, maxZ: 1900 }, added.value);
+  plans.drawTable({ minX: 9600, minZ: 0, maxX: 12685, maxZ: 1420 });
+  await placer(editor, backend)(await milsModule(editor, MY_MILS_STRAIGHT), 1280, 960);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const sheets = container.get(PLAN_SHEET_SERVICE);
   const texts = sheetTexts(sheets.printable(editor, planId));
   const issues = texts.slice(texts.indexOf("Plan issues") + 1, texts.indexOf("Not checked yet"));
@@ -15171,16 +15175,24 @@ it("lists a library table placed more often than the club owns it as a warning a
     sheetTexts(new TextDecoder().decode(bytes)),
   );
 
+  const panel = planTally(plans, planId);
+
   expect({
-    issues: issues.join(" ").replaceAll(/\s+/gu, " "),
+    tablesOwned: issues
+      .join(" ")
+      .replaceAll(/\s+/gu, " ")
+      .split(" · ")
+      .filter((line) => line.startsWith("Warning: Tables owned")),
+    panel,
     verdict: texts.find((text) => text.endsWith("checks not made yet")),
     schedule: schedule.filter((text) => text.startsWith("Tables owned")),
   }).toEqual({
-    issues: "· Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get",
-    verdict: `1 warning · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    tablesOwned: ["Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
+    panel: { errors: 2, warnings: 3 },
+    verdict: `${issueTallyText(panel)} · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
     schedule: ["Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
   });
-});
+}, 120_000);
 
 it("prints the event's title, dates, club, venue, author and notes in a plan sheet's title block once they're set, and the title block as before while they aren't", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
