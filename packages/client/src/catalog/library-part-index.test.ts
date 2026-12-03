@@ -102,6 +102,7 @@ function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
         rebrickable: parts.map((part) => part.rebrickable ?? part.id),
         colorCount: parts.map((part) => part.colors.length),
         colors: parts.flatMap((part) => part.colors),
+        inventoryCount: parts.map((part) => part.colors.length),
       },
     },
   });

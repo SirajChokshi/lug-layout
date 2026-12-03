@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import * as v from "valibot";
 
 interface ManifestFile {
   readonly file: string;
@@ -56,6 +57,8 @@ const { values } = parseArgs({
     omr: { type: "string", default: "../../.cache/omr" },
     fixtures: { type: "string", default: "../../packages/test-fixtures" },
     palette: { type: "string", default: "../asset-pipeline/palette.json" },
+    "third-party": { type: "string", default: "../asset-pipeline/third-party-track.json" },
+    "third-party-root": { type: "string", default: "../../.cache/third-party" },
     lods: { type: "string", default: ALL_LODS.join(",") },
   },
 });
@@ -95,7 +98,30 @@ function referenceOf(file: string): string {
 }
 
 const lods = ALL_LODS.filter((lod) => values.lods.split(",").includes(lod));
+const ThirdPartyTrack = v.object({
+  sources: v.array(v.object({ id: v.string(), namespace: v.string() })),
+});
+
+async function withThirdPartyFiles(files: Map<string, string>): Promise<ReadonlyArray<string>> {
+  const path = values["third-party"];
+  const { sources } = decodedOrThrow(
+    decode(ThirdPartyTrack, JSON.parse(await readFile(path, "utf8"))),
+    path,
+  );
+  const vendorFiles: string[] = [];
+  for (const { id, namespace } of sources) {
+    for (const [file, text] of await libraryFiles(join(values["third-party-root"], namespace))) {
+      if (files.has(file))
+        throw new Error(`${id}: ${file} would shadow the LDraw file of the same name`);
+      files.set(file, text);
+      vendorFiles.push(file);
+    }
+  }
+  return vendorFiles.toSorted();
+}
+
 const files = await libraryFiles(values.ldraw);
+const thirdPartyFiles = await withThirdPartyFiles(files);
 let total = 0;
 let identical = 0;
 for (const lod of lods) {
@@ -128,7 +154,7 @@ for (const lod of lods) {
       {
         lod,
         studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-        unofficialAllowlist: manifest.compiler.unofficialAllowlist,
+        unofficialAllowlist: [...manifest.compiler.unofficialAllowlist, ...thirdPartyFiles],
         connectors: {
           primitives: manifest.compiler.primitives ?? null,
           sectionVocabulary: { sizes, lengths },
