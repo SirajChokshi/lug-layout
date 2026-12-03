@@ -49,6 +49,7 @@ export interface StoredSheetSets {
 
 export interface ISheetSets {
   showWorld(store: SheetSetStore | null): void;
+  stored(): StoredSheetSets;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
   update(planId: string, setId: string, patch: SheetSetPatch): void;
@@ -284,7 +285,7 @@ export class SheetSets implements ISheetSets {
     );
   }
 
-  private record(): StoredSheetSets {
+  stored(): StoredSheetSets {
     return {
       version: STORED_VERSION,
       plans: Object.fromEntries(
@@ -356,7 +357,7 @@ export class SheetSets implements ISheetSets {
 
   private changed(): void {
     this.told();
-    this.store?.save(this.record());
+    this.store?.save(this.stored());
   }
 
   private told(): void {

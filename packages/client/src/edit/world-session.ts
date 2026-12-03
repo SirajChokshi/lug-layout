@@ -459,7 +459,7 @@ export class WorldSession implements IWorldSession {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
-    @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld">,
+    @inject(SHEET_SETS) private readonly sheetSets: Pick<ISheetSets, "showWorld" | "stored">,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
@@ -1009,7 +1009,14 @@ export class WorldSession implements IWorldSession {
     for (const file of this.loadedImports(shards, contents.consists)) {
       await this.repository.putImportedFile(this.libraryImport(file));
     }
-    return this.repository.restore(id, this.header(current), shards, noteShards(contents.notes));
+    const summary = await this.repository.restore(
+      id,
+      this.header(current),
+      shards,
+      noteShards(contents.notes),
+    );
+    await this.storeSheetSets(id, this.sheetSets.stored());
+    return summary;
   }
 
   private libraryImport(file: ImportedFile): LibraryImport {

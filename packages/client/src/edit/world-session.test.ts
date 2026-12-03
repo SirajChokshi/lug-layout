@@ -43,6 +43,7 @@ import {
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
+  worldDatabaseName,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,
@@ -507,6 +508,14 @@ async function sessionWithHeldSheetSets() {
   return { session, repository, sheetSets: container.get(SHEET_SETS) };
 }
 
+function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
 describe("print sheet sets", () => {
   it("count as unsaved work while a write is in flight, and not once it settles", async () => {
     const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
@@ -547,6 +556,32 @@ describe("print sheet sets", () => {
     expect(await repository.sheetSets("world-1")).toMatchObject({
       plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
     });
+  });
+
+  it("are stored again with a world the browser cleared and this tab saves again, so a reload with no sheet-set change still has them", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb(factory);
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const reloaded = await sessionOnIndexedDb(factory);
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect(reloaded.session.view().world?.id).toBe(id);
+    expect(names).toContain("Yard sheet");
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
   });
 });
 
@@ -619,12 +654,12 @@ describe("camera saving", () => {
   });
 });
 
-async function sessionOnIndexedDb() {
+async function sessionOnIndexedDb(factory = new IDBFactory()) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
-  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(INDEXED_DB).toConstantValue(factory);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const session = container.get(WORLD_SESSION);
