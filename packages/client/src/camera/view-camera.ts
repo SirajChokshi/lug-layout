@@ -30,6 +30,7 @@ const CORNER_SIDES = [-1, -1, 1, -1, 1, 1, -1, 1] as const;
 const CORNER_FLOATS = CORNER_SIDES.length;
 export const FOOTPRINT_FLOATS = CORNER_FLOATS + 2;
 const FOOTPRINT_KEY_FLOATS = 13;
+const REACH_KEY_FLOATS = 9;
 const SENT_VIEW_FLOATS = 8;
 const BOX_CORNERS = 8;
 
@@ -86,6 +87,8 @@ export class ViewCamera {
   private readonly to = new Pose();
   private readonly orbitAngles = new Pose();
   private readonly reach = new Pose();
+  private readonly reachKey = new Float64Array(REACH_KEY_FLOATS).fill(Number.NaN);
+  private reachLayout: WorldBox | null = null;
   private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
   private orthographic = false;
@@ -256,6 +259,7 @@ export class ViewCamera {
   }
 
   limitZoomOut(layout: WorldBox): void {
+    if (!this.reachMoved(layout)) return;
     this.reach.copy(this.pose);
     this.framePose(layout, this.mode, this.reach);
     this.farthestLdu = Math.min(this.reach.distance * ZOOM_OUT_FIT_FACTOR, MAX_DISTANCE_LDU);
@@ -618,6 +622,22 @@ export class ViewCamera {
       this.lastFootprint[point + 1] = out[point + 1] ?? 0;
     }
     return true;
+  }
+
+  private reachMoved(layout: WorldBox): boolean {
+    const key = this.reachKey;
+    const { pose } = this;
+    let moved = layout !== this.reachLayout;
+    this.reachLayout = layout;
+    moved = this.keep(key, 0, this.mode === "plan" ? 1 : 0) || moved;
+    moved = this.keep(key, 1, pose.yaw) || moved;
+    moved = this.keep(key, 2, pose.pitch) || moved;
+    moved = this.keep(key, 3, this.widthPx) || moved;
+    moved = this.keep(key, 4, this.heightPx) || moved;
+    moved = this.keep(key, 5, this.safeLeftPx) || moved;
+    moved = this.keep(key, 6, this.safeTopPx) || moved;
+    moved = this.keep(key, 7, this.safeRightPx) || moved;
+    return this.keep(key, 8, this.safeBottomPx) || moved;
   }
 
   private footprintMoved(): boolean {

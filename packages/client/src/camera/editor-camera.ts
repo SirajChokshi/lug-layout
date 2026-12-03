@@ -1,11 +1,16 @@
 import { roomRect, type LduRect } from "@brr/domain";
-import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } from "@brr/render";
+import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
+import {
+  ViewCamera,
+  type CameraTarget,
+  type GroundDirection,
+  type ViewMode,
+} from "./view-camera.ts";
 
 export { FOOTPRINT_FLOATS } from "./view-camera.ts";
 
@@ -140,9 +145,12 @@ export class EditorCamera implements IEditorCamera {
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
   private fitsPlan = false;
+  private zoomOutLayout: WorldBox = HOME_BOX;
+  private zoomOutPlansVersion = Number.NaN;
+  private zoomOutFitsPlan = false;
 
   constructor(
-    @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
+    @inject(SCENE_BACKEND) private readonly backend: CameraTarget,
     @inject(PLAN_SERVICE) private readonly plans: IPlanService,
   ) {}
 
@@ -247,7 +255,13 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private limitZoomOut(): void {
-    this.view.limitZoomOut(atLeastHomeSized(fitAllBox(this.plans, this.fitsPlan)));
+    const plansVersion = this.plans.version();
+    if (plansVersion !== this.zoomOutPlansVersion || this.fitsPlan !== this.zoomOutFitsPlan) {
+      this.zoomOutLayout = atLeastHomeSized(fitAllBox(this.plans, this.fitsPlan));
+      this.zoomOutPlansVersion = plansVersion;
+      this.zoomOutFitsPlan = this.fitsPlan;
+    }
+    this.view.limitZoomOut(this.zoomOutLayout);
   }
 
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void {
