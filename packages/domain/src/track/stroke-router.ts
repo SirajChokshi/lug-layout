@@ -130,6 +130,7 @@ export class StrokeRouter {
     stroke: StrokePath,
     site: StrokeSite,
     goal: StrokeGoal | null = null,
+    fromArcLdu = 0,
   ): FollowedRun {
     const { outlines, coefficients, next, stepLdu, chosenFrames, chosenProgress } = this;
     const { clearance } = site;
@@ -142,10 +143,10 @@ export class StrokeRouter {
     let heading = start.heading;
     let x = originX;
     let z = originZ;
-    let progress = this.progressOf(stroke, x, z, 0);
+    let progress = this.progressOf(stroke, x, z, fromArcLdu);
     let count = 0;
     chosenProgress[0] = progress;
-    let laidLdu = 0;
+    let laidLdu = Math.min(fromArcLdu, stroke.length);
     let blocked: TrackMove | null = null;
     let blocker = NO_OBSTACLE;
     let joined = false;
