@@ -329,10 +329,6 @@ function overlapOn(a: LduRect, b: LduRect, axis: Axis): number {
   return Math.max(0, Math.min(aTo, bTo) - Math.max(aFrom, bFrom));
 }
 
-function overlapArea(a: LduRect, b: LduRect): number {
-  return overlapOn(a, b, "x") * overlapOn(a, b, "z");
-}
-
 function heldBack(
   rect: LduRect,
   axis: Axis,
@@ -355,10 +351,14 @@ function heldBack(
   return held.maxZ > held.minZ ? held : null;
 }
 
+function deepens(rect: LduRect, from: LduRect, blocker: LduRect, axis: Axis): boolean {
+  return overlapOn(rect, blocker, axis) > overlapOn(from, blocker, axis);
+}
+
 function worsens(rect: LduRect, from: LduRect, blocker: LduRect): boolean {
-  return overlaps(from, blocker)
-    ? overlapArea(rect, blocker) > overlapArea(from, blocker)
-    : overlaps(rect, blocker);
+  if (!overlaps(rect, blocker)) return false;
+  if (!overlaps(from, blocker)) return true;
+  return deepens(rect, from, blocker, "x") || deepens(rect, from, blocker, "z");
 }
 
 function escapes(rect: LduRect, from: LduRect, growth: Growth, blocker: LduRect): LduRect[] {
