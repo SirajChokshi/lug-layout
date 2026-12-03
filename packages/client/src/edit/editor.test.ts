@@ -3112,6 +3112,173 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
   });
 }, 480_000);
 
+const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
+const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
+const MY_GANTRY_YARD = "my-gantry-yard.mpd";
+const MY_FIGURE = "my-figure.ldr";
+
+function myFigure(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+      "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
+      "1 1 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
+      "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
+      "1 14 0 -96 0 1 0 0 0 1 0 0 0 1 3626b.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+function myGantryYard(): Uint8Array {
+  const legs = [-60, 60].flatMap((x) =>
+    [-24, -48, -72].map((y) => `1 4 ${x} ${y} 0 1 0 0 0 1 0 0 0 1 3003.dat`),
+  );
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_GANTRY_YARD}`,
+      "0 !LDRAW_ORG Model",
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 yard.ldr",
+      "1 14 0 0 0 1 0 0 0 1 0 0 0 1 gantry.ldr",
+      "0 FILE yard.ldr",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3035.dat",
+      "0 FILE gantry.ldr",
+      ...legs,
+      "1 14 0 -80 0 1 0 0 0 1 0 0 0 1 3034.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+function startSeatingEditor(repository: IWorldRepository, models: ReadonlyArray<string> = []) {
+  return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  });
+}
+
+async function placedSet(fileName: string, bytes: Uint8Array, models: ReadonlyArray<string> = []) {
+  const started = await startSeatingEditor(new MemoryRepository(), models);
+  const { editor, backend } = started;
+  const item = await importUserFile(editor, fileName, bytes);
+  const place = settledPlacer(editor, backend);
+  await place(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${fileName} wasn't placed`);
+  const onSet = [-300, -100, -20, 20, 100, 300]
+    .flatMap((dx) =>
+      [-300, -100, 0, 100, 300].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+    )
+    .find((point) => {
+      clickGround(editor, backend, point.x, point.z);
+      return editor.snapshot().selection !== null;
+    });
+  if (!onSet) throw new Error(`no point selects ${fileName}`);
+  const pieceOfSet = (label: string) => {
+    editor.chooseItem(null);
+    clickGround(editor, backend, onSet.x, onSet.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, onSet.x, onSet.z);
+    }
+    const set = editor.snapshot().selection?.primary;
+    const node =
+      set?.kind === "model"
+        ? set.assembly?.children.find((child) => child.label === label)?.node
+        : undefined;
+    if (node === undefined) throw new Error(`${fileName} has no piece ${label}`);
+    editor.selectInAssembly(node);
+  };
+  return { ...started, item, place, pieceOfSet };
+}
+
+async function levelCrossingWithACaboose() {
+  const crossing = await placedSet(
+    LEVEL_CROSSING,
+    new Uint8Array(await readFile(new URL(LEVEL_CROSSING, PINNED_OMR_FILES))),
+    [CABOOSE.slice(4)],
+  );
+  const { editor, catalog, place } = crossing;
+  await loadCatalogItem(catalog, CABOOSE);
+  for (const route of editor.trackRoutes()) {
+    const along = halfway(route);
+    await place(CABOOSE, along.x, along.z);
+    if (editor.snapshot().trains.length > 0) break;
+  }
+  editor.chooseItem(null);
+  const [standing] = editor.snapshot().trains;
+  if (!standing?.onRails) throw new Error(`no train stands on ${LEVEL_CROSSING}'s track`);
+  const train = (await catalog.load(catalog.itemRefId(CABOOSE) ?? -1)).label;
+  return { ...crossing, train };
+}
+
+function worldOf(editor: IEditor) {
+  return {
+    placed: placedRefs(editor),
+    trains: trainsOf(editor),
+    undo: editor.snapshot().history.undoLabel,
+  };
+}
+
+async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
+  editor.deleteSelection(0);
+  await vi.waitFor(() => expect(editor.snapshot().takingOut).toBeNull(), { timeout: 120_000 });
+  return editor.snapshot().selectionRefusal;
+}
+
+describe("a piece that something else depends on stays in its set", () => {
+  it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
+    const { editor, pieceOfSet, train } = await levelCrossingWithACaboose();
+    const before = worldOf(editor);
+    pieceOfSet("Worker");
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      world: worldOf(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: `Can't take it out. Worker (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`,
+      world: before,
+    });
+  }, 480_000);
+
+  it("refuses to delete the piece that carries a placed 7936-1's own track while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
+    const { editor, pieceOfSet, train } = await levelCrossingWithACaboose();
+    const before = worldOf(editor);
+    pieceOfSet("Track");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    expect({ refusal, world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. Track (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`,
+      world: before,
+    });
+  }, 480_000);
+
+  it("refuses to delete the gantry piece of a user's own yard while the user's own figure stands on it, naming the figure, and leaves the world as it was", async () => {
+    const { editor, place, pieceOfSet } = await placedSet(MY_GANTRY_YARD, myGantryYard());
+    const figure = await importUserFile(editor, MY_FIGURE, myFigure());
+    const onBeam = await place(figure, 0, 0);
+    editor.chooseItem(null);
+    const before = worldOf(editor);
+    pieceOfSet("Gantry");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    expect(onBeam).toMatchObject({ placements: 2, reason: null });
+    expect(before.placed.find(({ ref }) => ref === figure)?.yPlates).toBeGreaterThan(1);
+    expect({ refusal, world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. Gantry (${MY_GANTRY_YARD}): ${MY_FIGURE} rests on it, so deleting it would leave ${MY_FIGURE} floating. Delete ${MY_FIGURE} first, or select it too.`,
+      world: before,
+    });
+  }, 480_000);
+});
+
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
     const factory = new IDBFactory();
