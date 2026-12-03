@@ -3,6 +3,7 @@ export { storageModule } from "./storage.module.ts";
 export {
   ASSET_CACHE,
   ASSET_CACHE_BUDGET,
+  IMPORT_COMPACTOR,
   INDEXED_DB,
   OWNED_PARTS_REPOSITORY,
   PERSISTENT_STORAGE,
@@ -10,6 +11,7 @@ export {
   WORLD_REPOSITORY,
 } from "./tokens.ts";
 export type { IAssetCache } from "./asset-cache.ts";
+export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
@@ -19,6 +21,7 @@ export {
   WORLD_DATABASE_PREFIX,
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
+  WorldNotStored,
   type IWorldRepository,
   type LibraryImport,
   type ShardFile,
