@@ -164,9 +164,9 @@ export interface TrackClickRefusal {
 export type LayOrigin =
   | {
       readonly kind: "drag";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly goal: Pose16 | null;
       readonly end: Pose16 | null;
-      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
@@ -843,9 +843,9 @@ export class TrackEditSession implements ITrackEditSession {
           sample: { item: trackToolId(track.activeSystem), rot: 0, x: latticeX, z: latticeZ },
           origin: {
             kind: "drag",
+            mismatched: outcome.mismatched,
             goal: outcome.goal,
             end: outcome.end,
-            mismatched: outcome.mismatched,
             firstLaid,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
@@ -1094,9 +1094,9 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
+    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
-    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
     switch (origin.kind) {
       case "drag":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";

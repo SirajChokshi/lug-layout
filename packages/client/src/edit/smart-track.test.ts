@@ -71,9 +71,9 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
+let railHeads: RailHeadSource;
 let bundle: PartBundle;
 let loader: IPartBundleLoader;
-let railHeads: RailHeadSource;
 
 beforeAll(async () => {
   const container = new Container();
