@@ -10,6 +10,7 @@ import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
+import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
 import { builderName } from "./builder-name.ts";
 import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
@@ -23,7 +24,8 @@ type PhrasedCode =
   | TrackReasonCode
   | RailReasonCode
   | RoadReasonCode
-  | StudioReasonCode;
+  | StudioReasonCode
+  | WorldFileReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -195,6 +197,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [WORLD_FILE_REASON.empty]: "the file is empty",
+  [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
+  [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
+  [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [REASON.unsavedEdits]: ({ subjects, detail }) =>
+    `"${subjects[0]?.name ?? SOMETHING}" has edits that aren't saved yet${detail === undefined ? "" : ` (saving failed: ${detail})`}`,
+  [REASON.importsNotStored]: ({ detail }) =>
+    `its model files couldn't be stored on this device${detail === undefined ? "" : ` (${detail})`}, so it can't reopen with them after a reload`,
 };
 
 function sectionName(subject: Subject | undefined): string {
@@ -237,6 +247,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.exportAsLdraw]: () =>
     "export it from Studio as LDraw (.mpd) to import its submodels as a layout",
   [REMEDY.tryAgain]: () => "try again",
+  [REMEDY.retrySave]: () => "retry the save",
+  [REMEDY.exportWorld]: () => "export the world to keep a copy",
 };
 
 function isPhrased(code: string): code is PhrasedCode {

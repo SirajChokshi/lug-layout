@@ -102,11 +102,15 @@ export const REASON = {
   studioLayout: "lug:studio-layout",
   libraryUnanswered: "lug:library-unanswered",
   layoutOffPlates: "lug:layout-off-plates",
+  unsavedEdits: "lug:unsaved-edits",
+  importsNotStored: "lug:imports-not-stored",
 } as const;
 
 export const REMEDY = {
   exportAsLdraw: "lug:export-as-ldraw",
   tryAgain: "lug:try-again",
+  retrySave: "lug:retry-save",
+  exportWorld: "lug:export-world",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

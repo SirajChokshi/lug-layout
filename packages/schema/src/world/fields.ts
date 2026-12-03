@@ -10,6 +10,7 @@ import {
 } from "@brr/math";
 import * as v from "valibot";
 import { decodeZeta16, encodeZeta16 } from "../bundle/index.ts";
+import { WORLD_FILE_REASON } from "./file-reasons.ts";
 import { decode, type Decoded, type Issue } from "../decode/index.ts";
 
 export const WORLD_FORMAT = "brr.world";
@@ -336,7 +337,12 @@ export function parseJsonText(text: string, path: string): Decoded<unknown> {
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (error) {
-    return { ok: false, issues: [{ path, message: `is not JSON (${String(error)})` }] };
+    return {
+      ok: false,
+      issues: [
+        { path, message: `is not JSON (${String(error)})`, code: WORLD_FILE_REASON.damaged },
+      ],
+    };
   }
 }
 

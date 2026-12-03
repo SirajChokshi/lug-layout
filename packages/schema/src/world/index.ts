@@ -1,4 +1,9 @@
 export {
+  WORLD_FILE_REASON,
+  issuesReason,
+  type WorldFileReasonCode,
+} from "./file-reasons.ts";
+export {
   CREDITS_FILE,
   CatalogRef,
   Count,

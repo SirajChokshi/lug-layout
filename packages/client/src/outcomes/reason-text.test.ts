@@ -4,6 +4,7 @@ import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
+import { WORLD_FILE_REASON } from "@brr/schema/world";
 import { REASON, REMEDY } from "./outcome-codes.ts";
 import {
   heldSubject,
@@ -147,6 +148,28 @@ it.each<[Reason, string]>([
       remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
     }),
     "the part library didn't answer for 3001.dat · try again",
+  ],
+  [
+    reason(WORLD_FILE_REASON.incomplete, [], { remedies: copyAgain }),
+    "the file is incomplete: it was cut short · download or copy it again",
+  ],
+  [reason(WORLD_FILE_REASON.notSaved), "it isn't a file Brick Railroad saved"],
+  [
+    reason(WORLD_FILE_REASON.damaged, [], {
+      detail: "shards/-1_-1.json: fails its CRC-32 or size check",
+      remedies: copyAgain,
+    }),
+    "the file is damaged · download or copy it again",
+  ],
+  [
+    reason(REASON.unsavedEdits, [{ kind: "lug:world", id: "w1", name: "World 1" }], {
+      detail: "QuotaExceededError",
+      remedies: [
+        { code: REMEDY.retrySave, subjects: [] },
+        { code: REMEDY.exportWorld, subjects: [] },
+      ],
+    }),
+    '"World 1" has edits that aren\'t saved yet (saving failed: QuotaExceededError) · retry the save or export the world to keep a copy',
   ],
 ])("says what was wrong with a file, and what to do, for %j", (said, line) => {
   expect(reasonText(said)).toBe(line);
