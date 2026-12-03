@@ -14,6 +14,7 @@ export type {
   GhostTone,
   GhostVerdict,
   GraphicsApi,
+  GroundRect,
   GroundSettings,
   GuideKind,
   GuideSegment,
@@ -44,7 +45,6 @@ export {
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
   GHOST_PART_HIDDEN,
-  MARKER_COLORS,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -69,3 +69,4 @@ export {
 } from "./plan-scene.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";
+export { MARKER_COLORS } from "./three/cue-styles.ts";

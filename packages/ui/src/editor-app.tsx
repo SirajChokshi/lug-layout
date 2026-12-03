@@ -34,9 +34,10 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { CanvasKey } from "./canvas-key.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
@@ -185,6 +186,10 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
   );
 }
 
+function revealFocused(event: FocusEvent<HTMLElement>): void {
+  event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function EditorApp({
   editor,
   camera,
@@ -305,6 +310,7 @@ export function EditorApp({
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
       <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
+      <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -316,7 +322,7 @@ export function EditorApp({
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
         </header>
-        <div className="toolstrip">
+        <div className="toolstrip" onFocus={revealFocused}>
           <PlacementToolbar
             editor={editor}
             snapshot={snapshot}

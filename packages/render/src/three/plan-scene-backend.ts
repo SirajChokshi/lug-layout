@@ -25,6 +25,7 @@ import {
   mix,
   positionGeometry,
   round,
+  select,
   sin,
   smoothstep,
   texture,
@@ -48,13 +49,18 @@ import {
   GHOST_PART_HIDDEN,
   GHOST_PART_PLAIN,
   INSTANCE_MATRIX_FLOATS,
-  MARKER_COLORS,
   type ChunkInstances,
   type EdgeMarker,
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
+import {
+  EDGE_STROKES,
+  MARKER_COLORS,
+  STROKE_RHYTHMS,
+  STROKE_SHOWN_THRESHOLD,
+} from "./cue-styles.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
@@ -64,6 +70,7 @@ import {
   studBasisIndexOf,
   type InstancePage,
 } from "./instance-page.ts";
+import { strokeShown } from "./overlay-slots.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -208,21 +215,25 @@ function dotMaterial(): MeshBasicNodeMaterial {
 }
 
 function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMaterial {
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide });
+  const material = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    alphaTest: STROKE_SHOWN_THRESHOLD,
+  });
   const corner = positionGeometry.xz;
   const box = attribute("markerBox", "vec4");
   const color = attribute("markerColor", "vec4");
+  const rhythm = attribute("markerRhythm", "vec4");
   const leastHalf = lduPerPx.mul(LEAST_MARKER_PX / 2);
   const halfX = max(box.z.sub(box.x).mul(0.5), leastHalf);
   const halfZ = max(box.w.sub(box.y).mul(0.5), leastHalf);
   const centreX = box.x.add(box.z).mul(0.5);
   const centreZ = box.y.add(box.w).mul(0.5);
-  material.positionNode = vec3(
-    centreX.add(corner.x.mul(2).sub(1).mul(halfX)),
-    color.w,
-    centreZ.add(corner.y.mul(2).sub(1).mul(halfZ)),
-  );
+  const x = centreX.add(corner.x.mul(2).sub(1).mul(halfX));
+  const z = centreZ.add(corner.y.mul(2).sub(1).mul(halfZ));
+  material.positionNode = vec3(x, color.w, z);
   material.colorNode = varying(color.rgb);
+  const lengthwise = select(box.z.sub(box.x).greaterThanEqual(box.w.sub(box.y)), x, z);
+  material.opacityNode = strokeShown(varying(lengthwise), varying(rhythm.xy));
   return material;
 }
 
@@ -404,6 +415,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const anchorZ = chunkOf(first.box.minZ) * CHUNK_LDU;
     const box = new Float32Array(markers.length * VEC4);
     const color = new Float32Array(markers.length * VEC4);
+    const rhythm = new Float32Array(markers.length * VEC4);
     const bounds = new Bounds();
     markers.forEach((marker, m) => {
       const o = m * VEC4;
@@ -416,10 +428,17 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       color[o + 1] = this.dotColor.g;
       color[o + 2] = this.dotColor.b;
       color[o + 3] = marker.box.maxY;
+      const stroke = STROKE_RHYTHMS[EDGE_STROKES[marker.kind]];
+      rhythm[o] = stroke.periodLdu;
+      rhythm[o + 1] = stroke.onLdu;
       bounds.add(box[o] ?? 0, marker.box.maxY, box[o + 1] ?? 0);
       bounds.add(box[o + 2] ?? 0, marker.box.maxY, box[o + 3] ?? 0);
     });
-    const geometry = instancedQuad(markers.length, { markerBox: box, markerColor: color });
+    const geometry = instancedQuad(markers.length, {
+      markerBox: box,
+      markerColor: color,
+      markerRhythm: rhythm,
+    });
     bounds.sphereOf(geometry);
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
