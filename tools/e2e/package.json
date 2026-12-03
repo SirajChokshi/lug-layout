@@ -10,6 +10,7 @@
     "measure-startup": "node src/measure-startup.ts",
     "measure-layout": "node src/measure-layout.ts",
     "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
     "compiler-parity": "node --experimental-transform-types --no-warnings src/compiler-parity.ts",
     "library-bake-parity": "node --experimental-transform-types --no-warnings src/library-bake-parity.ts",
     "glyph-parity": "node --experimental-transform-types --no-warnings src/glyph-parity.ts",

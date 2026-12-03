@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import type { ModulePair } from "./generator.ts";
 import { importThroughWorkerPath, type ImportOutcome } from "./import-path.ts";
+import { namesMils } from "./mils-words.ts";
 import { scenarioProblems } from "./pair-scenario.ts";
 
 export interface Criterion {
@@ -34,7 +35,6 @@ export interface AcceptanceInputs {
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", ".turbo", "coverage"]);
 const NO_MILS_RULE = "brr/no-mils";
 const OXLINT_CONFIG = ".oxlintrc.json";
-const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
 const ANY_DIRECTORY = "**";
 const FILE_HEADER = /^0 FILE /gmu;
 const PLACED_CRITERIA_NOTE =
@@ -90,10 +90,6 @@ function importedCleanly(outcome: ImportOutcome): ImportResult | null {
 interface LintOverride {
   readonly files: ReadonlyArray<string>;
   readonly rules: Readonly<Record<string, unknown>>;
-}
-
-function namesMils(text: string): boolean {
-  return (text.match(WORD) ?? []).some((word) => word.toLowerCase() === "mils");
 }
 
 function globPattern(glob: string): RegExp {

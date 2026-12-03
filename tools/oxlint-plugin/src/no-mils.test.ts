@@ -16,6 +16,11 @@ new RuleTester().run("no-mils", noMils, {
     { code: 'export const join = "module join";', filename: "a.ts" },
     { code: "export const similar = smile + emile;", filename: "a.ts" },
     { code: "export const plural = /families|similar|millis/u;", filename: "a.ts" },
+    { code: String.raw`export const plural = /\bfamilies\b/;`, filename: "a.ts" },
+    {
+      code: String.raw`export const source = new RegExp("\\bsimilar\\b", "u");`,
+      filename: "a.ts",
+    },
   ],
   invalid: [
     {
@@ -37,6 +42,15 @@ new RuleTester().run("no-mils", noMils, {
       errors: flagged(1),
     },
     { code: "export const MODULE = /\\bMILS\\b/;", filename: "a.ts", errors: flagged(1) },
+    { code: String.raw`export const word = /\bmils\b/i;`, filename: "a.ts", errors: flagged(1) },
+    { code: String.raw`export const spaced = /\smils/;`, filename: "a.ts", errors: flagged(1) },
+    {
+      code: String.raw`export const source = new RegExp("\\bmils\\b", "iu");`,
+      filename: "a.ts",
+      errors: flagged(1),
+    },
+    { code: String.raw`export const line = "\nmils";`, filename: "a.ts", errors: flagged(1) },
+    { code: String.raw`export const escaped = "\smils";`, filename: "a.ts", errors: flagged(1) },
     {
       code: "export class Module { #milsWidth = 32; get width(): number { return this.#milsWidth; } }",
       filename: "a.ts",
