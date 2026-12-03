@@ -170,6 +170,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemRefId(itemId: string): number | null;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
+  movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
   warmImports(): void;
@@ -394,6 +395,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     undrawnParts: [],
   };
   private slots: CatalogSlot[] = [];
+  private movedRefs: ReadonlyMap<string, string> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
@@ -454,6 +456,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       detailed: { parts: palette.parts, studPrimitives },
       colorsSrgb: colors.toSrgb(),
       colorsAlpha: colors.toAlpha(),
+      colorsEdgeSrgb: colors.toEdgeSrgb(),
       ldrawColors: ldrawColors(colorSource),
     });
     this.installedColors = colors.size;
@@ -525,6 +528,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.trainRefIds = trains;
     this.slots = slots;
+    this.movedRefs = new Map(
+      index.catalogParts.flatMap((part) => (part.movedFrom ?? []).map((old) => [old, part.id])),
+    );
     this.placeablesByRefId = placeables;
     return skipped;
   }
@@ -574,6 +580,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   resolveRef(ref: string, color: number): PlacementTarget | null {
+    return this.slotTarget(ref, color) ?? this.slotTarget(this.movedRef(ref), color);
+  }
+
+  movedRef(ref: string): string | null {
+    if (this.slots.some((slot) => slot.group === ref)) return null;
+    return this.movedRefs.get(ref) ?? null;
+  }
+
+  private slotTarget(ref: string | null, color: number): PlacementTarget | null {
     const refId = this.slots.findIndex((slot) => slot.group === ref && slot.worldColor === color);
     const slot = this.slots[refId];
     return slot ? { refId, colorId: slot.worldColor } : null;
@@ -639,7 +654,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toSrgb(), colors.toAlpha());
+    this.backend.setColors(colors.toSrgb(), colors.toAlpha(), colors.toEdgeSrgb());
   }
 
   async itemModel(itemId: string): Promise<CatalogItemModel | null> {
@@ -733,7 +748,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
-    this.importer.warmCompiler(this.lod).catch(() => {
+    this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
   }

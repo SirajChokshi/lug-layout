@@ -15,6 +15,7 @@ import {
   ConnectorPackFile,
   CreditTableFile,
   CrosswalkFile,
+  ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
   ModelFile,
@@ -27,6 +28,8 @@ import {
   type BundleManifest,
   type CatalogPart,
   type ConnectorPacks,
+  type HashedFileRef,
+  type LibraryFilesRef,
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
@@ -209,6 +212,10 @@ export class HttpAssetFetcher implements IAssetFetcher {
   }
 }
 
+function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): LibraryFilesRef | null {
+  return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -221,6 +228,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
+  private readonly elementExistenceFiles = new Map<
+    BundleLod,
+    Promise<ElementExistenceFile | null>
+  >();
   private readonly rollingDiagnosticsFiles = new Map<
     BundleLod,
     Promise<RollingDiagnosticsFile | null>
@@ -334,7 +345,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       this.json(PartShape, `${lod}/${part.shape.file}`),
       this.glyph(lod, part.glyph),
     ]);
-    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
+    return {
+      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
+      ...glyph,
+      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+    };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -499,7 +514,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
-      compilerPath: `${lod}/${manifest.compiler.file}`,
       connectorIndexes: connectorIndexPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
@@ -517,6 +531,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
+      libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
     };
   }
 
@@ -656,16 +671,29 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.cached(this.rollingDiagnosticsFiles, lod, async () => {
       const { rollingDiagnostics } = await this.loadIndex(lod);
       if (rollingDiagnostics === undefined) return null;
-      const path = `${lod}/${rollingDiagnostics.file}`;
-      const bytes = await this.bytes(path, "structural");
-      if ((await sha256Hex(bytes)) !== rollingDiagnostics.sha256) {
-        throw new Error(`${path} differs from the SHA-256 the manifest names`);
-      }
-      return decodedOrThrow(
-        decode(RollingDiagnosticsFile, JSON.parse(new TextDecoder().decode(bytes))),
-        path,
-      );
+      return this.hashedJson(RollingDiagnosticsFile, lod, rollingDiagnostics);
     });
+  }
+
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
+    return this.cached(this.elementExistenceFiles, lod, async () => {
+      const { elementExistence } = await this.loadIndex(lod);
+      if (elementExistence === undefined) return null;
+      return this.hashedJson(ElementExistenceFile, lod, elementExistence);
+    });
+  }
+
+  private async hashedJson<const TSchema extends v.GenericSchema>(
+    schema: TSchema,
+    lod: BundleLod,
+    ref: HashedFileRef,
+  ): Promise<v.InferOutput<TSchema>> {
+    const path = `${lod}/${ref.file}`;
+    const bytes = await this.bytes(path, "structural");
+    if ((await sha256Hex(bytes)) !== ref.sha256) {
+      throw new Error(`${path} differs from the SHA-256 the manifest names`);
+    }
+    return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
   async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {

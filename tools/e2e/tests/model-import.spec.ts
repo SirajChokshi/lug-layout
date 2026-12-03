@@ -4,6 +4,11 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, byPosition } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const APP_COMPILER = /^\/assets\/brick-compile-[\w-]+\.wasm$/u;
+const APP_WASM_MODULE = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
+const BUNDLE_PATH = /^\/bundle\//u;
+const MISSING_BUNDLE_COMPILER = "brick-compile.0000000000000000.wasm";
+const HTTP_NOT_FOUND = 404;
 
 function customModule(): string {
   return [
@@ -16,6 +21,20 @@ function customModule(): string {
     "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
     "1 14 260 -24 290 1 0 0 0 1 0 0 0 1 3700.dat",
     "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "",
+  ].join("\n");
+}
+
+const GLOW_IN_DARK_OPAQUE = 21;
+
+function glowingWall(): string {
+  return [
+    "0 A wall with one brick in a colour LEGO never made it in",
+    "0 Name: my-glowing-wall.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
     "",
   ].join("\n");
 }
@@ -94,6 +113,36 @@ test("a custom model file imported through the UI says so in a toast that goes b
     .toEqual(placed);
 });
 
+test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
+  page,
+}) => {
+  const wasmRequests: string[] = [];
+  await page.context().route("**/*.wasm", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    wasmRequests.push(pathname);
+    if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
+    else await route.continue();
+  });
+  await page.context().route("**/bundle/*/manifest.json", async (route) => {
+    const response = await route.fetch();
+    const manifest: { readonly compiler: object } = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+    });
+  });
+  const file = test.info().outputPath("custom-module.ldr");
+  await writeFile(file, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+
+  expect(imported.status, imported.text).toBe("placeable");
+  expect(wasmRequests.filter((path) => !APP_WASM_MODULE.test(path))).toEqual([]);
+  expect(wasmRequests).toContainEqual(expect.stringMatching(APP_COMPILER));
+});
+
 test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({
   page,
 }) => {
@@ -124,6 +173,33 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
     await expect(stats).toContainText(pipeline);
   }
   await expect(stats).toContainText("custom-module.ldr");
+});
+
+test("a custom model with a brick in a colour it was never produced in is still placed, and its Import report names that part and colour as never produced", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-glowing-wall.ldr");
+  await writeFile(file, glowingWall());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator(
+    '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
+  );
+  await report.locator("summary").click();
+  const row = report.locator('[data-kind="realElements"]');
+
+  await expect(row).toHaveAttribute("data-level", "never-produced");
+  await expect(row.locator('[data-kind="neverProduced"]')).toHaveCount(1);
+  await expect(
+    row.locator(
+      `[data-kind="neverProduced"][data-part="ldraw:3001"][data-color="${GLOW_IN_DARK_OPAQUE}"]`,
+    ),
+  ).toBeVisible();
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({

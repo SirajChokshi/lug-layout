@@ -63,6 +63,9 @@ importers:
       '@brr/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../../packages/engine-wasm
       '@brr/import-worker':
         specifier: workspace:*
         version: link:../../packages/workers/import-worker
@@ -168,6 +171,12 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../config
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../engine-wasm
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -220,6 +229,8 @@ importers:
       vitest:
         specifier: 5.1.0
         version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
+
+  packages/engine-wasm: {}
 
   packages/import:
     dependencies:
@@ -373,7 +384,15 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
 
-  packages/test-fixtures: {}
+  packages/test-fixtures:
+    dependencies:
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../engine-wasm
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
 
   packages/ui:
     dependencies:
@@ -448,6 +467,12 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../../config
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../../engine-wasm
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -531,6 +556,9 @@ importers:
       '@brr/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../../packages/engine-wasm
       '@brr/import':
         specifier: workspace:*
         version: link:../../packages/import
@@ -546,6 +574,9 @@ importers:
       '@brr/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../../packages/test-fixtures
       inversify:
         specifier: 8.3.0
         version: 8.3.0(reflect-metadata@0.2.2)

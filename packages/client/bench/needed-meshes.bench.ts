@@ -209,6 +209,7 @@ backend.setPalette({
   detailed: { parts: palette.parts, studPrimitives: await loader.loadStudPrimitives(LOD) },
   colorsSrgb: colors.toSrgb(),
   colorsAlpha: colors.toAlpha(),
+  colorsEdgeSrgb: colors.toEdgeSrgb(),
   ldrawColors: ldrawColors(colorSource),
 });
 backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);

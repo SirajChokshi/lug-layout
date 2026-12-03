@@ -18,6 +18,8 @@ export {
   PROJECTION_FLOATS,
 } from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
+export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type {
   FarModelSummary,
   IViewerScene,
@@ -95,6 +97,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export type { RealElementsView } from "./edit/real-elements-check.ts";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -160,10 +163,12 @@ export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
+  followedPlanId,
   type IPlanService,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
+  type PlanRenames,
   type PlanRowSegment,
   type TableInput,
   type TableTypeInput,
@@ -271,6 +276,7 @@ export type {
   PlanRegion,
   PlanRuleId,
   PlanTable,
+  SeamTally,
   TableTop,
   TableTurn,
   TableType,

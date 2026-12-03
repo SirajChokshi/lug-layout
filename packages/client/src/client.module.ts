@@ -6,11 +6,14 @@ import {
   CATALOG_API_BASE_URL,
   catalogModule,
   DEFAULT_BUNDLE_MANIFEST_FILE,
+  LINK_PROGRESS,
   LINK_PROGRESS_SHARE,
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
   RetryingAssetFetcher,
 } from "@brr/catalog";
+import { retryingFetch } from "@brr/catalog/asset-retry";
+import { watchedFetch } from "@brr/catalog/link-progress";
 import {
   ConnectionSolver,
   LatticeStudFinder,
@@ -50,6 +53,7 @@ import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
 import { EditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import { LocalStorageSmartTrackStore } from "./edit/smart-track-store.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
@@ -62,6 +66,13 @@ import { WorkerModelImporter } from "./import/worker-model-importer.ts";
 import { LocalStoragePanelLayoutStore, PanelLayoutService } from "./panels/panel-layout.ts";
 import { AnnotationService } from "./notes/annotation-service.ts";
 import { LayerService } from "./layers/layer-service.ts";
+import {
+  EngineModules,
+  NO_ENGINE_MODULES,
+  type EngineModuleSources,
+} from "./engine/engine-modules.ts";
+import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
+import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -113,6 +124,11 @@ import {
   IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
+  ENGINE_MODULE_FETCH,
+  ENGINE_MODULE_SOURCES,
+  ENGINE_MODULES,
+  LAYOUT_KERNEL_INSTALLER,
+  LAYOUT_KERNEL_LOADER,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -137,6 +153,7 @@ import {
   PALETTE_THUMBNAILS,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
+  SMART_TRACK_STORE,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
@@ -224,6 +241,16 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(ENGINE_MODULE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
+  bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
+  bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
+  bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -275,6 +302,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE).to(Palette).inSingletonScope();
   bind(PANEL_LAYOUT_STORE).to(LocalStoragePanelLayoutStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
+  bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
 });
@@ -291,6 +319,7 @@ export interface MainThreadConfig {
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
+  readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
 }
 
@@ -311,6 +340,7 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     bind(LIBRARY_BAKE_BASE_URL).toConstantValue(config.libraryBakeBaseUrl ?? null);
     bind(LIBRARY_CONNECTORS_BASE_URL).toConstantValue(config.libraryConnectorsBaseUrl ?? null);
     bind(SHADOW_LIBRARY_BASE_URL).toConstantValue(config.shadowLibraryBaseUrl ?? null);
+    bind(ENGINE_MODULE_SOURCES).toConstantValue(config.engine ?? NO_ENGINE_MODULES);
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
