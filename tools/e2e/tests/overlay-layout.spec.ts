@@ -5,9 +5,9 @@ const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
 
 const VIEWPORTS = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-  { width: 1440, height: 900 },
+  { width: 1024, height: 768, compact: true },
+  { width: 1280, height: 800, compact: true },
+  { width: 1440, height: 900, compact: false },
 ] as const;
 
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
@@ -22,6 +22,7 @@ const MIN_LIBRARY_LIST_SHARE = 0.5;
 interface Viewport {
   readonly width: number;
   readonly height: number;
+  readonly compact: boolean;
 }
 
 interface OverlayBox {
@@ -250,9 +251,12 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
 
 for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
-    test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
+    test.use({
+      viewport: { width: viewport.width, height: viewport.height },
+      actionTimeout: ACTION_TIMEOUT_MS,
+    });
     for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, and nothing covers the library's own header controls`, async ({
+      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
         page,
       }) => {
         await openEditor(page);
@@ -263,6 +267,12 @@ for (const viewport of VIEWPORTS) {
         const toggle = page.locator('[data-action="toggle-library"]');
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expectOverlaysApart(page, viewport);
+        const sideToggle = page.locator('[data-action="toggle-side-panel"]');
+        await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
+        if (!viewport.compact) return;
+        await sideToggle.click();
+        await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
         await expectOverlaysApart(page, viewport);
       });
     }
