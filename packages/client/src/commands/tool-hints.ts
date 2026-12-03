@@ -28,7 +28,9 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { reasonClause, type ReasonWords } from "../reasons/phrasebook.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
+import { builderName } from "../outcomes/builder-name.ts";
+import { TRACK_REASON } from "../edit/track-reasons.ts";
 import type {
   TrackChoicePiece,
   TrackChoiceView,
@@ -179,18 +181,14 @@ function replacedText(replaces: number, newOpenEnds: number): string {
   return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
 }
 
-function blockedJoinText(block: TrackBlock | null, words: ReasonWords): string {
-  return block === null ? "join blocked" : `the join ${reasonClause(block, words)}`;
+function blockedJoinText(block: TrackBlock | null): string {
+  return block === null ? "join blocked" : `the join ${reasonText(block)}`;
 }
 
-function withheldJoinText(
-  withheld: JoinWithheld,
-  block: TrackBlock | null,
-  words: ReasonWords,
-): string {
+function withheldJoinText(withheld: JoinWithheld, block: TrackBlock | null): string {
   switch (withheld) {
     case "unsupported":
-      return blockedJoinText(block, words);
+      return blockedJoinText(block);
     case "pending":
       return "studs still checking";
     default: {
@@ -200,16 +198,12 @@ function withheldJoinText(
   }
 }
 
-function unsupportedText(
-  { pieces: count, block }: TrackUnsupportedView,
-  words: ReasonWords,
-): string {
+function unsupportedText({ pieces: count, block }: TrackUnsupportedView): string {
   const on =
-    block?.code === "track.runs-into-model" || block?.code === "track.on-studless-top"
-      ? block.blockers[0]
+    block?.code === TRACK_REASON.runsInto || block?.code === TRACK_REASON.onStudlessTop
+      ? block.subjects[0]?.name
       : undefined;
-  const name = on ? words.nameOf(on)?.name : undefined;
-  return `${pieces(count)} unsupported${name === undefined ? "" : ` on ${name}`}`;
+  return `${pieces(count)} unsupported${on === undefined ? "" : ` on ${builderName(on)}`}`;
 }
 
 export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClearanceView): string {
@@ -237,11 +231,7 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function dragView(
-  drag: TrackDragView,
-  overhangs: number,
-  words: ReasonWords,
-): Omit<HintView, "hints"> {
+function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
   switch (drag.closure) {
@@ -250,20 +240,18 @@ function dragView(
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
-      if (drag.withheld) {
-        return withheldDragView(drag, drag.withheld, title, refused, overhangs, words);
-      }
-      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked, words) };
+      if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, overhangs);
+      return { tone: "warn", title: refused, detail: blockedJoinText(drag.blocked) };
     case "limit":
       return { tone: "warn", title: refused, detail: SEARCH_TIMED_OUT };
     case "too-steep":
       return { tone: "warn", title: refused, detail: TOO_STEEP };
     case "pending":
-      return withheldDragView(drag, "pending", title, refused, overhangs, words);
+      return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
         return withOverhangs(
-          { tone: "warn", title, detail: `stops short: ${reasonClause(drag.blocked, words)}` },
+          { tone: "warn", title, detail: `stops short: ${reasonText(drag.blocked)}` },
           overhangs,
         );
       }
@@ -281,21 +269,20 @@ function withheldDragView(
   title: string,
   refused: string,
   overhangs: number,
-  words: ReasonWords,
 ): Omit<HintView, "hints"> {
-  const reason = withheldJoinText(withheld, drag.blocked, words);
+  const reason = withheldJoinText(withheld, drag.blocked);
   return drag.pieces === 0
     ? { tone: "warn", title: refused, detail: reason }
     : withOverhangs({ tone: "warn", title, detail: `${reason}; end left open` }, overhangs);
 }
 
-function releaseView(track: TrackView, words: ReasonWords): Omit<HintView, "hints"> | null {
+function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
     case "refused-impossible":
       return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
     case "refused-blocked":
-      return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block, words) };
+      return { tone: "warn", title: "Nothing laid", detail: blockedJoinText(block) };
     case "refused-limit":
       return { tone: "warn", title: "Nothing laid", detail: SEARCH_TIMED_OUT };
     case "refused-too-steep":
@@ -307,7 +294,7 @@ function releaseView(track: TrackView, words: ReasonWords): Omit<HintView, "hint
     case "laid":
     case "joined":
     case null:
-      return laidView(track, block, words);
+      return laidView(track, block);
     case "switch-straight":
     case "switch-branching":
       return null;
@@ -318,16 +305,12 @@ function releaseView(track: TrackView, words: ReasonWords): Omit<HintView, "hint
   }
 }
 
-function joinRefusalText(
-  refusal: TrackRefusal,
-  blocked: TrackBlock | null,
-  words: ReasonWords,
-): string {
+function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlock | null): string {
   switch (refusal) {
     case "impossible":
       return NO_EXACT_JOIN;
     case "blocked":
-      return blockedJoinText(blocked, words);
+      return blockedJoinText(blocked);
     case "limit":
       return SEARCH_TIMED_OUT;
     case "too-steep":
@@ -341,9 +324,9 @@ function joinRefusalText(
   }
 }
 
-export function unjoinedText(unjoined: UnjoinedEndView, words: ReasonWords): string {
+export function unjoinedText(unjoined: UnjoinedEndView): string {
   const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked, words)}`;
+  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -369,13 +352,9 @@ export function libraryPieceEndText({ end, ends }: TrackChoicePiece): string {
   return `end ${end + 1} of ${ends}`;
 }
 
-function extendDetail(
-  choice: TrackChoiceView,
-  extend: TrackExtendView,
-  words: ReasonWords,
-): string | null {
-  if (extend.unjoined) return unjoinedText(extend.unjoined, words);
-  if (choice.blocked) return reasonClause(choice.blocked, words);
+function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string | null {
+  if (extend.unjoined) return unjoinedText(extend.unjoined);
+  if (choice.blocked) return reasonText(choice.blocked);
   if (choice.joinsEnd) return "joins exactly";
   return choice.kind === "piece" ? libraryPieceEndText(choice.piece) : null;
 }
@@ -384,7 +363,6 @@ function extendView(
   extend: TrackExtendView,
   released: Omit<HintView, "hints"> | null,
   overhangs: number,
-  words: ReasonWords,
 ): HintView {
   const choice = extend.choices[extend.index];
   const blocked = choice?.blocked ?? null;
@@ -393,7 +371,7 @@ function extendView(
         {
           tone: blocked ? "warn" : "track",
           title: `${extendTitle(choice)}${blocked ? " (blocked)" : ""}`,
-          detail: extendDetail(choice, extend, words),
+          detail: extendDetail(choice, extend),
         },
         overhangs,
       )
@@ -419,12 +397,12 @@ function outOfStepText(offJointStuds: number): string {
   return `the other track is ${studs} ${studs === "1" ? "stud" : "studs"} out of step, so it can't join both`;
 }
 
-function heldPieceView(track: TrackView, words: ReasonWords): HintView | null {
+function heldPieceView(track: TrackView): HintView | null {
   const held = track.held;
   if (!held) return null;
   const { blocked } = held;
   const fit = blocked
-    ? reasonClause(blocked, words)
+    ? reasonText(blocked)
     : held.replaces > 0
       ? replacedText(held.replaces, held.newOpenEnds)
       : held.snapped
@@ -491,12 +469,8 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   };
 }
 
-function laidView(
-  track: TrackView,
-  block: TrackBlock | null,
-  words: ReasonWords,
-): Omit<HintView, "hints"> | null {
-  const message = releaseMessage(track, block, words);
+function laidView(track: TrackView, block: TrackBlock | null): Omit<HintView, "hints"> | null {
+  const message = releaseMessage(track, block);
   const laid = track.lastCommit === "laid" || track.lastCommit === "joined";
   return message !== null && laid ? withLaidOverhangs(message, track.lastOverhangs) : message;
 }
@@ -504,11 +478,10 @@ function laidView(
 function releaseMessage(
   track: TrackView,
   block: TrackBlock | null,
-  words: ReasonWords,
 ): Omit<HintView, "hints"> | null {
-  const unsupported = track.lastUnsupported ? unsupportedText(track.lastUnsupported, words) : null;
+  const unsupported = track.lastUnsupported ? unsupportedText(track.lastUnsupported) : null;
   if (track.lastWithheld) {
-    const withheld = withheldJoinText(track.lastWithheld, block, words);
+    const withheld = withheldJoinText(track.lastWithheld, block);
     return {
       tone: "warn",
       title: track.lastCommit === null ? "Nothing laid" : "Laid, end left open",
@@ -527,7 +500,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: reasonClause(block, words),
+    detail: reasonText(block),
   };
 }
 
@@ -749,17 +722,12 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const track = snapshot.track;
       const drag = track?.drag ?? null;
       if (drag && track) {
-        return {
-          ...dragView(drag, track.overhangs, snapshot.words),
-          hints: [key("select-tool", "stop drawing")],
-        };
+        return { ...dragView(drag, track.overhangs), hints: [key("select-tool", "stop drawing")] };
       }
-      const holding = track ? heldPieceView(track, snapshot.words) : null;
+      const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
-      const released = track ? releaseView(track, snapshot.words) : null;
-      if (track?.extend) {
-        return extendView(track.extend, released, track.overhangs, snapshot.words);
-      }
+      const released = track ? releaseView(track) : null;
+      if (track?.extend) return extendView(track.extend, released, track.overhangs);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),

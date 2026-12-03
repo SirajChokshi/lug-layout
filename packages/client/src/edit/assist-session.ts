@@ -1,10 +1,5 @@
-import {
-  MateReport,
-  type LatticePose,
-  type ModelConnectors,
-  type OverlapHit,
-  type ReasonRemedy,
-} from "@brr/domain";
+import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
+import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
 import { PLATE_LDU } from "@brr/math";
 import type { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type { PartBoxes } from "../connect/part-boxes.ts";
@@ -28,7 +23,6 @@ import type {
   PlacementMode,
 } from "./placement-hover.ts";
 import { hitReason } from "./placement-hover-view.ts";
-import type { AnyReason } from "../reasons/phrasebook.ts";
 
 export interface Connected {
   readonly model: ModelConnectors;
@@ -47,13 +41,13 @@ export interface AssistTarget {
 export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
-  readonly withheld: AnyReason | null;
+  readonly withheld: Reason | null;
 }
 
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
-  heldPoseRefusal(placeable: Placeable, pose: LatticePose): AnyReason | null;
+  heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   lift(
@@ -78,6 +72,7 @@ const ASSIST_UNIT_ALLOWANCE_MS = 2;
 const ASSIST_MIN_FRAME_SLICE_MS = 3;
 const NEXT_TURN = 1;
 const EVERY_TURN = 4;
+const SIXTEENTHS_PER_QUARTER_TURN = SIXTEENTHS_OF_A_TURN / EVERY_TURN;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
@@ -173,7 +168,7 @@ export class AssistSession {
   private lastPublishMs = 0;
   private revision = -1;
   private shown: PlacementHover | null = null;
-  private shownReason: AnyReason | null = null;
+  private shownReason: Reason | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
   private snapRot = 0;
@@ -187,7 +182,7 @@ export class AssistSession {
     return this.shown;
   }
 
-  get reason(): AnyReason | null {
+  get reason(): Reason | null {
     return this.shownReason;
   }
 
@@ -353,12 +348,14 @@ export class AssistSession {
   private offerTurn(): void {
     const reason = this.shownReason;
     if (reason === null) return;
-    const turn: ReasonRemedy = {
-      kind: "turn",
-      quarterTurns:
-        (((this.turnChoice.rot - this.pick.rot) % EVERY_TURN) + EVERY_TURN) % EVERY_TURN,
+    const quarterTurns =
+      (((this.turnChoice.rot - this.pick.rot) % EVERY_TURN) + EVERY_TURN) % EVERY_TURN;
+    const turn: Remedy = {
+      code: CORE_REMEDY.turn,
+      subjects: [],
+      turn: quarterTurns * SIXTEENTHS_PER_QUARTER_TURN,
     };
-    this.shownReason = { ...reason, remedies: [...reason.remedies, turn] };
+    this.shownReason = { ...reason, remedies: [...(reason.remedies ?? []), turn] };
   }
 
   private advance(deadlineMs: number): boolean {
@@ -443,10 +440,10 @@ export class AssistSession {
   }
 
   private reasonOf(
-    blocked: AnyReason | null,
+    blocked: Reason | null,
     hit: HoverRefusalHit | null,
-    liftWithheld: AnyReason | null,
-  ): AnyReason | null {
+    liftWithheld: Reason | null,
+  ): Reason | null {
     if (this.choice.accepted) return blocked;
     return liftWithheld ?? hitReason(hit);
   }

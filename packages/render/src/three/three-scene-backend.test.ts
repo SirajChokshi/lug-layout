@@ -875,6 +875,9 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  const refused = { tone: "refused", hit: null, precise: false } as const;
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(600, 0, 20), worldBox(700, 0, 20)] });
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(700, 0, 20)] });
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -886,6 +889,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["ground"],
       ["at x 410", "at x 510"],
     ],
@@ -896,6 +900,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["ground"],
       ["at x 410", "at x 510"],
     ],

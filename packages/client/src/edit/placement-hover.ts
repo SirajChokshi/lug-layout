@@ -18,7 +18,7 @@ export interface ConnectorKindView {
 }
 
 export interface PlacedModelView {
-  readonly id: number;
+  readonly id: string;
   readonly item: string;
   readonly label: string;
   readonly pose: LatticePose;

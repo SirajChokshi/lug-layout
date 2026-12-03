@@ -81,12 +81,12 @@ describe("LayerService", () => {
     const { layers } = layerService();
     const track = created(layers.create("Track", "parts"));
 
-    const blockers = [{ kind: "layer", id: track }];
+    const subjects = [{ kind: "lug:layer", id: String(track), name: "Track" }];
     expect(layers.activeLayerReason()).toBeNull();
     layers.setVisible(track, false);
-    expect(layers.activeLayerReason()).toMatchObject({ code: "layers.hidden", blockers });
+    expect(layers.activeLayerReason()).toEqual({ code: "lug:layer-hidden", subjects });
     layers.setLocked(track, true);
-    expect(layers.activeLayerReason()).toMatchObject({ code: "layers.locked", blockers });
+    expect(layers.activeLayerReason()).toEqual({ code: "lug:layer-locked", subjects });
     expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
     expect(layers.activeLayerReason()).toBeNull();
   });

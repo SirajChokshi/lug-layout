@@ -1,11 +1,16 @@
-import type { Reason } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
+import type { REASON } from "../outcomes/outcome-codes.ts";
 
-export type TrackBlock =
-  | Reason<"track.crosses-piece">
-  | Reason<"track.crosses-run">
-  | Reason<"track.runs-into-model">
-  | Reason<"track.on-studless-top">
-  | Reason<"track.locked-layer">
-  | Reason<"track.train-on-piece">;
+export const TRACK_REASON = {
+  crossesPiece: "brick-track:crosses-piece",
+  crossesRun: "brick-track:crosses-run",
+  runsInto: "brick-track:runs-into",
+  onStudlessTop: "brick-track:on-studless-top",
+  trainOnPiece: "brick-track:train-on-piece",
+} as const;
 
-export type TrackReason = TrackBlock;
+export type TrackReasonCode = (typeof TRACK_REASON)[keyof typeof TRACK_REASON];
+
+export type TrackBlock = Reason & {
+  readonly code: TrackReasonCode | typeof REASON.trackLocked;
+};

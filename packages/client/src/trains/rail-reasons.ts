@@ -1,6 +1,11 @@
-import type { Reason } from "@brr/domain";
+export const RAIL_REASON = {
+  offRails: "brick-rolling:off-rails",
+  seatByClick: "brick-rolling:seat-by-click",
+  cutsTrain: "brick-rolling:cuts-train",
+} as const;
 
-export type RailReason =
-  | Reason<"rolling.off-rails">
-  | Reason<"rolling.seat-by-click">
-  | Reason<"rolling.cuts-train">;
+export type RailReasonCode = (typeof RAIL_REASON)[keyof typeof RAIL_REASON];
+
+export const RAIL_REMEDY = {
+  ontoRails: "brick-rolling:onto-rails",
+} as const;

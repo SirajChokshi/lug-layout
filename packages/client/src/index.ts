@@ -449,18 +449,9 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
-export {
-  reasonClause,
-  reasonLine,
-  reasonText,
-  remedyText,
-  subjectLine,
-  type AnyReason,
-  type BlockerName,
-  type ReasonCode,
-  type ReasonWords,
-} from "./reasons/phrasebook.ts";
-export { builderName } from "./reasons/builder-name.ts";
+export { reasonLine, subjectLine, type ReasonContext } from "./outcomes/reason-text.ts";
+export { builderName } from "./outcomes/builder-name.ts";
+export { TRACK_REASON, type TrackReasonCode } from "./edit/track-reasons.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,

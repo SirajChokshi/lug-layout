@@ -1098,6 +1098,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
+      name: (p) => this.blockerPiece(p)?.label ?? null,
       outline: (p) => this.framed[p] ?? null,
       bottomLdu: (p) => this.spanBottom[p] ?? 0,
       topLdu: (p) => this.spanTop[p] ?? 0,

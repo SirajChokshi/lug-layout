@@ -8,7 +8,7 @@ import {
 } from "./placement-feedback.ts";
 import { distinctJoints } from "./placement-hover.ts";
 import { hitReason } from "./placement-hover-view.ts";
-import { reasonLine, type ReasonWords } from "../reasons/phrasebook.ts";
+import { reasonLine } from "../outcomes/reason-text.ts";
 import type {
   ConnectorKindView,
   HoverMateCount,
@@ -74,20 +74,9 @@ const PLATE_SOCKET: ConnectorKindView = {
   sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 4 }],
 };
 
-const MODEL_NAMES = new Map<number, string>();
-
 function model(label: string, x: number): PlacedModelView {
-  const id = MODEL_NAMES.size;
-  MODEL_NAMES.set(id, label);
-  return { id, item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
+  return { id: `0:${x}:0`, item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
 }
-
-const WORDS: ReasonWords = {
-  nameOf: (blocker) => {
-    const name = blocker.kind === "model" ? MODEL_NAMES.get(blocker.id) : undefined;
-    return name === undefined ? null : { name, sameAsHeld: false };
-  },
-};
 
 const PINNED = model("custom-modular-pinned", 0);
 const HOLED = model("custom-modular-holes", 320);
@@ -137,7 +126,7 @@ function hover(
     placementMode: "assist",
     placementModeOverride: false,
     hover: {
-      refusal: refused ? reasonLine(hitReason(placement.hit ?? null), WORDS) : null,
+      refusal: refused ? reasonLine(hitReason(placement.hit ?? null)) : null,
       placement: {
         pose: { x: 320, z: 0, yPlates: 0, rot: 0 },
         accepted: true,

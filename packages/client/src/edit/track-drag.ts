@@ -1,7 +1,6 @@
 import {
   NO_OBSTACLE,
   RUN_CROSSING,
-  reasonOf,
   StrokePath,
   TrackClearance,
   studlessTopOf,
@@ -26,7 +25,8 @@ import {
   planeHypot,
 } from "@brr/math";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
-import type { TrackBlock } from "./track-reasons.ts";
+import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
 export type ClosureState =
   | "exact"
@@ -40,7 +40,8 @@ export type TrackRefusal = "impossible" | "blocked" | "limit" | "pending" | "too
 export type DragRefusal = Exclude<TrackRefusal, "pending">;
 export type JoinWithheld = "unsupported" | "pending";
 
-const CROSSES_RUN: TrackBlock = reasonOf("track.crosses-run");
+const CROSSES_RUN: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
+const NO_NAME = (): string | null => null;
 const NO_PIECE = -1;
 
 export interface TrackDragView {
@@ -123,6 +124,7 @@ export class DragField {
     outlines: ReadonlyArray<Float64Array | null>,
     private readonly obstacles: TrackObstacles,
     supported: SupportedPiece,
+    private readonly pieceName: (placement: number) => string | null = NO_NAME,
   ) {
     const studlessTops = new TrackClearance();
     this.support = {
@@ -188,29 +190,28 @@ export class DragField {
     if (blocker < 0) return null;
     if (blocker < this.rectBase) {
       const index = this.pieceAt[blocker] ?? NO_PIECE;
-      return reasonOf("track.crosses-piece", {
-        blockers: index === NO_PIECE ? [] : [{ kind: "piece", index }],
-      });
+      const subjects = index === NO_PIECE ? [] : [trackPieceSubject(index, this.pieceName(index))];
+      return { code: TRACK_REASON.crossesPiece, subjects };
     }
     const rect = blocker - this.rectBase;
     if (rect < this.solidRectOf.length) return this.modelBlock(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return this.ownedBlock("track.runs-into-model", owner);
+    return this.ownedBlock(TRACK_REASON.runsInto, owner);
   }
 
   private modelBlock(rect: number): TrackBlock {
     const owner = this.obstacles.owners[rect] ?? -1;
     const code =
-      this.obstacles.unseated[rect] === 1 ? "track.on-studless-top" : "track.runs-into-model";
+      this.obstacles.unseated[rect] === 1 ? TRACK_REASON.onStudlessTop : TRACK_REASON.runsInto;
     return this.ownedBlock(code, owner);
   }
 
   private ownedBlock(
-    code: "track.on-studless-top" | "track.runs-into-model",
+    code: typeof TRACK_REASON.onStudlessTop | typeof TRACK_REASON.runsInto,
     owner: number,
   ): TrackBlock {
     const blocker = this.obstacles.blockers[owner];
-    return reasonOf(code, { blockers: blocker ? [blocker] : [] });
+    return { code, subjects: blocker ? [blocker] : [] };
   }
 }
 

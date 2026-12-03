@@ -1,12 +1,6 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { PoseStatus } from "@brr/schema/bundle";
-import {
-  reasonOf,
-  type InsertionEnds,
-  type LayerTable,
-  type TrackArrangement,
-  type TrackChange,
-} from "@brr/domain";
+import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
 import {
   PLATE_LDU,
   QUARTER_TURN_16,
@@ -31,7 +25,9 @@ import {
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { studsText } from "./size-labels.ts";
 import type { DragTargetView } from "./track-drag.ts";
-import type { TrackReason } from "./track-reasons.ts";
+import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
+import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import {
   RAMP_RATES,
   type JoinWithheld,
@@ -1047,14 +1043,15 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return null;
     const id = track.pieceLayer(piece);
-    if (!this.layers.table().layer(id)?.locked) return null;
-    return reasonOf("track.locked-layer", { blockers: [{ kind: "layer", id }] });
+    const layer = this.layers.table().layer(id);
+    if (!layer?.locked) return null;
+    return { code: REASON.trackLocked, subjects: [layerSubject(id, layer.name)] };
   }
 
   private trainBlock(piece: number): TrackBlock | null {
     const train = this.trainOn(piece);
     if (train === null) return null;
-    return reasonOf("track.train-on-piece", { blockers: [{ kind: "train", label: train }] });
+    return { code: TRACK_REASON.trainOnPiece, subjects: [trainSubject(train)] };
   }
 
   finishLay(lay: TrackLayRequest): void {

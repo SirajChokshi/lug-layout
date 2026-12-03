@@ -10,13 +10,18 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  reasonOf,
-  type CoreReason,
   type MateReport,
-  type ReasonBlocker,
   type SnapShapes,
 } from "@brr/domain";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  CORE_REASON,
+  PLACEMENT_SUBJECT,
+  reasonFor,
+  type Reason,
+  type Subject,
+} from "@brr/schema/outcome";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -328,18 +333,19 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
-export function hitReason(hit: HoverRefusalHit | null): CoreReason {
-  if (!hit) return reasonOf("core.no-support");
-  return reasonOf("core.overlap", {
-    blockers: [{ kind: "model", id: hit.placed.id }],
+export function hitReason(hit: HoverRefusalHit | null): Reason {
+  if (!hit) return reasonFor(CORE_REASON.noSupport);
+  return {
+    code: CORE_REASON.collides,
+    subjects: [{ kind: PLACEMENT_SUBJECT, id: hit.placed.id, name: hit.placed.label }],
     at: {
-      x: hit.cellX * STUD_LDU + HALF_STUD_LDU,
-      z: hit.cellZ * STUD_LDU + HALF_STUD_LDU,
-      yPlates: Math.floor(Math.max(hit.placedBottomLdu, hit.heldBottomLdu) / PLATE_LDU),
+      x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+      y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
+      z: (hit.cellZ * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
     },
-  });
+  };
 }
 
-export function liftStrandsReason(stranded: ReasonBlocker): CoreReason {
-  return reasonOf("core.lift-strands", { blockers: [stranded] });
+export function liftStrandsReason(stranded: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, [stranded]);
 }

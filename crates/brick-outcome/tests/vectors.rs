@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-use brick_outcome::Outcome;
+use brick_outcome::{
+    Code, Outcome, Place, Reason, Remedy, Status, Subject, CLEAR, COLLIDES, SIXTEENTHS_OF_A_TURN,
+    TURN,
+};
 use serde_json::Value;
 
 fn vectors(set: &str) -> Vec<(String, Value)> {
@@ -48,4 +51,53 @@ fn every_invalid_vector_is_refused() {
             "{name} was accepted"
         );
     }
+}
+
+fn vector(name: &str) -> Value {
+    vectors("valid")
+        .into_iter()
+        .find(|(listed, _)| listed == name)
+        .unwrap_or_else(|| panic!("no valid vector is named {name:?}"))
+        .1
+}
+
+#[test]
+fn reasons_built_from_the_core_codes_write_the_shared_vectors() {
+    let garage = Subject::placement(9).named("10264-1 Corner Garage");
+    let collides = Reason::new(COLLIDES)
+        .about(garage)
+        .located(Place {
+            x: 5280,
+            y: 0,
+            z: -2080,
+        })
+        .remedied(Remedy::new(TURN).turned(4).expect("a quarter turn"));
+    let train = Subject::new(Code::parse("lug:train").expect("a code"), "1")
+        .expect("an id")
+        .named("10205-1 Locomotive (2002)");
+    let cut = Reason::new(Code::parse("brick-rolling:cuts-train").expect("a code"))
+        .about(train.clone())
+        .remedied(Remedy::new(CLEAR).about(train))
+        .remedied(Remedy::new(TURN).turned(12).expect("three quarter turns"));
+    let road = Reason::new(Code::parse("brick-roads:overlap").expect("a code")).counted(12);
+
+    assert_eq!(
+        serde_json::to_value(Outcome::refused(collides)).expect("an outcome serializes"),
+        vector("a refusal with what blocks it, where, and a turn that fits")
+    );
+    let counted = Outcome::new(Status::Refused, vec![], vec![road, cut]).expect("a refusal");
+    assert_eq!(
+        serde_json::to_value(counted).expect("an outcome serializes"),
+        vector("a refusal counting what it meets, and a remedy naming what to clear first")
+    );
+}
+
+#[test]
+fn a_remedy_turns_by_part_of_a_turn_only() {
+    assert_eq!(
+        (0..=SIXTEENTHS_OF_A_TURN)
+            .filter(|&turn| Remedy::new(TURN).turned(turn).is_ok())
+            .collect::<Vec<_>>(),
+        (1..SIXTEENTHS_OF_A_TURN).collect::<Vec<_>>()
+    );
 }

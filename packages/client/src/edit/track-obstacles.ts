@@ -1,5 +1,6 @@
-import type { ReasonBlocker } from "@brr/domain";
 import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
+import type { Subject } from "@brr/schema/outcome";
+import { modelSubject, sameSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import { posedBox, posedPartBoxes, posedSeatsStudAt, type PlacedModel } from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
@@ -13,10 +14,9 @@ export const OBSTACLE_RECT_FLOATS = 4;
 
 export type SupportModel = Pick<
   PlacedModel,
-  "id" | "placeable" | "box" | "seatsStudAt" | "worldPartBoxes"
->;
-
-export const HELD_MODEL_ID = -1;
+  "placeable" | "box" | "seatsStudAt" | "worldPartBoxes"
+> &
+  Partial<Pick<PlacedModel, "handle">>;
 
 export function supportModelAt(
   placeable: Placeable,
@@ -26,7 +26,6 @@ export function supportModelAt(
   rot: number,
 ): SupportModel {
   return {
-    id: HELD_MODEL_ID,
     placeable,
     box: posedBox(placeable.box, x, z, yLdu, rot),
     seatsStudAt: (cellX, cellZ, baseLdu) =>
@@ -47,7 +46,7 @@ export interface TrackObstacles {
   readonly unseated: Uint8Array;
   readonly outlines: ReadonlyArray<Float64Array>;
   readonly outlineOwners: Int32Array;
-  readonly blockers: ReadonlyArray<ReasonBlocker>;
+  readonly blockers: ReadonlyArray<Subject>;
   readonly seats: StudSeats;
 }
 
@@ -90,28 +89,10 @@ function sameOutlineList(a: ReadonlyArray<Float64Array>, b: ReadonlyArray<Float6
   return true;
 }
 
-function sameBlocker(a: ReasonBlocker | undefined, b: ReasonBlocker | undefined): boolean {
-  if (!a || !b) return a === b;
-  switch (a.kind) {
-    case "model":
-      return b.kind === "model" && a.id === b.id;
-    case "piece":
-      return b.kind === "piece" && a.index === b.index;
-    case "train":
-      return b.kind === "train" && a.label === b.label;
-    case "layer":
-      return b.kind === "layer" && a.id === b.id;
-    default: {
-      const unhandled: never = a;
-      throw new Error(`unhandled blocker ${String(unhandled)}`);
-    }
-  }
-}
-
-function sameBlockers(a: ReadonlyArray<ReasonBlocker>, b: ReadonlyArray<ReasonBlocker>): boolean {
+function sameBlockers(a: ReadonlyArray<Subject>, b: ReadonlyArray<Subject>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (!sameBlocker(a[i], b[i])) return false;
+    if (!sameSubject(a[i], b[i])) return false;
   }
   return true;
 }
@@ -138,15 +119,8 @@ export function withOutlines(
     ...obstacles,
     outlines: [...obstacles.outlines, ...solids.map((solid) => solid.outline)],
     outlineOwners: Int32Array.from([...obstacles.outlineOwners, ...solids.map((_, k) => base + k)]),
-    blockers: [
-      ...obstacles.blockers,
-      ...solids.map((solid): ReasonBlocker => ({ kind: "train", label: solid.label })),
-    ],
+    blockers: [...obstacles.blockers, ...solids.map((solid) => trainSubject(solid.label))],
   };
-}
-
-function modelBlocker(model: Pick<SupportModel, "id">): ReasonBlocker {
-  return { kind: "model", id: model.id };
 }
 
 export function cellKey(cellX: number, cellZ: number): number {
@@ -222,7 +196,7 @@ class ObstacleList {
     this.owners[kind].push(owner);
   }
 
-  obstacles(blockers: ReadonlyArray<ReasonBlocker>, seats: StudSeats): TrackObstacles {
+  obstacles(blockers: ReadonlyArray<Subject>, seats: StudSeats): TrackObstacles {
     const { solid, unseated } = this.owners;
     return {
       rects: Float64Array.from([...this.rects.solid, ...this.rects.unseated]),
@@ -337,7 +311,7 @@ export function obstaclesOver<M extends SupportModel>(
       }
     }
   });
-  return list.obstacles(models.map(modelBlocker), seats);
+  return list.obstacles(models.map(modelSubject), seats);
 }
 
 export function withVacated(
@@ -368,7 +342,7 @@ export function withVacated(
     rects: Float64Array.from([...obstacles.rects, ...added.rects]),
     owners: Int32Array.from([...obstacles.owners, ...added.owners]),
     unseated: Uint8Array.from([...obstacles.unseated, ...added.unseated]),
-    blockers: [...obstacles.blockers, ...vacated.map(modelBlocker)],
+    blockers: [...obstacles.blockers, ...vacated.map(modelSubject)],
   };
 }
 

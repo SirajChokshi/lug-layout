@@ -126,7 +126,7 @@ export function actionLabel(action: OutcomeAction, outcome: Outcome): string {
 }
 
 export function outcomeText(action: OutcomeAction, outcome: Outcome): OutcomeText {
-  const reasons = outcome.reasons.map(reasonText);
+  const reasons = outcome.reasons.map((reason) => reasonText(reason));
   const detail = reasons.length === 0 ? null : reasons.join("; ");
   switch (outcome.status) {
     case "applied":

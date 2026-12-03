@@ -1,13 +1,51 @@
-import type { Reason } from "@brr/schema/outcome";
+import {
+  CORE_REASON,
+  CORE_REMEDY,
+  type CoreReasonCode,
+  type Reason,
+  type Remedy,
+  type Subject,
+} from "@brr/schema/outcome";
+import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
+import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
+import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
+import { builderName } from "./builder-name.ts";
 import { REASON, type ReasonCode } from "./outcome-codes.ts";
 
-type Phrase = string | ((reason: Reason) => string);
+export interface ReasonContext {
+  readonly held?: string;
+}
+
+type PhrasedCode = ReasonCode | CoreReasonCode | TrackReasonCode | RailReasonCode | RoadReasonCode;
+type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
+
+const SOMETHING = "something";
+const REMEDY_JOIN = " or ";
+const REMEDY_LEAD = " · ";
+const QUARTER_TURN = 4;
+const HALF_TURN = 8;
+const THREE_QUARTER_TURN = 12;
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
+function nameOf(subject: Subject | undefined, fallback = SOMETHING): string {
+  return subject?.name === undefined ? fallback : builderName(subject.name);
+}
+
+function otherName(subject: Subject | undefined, context: ReasonContext): string {
+  const name = nameOf(subject);
+  return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
+}
+
+function namesOf(subjects: ReadonlyArray<Subject>): string {
+  const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
+  if (names.length <= 1) return names[0] ?? SOMETHING;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
+}
+
+const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
@@ -54,16 +92,84 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
+  [REASON.layerLocked]: ({ subjects }) =>
+    `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
+  [REASON.layerHidden]: ({ subjects }) =>
+    `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
+  [REASON.trackLocked]: ({ subjects }) =>
+    `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
+  [REASON.replaceStrands]: ({ subjects }) =>
+    `can't replace the plates under it: ${namesOf(subjects)} would be left without support`,
+  [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
+  [CORE_REASON.noSupport]: "nothing here to rest on",
+  [CORE_REASON.shapesPending]: ({ subjects }) =>
+    `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
+  [CORE_REASON.shapeMissing]: ({ subjects }) =>
+    `can't check it against ${nameOf(subjects[0])}: the shape of ${nameOf(subjects[1], "a part")} didn't load`,
+  [CORE_REASON.connectorsPending]:
+    "its connectors are still being read, so it can't be checked here yet",
+  [TRACK_REASON.crossesPiece]: ({ subjects }) =>
+    `crosses the ${nameOf(subjects[0], "track")} laid there`,
+  [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.runsInto]: ({ subjects }, context) =>
+    `runs into ${otherName(subjects[0], context)}`,
+  [TRACK_REASON.onStudlessTop]: ({ subjects }) =>
+    `would sit on ${nameOf(subjects[0])} where it has no studs`,
+  [TRACK_REASON.trainOnPiece]: ({ subjects }) => `${nameOf(subjects[0])} stands on this track`,
+  [RAIL_REASON.offRails]: "not on the rails",
+  [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
+  [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
+  [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
 };
 
-function isReasonCode(code: string): code is ReasonCode {
+function turnText(turn: number | undefined): string {
+  switch (turn) {
+    case QUARTER_TURN:
+      return "press R to turn it";
+    case HALF_TURN:
+      return "press R twice to turn it";
+    case THREE_QUARTER_TURN:
+      return "press Shift+R to turn it back";
+    default:
+      return "turn it to fit";
+  }
+}
+
+const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
+  [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
+  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${namesOf(subjects)} first`,
+  [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+};
+
+function isPhrased(code: string): code is PhrasedCode {
   return Object.hasOwn(PHRASES, code);
 }
 
-export function reasonText(reason: Reason): string {
-  if (isReasonCode(reason.code)) {
-    const phrase = PHRASES[reason.code];
-    return typeof phrase === "string" ? phrase : phrase(reason);
-  }
-  return reason.detail ?? reason.code;
+function remedyTexts(remedies: ReadonlyArray<Remedy>): ReadonlyArray<string> {
+  return remedies.flatMap((remedy) => {
+    const phrase = REMEDIES[remedy.code];
+    return phrase ? [phrase(remedy)] : [];
+  });
+}
+
+export function reasonText(reason: Reason, context: ReasonContext = {}): string {
+  const said = isPhrased(reason.code) ? PHRASES[reason.code] : null;
+  const text =
+    said === null
+      ? (reason.detail ?? reason.code)
+      : typeof said === "string"
+        ? said
+        : said(reason, context);
+  const remedies = remedyTexts(reason.remedies ?? []);
+  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${remedies.join(REMEDY_JOIN)}`;
+}
+
+export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
+  const text = reasonText(reason, context);
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+export function subjectLine(subject: string, reason: Reason): string {
+  const held = builderName(subject);
+  return `${held}: ${reasonText(reason, { held })}`;
 }

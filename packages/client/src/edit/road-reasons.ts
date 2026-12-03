@@ -1,3 +1,5 @@
-import type { Reason } from "@brr/domain";
+export const ROAD_REASON = {
+  overlap: "brick-roads:overlap",
+} as const;
 
-export type RoadReason = Reason<"roads.overlap", { readonly cells: number }>;
+export type RoadReasonCode = (typeof ROAD_REASON)[keyof typeof ROAD_REASON];

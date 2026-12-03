@@ -38,8 +38,6 @@ import {
   type LayerAction,
   type LayerChange,
   type LayerLocks,
-  reasonOf,
-  type ReasonBlocker,
   type TaggedPose,
   type TrackPieceAt,
   type TrackPieceRef,
@@ -110,11 +108,14 @@ import {
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
+  CORE_REASON,
+  PLACEMENT_SUBJECT,
   reasonFor,
   settleOutcome,
   type Change,
   type Outcome,
   type Reason,
+  type Subject,
 } from "@brr/schema/outcome";
 import type { ImportReport, LayoutPart, StudioReport } from "@brr/import";
 import {
@@ -205,15 +206,16 @@ import type {
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import { hitReason, liftStrandsReason, mateCounts } from "./placement-hover-view.ts";
-import type { RailReason } from "../trains/rail-reasons.ts";
-import type { RoadReason } from "./road-reasons.ts";
+import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
+import { ROAD_REASON } from "./road-reasons.ts";
+import { reasonLine, subjectLine } from "../outcomes/reason-text.ts";
+import { builderName } from "../outcomes/builder-name.ts";
 import {
-  reasonLine,
-  subjectLine,
-  type AnyReason,
-  type ReasonWords,
-} from "../reasons/phrasebook.ts";
-import { SceneWords } from "../reasons/scene-words.ts";
+  modelSubject,
+  partSubject,
+  trackPieceSubject,
+  trainSubject,
+} from "../outcomes/reason-subjects.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
@@ -444,7 +446,7 @@ export type GestureView =
       readonly dx: number;
       readonly dz: number;
       readonly refusal: string | null;
-      readonly cause: AnyReason | null;
+      readonly cause: Reason | null;
       readonly opensJoins: number;
     } & SelectionTally)
   | ({
@@ -514,7 +516,7 @@ export interface RefusedClick {
   readonly mismatchedCells: number;
   readonly overlappingCells: number;
   readonly reason: string;
-  readonly cause: AnyReason | null;
+  readonly cause: Reason | null;
 }
 
 export interface FillResult {
@@ -569,7 +571,7 @@ export interface HoverView {
   readonly z: number;
   readonly yPlates: number;
   readonly refusal: string | null;
-  readonly cause: AnyReason | null;
+  readonly cause: Reason | null;
   readonly waiting: string | null;
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
@@ -669,7 +671,6 @@ export interface EditorSnapshot
   readonly lastFill: FillResult | null;
   readonly labels: ReadonlyArray<LabelView>;
   readonly ghostSettled: boolean;
-  readonly words: ReasonWords;
 }
 
 export interface ArmedTableView extends ArmedTable {
@@ -914,8 +915,8 @@ function atSnap(pose: LatticePose, snap: RoadSnap): boolean {
   return pose.x === snap.x && pose.z === snap.z && pose.rot === snap.rot;
 }
 
-function roadOverlapReason(overlapping: number): RoadReason {
-  return reasonOf("roads.overlap", {}, { cells: overlapping });
+function roadOverlapReason(overlapping: number): Reason {
+  return { code: ROAD_REASON.overlap, subjects: [], count: overlapping };
 }
 
 type SeatOnRails = "allowed" | "refused";
@@ -947,18 +948,19 @@ interface ScopedBom {
 interface PlacementCheck {
   aim: RailAim | null;
   yPlates: number;
-  refusal: AnyReason | null;
+  refusal: Reason | null;
   trackBlock: TrackBlock | null;
 }
 
-const SEAT_BY_CLICK: RailReason = reasonOf("rolling.seat-by-click");
+const SEAT_BY_CLICK: Reason = reasonFor(RAIL_REASON.seatByClick);
 
-function offRails(block: TrackBlock): RailReason {
-  return reasonOf("rolling.off-rails", {
-    blockers: block.blockers,
-    at: block.at,
-    remedies: [{ kind: "onto-rails" }],
-  });
+function offRails(block: TrackBlock): Reason {
+  return {
+    code: RAIL_REASON.offRails,
+    subjects: block.subjects,
+    ...(block.at ? { at: block.at } : {}),
+    remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
+  };
 }
 
 function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -1019,7 +1021,7 @@ function placementRefused(check: PlacementCheck, seat: SeatOnRails): boolean {
   );
 }
 
-function placementRefusal(check: PlacementCheck, seat: SeatOnRails): AnyReason | string | null {
+function placementRefusal(check: PlacementCheck, seat: SeatOnRails): Reason | string | null {
   const { aim } = check;
   if (aim?.kind === "refused" || aim?.kind === "waiting") return aim.reason;
   if (aim?.kind === "seat") return seat === "refused" ? SEAT_BY_CLICK : null;
@@ -1219,7 +1221,7 @@ interface KeptRoadSnap {
 }
 
 interface RoadOverlap {
-  readonly reason: RoadReason;
+  readonly reason: Reason;
   readonly counts: RoadCellCounts;
 }
 
@@ -1286,14 +1288,14 @@ const TRACK_KEPT: SupportAfter = { kind: "kept" };
 
 type LiftUnder =
   | { readonly kind: "lifts"; readonly lifted: ReadonlyMap<number, PlacedModel> }
-  | { readonly kind: "withheld"; readonly reason: AnyReason }
+  | { readonly kind: "withheld"; readonly reason: Reason }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
 
 type SeatsAfter =
   | { readonly kind: "kept" }
-  | { readonly kind: "lost"; readonly model: number }
+  | { readonly kind: "lost"; readonly model: PlacedModel }
   | { readonly kind: "pending" };
 
 const SEATS_KEPT: SeatsAfter = { kind: "kept" };
@@ -1445,7 +1447,7 @@ function refusedAt(
   at: { readonly x: number; readonly z: number; readonly rot: number },
   reason: string,
   fit: RoadCellCounts = NO_ROAD_CELLS,
-  cause: AnyReason | null = null,
+  cause: Reason | null = null,
 ): RefusedClick {
   return {
     item,
@@ -1463,12 +1465,12 @@ function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
 
-function shapesPending(blocker: ReasonBlocker): AnyReason {
-  return reasonOf("core.shapes-pending", { blockers: [blocker] });
+function shapesPending(blocker: Subject): Reason {
+  return reasonFor(CORE_REASON.shapesPending, [blocker]);
 }
 
-function shapeMissing(blocker: ReasonBlocker, part: string): AnyReason {
-  return reasonOf("core.shape-missing", { blockers: [blocker] }, { part });
+function shapeMissing(blocker: Subject, part: Subject): Reason {
+  return reasonFor(CORE_REASON.shapeMissing, [blocker, part]);
 }
 
 function remedy(action: GroupAction, other: string): string {
@@ -1542,16 +1544,37 @@ function counted(count: number, one: string, many: string): string {
 }
 
 const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
+const PLACE: OutcomeAction = { name: "Place", done: "Placed" };
+const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
+const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
+const PASTE: OutcomeAction = { name: "Paste", done: "Pasted" };
+const PLACE_KIT: OutcomeAction = { name: "Place the kit", done: "Placed the kit" };
+const MOVE: OutcomeAction = { name: "Move", done: "Moved" };
+const TURN: OutcomeAction = { name: "Turn", done: "Turned" };
+
+function groupAction(kind: EditKind, kitName: string | null): OutcomeAction {
+  if (kind === "rotate") return TURN;
+  if (kind === "move") return MOVE;
+  return kitName === null ? PASTE : PLACE_KIT;
+}
 
 function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
 
-function fillSkips({ refused, alreadyThere, reason: refusal }: FillResult): EditExtra {
+interface SettledFill {
+  readonly text: string | null;
+  readonly cause: Reason | null;
+}
+
+function fillSkips(
+  { refused, alreadyThere, reason: refusal }: FillResult,
+  cause: Reason | null,
+): EditExtra {
   const skipped: Change[] = [];
   const reasons: Reason[] = [];
   if (refused > 0) {
-    reasons.push(explained(refusal ?? "it doesn't fit there"));
+    reasons.push(cause ?? explained(refusal ?? "it doesn't fit there"));
     skipped.push({ kind: "skipped", count: refused, reason: reasons.length - 1 });
   }
   if (alreadyThere > 0) {
@@ -1717,19 +1740,7 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
-  private readonly words = new SceneWords({
-    model: (id) => {
-      const model = this.placed.models().find((placed) => placed.id === id);
-      return model
-        ? { item: model.placeable.id, label: model.placeable.label, box: model.box }
-        : null;
-    },
-    piece: (index) => this.trackWorld.drawing()?.blockerPiece(index) ?? null,
-    layer: (id) => this.layers.table().layer(id)?.name ?? null,
-    heldItem: () => this.active?.id ?? null,
-    heldLabel: () => this.active?.label ?? null,
-  });
-  private boxedCause: AnyReason | null = null;
+  private boxedCause: Reason | null = null;
   private boxedBlockers: ReadonlyArray<WorldBox> = [];
   private state: EditorSnapshot = {
     status: "loading",
@@ -1818,7 +1829,6 @@ export class Editor implements IEditor, IEditedWorld {
     lastFill: null,
     labels: [],
     ghostSettled: false,
-    words: this.words,
   };
   private world = new World();
   private consists = new ConsistLayout();
@@ -2951,6 +2961,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.refuse(
         this.refusedFor(lay.sample?.item ?? trackToolId(track.activeSystem), at, layerReason),
         null,
+        LAY_TRACK,
       );
       return;
     }
@@ -3019,11 +3030,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.tracks.finishThrow(thrown);
   }
 
-  private refuseTrack(refusal: TrackClickRefusal): void {
+  private refuseTrack(refusal: TrackClickRefusal, action: OutcomeAction | null): void {
     const at = { x: refusal.x, z: refusal.z, rot: 0 };
     this.refuse(
       this.refusedFor(refusal.item, at, refusal.cause, NO_ROAD_CELLS, refusal.subject),
       null,
+      action,
     );
   }
 
@@ -3281,7 +3293,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "none":
         return;
       case "refused":
-        this.refuseTrack(placement.refusal);
+        this.refuseTrack(placement.refusal, LAY_TRACK);
         this.update(this.tracks.view());
         return;
       case "lay":
@@ -3332,7 +3344,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "none":
         return false;
       case "refused":
-        this.refuseTrack(attempt.refusal);
+        this.refuseTrack(attempt.refusal, THROW_SWITCH);
         return true;
       case "throw":
         this.commitThrow(attempt.thrown, eventTimeMs);
@@ -3582,7 +3594,7 @@ export class Editor implements IEditor, IEditedWorld {
     placeable: Placeable,
     pose: LatticePose,
     lifted: ReadonlySet<PlacedModel> = NO_MODELS,
-  ): AnyReason | null {
+  ): Reason | null {
     this.heldShapesWait = false;
     return (
       this.layers.activeLayerReason() ??
@@ -3766,7 +3778,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seats = this.seatsAfterLift(held, models);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return { kind: "withheld", reason: liftStrandsReason({ kind: "model", id: seats.model }) };
+      return { kind: "withheld", reason: liftStrandsReason(modelSubject(seats.model)) };
     }
     if (this.groupBlock([...models], NO_PIECES, "delete") !== null) return NO_LIFT;
     const track = this.trackAfterLift(held, models);
@@ -3778,7 +3790,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "lost":
         return {
           kind: "withheld",
-          reason: liftStrandsReason({ kind: "piece", index: track.piece }),
+          reason: liftStrandsReason(this.pieceSubject(track.piece)),
         };
       default: {
         const exhaustive: never = track;
@@ -3815,7 +3827,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (!restsOnTopOf(parts, b, plateBoxes)) continue;
           const seat = this.seatAfter(parts, b, held, lifted);
           if (seat === "pending") return SEATS_UNKNOWN;
-          if (seat === "lost") return { kind: "lost", model: model.id };
+          if (seat === "lost") return { kind: "lost", model };
         }
       }
     }
@@ -4058,7 +4070,7 @@ export class Editor implements IEditor, IEditedWorld {
     return named;
   }
 
-  private standingTrainCut(placeable: Placeable, pose: LatticePose): AnyReason | null {
+  private standingTrainCut(placeable: Placeable, pose: LatticePose): Reason | null {
     const solids = this.catalog.partSolids();
     this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
     const skip = this.trackWorld.carriedParts(placeable);
@@ -4069,13 +4081,13 @@ export class Editor implements IEditor, IEditedWorld {
       case "clear":
         return null;
       case "clash":
-        return reasonOf("rolling.cuts-train", { blockers: [{ kind: "train", label: train }] });
+        return reasonFor(RAIL_REASON.cutsTrain, [trainSubject(train)]);
       case "waiting":
         this.solidsAwaited = true;
         this.heldShapesWait = true;
-        return shapesPending({ kind: "train", label: train });
+        return shapesPending(trainSubject(train));
       case "missing":
-        return shapeMissing({ kind: "train", label: train }, this.partTitle(clash.part));
+        return shapeMissing(trainSubject(train), this.partSubjectAt(clash.part));
       default: {
         const unhandled: never = clash.kind;
         throw new Error(`unhandled clash ${String(unhandled)}`);
@@ -4133,7 +4145,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!model) return null;
     const { x, z, yPlates, rot } = model.handle;
     return {
-      id: model.id,
+      id: modelSubject(model).id,
       item: model.placeable.id,
       label: model.placeable.label,
       pose: { x, z, yPlates, rot },
@@ -4581,7 +4593,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const layerReason = this.layers.activeLayerReason();
     if (layerReason !== null) {
-      this.refuse(this.refusedFor(active.id, pose, layerReason), null);
+      this.refuse(this.refusedFor(active.id, pose, layerReason), null, PLACE);
       this.update({ hover: this.hoverView() });
       return;
     }
@@ -4594,6 +4606,7 @@ export class Editor implements IEditor, IEditedWorld {
           ? this.refusedFor(active.id, pose, cause, counts)
           : refusedAt(active.id, pose, "", counts),
         null,
+        PLACE,
       );
       this.update({ hover: this.hoverView() });
       return;
@@ -4639,7 +4652,11 @@ export class Editor implements IEditor, IEditedWorld {
       const refused = gesture.kitName === null ? PASTE_REFUSED : KIT_REFUSED;
       const placement = this.aimHeld(gesture);
       if (placement.refusal) {
-        this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
+        this.refuse(
+          placement.refusal,
+          `${refused} ${placement.refusal.reason}`,
+          groupAction("place", gesture.kitName),
+        );
         return;
       }
       this.endGesture();
@@ -4755,12 +4772,19 @@ export class Editor implements IEditor, IEditedWorld {
     return best ? { kind: "model", model: best } : null;
   }
 
-  private refuse(refusal: RefusedClick, selectionRefusal: string | null): void {
+  private refuse(
+    refusal: RefusedClick,
+    selectionRefusal: string | null,
+    action: OutcomeAction | null = null,
+  ): void {
     this.update({
       refusedClicks: this.state.refusedClicks + 1,
       lastRefusal: refusal,
       selectionRefusal,
     });
+    if (action !== null && refusal.cause !== null) {
+      reportRefused(this.outcomes, action, refusal.cause);
+    }
   }
 
   private trackPlacementReason(
@@ -4778,7 +4802,7 @@ export class Editor implements IEditor, IEditedWorld {
     placeable: Placeable,
     pose: LatticePose,
     lifted: ReadonlySet<PlacedModel>,
-  ): AnyReason | null {
+  ): Reason | null {
     const block = this.trackPlacementReason(placeable, pose, lifted);
     if (block === null) return null;
     return this.activeTrain !== null && this.active === placeable ? offRails(block) : block;
@@ -4787,33 +4811,62 @@ export class Editor implements IEditor, IEditedWorld {
   private refusedFor(
     item: string,
     at: { readonly x: number; readonly z: number; readonly rot: number },
-    cause: AnyReason,
+    cause: Reason,
     fit: RoadCellCounts = NO_ROAD_CELLS,
     subject: string | null = null,
   ): RefusedClick {
     const text =
-      subject === null ? reasonLine(cause, this.words) : subjectLine(subject, cause, this.words);
+      subject === null ? reasonLine(cause, this.heldContext()) : subjectLine(subject, cause);
     return refusedAt(item, at, text, fit, cause);
   }
 
-  private shownCause(): AnyReason | null {
+  private shownCause(): Reason | null {
     const { gesture, hover } = this.state;
     if (gesture?.kind === "move" || gesture?.kind === "paste") return gesture.cause;
     return hover?.cause ?? null;
   }
 
-  private blockerBoxes(cause: AnyReason | null): ReadonlyArray<WorldBox> {
+  private blockerBoxes(cause: Reason | null): ReadonlyArray<WorldBox> {
     if (cause !== this.boxedCause) {
       this.boxedCause = cause;
-      this.boxedBlockers = this.words.boxesOf(cause);
+      this.boxedBlockers = cause === null ? [] : cause.subjects.flatMap((s) => this.boxOf(s) ?? []);
     }
     return this.boxedBlockers;
   }
 
-  private causeText(cause: AnyReason | null, shown: HoverView | null): string | null {
+  private causeText(cause: Reason | null, shown: HoverView | null): string | null {
     if (cause === null) return null;
     if (shown !== null && shown.cause === cause) return shown.refusal;
-    return reasonLine(cause, this.words);
+    return reasonLine(cause, this.heldContext());
+  }
+
+  private heldContext(): { readonly held?: string } {
+    const label = this.active?.label;
+    return label === undefined ? {} : { held: builderName(label) };
+  }
+
+  private boxOf(subject: Subject): WorldBox | null {
+    switch (subject.kind) {
+      case PLACEMENT_SUBJECT:
+        return (
+          this.placed.models().find((model) => modelSubject(model).id === subject.id)?.box ?? null
+        );
+      case SUBJECT.trackPiece:
+        return this.trackWorld.drawing()?.blockerPiece(Number(subject.id))?.box ?? null;
+      default:
+        return null;
+    }
+  }
+
+  private pieceSubject(index: number): Subject {
+    return trackPieceSubject(index, this.trackWorld.drawing()?.blockerPiece(index)?.label ?? null);
+  }
+
+  private partSubjectAt(partIndex: number): Subject {
+    const part = this.catalog.parts()[partIndex];
+    return part
+      ? partSubject(part.id, part.title)
+      : partSubject(`palette part ${partIndex}`, "a part");
   }
 
   private modelTrackBlock(
@@ -5613,7 +5666,7 @@ export class Editor implements IEditor, IEditedWorld {
       reportRefused(this.outcomes, FILL, explained(reason));
       return;
     }
-    const refusal = this.settleFill(fill, placeable);
+    const { text: refusal, cause } = this.settleFill(fill, placeable);
     const layerReason = this.layers.activeLayerReason();
     if (layerReason !== null) {
       fill.cancel();
@@ -5624,10 +5677,10 @@ export class Editor implements IEditor, IEditedWorld {
           placed: 0,
           refused: 0,
           alreadyThere: 0,
-          reason: reasonLine(layerReason, this.words),
+          reason: reasonLine(layerReason),
         },
       });
-      reportRefused(this.outcomes, FILL, explained(layerRefusal));
+      reportRefused(this.outcomes, FILL, layerReason);
       return;
     }
     const layer = this.layers.activeLayer();
@@ -5640,7 +5693,7 @@ export class Editor implements IEditor, IEditedWorld {
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
     };
     fill.cancel();
-    const extra = fillSkips(result);
+    const extra = fillSkips(result, cause);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
     else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
@@ -5679,9 +5732,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (fill.reframe(placeable.box, this.ghostRot, gridLdu)) this.previewFill(fill);
   }
 
-  private settleFill(fill: FillTool, placeable: Placeable): string | null {
+  private settleFill(fill: FillTool, placeable: Placeable): SettledFill {
     const rot = this.ghostRot;
     let reason: string | null = null;
+    let cause: Reason | null = null;
     const { placedRoads } = this;
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
@@ -5691,14 +5745,16 @@ export class Editor implements IEditor, IEditedWorld {
       const there = refused && this.alreadyPlacedAt(placeable, x, z, rot);
       if (refused && !there && reason === null) {
         const refusal = placementRefusal(check, "refused");
-        reason =
-          refusal === null || typeof refusal === "string"
-            ? refusal
-            : subjectLine(placeable.label, refusal, this.words);
+        if (refusal !== null && typeof refusal !== "string") {
+          cause = refusal;
+          reason = subjectLine(placeable.label, refusal);
+        } else {
+          reason = refusal;
+        }
       }
       fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
     }
-    return reason;
+    return { text: reason, cause };
   }
 
   private alreadyPlacedAt(placeable: Placeable, x: number, z: number, rot: number): boolean {
@@ -7235,7 +7291,11 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     if (placement.refusal) {
       this.showSelection();
-      this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
+      this.refuse(
+        placement.refusal,
+        `${refused} ${placement.refusal.reason}`,
+        groupAction(kind, kitName),
+      );
       return;
     }
     const grouping = kitName === null ? null : this.newGroup(kitName);
@@ -7289,8 +7349,8 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const refusal = this.throwRefusal(next);
     if (refusal === null) return false;
-    this.refuseTrack(refusal);
-    reportRefused(this.outcomes, action, explained(refusal.reason));
+    this.refuseTrack(refusal, null);
+    reportRefused(this.outcomes, action, refusal.cause);
     return true;
   }
 

@@ -6,6 +6,7 @@ export const SUBJECT = {
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
+  held: "lug:held",
 } as const;
 
 export const CHANGE = {
@@ -61,6 +62,10 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  layerLocked: "lug:layer-locked",
+  layerHidden: "lug:layer-hidden",
+  trackLocked: "lug:track-on-locked-layer",
+  replaceStrands: "lug:replace-strands",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

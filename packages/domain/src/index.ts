@@ -631,13 +631,3 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
-export {
-  reasonOf,
-  type NoFacts,
-  type Reason,
-  type ReasonBlocker,
-  type ReasonParts,
-  type ReasonRemedy,
-  type ReasonSpot,
-} from "./reason/reason.ts";
-export type { CoreReason, LayerReason } from "./reason/core-reasons.ts";
