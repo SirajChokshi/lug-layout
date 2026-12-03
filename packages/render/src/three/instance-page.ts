@@ -49,7 +49,7 @@ export interface InstancePage {
   readonly instanceCount: number;
   readonly matrices: Float32Array;
   readonly linearColors: Float32Array;
-  readonly colorIndex: Uint16Array;
+  readonly colorIndex: Uint32Array;
   readonly voxelized: Uint8Array;
   readonly shape: Uint16Array;
   readonly studTranslations: Float32Array;
@@ -360,7 +360,7 @@ function build(
     instanceCount: parts.count + studs.count,
     matrices: new Float32Array(parts.count * MATRIX4_FLOATS),
     linearColors: new Float32Array(parts.count * COLOR_CHANNELS),
-    colorIndex: new Uint16Array(parts.count),
+    colorIndex: new Uint32Array(parts.count),
     voxelized: new Uint8Array(parts.count),
     shape: new Uint16Array(parts.count + studs.count),
     studTranslations: new Float32Array(studs.count * TRANSLATION_FLOATS),
@@ -527,6 +527,10 @@ export function matricesOf(page: InstancePage, start: number, end: number): Floa
 
 export function linearColorsOf(page: InstancePage, start: number, end: number): Float32Array {
   return page.linearColors.subarray(start * COLOR_CHANNELS, end * COLOR_CHANNELS);
+}
+
+export function colorIndicesOf(page: InstancePage, start: number, end: number): Uint32Array {
+  return page.colorIndex.subarray(start, end);
 }
 
 export function studTranslationsOf(page: InstancePage, start: number, end: number): Float32Array {

@@ -14,7 +14,7 @@ import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.
 import { SOURCE_SHADOW, STATUS_VERIFIED } from "./connector-table.ts";
 import { IntKeyMap, MISSING } from "./int-key-map.ts";
 import { QUARTER_TURNS, checkPose } from "./lattice-frame.ts";
-import type { PartnerNamingFinder } from "./mate-finder.ts";
+import type { PartNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
 import { NO_SHAPE, type MateReport } from "./mate-report.ts";
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
@@ -36,8 +36,8 @@ function headingOfTurn(rot: number): number {
   return normalizeHeading16(-rot * STEPS_PER_TURN);
 }
 
-export class TrackEndFinder implements PartnerNamingFinder {
-  readonly namesPartners = true;
+export class TrackEndFinder implements PartNamingFinder {
+  readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
   private readonly index = new IntKeyMap(KEY_INTS);
   private readonly key = new Int32Array(KEY_INTS);
@@ -98,6 +98,8 @@ export class TrackEndFinder implements PartnerNamingFinder {
   }
 
   placedChanged(): void {}
+
+  pinModels(): void {}
 
   proposeOnLattice(
     model: ModelConnectors,

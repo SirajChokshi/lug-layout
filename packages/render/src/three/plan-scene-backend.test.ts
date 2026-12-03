@@ -79,6 +79,7 @@ function palette(): PartPalette {
     detailed: { parts: [trackPart()], studPrimitives: [studPrimitive()] },
     colorsSrgb: Uint8Array.of(0xc9, 0x1a, 0x09),
     colorsAlpha: Uint8Array.of(255),
+    colorsEdgeSrgb: new Uint8Array(3),
     ldrawColors: new Map([
       [RED, { srgb: RED_SRGB, alpha: 255 }],
       [BLUE, { srgb: BLUE_SRGB, alpha: 255 }],
