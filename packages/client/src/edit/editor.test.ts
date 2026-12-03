@@ -1210,20 +1210,17 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
 }, 240_000);
 
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
-const MY_PUSHED_TOGETHER_TRAIN = new URL(
-  "../../../import/test-data/my-pushed-together-train.mpd",
-  import.meta.url,
-);
 
 async function myBareNosedCoach(): Promise<Uint8Array> {
-  const train = await readFile(MY_PUSHED_TOGETHER_TRAIN, "utf8");
-  const coach = train.slice(train.indexOf("0 FILE my-coach.ldr"));
-  const frontCoupler = /^1 0 (270|304) /u;
-  const bare = coach
+  const train = await readFile(MY_LOG_TRAIN, "utf8");
+  const [header = "", firstWagon = ""] = train.split("\n\n");
+  const frontCoupler = /^1 0 (270|307) /u;
+  const bare = firstWagon
     .split("\n")
     .filter((line) => !frontCoupler.test(line))
     .join("\n");
-  return new TextEncoder().encode(bare.replaceAll("my-coach.ldr", "my-bare-nosed-coach.ldr"));
+  const named = header.replace("my-log-train.ldr", "my-bare-nosed-coach.ldr");
+  return new TextEncoder().encode(`${named}\n\n${bare}\n`);
 }
 
 it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
