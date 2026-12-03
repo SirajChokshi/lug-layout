@@ -1,5 +1,6 @@
-import { tableNeeds, type PlanIssue } from "@brr/domain";
+import type { PlanIssue } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
+import { shortTableTypes } from "./table-owned.ts";
 
 export interface UncheckedPlanRule {
   readonly id: string;
@@ -66,7 +67,7 @@ export function tableShortfallCount(
 ): number {
   const region = plans.plans().find((plan) => plan.id === planId);
   if (!region) return 0;
-  return tableNeeds(region, plans.tableTypes()).types.filter((need) => need.toGet > 0).length;
+  return shortTableTypes(region, plans.tableTypes()).length;
 }
 
 export function planTally(plans: IPlanService, planId: string): IssueTally {

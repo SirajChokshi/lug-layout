@@ -5,16 +5,13 @@ import {
   regionOriginX,
   regionOriginZ,
   rectsOverlap,
-  tableNeeds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
-  type PlanRegion,
-  type TableType,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
-import { tableShortText } from "./table-owned.ts";
+import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
@@ -155,12 +152,6 @@ function sheetProblems(
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
     }));
-}
-
-function tableShortfalls(region: PlanRegion, types: ReadonlyArray<TableType>): string[] {
-  return tableNeeds(region, types)
-    .types.filter((need) => need.toGet > 0)
-    .map(tableShortText);
 }
 
 function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<SheetProblem> {
@@ -338,7 +329,7 @@ export class PlanSheetService implements IPlanSheetService {
       });
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
-    const shortfalls = tableShortfalls(region, plans.tableTypes());
+    const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
     return {
       name: region.name,
       event: sheetEvent(this.events.event()),
