@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { byCodePoints } from "../code-point-order.ts";
 import { normalizeReference, parseLdraw, type LdrawFile } from "./parse.ts";
 
 const SEARCH_FOLDERS = ["parts", "p"] as const;
@@ -11,6 +12,13 @@ function isDirectory(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+function partFiles(base: string): ReadonlyArray<string> {
+  return readdirSync(base, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".dat"))
+    .map((entry) => relative(base, join(entry.parentPath, entry.name)))
+    .toSorted(byCodePoints);
 }
 
 export class LdrawLibrary {
@@ -24,11 +32,9 @@ export class LdrawLibrary {
       for (const folder of SEARCH_FOLDERS) {
         const base = join(root, folder);
         if (!isDirectory(base)) continue;
-        for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
-          if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".dat")) continue;
-          const path = join(entry.parentPath, entry.name);
-          const key = `${folder}/${normalizeReference(relative(base, path))}`;
-          if (!this.index.has(key)) this.index.set(key, path);
+        for (const file of partFiles(base)) {
+          const key = `${folder}/${normalizeReference(file)}`;
+          if (!this.index.has(key)) this.index.set(key, join(base, file));
         }
       }
     }
