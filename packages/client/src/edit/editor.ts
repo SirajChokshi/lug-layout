@@ -198,7 +198,14 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
-import { FRAME_OFFSET_INTS, FrameSnap, addFrameOffsets } from "../connect/frame-snap.ts";
+import {
+  FRAME_OFFSET_INTS,
+  FrameSnap,
+  addFrameOffsets,
+  sightRay,
+  sightThrough,
+  type SeatSight,
+} from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -2056,6 +2063,12 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
+  private readonly framePlaced: PlacedModel[] = [];
+  private frameCount = 0;
+  private readonly sight = sightRay();
+  private readonly seatSight: SeatSight = {
+    seen: (placed, x16, y16, z16) => this.seatSeen(placed, x16, y16, z16),
+  };
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
 
   constructor(
@@ -3524,6 +3537,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.framePoses,
       count,
       this.ray,
+      this.seatSight,
       this.assistLdu,
       frameOffset,
       frameSeat,
@@ -3531,6 +3545,8 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.frameModels.length = 0;
     this.framePoses.length = 0;
+    this.framePlaced.length = 0;
+    this.frameCount = 0;
     if (!found) return null;
     if (!framed) return this.followConnectorSeat(placeable);
     if (isZeroOffset(frameOffset)) {
@@ -3578,9 +3594,23 @@ export class Editor implements IEditor, IEditedWorld {
       if (!connected || !handle.live) continue;
       this.frameModels[count] = connected.model;
       this.framePoses[count] = handle;
+      this.framePlaced[count] = model;
       count++;
     }
+    this.frameCount = count;
     return count;
+  }
+
+  private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
+    const depth = sightThrough(this.ray, x16, y16, z16, this.sight);
+    if (Number.isNaN(depth)) return true;
+    for (let other = 0; other < this.frameCount; other++) {
+      if (other === placed) continue;
+      if ((this.framePlaced[other]?.rayHit(this.sight) ?? Number.POSITIVE_INFINITY) < depth) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private readonly frameWork = (startMs: number): void => {

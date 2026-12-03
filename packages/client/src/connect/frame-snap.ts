@@ -21,6 +21,41 @@ const Y = 1;
 const Z = 2;
 const RAY_DIRECTION = 3;
 const NO_SKIPPED_MALE = (): boolean => false;
+const RAY_INTS = 6;
+
+export interface SeatSight {
+  seen(placed: number, x16: number, y16: number, z16: number): boolean;
+}
+
+export function sightThrough(
+  ray: Float64Array,
+  x16: number,
+  y16: number,
+  z16: number,
+  out: Float64Array,
+): number {
+  const dx = ray[RAY_DIRECTION + X] ?? 0;
+  const dy = ray[RAY_DIRECTION + Y] ?? 0;
+  const dz = ray[RAY_DIRECTION + Z] ?? 0;
+  const squared = dx * dx + dy * dy + dz * dz;
+  if (squared === 0) return Number.NaN;
+  const x = x16 / SIXTEENTHS_PER_LDU;
+  const y = y16 / SIXTEENTHS_PER_LDU;
+  const z = z16 / SIXTEENTHS_PER_LDU;
+  const depth =
+    ((x - (ray[X] ?? 0)) * dx + (y - (ray[Y] ?? 0)) * dy + (z - (ray[Z] ?? 0)) * dz) / squared;
+  out[X] = x - dx * depth;
+  out[Y] = y - dy * depth;
+  out[Z] = z - dz * depth;
+  out[RAY_DIRECTION + X] = dx;
+  out[RAY_DIRECTION + Y] = dy;
+  out[RAY_DIRECTION + Z] = dz;
+  return depth;
+}
+
+export function sightRay(): Float64Array {
+  return new Float64Array(RAY_INTS);
+}
 
 function lattice(value: number, step: number): number {
   return ((value % step) + step) % step;
@@ -66,6 +101,7 @@ export class FrameSnap {
     poses: ReadonlyArray<LatticePose>,
     count: number,
     ray: Float64Array,
+    sight: SeatSight,
     reachLdu: number,
     out: Int32Array,
     seat: Int32Array,
@@ -134,7 +170,7 @@ export class FrameSnap {
           this.candidateSeat[Y] = (ty - oy) / PLATE_SIXTEENTHS;
           this.candidateSeat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
         }
-        if (candidates === 0) continue;
+        if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
         out.set(this.candidate);
         seat.set(this.candidateSeat);
         best = distance;
