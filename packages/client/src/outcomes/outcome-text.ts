@@ -24,6 +24,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.layer]: ["layer", "layers"],
   [SUBJECT.group]: ["group", "groups"],
   [SUBJECT.selection]: ["item", "items"],
+  [SUBJECT.modelFile]: ["file", "files"],
 };
 
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];

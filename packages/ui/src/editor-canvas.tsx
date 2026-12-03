@@ -1,5 +1,5 @@
 import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
@@ -71,6 +71,7 @@ interface EditorCanvasProps {
 
 export function EditorCanvas({ editor, camera, play, paletteDrag, options }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fileDrag, setFileDrag] = useState(false);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
   const pointer = useRef<Pointer>({ ndcX: 0, ndcY: 0, spaceHeld: false });
@@ -225,6 +226,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       if (carriesFiles(event)) {
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+        setFileDrag(true);
         return;
       }
       if (!carriesPaletteItem(event)) return;
@@ -235,12 +237,18 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       pointer.current.ndcY = y;
       editor.pointerMove(x, y);
     };
+    const onDragLeave = (): void => {
+      setFileDrag(false);
+      editor.pointerLeave();
+    };
     const onDrop = (event: DragEvent): void => {
+      setFileDrag(false);
       if (carriesFiles(event)) {
         event.preventDefault();
         const [x, y] = ndc(canvas, event);
-        void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
-          if (!imported) return;
+        const files = [...(event.dataTransfer?.files ?? [])];
+        void importModelFiles(editor, files).then(({ held }) => {
+          if (held === null || files.length !== 1) return;
           editor.pointerMove(x, y);
           editor.click(x, y, performance.now());
         });
@@ -262,7 +270,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     canvas.addEventListener("contextmenu", onContextMenu);
     canvas.addEventListener("dblclick", onDoubleClick);
     canvas.addEventListener("dragover", onDragOver);
-    canvas.addEventListener("dragleave", onLeave);
+    canvas.addEventListener("dragleave", onDragLeave);
     canvas.addEventListener("drop", onDrop);
     return () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -276,7 +284,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("dragover", onDragOver);
-      canvas.removeEventListener("dragleave", onLeave);
+      canvas.removeEventListener("dragleave", onDragLeave);
       canvas.removeEventListener("drop", onDrop);
     };
   }, [editor, camera, play, paletteDrag]);
@@ -311,6 +319,11 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     <main aria-label="Layout">
       <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
       <div ref={marqueeRef} className="marquee" hidden />
+      {fileDrag && (
+        <p className="file-drop-hint" role="status">
+          Drop to import LDraw (.ldr, .mpd) or Studio (.io) files
+        </p>
+      )}
     </main>
   );
 }

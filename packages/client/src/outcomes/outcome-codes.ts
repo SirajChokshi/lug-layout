@@ -6,6 +6,7 @@ export const SUBJECT = {
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
+  modelFile: "lug:model-file",
 } as const;
 
 export const CHANGE = {
@@ -61,6 +62,13 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  importRefused: "lug:import-refused",
+  partsNotDrawn: "lug:parts-not-drawn",
+  notAModelFile: "lug:not-a-model-file",
+  worldFile: "lug:world-file",
+  alreadyImported: "lug:already-imported",
+  heldOfImported: "lug:held-of-imported",
+  importRunning: "lug:import-running",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

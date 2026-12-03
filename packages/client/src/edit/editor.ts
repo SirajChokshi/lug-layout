@@ -327,6 +327,12 @@ import {
   TABLE_GROUND,
 } from "../tokens.ts";
 import { REDO, UNDO } from "../outcomes/actions.ts";
+import {
+  importAction,
+  importOutcome,
+  notDrawnSummary,
+  type ImportedFileResult,
+} from "../outcomes/import-outcome.ts";
 import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit-outcome.ts";
 import { reportRefused, reportUnchanged, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
@@ -394,6 +400,8 @@ import type {
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
+import { modelImportFailure } from "./world-session.ts";
+import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -792,6 +800,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
+  importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -1289,6 +1298,11 @@ const SEATS_KEPT: SeatsAfter = { kind: "kept" };
 const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
+
+interface StartedImport {
+  readonly chosen: string | null;
+  readonly result: Promise<ImportedFileResult>;
+}
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
 const KIT_REFUSED = "Can't place the kit here.";
@@ -2315,7 +2329,7 @@ export class Editor implements IEditor, IEditedWorld {
     notice: ModelImportNotice,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
-    if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
+    if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id, already: true };
     const announced = notice === "announce";
     const importing = {
       file: file.name,
@@ -2329,7 +2343,11 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await this.adoptImport(file, importing, announced);
     } catch (error) {
-      if (this.state.modelImport === importing) this.update({ modelImport: null });
+      if (this.state.modelImport === importing) {
+        this.update({
+          modelImport: { ...importing, status: "refused", reason: modelImportFailure(error) },
+        });
+      }
       throw error;
     }
   }
@@ -2365,7 +2383,11 @@ export class Editor implements IEditor, IEditedWorld {
           announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
         );
         if (announced && imported) void this.reportRealElements(imported);
-        return { kind: "added", item: outcome.item.id };
+        return {
+          kind: "added",
+          item: outcome.item.id,
+          notDrawn: Promise.resolve(notDrawnSummary(outcome.report, outcome.studio)),
+        };
       }
       case "checking": {
         await this.connectorTables.load(outcome.pending);
@@ -2384,7 +2406,13 @@ export class Editor implements IEditor, IEditedWorld {
         );
         this.studsLanding.set(outcome.item.id, landed);
         void landed.finally(() => this.studsLanding.delete(outcome.item.id));
-        return { kind: "added", item: outcome.item.id };
+        return {
+          kind: "added",
+          item: outcome.item.id,
+          notDrawn: outcome.checked.then(({ report, studio }) =>
+            report === null ? null : notDrawnSummary(report, studio),
+          ),
+        };
       }
       default: {
         const unhandled: never = outcome;
@@ -2654,10 +2682,57 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
-    const added = await this.session.addModelFile(file, "announce");
-    if (added.kind === "refused") return false;
-    if (!this.state.readOnly) this.chooseItem(added.item);
-    return true;
+    const imported = await this.importModelFiles([
+      { name: file.name, read: () => Promise.resolve(file.bytes) },
+    ]);
+    return imported.offered > 0;
+  }
+
+  async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
+    const pending: Array<Promise<ImportedFileResult>> = [];
+    let chosen: string | null = null;
+    for (const file of files) {
+      const started = await this.importChosen(file);
+      if (started.chosen !== null) chosen = started.chosen;
+      pending.push(started.result);
+    }
+    const results = await Promise.all(pending);
+    const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
+    if (results.length > 0) {
+      this.outcomes.report(importAction(results), importOutcome(results, held), "document");
+    }
+    const offered = results.filter(({ kind }) => kind === "added" || kind === "already").length;
+    return { held, offered };
+  }
+
+  private async importChosen(file: ChosenFile): Promise<StartedImport> {
+    const kind = chosenFileKind(file.name);
+    if (kind !== "model") {
+      const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      return { chosen: null, result: Promise.resolve(result) };
+    }
+    const added = await this.session.addModelFile(
+      { name: file.name, bytes: await file.read() },
+      "announce",
+    );
+    if (added.kind === "refused") {
+      const result = { kind: "refused", file: file.name, reason: added.reason } as const;
+      return { chosen: null, result: Promise.resolve(result) };
+    }
+    const chosen = this.state.readOnly ? null : added.item;
+    if (chosen !== null) this.chooseItem(chosen);
+    if (added.already === true) {
+      const result = { kind: "already", file: file.name, item: added.item } as const;
+      return { chosen, result: Promise.resolve(result) };
+    }
+    const notDrawn = added.notDrawn ?? Promise.resolve(null);
+    return {
+      chosen,
+      result: notDrawn.then(
+        (summary) => ({ kind: "added", file: file.name, item: added.item, notDrawn: summary }),
+        () => ({ kind: "added", file: file.name, item: added.item, notDrawn: null }),
+      ),
+    };
   }
 
   prepareModelFile(file: ModelFileInput): void {
@@ -2683,7 +2758,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
     if (typeof parts === "string") {
-      this.update({ modelImport: { ...layout, status: "refused", reason: parts } });
+      this.refuseLayout(file.name, parts);
       return false;
     }
     const pieces: LayoutPiece[] = [];
@@ -2697,8 +2772,7 @@ export class Editor implements IEditor, IEditedWorld {
     const omitted = [...unplaced, ...leftOut].join("; ");
     const [frame] = members;
     if (!frame) {
-      const reason = omitted === "" ? NOTHING_DRAWN : omitted;
-      this.update({ modelImport: { ...layout, status: "refused", reason } });
+      this.refuseLayout(file.name, omitted === "" ? NOTHING_DRAWN : omitted);
       return false;
     }
     const reason = omitted === "" ? null : `Left out: ${omitted}.`;
@@ -2720,6 +2794,18 @@ export class Editor implements IEditor, IEditedWorld {
       kitName: null,
     });
     return true;
+  }
+
+  private refuseLayout(file: string, reason: string): void {
+    const layout = { file, item: null, report: null, studio: null } as const;
+    this.update({ modelImport: { ...layout, status: "refused", reason } });
+    const subject = { kind: SUBJECT.modelFile, id: file, name: file };
+    reportRefused(
+      this.outcomes,
+      { name: `Import ${file} as a layout`, done: "Imported" },
+      { code: REASON.importRefused, subjects: [subject], detail: reason },
+      "document",
+    );
   }
 
   private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | string> {

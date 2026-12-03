@@ -14,7 +14,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { downloadBlob } from "./download.ts";
 import { ImportReportDetails } from "./import-report.tsx";
 import { RealElementsRow } from "./real-elements-row.tsx";
-import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import type { ModelFilePicker } from "./model-file-picker.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -22,6 +22,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly picker: ModelFilePicker;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -142,12 +143,10 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
+export function WorldMenu({ editor, snapshot, starters, picker }: WorldMenuProps) {
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
-  const modelInput = useRef<HTMLInputElement>(null);
-  const layoutInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
@@ -170,25 +169,6 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       .then(({ fileName, bytes }) =>
         downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
       );
-  };
-
-  const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    void importModelFiles(editor, input.files ?? []).finally(() => {
-      input.value = "";
-    });
-  };
-
-  const onImportLayout = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
   };
 
   const onImport = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -301,34 +281,17 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
         <button
           type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
-          onClick={() => modelInput.current?.click()}
+          onClick={() => picker.pickModels()}
         >
           Import model
         </button>
-        <input
-          ref={modelInput}
-          className="world-import model-file-import"
-          type="file"
-          accept={MODEL_FILE_ACCEPT}
-          multiple
-          aria-label="Import a model file (.io, .ldr, .mpd)"
-          onChange={onImportModel}
-        />
         <button
           type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
-          onClick={() => layoutInput.current?.click()}
+          onClick={() => picker.pickLayout()}
         >
           Import as layout
         </button>
-        <input
-          ref={layoutInput}
-          className="world-import layout-file-import"
-          type="file"
-          accept={LAYOUT_FILE_ACCEPT}
-          aria-label="Import an LDraw file's submodels as a layout (.ldr, .mpd)"
-          onChange={onImportLayout}
-        />
       </div>
       {modelImport && <ModelImportStatus view={modelImport} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}

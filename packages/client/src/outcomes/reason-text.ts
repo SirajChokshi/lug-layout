@@ -7,6 +7,17 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+function fileName({ subjects }: Reason): string {
+  return subjects[0]?.name ?? "the file";
+}
+
+function otherNames({ subjects }: Reason): string {
+  return subjects
+    .slice(1)
+    .map((subject) => subject.name ?? subject.id)
+    .join(", ");
+}
+
 const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.editorLoading]: "the editor is still loading",
@@ -54,6 +65,18 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
+  [REASON.importRefused]: (reason) =>
+    `${fileName(reason)}: ${reason.detail ?? "it can't be imported"}`,
+  [REASON.partsNotDrawn]: (reason) =>
+    `${fileName(reason)}: ${reason.detail ?? "some of its parts aren't drawn"}; its Import report in the World panel lists them`,
+  [REASON.notAModelFile]: (reason) =>
+    `${fileName(reason)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+  [REASON.worldFile]: (reason) =>
+    `${fileName(reason)} is a world file: open it with World, Import .brr.zip`,
+  [REASON.importRunning]: "an import is still running",
+  [REASON.alreadyImported]: (reason) => `${fileName(reason)} is already in Your models`,
+  [REASON.heldOfImported]: (reason) =>
+    `${fileName(reason)} is held; ${otherNames(reason)} ${reason.subjects.length === 2 ? "is" : "are"} in your hotbar and Your models`,
 };
 
 function isReasonCode(code: string): code is ReasonCode {

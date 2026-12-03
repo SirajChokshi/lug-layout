@@ -61,6 +61,15 @@ export function modelImportWarns(view: ModelImportView): boolean {
   );
 }
 
+function noticedImport(status: ModelImportView["status"]): boolean {
+  return (
+    status === "importing" ||
+    status === "checking" ||
+    status === "check-failed" ||
+    status === "held"
+  );
+}
+
 function modelImportTone(view: ModelImportView): NoticeTone {
   if (modelImportWarns(view)) return "warn";
   return view.status === "importing" || view.status === "checking" ? "progress" : "note";
@@ -99,9 +108,10 @@ export class NoticeService implements INotices {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
+      const shown = modelImport !== null && noticedImport(modelImport.status);
       this.show(
         "model-import",
-        modelImport && { tone: modelImportTone(modelImport), text: modelImportText(modelImport) },
+        shown ? { tone: modelImportTone(modelImport), text: modelImportText(modelImport) } : null,
       );
     }
     if (catalogError !== this.catalogError) {

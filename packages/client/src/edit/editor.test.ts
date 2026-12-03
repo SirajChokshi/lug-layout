@@ -6316,36 +6316,39 @@ it.each([
   120_000,
 );
 
-it("tells a builder about their own model's import in one notice that follows it into the palette, a refused import as a warning and a world file that can't open as an error, each gone once dismissed", async () => {
+it("shows a builder's own import in progress as a notice, then reports how it ended through the outcomes, and a world file that can't open stays an error notice", async () => {
   const { editor, container } = await startImportingEditor();
   const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
   const shown = () => notices.notices().map((notice) => [notice.tone, notice.text]);
   const told: Array<ReturnType<typeof shown>> = [];
   const unsubscribe = notices.subscribe(() => told.push(shown()));
 
   await importUserFile(editor, "my-cottage.ldr", new TextEncoder().encode(MY_COTTAGE));
   unsubscribe();
-  const placeable = shown();
-  for (const notice of notices.notices()) notices.dismiss(notice.id);
-  const dismissed = shown();
+  const placeable = { notices: shown(), said: saidLast(outcomes) };
   await editor.importModelFile({
     name: "no-parts.ldr",
     bytes: new TextEncoder().encode("0 A model with nothing in it\n"),
   });
+  const refused = { notices: shown(), said: saidLast(outcomes) };
   await editor.importWorld(new TextEncoder().encode("not a world archive"));
-  const refusals = shown();
-  const [warning] = notices.notices();
-  if (warning) notices.dismiss(warning.id);
 
-  expect({ first: told[0], placeable, dismissed, refusals, afterOne: shown() }).toEqual({
+  expect({ first: told[0], placeable, refused, world: shown() }).toEqual({
     first: [["progress", "Importing my-cottage.ldr…"]],
-    placeable: [["note", "my-cottage.ldr added"]],
-    dismissed: [],
-    refusals: [
-      ["warn", expect.stringMatching(/^Can't place no-parts\.ldr: /u)],
-      ["error", expect.stringMatching(/ failed: /u)],
-    ],
-    afterOne: [["error", expect.stringMatching(/ failed: /u)]],
+    placeable: {
+      notices: [],
+      said: { status: "applied", headline: "Imported my-cottage.ldr", detail: null },
+    },
+    refused: {
+      notices: [],
+      said: {
+        status: "refused",
+        headline: "Import no-parts.ldr",
+        detail: expect.stringMatching(/^no-parts\.ldr: /u),
+      },
+    },
+    world: [["error", expect.stringMatching(/ failed: /u)]],
   });
 }, 120_000);
 
@@ -6353,69 +6356,39 @@ const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
 
-it("stops showing a builder's import as in progress once it fails, as when the parts mirror answers HTTP 500, so the failure is the only notice left", async () => {
+it("reports a builder's import the parts mirror fails, as on HTTP 500, as refused with a reason naming the file, keeps it in the World panel and leaves no notice behind", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
   const notices = container.get(NOTICES);
-  const shown = () => notices.notices().map((notice) => [notice.tone, notice.text]);
-  const told: Array<ReturnType<typeof shown>> = [];
-  const unsubscribe = notices.subscribe(() => told.push(shown()));
+  const outcomes = container.get(OUTCOMES);
 
   const imported = await editor.importModelFile({
     name: "my-tree.ldr",
     bytes: new TextEncoder().encode(MY_TREE),
   });
-  unsubscribe();
+  const { modelImport, fileError } = editor.snapshot();
 
   expect({
     imported,
-    first: told[0],
-    modelImport: editor.snapshot().modelImport,
-    shown: shown(),
+    status: modelImport?.status,
+    reason: modelImport?.reason,
+    fileError,
+    notices: notices.notices().length,
+    said: saidLast(outcomes),
   }).toEqual({
     imported: false,
-    first: [["progress", "Importing my-tree.ldr…"]],
-    modelImport: null,
-    shown: [["error", expect.stringMatching(/^model import failed: .* 500$/u)]],
-  });
-}, 120_000);
-
-it("says which part the part library didn't answer for when a builder's import can't reach it, and stops saying so once the same file imports", async () => {
-  let reachable = false;
-  const mirror: FetchFunction = async (url) => {
-    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
-    return pinnedMirror(url);
-  };
-  const { editor, container } = await startImportingEditor(undefined, [], mirror);
-  const notices = container.get(NOTICES);
-  const errors = () =>
-    notices
-      .notices()
-      .filter((notice) => notice.tone === "error")
-      .map((notice) => notice.text);
-  const file = {
-    name: "my-signal-box.ldr",
-    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
-  };
-
-  const whileUnreachable = await editor.importModelFile(file);
-  const told = { fileError: editor.snapshot().fileError, errors: errors() };
-  reachable = true;
-  const onceReachable = await editor.importModelFile(file);
-
-  const unanswered =
-    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
-  expect({ whileUnreachable, told }).toEqual({
-    whileUnreachable: false,
-    told: { fileError: unanswered, errors: [unanswered] },
-  });
-  expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
-    onceReachable: true,
+    status: "refused",
+    reason: expect.stringMatching(/^model import failed: .* 500$/u),
     fileError: null,
-    errors: [],
+    notices: 0,
+    said: {
+      status: "refused",
+      headline: "Import my-tree.ldr",
+      detail: expect.stringMatching(/^my-tree\.ldr: model import failed: .* 500$/u),
+    },
   });
 }, 120_000);
 
-it("keeps one file's import failure on show while a builder imports another file, and clears it once that same file imports", async () => {
+it("says which part the part library didn't answer for when a builder's import can't reach it, as its own outcome, and the next import's outcome doesn't carry it", async () => {
   let reachable = false;
   const mirror: FetchFunction = async (url) => {
     if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
@@ -6423,11 +6396,7 @@ it("keeps one file's import failure on show while a builder imports another file
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const notices = container.get(NOTICES);
-  const errors = () =>
-    notices
-      .notices()
-      .filter((notice) => notice.tone === "error")
-      .map((notice) => notice.text);
+  const outcomes = container.get(OUTCOMES);
   const signalBox = {
     name: "my-signal-box.ldr",
     bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
@@ -6438,21 +6407,98 @@ it("keeps one file's import failure on show while a builder imports another file
   };
 
   const signalBoxFailed = await editor.importModelFile(signalBox);
+  const unanswered = saidLast(outcomes);
   const wallImported = await editor.importModelFile(wall);
-  const afterTheWall = errors();
+  const afterTheWall = saidLast(outcomes);
   reachable = true;
   const signalBoxImported = await editor.importModelFile(signalBox);
 
-  const unanswered =
-    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
-  expect({ signalBoxFailed, wallImported, afterTheWall }).toEqual({
+  expect({ signalBoxFailed, unanswered, wallImported, afterTheWall }).toEqual({
     signalBoxFailed: false,
+    unanswered: {
+      status: "refused",
+      headline: "Import my-signal-box.ldr",
+      detail: "my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+    },
     wallImported: true,
-    afterTheWall: [unanswered],
+    afterTheWall: { status: "applied", headline: "Imported my-wall.ldr", detail: null },
   });
-  expect({ signalBoxImported, errors: errors() }).toEqual({
+  expect({
+    signalBoxImported,
+    said: saidLast(outcomes),
+    notices: notices.notices(),
+    fileError: editor.snapshot().fileError,
+  }).toEqual({
     signalBoxImported: true,
-    errors: [],
+    said: { status: "applied", headline: "Imported my-signal-box.ldr", detail: null },
+    notices: [],
+    fileError: null,
+  });
+}, 120_000);
+
+function pickedFile(name: string, text: string) {
+  return { name, read: () => Promise.resolve(new TextEncoder().encode(text)) };
+}
+
+it("imports several files a builder picks at once and reports every one in one outcome: each model added or refused by name, the parts one couldn't draw, a file that isn't a model, and which one is held", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const wall = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n";
+  const shed = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 99999zz.dat\n";
+
+  const imported = await editor.importModelFiles([
+    pickedFile("my-wall.ldr", wall),
+    pickedFile("empty.ldr", ""),
+    pickedFile("shopping-list.txt", "2 baseplates\n"),
+    pickedFile("my-shed.ldr", shed),
+    pickedFile("my-world.brr.zip", "PK"),
+  ]);
+  const latest = outcomes.latest();
+  const reasons = latest?.outcome.reasons.map(({ code, subjects }) => [
+    code,
+    subjects.map((subject) => subject.name),
+  ]);
+
+  expect({
+    held: imported.held === editor.snapshot().activeItem && imported.held !== null,
+    offered: imported.offered,
+    status: latest?.outcome.status,
+    headline: latest?.text.headline,
+    reasons,
+  }).toEqual({
+    held: true,
+    offered: 2,
+    status: "partly-applied",
+    headline: "Imported 2 files, skipped 4 items",
+    reasons: [
+      ["lug:import-refused", ["empty.ldr"]],
+      ["lug:not-a-model-file", ["shopping-list.txt"]],
+      ["lug:parts-not-drawn", ["my-shed.ldr"]],
+      ["lug:world-file", ["my-world.brr.zip"]],
+      ["lug:held-of-imported", ["my-shed.ldr", "my-wall.ldr"]],
+    ],
+  });
+  expect(latest?.text.detail).toContain(
+    "my-shed.ldr: 1 part of 2 isn't drawn (parts it can't draw: 99999zz.dat)",
+  );
+  expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in your hotbar");
+}, 120_000);
+
+it("says a file a builder imports again is already in Your models and holds it, instead of saying nothing", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const wall = pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n");
+
+  const first = await editor.importModelFiles([wall]);
+  const again = await editor.importModelFiles([wall]);
+
+  expect({ again: again.held, said: saidLast(outcomes) }).toEqual({
+    again: first.held,
+    said: {
+      status: "no-change",
+      headline: "Import my-wall.ldr",
+      detail: "my-wall.ldr is already in Your models",
+    },
   });
 }, 120_000);
 

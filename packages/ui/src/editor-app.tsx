@@ -1,6 +1,9 @@
 import {
   SHELL_MODES,
+  commandBlocker,
   enterShellMode,
+  isImportCommand,
+  reportBlockedCommand,
   heldItem,
   meshesSettled,
   placementFeedback,
@@ -38,6 +41,7 @@ import {
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { useModelFilePicker } from "./model-file-picker.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
@@ -256,8 +260,17 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (isImportCommand(id)) {
+        setOverlay(null);
+        const block = commandBlocker(id, editor.snapshot());
+        if (block !== null) reportBlockedCommand(outcomes, id, block);
+        else if (id === "import-model") picker.pickModels();
+        else picker.pickLayout();
+        return;
+      }
       const next = shellModeCommand(id);
       if (next === null) {
         setOverlay((open) => (open === id ? null : id));
@@ -266,7 +279,7 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode],
+    [chooseMode, editor, outcomes, picker],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
@@ -360,7 +373,7 @@ export function EditorApp({
       <PlanScaleBar scaleBar={scaleBar} />
       <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} picker={picker} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
@@ -428,7 +441,10 @@ export function EditorApp({
       {showState && <CameraState camera={camera} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer} />
-      {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
+      {fileInputs}
+      {welcome.open && (
+        <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
+      )}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <CommandPalette
