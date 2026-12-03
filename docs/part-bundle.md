@@ -425,7 +425,7 @@ It reads the package indexes and records with `ConnectorRecords`, the loader the
 
 **Held-out.** The held-out workflow runs `library-connectors --check`, and its harness reads `dist/library-connectors` from disk.
 
-**E2E.** CI's `library-connectors` job caches the records it checked against the pin and uploads them as an artifact, and each e2e shard restores them into `dist/library-connectors` (from the cache, or the artifact when the cache misses) before building the app, so library parts outside the bundle carry their connectors there as they do in a deployed app.
+**CI.** CI's `library-connectors` job caches the records it checked against the pin and uploads them as an artifact. `verify` and each e2e shard wait for that job and restore them into `dist/library-connectors` (from the cache, or the artifact when the cache misses): `verify` before the unit tests, each shard before building the app. `library-bake`, whose scenarios import exactly the library parts these records cover, doesn't wait for that job: waiting would delay CI's slowest job by the records' build. Just before its scenarios it restores them by the same key, `library-connector-records-<hash of library-connectors.json>`, and when that misses, because the job hasn't saved them yet for a new pin, it runs `library-connectors --check` itself. So library parts outside the bundle carry their connectors in the client unit tests and both Playwright suites as they do in a deployed app. A client unit test that imports through `servedConnectors` fails, naming the command to run, when a part it reads isn't in the bundle and `dist/library-connectors` doesn't serve that part's record.
 
 ## Publishing the library connector records
 
