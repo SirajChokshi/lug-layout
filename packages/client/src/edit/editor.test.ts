@@ -115,7 +115,7 @@ import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FOOTPRINT_FLOATS } from "../camera/editor-camera.ts";
+import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
@@ -6369,38 +6369,70 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   });
   await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
+  const room = { minX: 0, minZ: 0, maxX: lduFromMm(9000), maxZ: lduFromMm(7000) };
   const roomCorners: ReadonlyArray<readonly [number, number]> = [
+    [room.minX, room.minZ],
+    [room.maxX, room.minZ],
+    [room.maxX, room.maxZ],
+    [room.minX, room.maxZ],
+  ];
+  const baseplateCorners: ReadonlyArray<readonly [number, number]> = [
     [0, 0],
-    [lduFromMm(9000), 0],
-    [lduFromMm(9000), lduFromMm(7000)],
-    [0, lduFromMm(7000)],
+    [640, 0],
+    [640, 640],
+    [0, 640],
   ];
   const footprint = new Float64Array(FOOTPRINT_FLOATS);
+  const footprintCorners = FOOTPRINT_FLOATS / 2 - 1;
   const inView = ([x, z]: readonly [number, number]): boolean => {
-    const corners = FOOTPRINT_FLOATS / 2 - 1;
-    for (let i = 0; i < corners; i++) {
+    for (let i = 0; i < footprintCorners; i++) {
       const ax = footprint[2 * i] ?? 0;
       const az = footprint[2 * i + 1] ?? 0;
-      const bx = footprint[(2 * i + 2) % (2 * corners)] ?? 0;
-      const bz = footprint[(2 * i + 3) % (2 * corners)] ?? 0;
+      const bx = footprint[(2 * i + 2) % (2 * footprintCorners)] ?? 0;
+      const bz = footprint[(2 * i + 3) % (2 * footprintCorners)] ?? 0;
       if ((bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0) return false;
     }
     return true;
   };
-  const fitted = (fitsPlan: boolean) => {
-    camera.setFitsPlan(fitsPlan);
+  const viewExtent = (axis: 0 | 1): number => {
+    const along = Array.from({ length: footprintCorners }, (_, i) => footprint[2 * i + axis] ?? 0);
+    return Math.max(...along) - Math.min(...along);
+  };
+  const fitAll = (mode: "orbit" | "plan") => {
+    camera.setMode(mode);
+    camera.setFitsPlan(mode === "plan");
     camera.fitAll();
     camera.frame(0);
     camera.frame(1000);
     camera.viewFootprint(footprint);
-    return { room: roomCorners.every(inView), baseplate: inView([320, 320]) };
   };
+  const fittedInBuild = () => {
+    fitAll("orbit");
+    return {
+      baseplateInView: baseplateCorners.every(inView),
+      roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+    };
+  };
+  const build = fittedInBuild();
+  fitAll("plan");
+  const plan = {
+    target: camera.target(),
+    roomInView: roomCorners.every(inView),
+    fill: Math.max(
+      (room.maxX - room.minX) / viewExtent(0),
+      (room.maxZ - room.minZ) / viewExtent(1),
+    ),
+  };
+  const buildAgain = fittedInBuild();
 
-  expect({ build: fitted(false), plan: fitted(true), buildAgain: fitted(false) }).toEqual({
-    build: { room: false, baseplate: true },
-    plan: { room: true, baseplate: true },
-    buildAgain: { room: false, baseplate: true },
-  });
+  expect({ build, buildAgain, plan: { target: plan.target, roomInView: plan.roomInView } }).toEqual(
+    {
+      build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+      buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+      plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
+    },
+  );
+  expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {

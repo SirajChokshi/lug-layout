@@ -8,7 +8,7 @@ import { PLAN_SERVICE } from "../tokens.ts";
 import { BOX_FLOATS, boxFloats } from "./projected-fit.ts";
 import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
 
-export { FOOTPRINT_FLOATS } from "./view-camera.ts";
+export { FOOTPRINT_FLOATS, FRAME_MARGIN } from "./view-camera.ts";
 
 export type { GroundDirection, ViewMode } from "./view-camera.ts";
 export type ScrollGesture = "zoom" | "pan";
