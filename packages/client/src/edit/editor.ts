@@ -5807,8 +5807,8 @@ export class Editor implements IEditor, IEditedWorld {
         if (!track) throw new Error(`track piece ${placement} is counted with no track laid`);
         const { piece, color } = track.laidPiece(placement);
         const key = `${piece}:${color ?? ""}`;
-        const counted = pieceCounts.get(key);
-        pieceCounts.set(key, { piece, color, count: (counted?.count ?? 0) + 1 });
+        const sofar = pieceCounts.get(key)?.count ?? 0;
+        pieceCounts.set(key, { piece, color, count: sofar + 1 });
         track.countPiece(counter, placement);
       },
     };
