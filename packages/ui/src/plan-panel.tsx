@@ -10,6 +10,7 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
+  lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
   roomOriginCentredOn,
@@ -39,6 +40,7 @@ import { memo, useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { usePrintRequest } from "./print-request.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
@@ -360,7 +362,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: `Plan ${plans.plans().length + 1}`,
+            name: lowestFreePlanName(plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -1118,6 +1120,7 @@ function ActivePlan({
   readonly readOnly: boolean;
   readonly armedType: number | null;
 }) {
+  const printRequest = usePrintRequest();
   return (
     <>
       <PlanEdits readOnly={readOnly}>
@@ -1166,6 +1169,9 @@ function ActivePlan({
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
+        </button>
+        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
+          Print sheets
         </button>
         <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan

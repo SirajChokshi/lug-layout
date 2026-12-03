@@ -145,6 +145,8 @@ describe("palette search", () => {
     ["remove", "delete"],
     ["track", "draw-track"],
     ["help", "show-shortcuts"],
+    ["print", "print-sheets"],
+    ["sheets", "print-sheets"],
     ["44336pr0003", "ldraw:44336p03@72"],
     ["4219692", "ldraw:3811@2"],
     ["crosroads", "ldraw:2358p02@72"],

@@ -121,3 +121,19 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   ]);
   expect(backend.issueBoxes).toEqual([]);
 });
+
+it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const drawn = [0, 1, 2].map((i) => {
+    plans.activatePlan(null);
+    return plans.drawTable({ minX: i * 6400, minZ: 0, maxX: i * 6400 + 1280, maxZ: 640 }).planId;
+  });
+  plans.removePlan(drawn[1] ?? "");
+  plans.activatePlan(null);
+  plans.drawTable({ minX: 19_200, minZ: 0, maxX: 20_480, maxZ: 640 });
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual(["Plan 1", "Plan 3", "Plan 2"]);
+});

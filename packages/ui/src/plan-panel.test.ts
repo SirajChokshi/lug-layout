@@ -11,9 +11,10 @@ import {
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { createElement, useState, type ReactNode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
+import { PrintRequestContext } from "./print-request.ts";
 
 afterEach(cleanup);
 
@@ -249,6 +250,7 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     ),
   ).toEqual([
     "View from above",
+    "Print sheets",
     "Delete plan",
     "Plan rules",
     "Table library",
@@ -260,4 +262,52 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+function PrintRequests({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request: () => setCount((n) => n + 1) } },
+    children,
+  );
+}
+
+it("takes the plan heading's Print sheets button to the Print sheets section, scrolled into view with its sheet picker focused", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      PrintRequests,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const before = scrolled.length;
+  fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
+  scrollIntoView.mockRestore();
+
+  expect({
+    before,
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement?.getAttribute("name"),
+  }).toEqual({ before: 0, scrolled: ["Print sheets"], focused: "sheet-set" });
 });

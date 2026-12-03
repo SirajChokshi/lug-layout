@@ -763,7 +763,7 @@ export class PlanDrawing implements IPlanDrawing {
 
   private tableNumberItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
     const sizeMm = frame.type.mm(TABLE_NUMBER_TEXT_MM);
-    return sheet.tables.flatMap((table, i): DrawItem[] => {
+    return sheet.tables.flatMap((table): DrawItem[] => {
       if (!frame.shows(table.surface)) return [];
       const cx = frame.x((table.surface.minX + table.surface.maxX) / 2);
       const cz = frame.z((table.surface.minZ + table.surface.maxZ) / 2);
@@ -780,7 +780,7 @@ export class PlanDrawing implements IPlanDrawing {
           role: "table-number",
           style: frame.type.style(TABLE_NUMBER_TEXT_MM, { anchor: "middle", bold: true }),
           at: [cx, cz + this.typeface.capHeightMm(sizeMm) / 2],
-          text: String(i + 1),
+          text: String(table.number),
           turn: "none",
         },
       ];

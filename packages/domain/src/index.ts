@@ -249,6 +249,7 @@ export {
   type VenueList,
 } from "./plan/plan-region.ts";
 export {
+  lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,

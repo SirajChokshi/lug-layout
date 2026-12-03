@@ -991,6 +991,74 @@ function textsIn(page: SheetPage, role: string): string[] {
   );
 }
 
+const RENUMBERED: PlanRegion = {
+  ...REGION,
+  footprint: {
+    ...REGION.footprint,
+    tables: [
+      {
+        id: "a",
+        name: "Table 1",
+        number: 1,
+        rect: { x: 100, z: 100, width: 600, depth: 300 },
+        heightMm: 800,
+      },
+      {
+        id: "b",
+        name: "Table 3",
+        number: 3,
+        rect: { x: 800, z: 100, width: 600, depth: 300 },
+        heightMm: 800,
+      },
+      {
+        id: "c",
+        name: "Table 2",
+        number: 2,
+        rect: { x: 1500, z: 100, width: 600, depth: 300 },
+        heightMm: 800,
+      },
+      {
+        id: "d",
+        name: "Table 4",
+        number: 4,
+        rect: { x: 2200, z: 100, width: 600, depth: 300 },
+        heightMm: 800,
+      },
+    ],
+  },
+};
+
+describe("table numbers", () => {
+  it("number each table on the table plan and in its schedule by the table's own number, the one its name carries, whatever its place in the list", () => {
+    const sheet = { ...sheetWith([]), tables: tableTops(RENUMBERED) };
+    const [page] = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      TABLE_PLAN,
+    ).pages;
+    if (!page) throw new Error("a fitted sheet has a page");
+    const tables = tablesOn(page);
+    const circles = walk(page.items).flatMap(({ item, transform }) => {
+      if (item.kind !== "text" || item.role !== "table-number") return [];
+      const [x, y] = onPage(item.at, transform);
+      const under = tables.findIndex(
+        (box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height,
+      );
+      return [`${item.text} on ${RENUMBERED.footprint.tables[under]?.name ?? "no table"}`];
+    });
+    const schedule = page.items
+      .filter((item) => item.role === "key")
+      .flatMap(keyRows)
+      .filter((row) => /Table \d$/u.test(row))
+      .map((row) => `${row.split(" ")[0] ?? ""} for ${row.slice(row.lastIndexOf("Table "))}`);
+
+    expect({ circles, schedule }).toEqual({
+      circles: ["1 on Table 1", "3 on Table 3", "2 on Table 2", "4 on Table 4"],
+      schedule: ["1 for Table 1", "3 for Table 3", "2 for Table 2", "4 for Table 4"],
+    });
+  });
+});
+
 describe("sheet sets", () => {
   it("draw a table plan: tables coloured by height and numbered at their centres, a schedule of each table, and a legend of heights", () => {
     const sheet = { ...sheetWith([COTTAGE, TRACK_PIECE]), tables: tableTops(SHOW) };

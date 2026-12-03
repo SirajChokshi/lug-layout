@@ -446,7 +446,7 @@ export class TableSchedule implements KeyTable {
     this.rowHeightMm = this.keyType.rowMm;
     const { tables, room } = sheet;
     this.columns = [
-      { header: "No.", values: tables.map((_, i) => String(i + 1)) },
+      { header: "No.", values: tables.map((table) => String(table.number)) },
       { header: "Height", values: tables.map((t) => `${cmText(lduFromMm(t.heightMm))} cm`) },
       {
         header: "Size",
