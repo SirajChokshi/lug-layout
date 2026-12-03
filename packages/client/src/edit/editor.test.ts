@@ -809,7 +809,7 @@ function drawOval(
 const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 
-it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
+it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again with the 9V tool", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -849,16 +849,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   });
   expect(toolStates).toEqual([
     { item: TRACK_ITEM_ID, status: "certified", active: false },
-    { item: PLASTIC_TRACK, status: "unverified", active: true },
+    { item: PLASTIC_TRACK, status: "certified", active: true },
   ]);
-  expect(warnings).toEqual([
-    expect.stringMatching(
-      new RegExp(
-        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
-        "u",
-      ),
-    ),
-  ]);
+  expect(curves).toBeGreaterThan(0);
+  expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
@@ -2822,6 +2816,115 @@ function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: numbe
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 }
+
+const MY_STATION_PLATFORM = "my-station-platform.mpd";
+
+function myStationPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_STATION_PLATFORM}`,
+      `0 ${MY_STATION_PLATFORM}, a user's own model`,
+      `0 Name: ${MY_STATION_PLATFORM}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 my platform.ldr",
+      "1 4 -30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 14 10 -24 -30 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "0 FILE my platform.ldr",
+      "0 My platform",
+      "0 Name: my platform.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "0 NOFILE",
+      "0 FILE my figure.ldr",
+      "0 My figure",
+      "0 Name: my figure.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+function selectedPiece(editor: IEditor) {
+  const primary = editor.snapshot().selection?.primary;
+  if (!primary) return null;
+  if (primary.kind === "child") {
+    return {
+      label: primary.label,
+      of: primary.of,
+      path: primary.assembly.path.map((s) => s.label),
+    };
+  }
+  return { label: primary.label, of: null, path: [] };
+}
+
+function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } {
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("nothing is selected");
+  return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
+}
+
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, moves the whole set from the piece, and says a piece can't be deleted on its own", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const { placements } = editor.dump();
+  const at = { x: placements.x[0] ?? 0, z: placements.z[0] ?? 0 };
+  const click = (x: number, z: number) => {
+    clickGround(editor, backend, x, z);
+    return selectedPiece(editor);
+  };
+
+  const platform = click(at.x, at.z);
+  const whole = click(at.x, at.z);
+  const model = editor.snapshot().selection?.primary;
+  const pieces =
+    model?.kind === "model"
+      ? (model.assembly?.children.map((child) => [child.label, child.parts]) ?? [])
+      : [];
+  const secondFigure = model?.kind === "model" ? model.assembly?.children[2]?.node : undefined;
+  editor.selectInAssembly(secondFigure ?? -1);
+  const figure = boxCentre(editor);
+  click(at.x + 4000, at.z);
+  const clickedFigure = click(figure.x, figure.z);
+  editor.deleteSelection(0);
+  const refusal = editor.snapshot().selectionRefusal;
+  const kept = editor.snapshot().placements;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    x: (editor.dump().placements.x[0] ?? 0) - at.x,
+    still: selectedPiece(editor)?.label,
+  };
+  const wholeAgain = click(figure.x + STUD, figure.z);
+
+  expect({ platform, whole, pieces, clickedFigure, refusal, kept, nudged, wholeAgain }).toEqual({
+    platform: {
+      label: "My platform",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My platform"],
+    },
+    whole: { label: MY_STATION_PLATFORM, of: null, path: [] },
+    pieces: [
+      ["My platform", 1],
+      ["My figure (1)", 2],
+      ["My figure (2)", 2],
+      ["Loose parts", 1],
+    ],
+    clickedFigure: {
+      label: "My figure (2)",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure (2)"],
+    },
+    refusal: `My figure (2) is part of ${MY_STATION_PLATFORM}. Select all of ${MY_STATION_PLATFORM} to delete it.`,
+    kept: 1,
+    nudged: { x: STUD, still: "My figure (2)" },
+    wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  });
+}, 240_000);
 
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
@@ -5156,6 +5259,7 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   editor.chooseItem(null);
   backend.aim(x, z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   return editor.snapshot().selection?.primary ?? null;
 }
 
@@ -6113,6 +6217,7 @@ function refusedBake(fileName: string): ImportResult {
       parent: new Int32Array(),
       matrices: new Float64Array(),
       ofPart: new Int32Array(),
+      names: [],
     },
     compiled: [],
     connectors: [],
@@ -9402,6 +9507,162 @@ it("slices assist around the frame's render: a slow render shrinks the slice, ne
     overBudgetAtMostTwiceTheFrames: true,
   });
 }, 240_000);
+
+const ON_TIME_FRAME_GAP_MS = 0;
+const LONG_FRAME_GAP_MS = 1_000;
+const TURNS_WITHOUT_FRAMES = 10_000;
+
+async function turnsToSettleWithoutFrames(editor: IEditor, turns: number): Promise<number> {
+  let turn = 0;
+  while (turn < turns && unsettled(editor.snapshot().hover?.placement)) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    turn++;
+  }
+  return turn;
+}
+
+type SetScene = Awaited<ReturnType<typeof setTwoStudsIntoSet>>;
+type SetAim = (scene: SetScene) => number;
+
+const SET_PLACED_X = 320;
+const SIX_STUDS_INTO_THE_SET_LDU = 6 * STUD_LDU;
+const twoStudsIntoTheSet: SetAim = (scene) => scene.twoStudsIn;
+const sixStudsIntoTheSet: SetAim = () => SET_PLACED_X + SIX_STUDS_INTO_THE_SET_LDU;
+
+async function aimedSetScene(aim: SetAim): Promise<SetScene> {
+  const scene = await setTwoStudsIntoSet();
+  scene.backend.aim(aim(scene), 320);
+  return scene;
+}
+
+async function hoverAfterFramesApart(aim: SetAim, frameGapMs: number, turns: number) {
+  const scene = await aimedSetScene(aim);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+  try {
+    await scene.frame();
+    now += frameGapMs;
+    await scene.frame();
+    scene.editor.pointerMove(0, 0);
+    const startedUnsettled = unsettled(scene.editor.snapshot().hover?.placement);
+    const turnsTaken = await turnsToSettleWithoutFrames(scene.editor, turns);
+    const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+    const framesAfter = await framesToSettle(scene.editor, scene.frame);
+    return {
+      startedUnsettled,
+      turnsTaken,
+      settledWithoutFrames,
+      framesAfter,
+      hover: scene.editor.snapshot().hover,
+    };
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+it.each([
+  ["two studs into the placed set, where it settles accepted", twoStudsIntoTheSet, false],
+  ["six studs into the placed set, where it settles refused", sixStudsIntoTheSet, true],
+])(
+  "keeps an unsettled assist search going between frames while frames run long, leaves it to the frames while they come on time, and settles on the hover a whole search gives either way: a set held %s",
+  async (_label, aim, refused) => {
+    const whole = await aimedSetScene(aim);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const late = await hoverAfterFramesApart(aim, LONG_FRAME_GAP_MS, TURNS_WITHOUT_FRAMES);
+    const onTime = await hoverAfterFramesApart(aim, ON_TIME_FRAME_GAP_MS, late.turnsTaken);
+
+    expect({
+      refused: wholeHover?.refusal != null && wholeHover.placement?.accepted === false,
+      late: {
+        startedUnsettled: late.startedUnsettled,
+        settledWithoutFrames: late.settledWithoutFrames,
+        framesAfter: late.framesAfter,
+        hover: late.hover,
+      },
+      onTime: {
+        startedUnsettled: onTime.startedUnsettled,
+        settledWithoutFrames: onTime.settledWithoutFrames,
+        settledByFrames: onTime.framesAfter > 0,
+        hover: onTime.hover,
+      },
+    }).toEqual({
+      refused,
+      late: {
+        startedUnsettled: true,
+        settledWithoutFrames: true,
+        framesAfter: 0,
+        hover: wholeHover,
+      },
+      onTime: {
+        startedUnsettled: true,
+        settledWithoutFrames: false,
+        settledByFrames: true,
+        hover: wholeHover,
+      },
+    });
+  },
+  240_000,
+);
+
+const FIRST_MODULE_TABLE = { minX: 0, minZ: 0, maxX: 640, maxZ: 640 };
+
+async function setSceneOnPlanTable(aim: SetAim): Promise<SetScene & { readonly planId: string }> {
+  const scene = await aimedSetScene(aim);
+  const plans = scene.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(FIRST_MODULE_TABLE);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return { ...scene, planId };
+}
+
+it.each([
+  ["frames stay on time, so frame slices finish it", ON_TIME_FRAME_GAP_MS, false],
+  ["frames then come 1 s apart, so between-frame slices finish it", LONG_FRAME_GAP_MS, true],
+])(
+  "settles a held set's paused assist search on a whole search's hover when saving the plan withdraws placed models between two of its slices: %s",
+  async (_label, gapAfterSaveMs, settlesBetweenFrames) => {
+    const whole = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const scene = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    let now = performance.now();
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+    try {
+      await scene.frame();
+      await scene.frame();
+      scene.editor.pointerMove(0, 0);
+      await scene.frame();
+      const unsettledBeforeSave = unsettled(scene.editor.snapshot().hover?.placement);
+      const saved = await scene.editor.exportPlan(scene.planId);
+      const unsettledAfterSave = unsettled(scene.editor.snapshot().hover?.placement);
+      now += gapAfterSaveMs;
+      await scene.frame();
+      await turnsToSettleWithoutFrames(scene.editor, TURNS_WITHOUT_FRAMES);
+      const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+      expect(scene.editor.snapshot().error).toBeNull();
+      await framesToSettle(scene.editor, scene.frame);
+
+      expect({
+        unsettledBeforeSave,
+        saved: saved !== null,
+        unsettledAfterSave,
+        settledWithoutFrames,
+        hover: scene.editor.snapshot().hover,
+      }).toEqual({
+        unsettledBeforeSave: true,
+        saved: true,
+        unsettledAfterSave: true,
+        settledWithoutFrames: settlesBetweenFrames,
+        hover: wholeHover,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+  240_000,
+);
 
 it("commits the settled assist pose for a click made before the search settles, made at once or queued while the held set's tables load", async () => {
   const setPoses = (editor: IEditor) => posesOf(editor).filter((pose) => pose.startsWith(SET));
