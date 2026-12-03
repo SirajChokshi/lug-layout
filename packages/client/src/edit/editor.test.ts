@@ -190,7 +190,7 @@ import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback } from "./placement-feedback.ts";
+import { joinsFeedback, lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -8159,6 +8159,55 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
     },
   });
 }, 120_000);
+
+function selectedJoins(editor: IEditor): ReadonlyArray<string> {
+  const joins = editor.snapshot().selectionJoins;
+  return joins ? joinsFeedback(joins).lines.map(lineText) : [];
+}
+
+it("says what a selected model is joined to, from the same mates the ghost reads: Market Street alone and then pinned to the Corner Garage, my MILS straight copy flush with its track joined, and my two-line track module pinned with its track missing", async () => {
+  const { editor, backend } = await startEditor(
+    ["10190-1", "10264-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const place = placer(editor, backend);
+  await place("omr:10190-1", 320, 320);
+  selectAt(editor, backend, 320, 320);
+  const marketAlone = selectedJoins(editor);
+  await place("omr:10264-1", 960, 320);
+  selectAt(editor, backend, 320, 320);
+  const marketPinned = selectedJoins(editor);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  await place(straight, 320, 1600);
+  await place(straight, 960, 1600);
+  await place(trackModule, -320, 1640);
+  selectAt(editor, backend, 960, 1600);
+  const copy = selectedJoins(editor);
+  selectAt(editor, backend, -320, 1640);
+  const pinnedTrackModule = selectedJoins(editor);
+
+  expect({ marketAlone, marketPinned, copy, pinnedTrackModule }).toEqual({
+    marketAlone: ["Not joined to anything beside it"],
+    marketPinned: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+    copy: [
+      `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+      `1 track end joins ${MY_MILS_STRAIGHT}`,
+    ],
+    pinnedTrackModule: [
+      `1 pin hole on ${MY_MILS_STRAIGHT} lines up flush, 1 pin goes in`,
+      `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
+      `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
+    ],
+  });
+}, 180_000);
 
 it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
   const { editor, backend, container } = await startMilsEditor();

@@ -606,3 +606,34 @@ export function sameVerdict(a: GhostVerdict | null, b: GhostVerdict | null): boo
   if (a === null || b === null) return a === b;
   return a.tone === b.tone && a.precise === b.precise && sameBox(a.hit, b.hit);
 }
+
+export interface SelectionJoinsView {
+  readonly mates: ReadonlyArray<HoverMateCount>;
+  readonly joints: number;
+  readonly seam: SeamView;
+}
+
+export type JoinsTone = "mates" | "partial" | "none";
+
+export interface JoinsFeedback {
+  readonly tone: JoinsTone;
+  readonly lines: ReadonlyArray<PlacementLine>;
+}
+
+const NOT_JOINED: JoinsFeedback = {
+  tone: "none",
+  lines: [line("joints", "Not joined to anything beside it")],
+};
+
+export function joinsFeedback({ mates, joints, seam }: SelectionJoinsView): JoinsFeedback {
+  const kindLines = mateLines(joined(mates));
+  const lines = [
+    ...(kindLines.length > 1 ? [line("joints", jointsText(joints))] : []),
+    ...kindLines,
+    ...seamLines(seam),
+  ];
+  if (kindLines.length === 0 && seam.trackJoins.length === 0) {
+    return lines.length === 0 ? NOT_JOINED : { tone: "none", lines };
+  }
+  return { tone: partlyJoined(seam) ? "partial" : "mates", lines };
+}

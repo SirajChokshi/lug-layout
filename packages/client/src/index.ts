@@ -358,14 +358,19 @@ export {
 } from "./edit/placement-mode.ts";
 export {
   badgeText,
+  joinsFeedback,
+  lineText,
   placementFeedback,
   showsLate,
   type BadgeCount,
   type ConnectorBadge,
+  type JoinsFeedback,
+  type JoinsTone,
   type PlacementFeedback,
   type PlacementLine,
   type PlacementLineKind,
   type PlacementTone,
+  type SelectionJoinsView,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,
