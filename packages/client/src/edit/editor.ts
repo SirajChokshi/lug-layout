@@ -2941,6 +2941,10 @@ export class Editor implements IEditor, IEditedWorld {
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
     if (this.tracks.dragging() || this.tracks.piering()) return;
+    if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
+      this.repaintTrackPreview();
+      return;
+    }
     this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
   }
 
@@ -3047,6 +3051,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.active = null;
       this.select([]);
       if (this.state.mode !== "track") this.trackWorld.setObstacles();
+      this.tracks.armNear(this.hitX, this.hitZ);
       this.update({
         mode: "track",
         activeItem: id,
@@ -3254,7 +3259,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.state.mode !== "track" || this.state.readOnly) return;
     const view = this.tracks.nextPreviewEnd();
-    if (view) this.update(view);
+    if (!view) return;
+    this.update(view);
+    this.repaintTrackPreview();
   }
 
   mirrorPiece(): void {
