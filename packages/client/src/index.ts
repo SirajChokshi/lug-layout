@@ -215,6 +215,7 @@ export type {
   IPlanSheetService,
   IPlanSheetSource,
   PlanSheetShapes,
+  SheetDownload,
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
@@ -474,6 +475,11 @@ export {
 export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
+export {
+  TwoFingerTouch,
+  type PointerPosition,
+  type TwoFingerCamera,
+} from "./camera/two-finger-touch.ts";
 export {
   PANEL_GAP_PX,
   safeInsets,
