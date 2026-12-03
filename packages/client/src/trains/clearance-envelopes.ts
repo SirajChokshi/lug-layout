@@ -18,7 +18,8 @@ import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import type { ConsistVehicle, RigidBodyInstances } from "../sim/consist.ts";
 import type { RailTrack } from "./rail-track.ts";
-import type { RailTrain } from "./rail-yard.ts";
+import { withoutYear } from "../catalog/model-label.ts";
+import { trainLabel, type RailTrain } from "./rail-yard.ts";
 
 const MIN_Y = 1;
 const MAX_Y = 4;
@@ -272,18 +273,18 @@ export class ClearanceEnvelopes {
     const named: string[] = [];
     const unmeasured: string[] = [];
     for (const train of trains) {
-      const label = train.members.map((member) => member.model.label).join(" + ");
+      const label = trainLabel(train.members);
       named.push(label);
       const { vehicles, vehicleModels } = train.consist;
       vehicles.forEach((vehicle, v) => {
         const model = vehicleModels[v];
         const section = model ? sectionOf(vehicle, model, solids, train.head.edge) : null;
-        if (!section) {
+        if (!section || !model) {
           unmeasured.push(label);
           return;
         }
         sections.push(section);
-        labels.push(label);
+        labels.push(vehicles.length === 1 ? label : `the ${withoutYear(model.label)} of ${label}`);
       });
     }
     const made = sections.length > 0 ? kernel.envelopeNew(guideway, sections) : null;

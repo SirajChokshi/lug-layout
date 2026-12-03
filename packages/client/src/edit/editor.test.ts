@@ -13562,7 +13562,7 @@ it("prints the event's title and dates under a plan sheet's name once they're se
       "Plan 1",
       event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
-      "10 checks not made yet",
+      `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
@@ -14284,9 +14284,9 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   await place(CABOOSE, -8 * STUD, 0);
   editor.chooseItem(null);
   const near = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
-  await place(near, 8 * STUD, 9 * STUD);
+  await place(near, 8 * STUD, -9 * STUD);
   const far = await importUserFile(editor, "my-far-gantry.ldr", gantry("my-far-gantry.ldr"));
-  await place(far, 8 * STUD, -24 * STUD);
+  await place(far, 8 * STUD, 24 * STUD);
   editor.chooseItem(null);
   await vi.waitFor(() => expect(editor.snapshot().trainClearance.blocked).toHaveLength(1), {
     timeout: 60_000,
