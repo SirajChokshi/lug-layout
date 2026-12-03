@@ -14,6 +14,7 @@ import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
 import type {
   AssistNeighbourhood,
+  CarriedTrackJoins,
   HoverBridgeCount,
   HoverMateCount,
   HoverRefusalHit,
@@ -51,6 +52,7 @@ export interface AssistHost {
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -418,6 +420,7 @@ export class AssistSession {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
+      ...this.host.trackJoins(placeable, pose),
     };
     this.shownRefusal = lifting
       ? null

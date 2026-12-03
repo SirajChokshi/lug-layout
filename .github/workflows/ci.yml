@@ -110,6 +110,7 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
       - run: pnpm --filter @brr/asset-pipeline facts --check
       - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
+      - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - run: pnpm --filter @brr/asset-pipeline connector-words-parity
       - run: pnpm turbo run typecheck build
