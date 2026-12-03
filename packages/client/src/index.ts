@@ -215,6 +215,7 @@ export type {
   IPlanSheetService,
   IPlanSheetSource,
   PlanSheetShapes,
+  SheetDownload,
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
