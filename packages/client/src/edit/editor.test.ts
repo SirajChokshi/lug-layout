@@ -15384,6 +15384,70 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   });
 }, 120_000);
 
+const WIDE_CURVES_LAID = 12;
+
+it("names a placement in a sheet's issue only where the issue names it, and only whole, so a curve on the sheet never rewrites part of a longer name off it: a user's own 9V file with twelve third-party wide curves laid from it, the first on the plan and the rest off it", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  editor.setAllowThirdParty(true);
+  let openEnd: PlanPoint = [ONE_STRAIGHT_LDU, 0];
+  for (let curve = 0; curve < WIDE_CURVES_LAID; curve++) {
+    const before = new Set(editor.dump().trackEnds.map(({ xLdu, zLdu }) => `${xLdu},${zLdu}`));
+    holdAndClick(editor, backend, WIDE_CURVE, openEnd);
+    const laid = editor.dump().trackEnds.find(({ xLdu, zLdu }) => !before.has(`${xLdu},${zLdu}`));
+    if (!laid) throw new Error(`wide curve ${curve + 1} wasn't laid`);
+    openEnd = [laid.xLdu, laid.zLdu];
+  }
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const sheet = written(
+    await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+      selection: {
+        name: "Main plan",
+        content: "placements",
+        area: ROOM_AREA,
+        layers: MAIN_PLAN_LAYERS,
+      },
+      format: "svg",
+      layout: { kind: "whole" },
+    }),
+  );
+  const texts = sheetTexts(new TextDecoder().decode(sheet.bytes));
+  const problems = texts
+    .slice(texts.indexOf("Plan issues") + 1, texts.indexOf("Not checked yet"))
+    .join(" ")
+    .replaceAll(/\s+/gu, " ");
+  const offThePlan = Array.from(
+    { length: WIDE_CURVES_LAID - 1 },
+    (_, i) => `Fx Bricks Curve R56 #${i + 2}`,
+  );
+
+  expect(/Error: 12 × FxTrackR56 .*? poses unverified/u.exec(problems)?.[0]).toBe(
+    `Error: 12 × FxTrackR56 Fx Bricks Curve R56 laid as 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, -1).join(", ")} and ${offThePlan.at(-1) ?? ""}, poses unverified`,
+  );
+}, 180_000);
+
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
     [],

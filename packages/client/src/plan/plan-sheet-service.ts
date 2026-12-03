@@ -118,23 +118,39 @@ function escapedForPattern(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function onSheetNames(message: string, sheetNameOf: ReadonlyMap<string, string>): string {
-  if (sheetNameOf.size === 0) return message;
-  const labels = [...sheetNameOf.keys()].toSorted((a, b) => b.length - a.length);
-  const pattern = new RegExp(labels.map(escapedForPattern).join("|"), "gu");
-  return message.replaceAll(pattern, (label) => sheetNameOf.get(label) ?? label);
+interface SheetName {
+  readonly label: string;
+  readonly onSheet: string;
+}
+
+const NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT = "(?![\\p{L}\\p{N}])";
+
+function onSheetNames(issue: PlanIssue, sheetNameOf: ReadonlyMap<string, SheetName>): string {
+  const onSheet = new Map(
+    issue.placements.flatMap((key) => {
+      const name = sheetNameOf.get(placementKeyText(key));
+      return name ? [[name.label, name.onSheet] as const] : [];
+    }),
+  );
+  if (onSheet.size === 0) return issue.message;
+  const labels = [...onSheet.keys()].toSorted((a, b) => b.length - a.length);
+  const pattern = new RegExp(
+    `(?:${labels.map(escapedForPattern).join("|")})${NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT}`,
+    "gu",
+  );
+  return issue.message.replaceAll(pattern, (label) => onSheet.get(label) ?? label);
 }
 
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
   numberOf: ReadonlyMap<string, number>,
-  sheetNameOf: ReadonlyMap<string, string>,
+  sheetNameOf: ReadonlyMap<string, SheetName>,
 ): ReadonlyArray<SheetProblem> {
   return issues
     .filter((issue) => issue.rule !== "unchecked")
     .map((issue) => ({
       severity: issue.severity,
-      message: onSheetNames(issue.message, sheetNameOf),
+      message: onSheetNames(issue, sheetNameOf),
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
@@ -298,13 +314,16 @@ export class PlanSheetService implements IPlanSheetService {
       }),
     );
     const numberOf = new Map<string, number>();
-    const sheetNameOf = new Map<string, string>();
+    const sheetNameOf = new Map<string, SheetName>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
-      sheetNameOf.set(rows.labelOf(row), `${number} · ${rows.nameOf(row)}`);
+      sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
+        label: rows.labelOf(row),
+        onSheet: `${number} · ${rows.nameOf(row)}`,
+      });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       placements.push({
         number,
