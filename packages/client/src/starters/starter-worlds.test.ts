@@ -531,7 +531,7 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
