@@ -46,6 +46,7 @@ import {
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostVerdict,
+  type GroundSettings,
   type ISceneBackend,
   type LookSettings,
   type NeededMeshListener,
@@ -192,7 +193,7 @@ import { assemblyLabel } from "./assembly-labels.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
-import type { IPlanService } from "../plan/plan-service.ts";
+import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
@@ -542,7 +543,10 @@ class HeadlessBackend implements ISceneBackend {
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;
   }
-  setGround(): void {}
+  ground: GroundSettings | null = null;
+  setGround(ground: GroundSettings | null): void {
+    this.ground = ground;
+  }
   readonly vehicles = new Map<number, ReadonlyArray<number>>();
   readonly vehicleModels = new Map<number, ChunkInstances>();
   setVehicle(vehicle: number, model: ChunkInstances): void {
@@ -3743,6 +3747,103 @@ async function checkedPlan(plans: IPlanService) {
       .map(({ rule, severity, message }) => ({ rule, severity, message })),
   };
 }
+
+const EMPTY_WORLD_TABLE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
+const TABLE_BORDER_LDU = 8 * STUD;
+
+function laidRoundOnWholeStuds(plans: IPlanService) {
+  const boxes = plans.materialize().placements.map((placement) => placement.box);
+  return {
+    minX: Math.floor(Math.min(...boxes.map((box) => box.minX)) / STUD) * STUD - TABLE_BORDER_LDU,
+    minZ: Math.floor(Math.min(...boxes.map((box) => box.minZ)) / STUD) * STUD - TABLE_BORDER_LDU,
+    maxX: Math.ceil(Math.max(...boxes.map((box) => box.maxX)) / STUD) * STUD + TABLE_BORDER_LDU,
+    maxZ: Math.ceil(Math.max(...boxes.map((box) => box.maxZ)) / STUD) * STUD + TABLE_BORDER_LDU,
+  };
+}
+
+function storingImportingEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+async function editorWithUsersBaseplate() {
+  const started = await storingImportingEditor();
+  const baseplate = await importUserFile(
+    started.editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  return { ...started, baseplate, plans: started.container.get(PLAN_SERVICE) };
+}
+
+describe("display table", () => {
+  it("stands every world on a table: two baseplates square round the origin while it's empty, grown with 8 studs to spare on whole studs to take a user's own baseplate and a run of track laid past its edge, back when they're undone, fitted round the layout alone when the world reopens, its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+    const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
+    const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
+    const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
+    const empty = backend.ground;
+    const place = placer(editor, backend);
+    await place(baseplate, 0, 0);
+    const onTheTable = backend.ground;
+    await place(baseplate, 1280, 0);
+    const pastTheEdge = backend.ground;
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-20 * STUD, -1400], [20 * STUD, -1400]);
+    const laid = laidRoundOnWholeStuds(plans);
+    const withTrack = backend.ground;
+    editor.undo(0);
+    editor.undo(0);
+    const undone = backend.ground;
+    editor.redo(0);
+    editor.redo(0);
+    expect(await editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+    const reopened = backend.ground;
+    editor.setShowGrid(false);
+
+    expect({ empty, onTheTable, pastTheEdge, withTrack, undone, reopened }).toEqual({
+      empty: { ...ground, table: EMPTY_WORLD_TABLE },
+      onTheTable: { ...ground, table: EMPTY_WORLD_TABLE },
+      pastTheEdge: { ...ground, table: { ...EMPTY_WORLD_TABLE, maxX: 1600 + TABLE_BORDER_LDU } },
+      withTrack: {
+        ...ground,
+        table: { minX: -CHUNK_LDU, minZ: laid.minZ, maxX: laid.maxX, maxZ: CHUNK_LDU },
+      },
+      undone: { ...ground, table: EMPTY_WORLD_TABLE },
+      reopened: { ...ground, table: laid },
+    });
+    expect(laid.minZ).toBeLessThan(-CHUNK_LDU);
+    expect(laid.maxZ).toBeLessThan(CHUNK_LDU);
+    expect(backend.ground).toEqual({ ...ground, grid: false, table: laid });
+  }, 240_000);
+
+  it("gives way to a plan's own tables: no table of its own while a plan has one, the floor at that table's height, and back round the layout when it's gone", async () => {
+    const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
+    const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
+    await placer(editor, backend)(baseplate, 0, 0);
+    const laidAlone = backend.ground;
+    drawTable(editor, backend, [-800, -800], [800, 800]);
+    const planId = plans.activePlanId() ?? "";
+    const [drawn] = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+    if (!drawn) throw new Error("no table was drawn");
+    plans.updateTable(planId, drawn.id, { heightMm: 900 });
+    const underThePlan = backend.ground;
+    plans.removeTable(planId, drawn.id);
+
+    expect({ underThePlan, afterwards: backend.ground }).toEqual({
+      underThePlan: {
+        topYLdu,
+        floorYLdu: topYLdu - lduFromMm(900),
+        grid: true,
+        table: null,
+      },
+      afterwards: laidAlone,
+    });
+  }, 240_000);
+});
 
 it("reopens a world with the tables drawn in it, its plans' limits, the active plan and a user's own model checked inside its plan, without an undo step", async () => {
   const repository = new MemoryRepository();
@@ -18779,3 +18880,61 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     acrossAfterFollowing: [],
   });
 }, 120_000);
+
+const MINIFIG_LEGS = [
+  "1 2 0 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+];
+const MINIFIG_TORSO_WITH_ARMS = [
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+];
+const LEGS_X = 320;
+const LEGS_Z = 320;
+const HIPS_TOP_PLATES = 4;
+const HIP_PEGS = 2;
+
+function userModelEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+}
+
+it("seats a user's own minifig torso with arms and hands on the user's own hips by both hip pegs, though the pegs reach into the torso's column and the arms hang beside the hips above them", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect((await settledPlacer(editor, backend)(legs, LEGS_X, LEGS_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(LEGS_X, LEGS_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if ((hover?.placement?.joints ?? 0) === 0) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect({
+    refusal: seated?.refusal ?? null,
+    accepted: seated?.placement?.accepted,
+    yPlates: seated?.placement?.pose.yPlates,
+    joints: seated?.placement?.joints,
+  }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
+}, 180_000);

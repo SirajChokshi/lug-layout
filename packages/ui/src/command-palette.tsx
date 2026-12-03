@@ -15,6 +15,9 @@ import {
   type IEditorCamera,
   type ITrainPlay,
   type PaletteResult,
+  type CatalogKind,
+  type ItemResult,
+  type PlacedResult,
   type ShellCommandId,
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -37,17 +40,19 @@ interface CommandPaletteProps {
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-const KIND_LABELS: Readonly<Record<CatalogItemView["kind"], string>> = {
+const KIND_LABELS: Readonly<Record<CatalogKind, string>> = {
   baseplate: "Baseplate",
   "road-plate": "Road",
   model: "Set",
+  part: "Part",
   track: "Track",
 };
 
-const KIND_ICONS: Readonly<Record<CatalogItemView["kind"], IconName>> = {
+const KIND_ICONS: Readonly<Record<CatalogKind, IconName>> = {
   baseplate: "baseplate",
   "road-plate": "road",
   model: "set",
+  part: "part",
   track: "track-straight",
 };
 
@@ -69,11 +74,13 @@ function resultKey(result: PaletteResult): string {
       return `item:${result.item.id}`;
     case "part":
       return `part:${result.hit.part.id}`;
+    case "placed":
+      return `placed:${result.key.chunkKey}:${result.key.slot}`;
     case "command":
       return `command:${result.spec.id}`;
     default: {
       const unhandled: never = result;
-      throw new Error(`unhandled find result ${String(unhandled)}`);
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
     }
   }
 }
@@ -101,8 +108,17 @@ function PartRow({ hit, recent }: { readonly hit: LibraryPartHit; readonly recen
   );
 }
 
-function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly recent: boolean }) {
+function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kind: CatalogKind }) {
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
+  return (
+    <span className="cmdk-result-meta">
+      {KIND_LABELS[kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
+    </span>
+  );
+}
+
+function ItemRow({ result }: { readonly result: ItemResult }) {
+  const { item, catalogKind, recent } = result;
   return (
     <>
       <span
@@ -110,17 +126,53 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
         style={item.color ? { background: item.color.rgb } : undefined}
         aria-hidden="true"
       >
-        {item.color ? null : <Icon name={KIND_ICONS[item.kind]} />}
+        {item.color ? null : <Icon name={KIND_ICONS[catalogKind]} />}
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
-        <span className="cmdk-result-meta">
-          {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
-        </span>
+        <ItemMeta item={item} kind={catalogKind} />
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
     </>
   );
+}
+
+function PlacedRow({ result }: { readonly result: PlacedResult }) {
+  return (
+    <>
+      <span className="cmdk-glyph" aria-hidden="true">
+        <Icon name="focus" />
+      </span>
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">{displayName(result.label)}</span>
+        <ItemMeta item={result.item} kind={result.catalogKind} />
+      </span>
+      <span className="cmdk-result-side" />
+    </>
+  );
+}
+
+function ResultRow({
+  result,
+  snapshot,
+}: {
+  readonly result: PaletteResult;
+  readonly snapshot: EditorSnapshot;
+}) {
+  switch (result.kind) {
+    case "item":
+      return <ItemRow result={result} />;
+    case "part":
+      return <PartRow hit={result.hit} recent={result.recent} />;
+    case "placed":
+      return <PlacedRow result={result} />;
+    case "command":
+      return <CommandRow result={result} snapshot={snapshot} />;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
 }
 
 function CommandRow({
@@ -191,6 +243,12 @@ export function CommandPalette({
       if (!color || snapshot.readOnly) return;
       void placer.place(result.hit.part, color);
       onClose();
+      return;
+    }
+    if (result.kind === "placed") {
+      editor.selectPlacements([result.key]);
+      onClose();
+      runEditorAction(editor, camera, "focus", eventTimeMs);
       return;
     }
     if (!result.enabled) return;
@@ -267,9 +325,7 @@ export function CommandPalette({
               onPointerMove={() => index !== active && setCursor(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
-              {result.kind === "item" && <ItemRow item={result.item} recent={result.recent} />}
-              {result.kind === "part" && <PartRow hit={result.hit} recent={result.recent} />}
-              {result.kind === "command" && <CommandRow result={result} snapshot={snapshot} />}
+              <ResultRow result={result} snapshot={snapshot} />
             </li>
           ))}
           {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}
