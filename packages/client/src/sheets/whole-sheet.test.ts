@@ -3,7 +3,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
-import { SHEET_COMPOSER, SVG_SHEET_WRITER } from "../tokens.ts";
+import { PDF_SHEET_WRITER, SHEET_COMPOSER, SVG_SHEET_WRITER } from "../tokens.ts";
 import { WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 
 const container = new Container();
@@ -16,6 +16,7 @@ container.load(
 );
 const composer = container.get(SHEET_COMPOSER);
 const writer = container.get(SVG_SHEET_WRITER);
+const pdfWriter = container.get(PDF_SHEET_WRITER);
 
 function planSheetSvg(sheet: PlanSheet): string {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
@@ -119,6 +120,87 @@ const SHEET: PlanSheet = {
   },
   disclaimer: "Not affiliated with any brick maker.",
 };
+
+async function planSheetPdf(sheet: PlanSheet): Promise<string> {
+  const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
+  const file = await pdfWriter.write(document, "plan");
+  return new TextDecoder("latin1").decode(file.bytes);
+}
+
+function flagging(number: number): PlanSheet {
+  return {
+    ...SHEET,
+    placements: SHEET.placements.map((placement) => ({
+      ...placement,
+      flagged: placement.number === number,
+    })),
+  };
+}
+
+interface PaintedState {
+  readonly op: string;
+  readonly fill: string | null;
+  readonly stroke: string | null;
+  readonly dash: string | null;
+}
+
+const PDF_TOKEN = /\((?:\\.|[^\\)])*\)|\[[^\]]*\]|\/\S+|-?\d*\.?\d+|[A-Za-z*']+/gu;
+const PDF_NUMBER = /^-?\d*\.?\d+$/u;
+const FILLING = new Set(["f", "f*", "B", "B*", "b", "b*"]);
+const STROKING = new Set(["S", "s", "B", "B*", "b", "b*"]);
+const RED_WEIGHT = 0.2126;
+const GREEN_WEIGHT = 0.7152;
+const BLUE_WEIGHT = 0.0722;
+const GREY_STEPS = 10;
+
+function shade([r = 0, g = 0, b = 0]: ReadonlyArray<number>, inGrey: boolean): string {
+  if (!inGrey) return `${r} ${g} ${b}`;
+  const grey = RED_WEIGHT * r + GREEN_WEIGHT * g + BLUE_WEIGHT * b;
+  return String(Math.round(grey * GREY_STEPS) / GREY_STEPS);
+}
+
+function paintedStates(pdf: string, inGrey: boolean): ReadonlyArray<PaintedState> {
+  const states: PaintedState[] = [];
+  for (const [, content = ""] of pdf.matchAll(/stream\n([^]*?)\nendstream/gu)) {
+    let fill = shade([0, 0, 0], inGrey);
+    let stroke = shade([0, 0, 0], inGrey);
+    let dash = "[]";
+    const saved: Array<readonly [string, string, string]> = [];
+    let operands: string[] = [];
+    for (const [token] of content.matchAll(PDF_TOKEN)) {
+      if (
+        PDF_NUMBER.test(token) ||
+        token.startsWith("[") ||
+        token.startsWith("(") ||
+        token.startsWith("/")
+      ) {
+        operands.push(token);
+        continue;
+      }
+      const numbers = operands.filter((operand) => PDF_NUMBER.test(operand)).map(Number);
+      if (token === "rg") fill = shade(numbers.slice(-3), inGrey);
+      else if (token === "RG") stroke = shade(numbers.slice(-3), inGrey);
+      else if (token === "d") dash = operands.find((operand) => operand.startsWith("[")) ?? "[]";
+      else if (token === "q") saved.push([fill, stroke, dash]);
+      else if (token === "Q") [fill, stroke, dash] = saved.pop() ?? [fill, stroke, dash];
+      else if (token === "Tj") states.push({ op: token, fill, stroke: null, dash: null });
+      else if (FILLING.has(token) || STROKING.has(token)) {
+        states.push({
+          op: token,
+          fill: FILLING.has(token) ? fill : null,
+          stroke: STROKING.has(token) ? stroke : null,
+          dash: STROKING.has(token) ? dash : null,
+        });
+      }
+      operands = [];
+    }
+  }
+  return states;
+}
+
+function same(a: PaintedState | undefined, b: PaintedState | undefined): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 function texts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
@@ -243,6 +325,25 @@ describe("the whole plan sheet", () => {
     expect(all).toEqual(
       expect.arrayContaining(["1", "2", "Attic & loft <east>", SHEET.disclaimer]),
     );
+  });
+
+  it("tells a placement with a plan issue from an ordinary one in greyscale, not by colour alone: its outline is dashed and its number is a filled circle with a white numeral", async () => {
+    const [modelFlagged, trackFlagged] = await Promise.all([
+      planSheetPdf(flagging(1)),
+      planSheetPdf(flagging(2)),
+    ]);
+    const colour = [paintedStates(modelFlagged, false), paintedStates(trackFlagged, false)];
+    const grey = [paintedStates(modelFlagged, true), paintedStates(trackFlagged, true)];
+    const toldApart = (colour[0] ?? []).flatMap((state, i) =>
+      same(state, colour[1]?.[i]) ? [] : [i],
+    );
+    const lostInGrey = toldApart.filter((i) => same(grey[0]?.[i], grey[1]?.[i]));
+
+    expect({
+      aligned: colour[0]?.length === colour[1]?.length,
+      toldApart: toldApart.length > 0,
+      lostInGrey: lostInGrey.map((i) => [colour[0]?.[i], colour[1]?.[i]]),
+    }).toEqual({ aligned: true, toldApart: true, lostInGrey: [] });
   });
 
   it("never writes a non-finite number: a placement with no finite footprint is listed, not drawn", () => {

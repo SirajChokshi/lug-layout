@@ -12,11 +12,13 @@ import {
   type Paint,
   type Point,
   type Similarity,
+  type TextStyle,
 } from "./draw-list.ts";
 import {
   AISLE_PAINTS,
   OBSTACLE_PAINTS,
   PAINTS,
+  PAPER,
   SMALL_MM,
   TEXT_MM,
   textStyle,
@@ -97,6 +99,7 @@ const BEFORE_FIRST: ReadonlyArray<EdgeSide> = ["before", "after"];
 const AFTER_FIRST: ReadonlyArray<EdgeSide> = ["after", "before"];
 const SMALL_MIDDLE_HALO = textStyle(SMALL_MM, { anchor: "middle", halo: true });
 const NUMBER_TEXT = textStyle(SMALL_MM, { anchor: "middle", bold: true });
+const NUMBER_FLAGGED_TEXT: TextStyle = { ...NUMBER_TEXT, color: PAPER };
 const TABLE_NUMBER_RADIUS_MM = 5;
 const TABLE_NUMBER_TEXT = textStyle(TEXT_MM, { anchor: "middle", bold: true });
 
@@ -731,7 +734,7 @@ export class PlanDrawing implements IPlanDrawing {
       {
         kind: "text",
         role: "number",
-        style: NUMBER_TEXT,
+        style: placement.flagged ? NUMBER_FLAGGED_TEXT : NUMBER_TEXT,
         at: [centre[0], centre[1] + this.typeface.capHeightMm(SMALL_MM) / 2],
         text: String(placement.number),
         turn: "none",
