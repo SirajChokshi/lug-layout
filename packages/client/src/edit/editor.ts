@@ -1,4 +1,8 @@
 import type { BundleColor, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import type {
+  ILayoutKernelInstaller,
+  LayoutModuleStatus,
+} from "../layout/layout-kernel-installer.ts";
 import {
   PART_BUNDLE_LOADER,
   type IPartBundleLoader,
@@ -143,6 +147,7 @@ import {
   EDITOR_FRAME_LOOP,
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
+  LAYOUT_KERNEL_INSTALLER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -601,9 +606,14 @@ export interface ModelImportView {
   readonly realElements?: RealElementsView;
 }
 
+export interface EngineView {
+  readonly layout: LayoutModuleStatus;
+}
+
 export interface EditorSnapshot
   extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
+  readonly engine: EngineView;
   readonly error: string | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
@@ -1743,6 +1753,7 @@ export class Editor implements IEditor, IEditedWorld {
     coldStartMs: null,
     modelImport: null,
     studChecks: 0,
+    engine: { layout: { state: "loading" } },
     connectorGaps: [],
     queuedPlacement: null,
     trains: [],
@@ -2007,6 +2018,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -2204,6 +2216,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       this.frames.forceTier(options.tier);
       const index = await this.loader.loadIndex(EDITOR_LOD);
+      void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
@@ -2246,6 +2259,10 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       this.update({ status: "error", error: String(error) });
     }
+  }
+
+  private async installLayoutModule(): Promise<void> {
+    this.update({ engine: { layout: await this.layoutKernel.install() } });
   }
 
   private async startFarTier(): Promise<void> {

@@ -18,6 +18,8 @@ export {
   PROJECTION_FLOATS,
 } from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
+export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type {
   FarModelSummary,
   IViewerScene,
