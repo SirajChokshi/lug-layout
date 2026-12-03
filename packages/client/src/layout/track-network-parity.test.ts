@@ -125,7 +125,9 @@ function modelOf(random: Seeded): ModelConnectors {
       instance,
     }),
   );
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(pieces), pieces);
+  const first = pieces[0];
+  const repeated = first && random.below(5) === 0 ? [...pieces, first] : pieces;
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(repeated), repeated);
 }
 
 function latticePose(random: Seeded): LatticePose {
