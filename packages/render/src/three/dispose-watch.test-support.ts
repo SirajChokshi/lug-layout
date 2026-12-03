@@ -54,16 +54,23 @@ export class DisposeWatch {
     }
   }
 
-  dropped(live: ReadonlyArray<Renderable>): { readonly disposed: number; readonly kept: number } {
+  dropped(live: ReadonlyArray<Renderable>): {
+    readonly disposed: number;
+    readonly kept: number;
+    readonly disposedByType: Readonly<Record<string, number>>;
+  } {
     const shown = new Set(live);
     let disposed = 0;
     let kept = 0;
+    const disposedByType: Record<string, number> = {};
     for (const object of this.watched) {
       if (shown.has(object)) continue;
-      if (this.disposed.has(object)) disposed++;
-      else kept++;
+      if (this.disposed.has(object)) {
+        disposed++;
+        disposedByType[object.type] = (disposedByType[object.type] ?? 0) + 1;
+      } else kept++;
     }
-    return { disposed, kept };
+    return { disposed, kept, disposedByType };
   }
 
   disposedAmong(objects: ReadonlyArray<Renderable>): ReadonlyArray<string> {
