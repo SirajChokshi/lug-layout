@@ -15150,9 +15150,24 @@ async function handEditedWorld(name: string): Promise<Uint8Array> {
   return new Uint8Array(await readFile(new URL(name, HAND_EDITED_WORLDS)));
 }
 
-function trainLoopEditor(storage: IDBFactory) {
+function trainLoopEditor(
+  storage: IDBFactory,
+  wrap: (repository: IWorldRepository) => IWorldRepository = (repository) => repository,
+) {
   return startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(INDEXED_DB).toConstantValue(storage);
+    const repository = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(wrap(repository));
+  });
+}
+
+function countingSaves(repository: IWorldRepository, saves: { count: number }): IWorldRepository {
+  const save: IWorldRepository["save"] = (id, change) => {
+    saves.count += 1;
+    return repository.save(id, change);
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) => (key === "save" ? save : Reflect.get(target, key, receiver)),
   });
 }
 
@@ -15303,6 +15318,74 @@ describe("worlds the round-2 critic hand-edited", () => {
       after: afterDeleting,
       stored: ["ldraw:3811@9999 0,0", "ldraw:3811zz@2 0,640", "ldraw:99999@4 -600,100"],
       reloaded: afterDeleting,
+    });
+  }, 240_000);
+
+  it("updates the older number of a placement it couldn't load along with the rest, so a world updated once reopens with nothing to update and isn't saved again", async () => {
+    const storage = new IDBFactory();
+    const first = await trainLoopEditor(storage);
+    const repository = first.container.get(WORLD_REPOSITORY);
+    const archive = await repository.readArchive(await handEditedWorld("club-moved-parts.brr.zip"));
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) =>
+      shard.superChunk[0] === 0 && shard.superChunk[1] === 0
+        ? {
+            ...shard,
+            placements: shard.placements.map((placement, i) =>
+              i === 0 ? { ...placement, color: 9999 } : placement,
+            ),
+          }
+        : shard,
+    );
+    const imported = await first.editor.importWorld(
+      repository.packArchive({ ...archive.value, shards }),
+    );
+    const opened = {
+      load: first.editor.snapshot().loadNote,
+      unloaded: first.editor.snapshot().unloadedNote,
+    };
+    const id = first.editor.snapshot().world?.id ?? "";
+    const stored = async () => {
+      const read = await repository.read(id);
+      if (!read.ok) return { kept: [], track: [] };
+      const all = read.value.shards;
+      return {
+        kept: all
+          .flatMap((shard) => shard.placements)
+          .filter((placement) => placement.color === 9999)
+          .map(({ ref, color }) => `${ref}@${color}`),
+        track: [...new Set(all.flatMap((shard) => shard.track.map(({ ref }) => ref)))].toSorted(),
+      };
+    };
+    await vi.waitFor(async () => expect((await stored()).track).not.toContain("ldraw:2865"));
+    const saves = { count: 0 };
+    const reopened = await trainLoopEditor(storage, (stores) => countingSaves(stores, saves));
+    await vi.waitFor(() => expect(reopened.editor.snapshot().world?.id).toBe(id));
+    await reopened.editor.exportWorld();
+
+    expect({
+      imported,
+      opened,
+      stored: await stored(),
+      reopened: {
+        load: reopened.editor.snapshot().loadNote,
+        unloaded: reopened.editor.snapshot().unloadedNote,
+        saves: saves.count,
+      },
+    }).toEqual({
+      imported: true,
+      opened: {
+        load: "Updated from older part numbers (262 is now 3811, 2865 is now 74746, 2867 is now 74747).",
+        unloaded:
+          "1 placement couldn't be loaded: 3811 in colour 9999. It's kept in the world file but not drawn or counted.",
+      },
+      stored: { kept: ["ldraw:3811@9999"], track: ["ldraw:74746", "ldraw:74747"] },
+      reopened: {
+        load: null,
+        unloaded:
+          "1 placement couldn't be loaded: 3811 in colour 9999. It's kept in the world file but not drawn or counted.",
+        saves: 0,
+      },
     });
   }, 240_000);
 

@@ -8058,7 +8058,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (refused.length > 0) return { ok: false, issues: refused };
     const drawing = this.trackWorld.drawing();
     const lays = (record: TrackRecordV2): boolean => drawing?.laysPiece(record.ref) ?? false;
-    const unresolvedTrack = records.filter((record) => !lays(record));
+    const unresolvedTrack = records
+      .filter((record) => !lays(record))
+      .map((record) => ({ ...record, ref: this.currentPieceRef(record.ref) }));
     const trackIssues = this.trackWorld.restore(laidOrder(records.filter(lays)));
     if (trackIssues.length > 0) return { ok: false, issues: trackIssues };
     const issues: Issue[] = [];
@@ -8070,7 +8072,7 @@ export class Editor implements IEditor, IEditedWorld {
       const known = vehicles.every(({ ref, color }) => this.catalog.resolveRef(ref, color));
       const piece = this.pieceRef(record.track);
       if (!known || !piece) {
-        unresolvedConsists.push(record);
+        unresolvedConsists.push(this.currentConsist(record));
         return;
       }
       const target = this.trainVehicle(record, path, issues);
@@ -8101,10 +8103,33 @@ export class Editor implements IEditor, IEditedWorld {
         world,
         handles: handles.value,
         consists: poses,
-        unresolved,
+        unresolved: unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) })),
         unresolvedTrack,
         unresolvedConsists,
       },
+    };
+  }
+
+  private currentRef(ref: string): string {
+    return this.catalog.movedRef(ref) ?? ref;
+  }
+
+  private currentPieceRef(ref: string): string {
+    return this.trackWorld.drawing()?.movedPieceId(ref) ?? ref;
+  }
+
+  private currentConsist(record: ConsistRecordV1): ConsistRecordV1 {
+    const { track, coupled } = record;
+    return {
+      ...record,
+      ref: this.currentRef(record.ref),
+      track:
+        track.on === "track"
+          ? { ...track, ref: this.currentPieceRef(track.ref) }
+          : { ...track, ref: this.currentRef(track.ref) },
+      ...(coupled
+        ? { coupled: coupled.map((vehicle) => ({ ...vehicle, ref: this.currentRef(vehicle.ref) })) }
+        : {}),
     };
   }
 
