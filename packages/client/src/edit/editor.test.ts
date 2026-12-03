@@ -8902,6 +8902,31 @@ it("leaves out of a held or selected module's track joins and misses a seam poin
   });
 }, 120_000);
 
+const MY_MILS_T_JUNCTION = "my-mils-t-junction.ldr";
+const STRAIGHT_INTO_THE_JOINT = "1 16 0 -40 0 0 0 1 0 1 0 -1 0 0 74746.dat";
+
+async function milsModuleWithATJunction(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const junction = `${straight.trimEnd()}\n${STRAIGHT_INTO_THE_JOINT}\n`;
+  return importUserFile(editor, MY_MILS_T_JUNCTION, new TextEncoder().encode(junction));
+}
+
+it("counts a held module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends, as placing it leaves 6 open", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const junction = await milsModuleWithATJunction(editor);
+  await chosen(editor, junction);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const held = toolHints(editor.snapshot()).detail;
+  await placer(editor, backend)(junction, 0, 0);
+
+  expect({ held, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
+    held: expect.stringMatching(/track joins at 0 of 6 ends$/u),
+    openWhenPlaced: 6,
+  });
+}, 120_000);
+
 const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
 
 async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) {

@@ -201,7 +201,7 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
-import { placedSeam, seamFit, type SeamPartner } from "./seam-fit.ts";
+import { endsLeftOpen, placedSeam, seamFit, type SeamPartner } from "./seam-fit.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -3613,19 +3613,19 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private ownTrackEndsAt(placeable: Placeable, pose: LatticePose): OwnTrackEnds {
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
     const frame = latticeFrame(pose.x, pose.z, pose.rot);
     if (this.trackWorld.drawing() === null || frame === null) return NO_OWN_TRACK_ENDS;
-    return {
-      count: ends.length,
-      ends: ends
+    const open = endsLeftOpen(
+      ends
         .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
         .map((end) => ({
           pose: composePose16(frame, end.pose),
           yPlates: end.yPlates + pose.yPlates,
           frame: WORLD_TRACK_FRAME,
         })),
-    };
+    );
+    return { count: open.length, ends: open };
   }
 
   private heldPoseRefusal(
