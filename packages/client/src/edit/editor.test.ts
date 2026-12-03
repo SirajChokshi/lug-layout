@@ -8882,6 +8882,39 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
   });
 }, 120_000);
 
+it("constructs no typed array once warm while my own module with empty Technic holes, held with the pins plugin live, counts the hole world's fresh cells pointer move by pointer move", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  await container.get(HOLE_PINS).start();
+  await chosen(editor, module);
+  const sweep = async (fromX: number, z: number) => {
+    let offered = 0;
+    for (let x = fromX; x <= fromX + 22 * STUD_LDU; x += STUD_LDU) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledPins(editor, frame);
+      if (hover?.placement?.bridges.some((bridge) => bridge.pin !== null)) offered++;
+    }
+    return offered;
+  };
+  const besideTheCopy = await sweep(560, -2 * STUD_LDU);
+  const beyondItsHoles = 1_600;
+  await sweep(beyondItsHoles, 0);
+  const constructed = await typedArraysConstructedDuring(async () => {
+    await sweep(beyondItsHoles, 4 * STUD_LDU);
+  });
+
+  expect({ constructed, pinsOfferedBesideTheCopy: besideTheCopy > 0 }).toEqual({
+    constructed: 0,
+    pinsOfferedBesideTheCopy: true,
+  });
+}, 240_000);
+
 it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
