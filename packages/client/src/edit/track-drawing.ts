@@ -4705,8 +4705,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...this.chunkMembers.keys()];
   }
 
-  chunkInstances(key: number): ChunkInstances | null {
-    const members = this.chunkMembers.get(key);
+  chunkInstances(key: number, visibility: Pick<LayerTable, "isHidden">): ChunkInstances | null {
+    const members = this.chunkMembers
+      .get(key)
+      ?.filter((member) => !visibility.isHidden(this.layout.layer(member)));
     if (!members || members.length === 0) return null;
     const centre = partCentre(this.placedAt(members[0] ?? 0));
     const originX = chunkOf(centre.x) * CHUNK_LDU;
