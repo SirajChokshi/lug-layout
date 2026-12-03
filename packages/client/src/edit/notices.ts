@@ -1,6 +1,9 @@
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
-import { EDITOR } from "../tokens.ts";
+import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
+import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
 import { numberedText } from "./numbered-name.ts";
 
@@ -12,7 +15,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "catalog" | "file" | "frame";
+type NoticeSource = "model-import" | "outcome" | "catalog" | "frame";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -32,7 +35,7 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
-export function modelImportText(view: ModelImportView): string {
+function statusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
       return `Importing ${view.file}…`;
@@ -53,7 +56,20 @@ export function modelImportText(view: ModelImportView): string {
   }
 }
 
+function settled(view: ModelImportView): boolean {
+  return view.status !== "importing" && view.status !== "checking";
+}
+
+export function modelImportText(view: ModelImportView): string {
+  if (view.outcome !== undefined && settled(view)) return spokenText(view.outcome.text);
+  return statusText(view);
+}
+
 export function modelImportWarns(view: ModelImportView): boolean {
+  if (view.outcome !== undefined && settled(view)) {
+    const { tone } = view.outcome.text;
+    return tone === "partial" || tone === "refused";
+  }
   return (
     view.status === "refused" ||
     view.status === "check-failed" ||
@@ -61,9 +77,20 @@ export function modelImportWarns(view: ModelImportView): boolean {
   );
 }
 
-function modelImportTone(view: ModelImportView): NoticeTone {
-  if (modelImportWarns(view)) return "warn";
-  return view.status === "importing" || view.status === "checking" ? "progress" : "note";
+export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
+  switch (text.tone) {
+    case "done":
+    case "unchanged":
+      return "note";
+    case "partial":
+      return "warn";
+    case "refused":
+      return outcome.reasons.some((reason) => reason.code === REASON.failed) ? "error" : "warn";
+    default: {
+      const unhandled: never = text.tone;
+      throw new Error(`unhandled tone ${String(unhandled)}`);
+    }
+  }
 }
 
 @injectable()
@@ -73,11 +100,15 @@ export class NoticeService implements INotices {
   private serial = 0;
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
-  private fileError: string | null = null;
   private frameRefusal: string | null = null;
+  private toldOutcome = 0;
 
-  constructor(@inject(EDITOR) editor: IEditor) {
+  constructor(
+    @inject(EDITOR) editor: IEditor,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+  ) {
     editor.subscribe(() => this.notice(editor.snapshot()));
+    outcomes.subscribe(() => this.outcomeReported());
   }
 
   subscribe(listener: () => void): () => void {
@@ -95,22 +126,29 @@ export class NoticeService implements INotices {
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, fileError, frameRefusal }: EditorSnapshot): void {
+  private outcomeReported(): void {
+    const latest = this.outcomes.latest();
+    if (latest === null || latest.serial === this.toldOutcome || latest.surface !== "document") {
+      return;
+    }
+    this.toldOutcome = latest.serial;
+    this.show("outcome", { tone: outcomeTone(latest), text: spokenText(latest.text) });
+    this.changed();
+  }
+
+  private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
+      const progress = modelImport !== null && !settled(modelImport);
       this.show(
         "model-import",
-        modelImport && { tone: modelImportTone(modelImport), text: modelImportText(modelImport) },
+        progress ? { tone: "progress", text: modelImportText(modelImport) } : null,
       );
     }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
       this.show("catalog", catalogError === null ? null : { tone: "error", text: catalogError });
-    }
-    if (fileError !== this.fileError) {
-      this.fileError = fileError;
-      this.show("file", fileError === null ? null : { tone: "error", text: fileError });
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;

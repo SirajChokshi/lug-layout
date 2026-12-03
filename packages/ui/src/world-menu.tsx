@@ -5,8 +5,10 @@ import {
   numberedText,
   type EditorSnapshot,
   type IEditor,
+  type IOutcomes,
   type IStarterWorlds,
   type ModelImportView,
+  type ReportedOutcome,
   type WorldFileView,
 } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
@@ -15,6 +17,7 @@ import { downloadBlob } from "./download.ts";
 import { ImportReportDetails } from "./import-report.tsx";
 import { RealElementsRow } from "./real-elements-row.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { useLatestOutcome } from "./outcome-line.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -22,6 +25,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly outcomes: IOutcomes;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -37,7 +41,7 @@ function saveText(world: WorldFileView): string {
     case "off":
       return "Not saved";
     case "saved":
-      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
+      return `Saved in this browser · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
     default: {
       const unhandled: never = world.save;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -131,6 +135,16 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
   );
 }
 
+function DocumentOutcome({ reported }: { readonly reported: ReportedOutcome }) {
+  const { tone, headline, detail } = reported.text;
+  return (
+    <p className="world-outcome" data-tone={tone} data-status={reported.outcome.status}>
+      <strong>{headline}</strong>
+      {detail !== null && <span>{detail}</span>}
+    </p>
+  );
+}
+
 function useUnloadGuard(unsavedEdits: boolean): void {
   useEffect(() => {
     if (!unsavedEdits) return;
@@ -142,7 +156,7 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
+export function WorldMenu({ editor, snapshot, starters, outcomes }: WorldMenuProps) {
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -153,6 +167,11 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
+  const latest = useLatestOutcome(outcomes, "document");
+  const importOutcome = modelImport?.outcome;
+  const importCurrent =
+    modelImport !== null &&
+    (importOutcome === undefined || importOutcome.serial === latest?.serial);
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
 
@@ -330,8 +349,8 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           onChange={onImportLayout}
         />
       </div>
-      {modelImport && <ModelImportStatus view={modelImport} />}
-      {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {modelImport && importCurrent && <ModelImportStatus view={modelImport} />}
+      {latest !== null && !importCurrent && <DocumentOutcome reported={latest} />}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );
