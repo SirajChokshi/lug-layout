@@ -7,9 +7,11 @@ const CHROME_ZOOM_LEVEL_BASE = 1.2;
 const SWIPE_EVENTS = 24;
 const TRACKPAD_STEP_PX = 3.5;
 const TRACKPAD_CROSS_STEP_PX = 2.25;
+const FLICK_STEPS_PX: ReadonlyArray<number> = [2, 5, 9, 14, 20, 28, 36, 30, 22, 15, 9, 4];
 const MOUSE_NOTCH_PX = 100;
 const MOUSE_NOTCHES = 3;
 const EVENT_GAP_MS = 16;
+const HAND_BETWEEN_DEVICES_MS = 1000;
 const DISTANCE_DIGITS = 6;
 
 interface WheelStep {
@@ -53,30 +55,51 @@ test("the first two-finger trackpad swipe straight up pans the view instead of z
 }) => {
   const editor = await EditorPage.open(page);
   const wheel = await CanvasWheel.atCentre(editor);
-  const before = await editor.restingView();
+  const before = await editor.restingCameraView();
 
   await wheel.scroll({ deltaX: 0, deltaY: TRACKPAD_STEP_PX }, SWIPE_EVENTS);
-  const after = await editor.restingView();
+  const after = await editor.restingCameraView();
 
   expect(after.distance).toBeCloseTo(before.distance, DISTANCE_DIGITS);
   expect(targetShift(before, after)).toBeGreaterThan(0);
 });
 
-test("a mouse wheel notch still zooms after a diagonal trackpad swipe has panned", async ({
+test("a fast straight two-finger flick keeps panning while its events grow past a line of scroll", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   const wheel = await CanvasWheel.atCentre(editor);
-  const start = await editor.restingView();
+  const before = await editor.restingCameraView();
+
+  for (const deltaY of FLICK_STEPS_PX) await wheel.scroll({ deltaX: 0, deltaY }, 1);
+  const after = await editor.restingCameraView();
+
+  expect(after.distance).toBeCloseTo(before.distance, DISTANCE_DIGITS);
+  expect(targetShift(before, after)).toBeGreaterThan(0);
+});
+
+test("a mouse wheel notch zooms after a diagonal trackpad swipe has panned, and the next swipe pans again", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const wheel = await CanvasWheel.atCentre(editor);
+  const start = await editor.restingCameraView();
 
   await wheel.scroll({ deltaX: TRACKPAD_CROSS_STEP_PX, deltaY: TRACKPAD_STEP_PX }, SWIPE_EVENTS);
-  const panned = await editor.restingView();
+  const panned = await editor.restingCameraView();
   expect(panned.distance).toBeCloseTo(start.distance, DISTANCE_DIGITS);
   expect(targetShift(start, panned)).toBeGreaterThan(0);
 
+  await page.waitForTimeout(HAND_BETWEEN_DEVICES_MS);
   await wheel.scroll({ deltaX: 0, deltaY: MOUSE_NOTCH_PX }, MOUSE_NOTCHES);
-  const zoomed = await editor.restingView();
+  const zoomed = await editor.restingCameraView();
   expect(zoomed.distance).toBeGreaterThan(panned.distance);
+
+  await page.waitForTimeout(HAND_BETWEEN_DEVICES_MS);
+  await wheel.scroll({ deltaX: 0, deltaY: TRACKPAD_STEP_PX }, SWIPE_EVENTS);
+  const pannedAgain = await editor.restingCameraView();
+  expect(pannedAgain.distance).toBeCloseTo(zoomed.distance, DISTANCE_DIGITS);
+  expect(targetShift(zoomed, pannedAgain)).toBeGreaterThan(0);
 });
 
 test("a mouse wheel notch still zooms at 110% page zoom, which Chrome divides wheel deltas by", async ({
@@ -109,10 +132,10 @@ test("a mouse wheel notch still zooms at 110% page zoom, which Chrome divides wh
       PAGE_ZOOM * (deviceScaleFactor ?? 1),
     );
     const wheel = await CanvasWheel.atCentre(editor);
-    const before = await editor.restingView();
+    const before = await editor.restingCameraView();
 
     await wheel.scroll({ deltaX: 0, deltaY: MOUSE_NOTCH_PX }, MOUSE_NOTCHES);
-    const after = await editor.restingView();
+    const after = await editor.restingCameraView();
 
     expect(after.distance).toBeGreaterThan(before.distance);
   } finally {

@@ -24,6 +24,7 @@ export interface WheelInput {
   readonly deltaMode: number;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
+  readonly eventTimeMs: number;
   readonly ndcX: number;
   readonly ndcY: number;
 }
@@ -46,6 +47,7 @@ export interface IEditorCamera {
   setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
   fitAll(): void;
+  setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
@@ -62,6 +64,8 @@ const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_PX = 16;
 const PAGE_PX = 800;
+const WHEEL_GESTURE_GAP_MS = 300;
+const WHEEL_GESTURE_GAP_FRAMES = 2;
 const WHEEL_ZOOM_PER_PX = 0.0015;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
@@ -82,27 +86,25 @@ function wheelPixels(delta: number, deltaMode: number): number {
   return delta;
 }
 
-function isNotchSized(input: WheelInput): boolean {
-  if (input.deltaX !== 0 && input.deltaY !== 0) return false;
-  return Math.abs(input.deltaX) + Math.abs(input.deltaY) >= LINE_PX;
+function isDiagonal(input: WheelInput): boolean {
+  return input.deltaX !== 0 && input.deltaY !== 0;
 }
 
-function scrollGesture(input: WheelInput, choice: ScrollChoice): ScrollGesture {
-  if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
-  if (choice !== "auto") return choice;
-  return isNotchSized(input) ? "zoom" : "pan";
+function isNotchSized(input: WheelInput): boolean {
+  return Math.abs(input.deltaX) + Math.abs(input.deltaY) >= LINE_PX;
 }
 
 function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
 
-export function fitAllBox(plans: IPlanService): WorldBox {
-  return (
-    placementsBox(plans.placements()) ??
-    union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ??
-    HOME_BOX
-  );
+export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
+  const placed = placementsBox(plans.placements());
+  const active = withActivePlan
+    ? plans.plans().find((plan) => plan.id === plans.activePlanId())
+    : undefined;
+  if (active) return union([flatBox(roomRect(active)), ...(placed ? [placed] : [])]) ?? HOME_BOX;
+  return placed ?? union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ?? HOME_BOX;
 }
 
 function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -126,6 +128,10 @@ export class EditorCamera implements IEditorCamera {
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
+  private fitsPlan = false;
+  private wheelGesture: ScrollGesture = "pan";
+  private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
+  private framesSinceWheel = Number.POSITIVE_INFINITY;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -155,6 +161,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   frame(nowMs: number): void {
+    this.framesSinceWheel += 1;
     this.view.step(nowMs);
     this.view.apply(this.backend);
   }
@@ -190,7 +197,7 @@ export class EditorCamera implements IEditorCamera {
       this.view.zoomAt(input.ndcX, input.ndcY, dy * PINCH_ZOOM_PER_PX);
       return;
     }
-    if (scrollGesture(input, this.state.scroll) === "zoom") {
+    if (this.scrollGesture(input) === "zoom") {
       this.view.glideZoomAt(input.ndcX, input.ndcY, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX);
       return;
     }
@@ -199,6 +206,19 @@ export class EditorCamera implements IEditorCamera {
       return;
     }
     this.view.scrollPan(dx, dy);
+  }
+
+  private scrollGesture(input: WheelInput): ScrollGesture {
+    if (input.deltaMode !== DOM_DELTA_PIXEL) return "zoom";
+    if (this.state.scroll !== "auto") return this.state.scroll;
+    const paused =
+      input.eventTimeMs - this.wheelGestureLastMs > WHEEL_GESTURE_GAP_MS &&
+      this.framesSinceWheel > WHEEL_GESTURE_GAP_FRAMES;
+    this.wheelGestureLastMs = input.eventTimeMs;
+    this.framesSinceWheel = 0;
+    if (isDiagonal(input)) this.wheelGesture = "pan";
+    else if (paused) this.wheelGesture = isNotchSized(input) ? "zoom" : "pan";
+    return this.wheelGesture;
   }
 
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
@@ -231,7 +251,11 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans));
+    this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+  }
+
+  setFitsPlan(fitsPlan: boolean): void {
+    this.fitsPlan = fitsPlan;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
