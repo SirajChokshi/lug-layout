@@ -172,6 +172,10 @@ export type PieceOutcome =
   | { readonly kind: "empty" }
   | { readonly kind: "refused"; readonly reason: string };
 
+function sourceFileName(url: string): string {
+  return decodeURIComponent(new URL(url).pathname.split("/").at(-1) ?? url);
+}
+
 export interface ModelSource {
   readonly file: string;
   readonly url: string;
@@ -692,7 +696,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.notDrawnSections.set(placeable, entry.notDrawn ?? []);
     this.modelNames.set(placeable, entry.name);
     this.modelSources.set(placeable.id, {
-      file: entry.file,
+      file: sourceFileName(entry.source),
       url: entry.source,
       sha256: entry.sha256,
     });
