@@ -27,7 +27,7 @@ import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import type { DragTargetView } from "./track-drag.ts";
+import type { DragTargetView, RailMismatch } from "./track-drag.ts";
 import {
   RAMP_RATES,
   type JoinWithheld,
@@ -46,6 +46,7 @@ import {
 } from "./track-drawing.ts";
 import type { ExtensionRun, ExtensionTurn, TrackExtendView } from "./track-extension.ts";
 import type { Lever } from "./track-pieces.ts";
+import { trackSystemName } from "./track-names.ts";
 import type { TrackSolveStats } from "./solve-samples.ts";
 import type {
   CrossingView,
@@ -115,6 +116,7 @@ export interface TrackView {
   readonly lastNoFit: boolean;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
+  readonly lastMismatched: ReadonlyArray<RailMismatch>;
   readonly unsupported: number | null;
   readonly crossings: ReadonlyArray<CrossingView>;
   readonly solve: TrackSolveStats | null;
@@ -164,6 +166,7 @@ export type LayOrigin =
       readonly kind: "drag";
       readonly goal: Pose16 | null;
       readonly end: Pose16 | null;
+      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
@@ -309,16 +312,6 @@ function blueprintOf(
   return blueprint === undefined ? null : { blueprint, system: system.join(":") };
 }
 
-function sharedLeadingWords(titles: ReadonlyArray<string>): ReadonlyArray<string> {
-  const split = titles.map((title) => title.split(" "));
-  const first = split[0] ?? [];
-  let length = 0;
-  while (length < first.length && split.every((words) => words[length] === first[length])) {
-    length++;
-  }
-  return first.slice(0, length);
-}
-
 function curveRadiusStuds(curve: KitPart | null): number | null {
   const arc = curve?.piece.routes[0]?.segments.find((segment) => segment.kind === "arc");
   return arc?.kind === "arc" ? Math.round(arc.radiusLdu / STUD_LDU) : null;
@@ -359,10 +352,10 @@ export const TRACK_PIECE_GROUP = "track-pieces";
 const TRACK_PIECE_GROUP_LABEL = "Track pieces";
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
 
-const TRACK_TITLE_WORDS = ["Train", "Track"];
 const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
+const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const JOINABLE_CANDIDATES = 8;
 const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
@@ -493,6 +486,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastNoFit = false;
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
+  private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -529,6 +523,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
+  private trackMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
   private trackOverhangs = 0;
@@ -850,6 +845,7 @@ export class TrackEditSession implements ITrackEditSession {
             kind: "drag",
             goal: outcome.goal,
             end: outcome.end,
+            mismatched: outcome.mismatched,
             firstLaid,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
@@ -1100,6 +1096,7 @@ export class TrackEditSession implements ITrackEditSession {
     const { origin } = lay;
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
+    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
     switch (origin.kind) {
       case "drag":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
@@ -1415,14 +1412,9 @@ export class TrackEditSession implements ITrackEditSession {
     parts: ReadonlyArray<PartShapeAsset>,
   ): CatalogItemView {
     const part = parts[straight.partIndex];
-    const shared = sharedLeadingWords(
+    const name = trackSystemName(
       [straight, curve].flatMap((kit) => (kit ? [kit.piece.title] : [])),
     );
-    const name = (
-      TRACK_TITLE_WORDS.every((word, i) => shared[i] === word)
-        ? shared.slice(TRACK_TITLE_WORDS.length)
-        : shared
-    ).join(" ");
     const radius = curveRadiusStuds(curve);
     const label = `Track: ${name} straights${radius === null ? "" : ` and R${radius} curves`}`;
     const id = trackToolId(system);
@@ -1606,6 +1598,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
+      this.lastMismatched === this.trackMismatched &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
       this.shownOverhangs === this.trackOverhangs &&
@@ -1644,6 +1637,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastNoFit: this.lastNoFit,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
+      lastMismatched: this.lastMismatched,
       unsupported,
       crossings,
       placingPiers: this.placingPiers,
@@ -1673,6 +1667,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;
+    this.trackMismatched = this.lastMismatched;
     this.trackDrag = drag;
     this.trackExtend = extend;
     this.trackOverhangs = this.shownOverhangs;

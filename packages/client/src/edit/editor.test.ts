@@ -6013,10 +6013,12 @@ function heldTrackStroke(
       : [],
   );
   editor.dragEnd(0, 0, 0);
-  return { title, detail, lifted, ...refsChange(before, laidRefs(editor)) };
+  const after = toolHints(editor.snapshot());
+  const released = { title: after.title, detail: after.detail };
+  return { title, detail, released, lifted, ...refsChange(before, laidRefs(editor)) };
 }
 
-it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, and its ghost marks those laid straights as lifted, as release then lifts them", async () => {
+it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, names the 9V piece and both rail head widths, and its ghost marks those laid straights as lifted, as release then lifts them and names the 9V piece again", async () => {
   const { editor, backend, catalog } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -6039,11 +6041,15 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     [110 * STUD, 40 * STUD],
   ]);
   const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const switchInSixWide =
+    "9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
 
   expect({ crossing, branch }).toEqual({
     crossing: {
       title: "Laying crossing 32087 and 4 straights",
-      detail: "replaces 1 straight",
+      detail: `replaces 1 straight; ${crossingInSixWide}`,
+      released: { title: "Laid", detail: crossingInSixWide },
       lifted: [liftedStraight],
       added: new Map([
         [NINE_VOLT_STRAIGHT, 4],
@@ -6053,7 +6059,8 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     },
     branch: {
       title: "Laying switch 75541, 1 straight and 2 curves",
-      detail: "replaces 2 straights",
+      detail: `replaces 2 straights; ${switchInSixWide}`,
+      released: { title: "Laid", detail: switchInSixWide },
       lifted: [liftedStraight, liftedStraight],
       added: new Map([
         [RIGHT_SWITCH, 1],
