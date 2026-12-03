@@ -33,6 +33,7 @@
   --ref-cue-green-500: #1fbf4a;
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
+  --ref-cue-blue-400: #2f7fe0;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -95,6 +96,7 @@
   --cue-joined: var(--ref-cue-green-500);
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
+  --cue-flush: var(--ref-cue-blue-400);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);

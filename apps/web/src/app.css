@@ -1162,6 +1162,14 @@ button.plan-issue:hover {
   stroke: var(--cue-open);
 }
 
+.cue-glyph[data-cue="edge-flush"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 6 2 1.5 2;
+}
+
+.cue-glyph[data-cue="edge-flush"] .cue-paint {
+  stroke: var(--cue-flush);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
@@ -1498,13 +1506,6 @@ footer a {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-}
-
-.road-swatch {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
 }
 
 .road-joins-toggle {

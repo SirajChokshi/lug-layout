@@ -69,4 +69,3 @@ export {
 } from "./plan-scene.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, THUMBNAIL_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";
-export { MARKER_COLORS } from "./three/cue-styles.ts";

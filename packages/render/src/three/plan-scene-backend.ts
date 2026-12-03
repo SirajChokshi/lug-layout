@@ -60,6 +60,7 @@ import {
   MARKER_COLORS,
   STROKE_RHYTHMS,
   STROKE_SHOWN_THRESHOLD,
+  writeStrokeRhythm,
 } from "./cue-styles.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
@@ -233,7 +234,7 @@ function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMa
   material.positionNode = vec3(x, color.w, z);
   material.colorNode = varying(color.rgb);
   const lengthwise = select(box.z.sub(box.x).greaterThanEqual(box.w.sub(box.y)), x, z);
-  material.opacityNode = strokeShown(varying(lengthwise), varying(rhythm.xy));
+  material.opacityNode = strokeShown(varying(lengthwise), varying(rhythm));
   return material;
 }
 
@@ -428,9 +429,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       color[o + 1] = this.dotColor.g;
       color[o + 2] = this.dotColor.b;
       color[o + 3] = marker.box.maxY;
-      const stroke = STROKE_RHYTHMS[EDGE_STROKES[marker.kind]];
-      rhythm[o] = stroke.periodLdu;
-      rhythm[o + 1] = stroke.onLdu;
+      writeStrokeRhythm(rhythm, o, STROKE_RHYTHMS[EDGE_STROKES[marker.kind]]);
       bounds.add(box[o] ?? 0, marker.box.maxY, box[o + 1] ?? 0);
       bounds.add(box[o + 2] ?? 0, marker.box.maxY, box[o + 3] ?? 0);
     });
