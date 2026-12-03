@@ -55,7 +55,7 @@ test("the properties panel moves an imported model by its position in studs and 
   const flushX = BASEPLATE_HALF + START.x - footprint.minX;
 
   expect(await editor.select(START)).toBe(shed);
-  await expect(panel).toContainText("17 × 16 studs");
+  await expect(panel).toContainText("16 × 16 studs · reaches 17 × 16");
   await expect(xField).toHaveValue(String(START.x / STUD));
   await expect(zField).toHaveValue(String(START.z / STUD));
   await expect(panel.getByRole("button", { name: "0°", exact: true })).toHaveAttribute(

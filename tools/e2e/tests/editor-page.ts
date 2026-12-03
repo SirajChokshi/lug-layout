@@ -20,7 +20,8 @@ const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
 const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
-const STUDS_META = /(\d+)×(\d+)/u;
+const STUDS_META = /(\d+(?:\.\d+)?) ?× ?(\d+(?:\.\d+)?)/u;
+const PIECE_LENGTH_META = /(\d+) studs? long/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
 const HOVER_SETTLE_TIMEOUT_MS = 5_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
@@ -673,7 +674,21 @@ export class EditorPage {
   }
 
   async itemStuds(item: string): Promise<{ readonly wide: number; readonly deep: number }> {
-    const meta = await this.page
+    const meta = await this.itemMeta(item);
+    const match = STUDS_META.exec(meta);
+    if (!match) throw new Error(`the palette gives no stud size for ${item}: "${meta}"`);
+    return { wide: Number(match[1]), deep: Number(match[2]) };
+  }
+
+  async pieceStuds(item: string): Promise<number> {
+    const meta = await this.itemMeta(item);
+    const match = PIECE_LENGTH_META.exec(meta);
+    if (!match) throw new Error(`the palette gives no length for ${item}: "${meta}"`);
+    return Number(match[1]);
+  }
+
+  private itemMeta(item: string): Promise<string> {
+    return this.page
       .locator(`.palette [data-item="${item}"]`)
       .evaluate(
         (button) =>
@@ -681,9 +696,6 @@ export class EditorPage {
           button.closest(".palette-row")?.querySelector(".palette-size")?.textContent ??
           "",
       );
-    const match = STUDS_META.exec(meta);
-    if (!match) throw new Error(`the palette gives no stud size for ${item}: "${meta}"`);
-    return { wide: Number(match[1]), deep: Number(match[2]) };
   }
 
   async snapState(): Promise<string> {

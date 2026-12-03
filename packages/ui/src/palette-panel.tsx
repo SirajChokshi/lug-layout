@@ -13,6 +13,7 @@ import {
 import {
   CATEGORY_LABEL,
   PALETTE_TABS,
+  sizeText,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
   colorDisplayName,
@@ -276,7 +277,8 @@ function itemMeta(item: CatalogItemView): string {
   const counted = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   const parts =
     item.customParts > 0 ? `${counted} (${integer.format(item.customParts)} custom)` : counted;
-  return item.studsWide > 0 ? `${parts} · ${item.studsWide}×${item.studsDeep} studs` : parts;
+  const size = sizeText(item.size, "short");
+  return size === "" ? parts : `${parts} · ${size}`;
 }
 
 function CustomBadge({ item }: { readonly item: CatalogItemView }) {
@@ -393,9 +395,7 @@ function TrackSection({
               <span className="catalog-name">
                 {item.label} <ThirdPartyBadge item={item} />
               </span>
-              <span className="catalog-meta">
-                {item.studsWide}×{item.studsDeep} studs
-              </span>
+              <span className="catalog-meta">{sizeText(item.size, "short")}</span>
             </button>
             <FavoriteStar entryKey={item.id} title={item.label} />
           </li>

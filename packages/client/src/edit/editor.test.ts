@@ -116,6 +116,7 @@ import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { Editor } from "./editor.ts";
@@ -8310,7 +8311,7 @@ async function setTwoStudsIntoPendingImport() {
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((entry) => entry.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   await chosen(editor, SET);
   backend.aim(320 + wide * 20 - 2 * STUD_LDU, 320);
   return { ...started, item };
@@ -9102,6 +9103,75 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
+const SIZED_SETS = ["10017-1", "10014-1", "10133-1", "10264-1", "10185-1"] as const;
+
+it("sizes official trains, which rest on nothing, by what they reach, and modulars by the stud field they stand on, the same before and after they load", async () => {
+  const { editor, catalog } = await startEditor([...SIZED_SETS]);
+  const listed = () =>
+    Object.fromEntries(
+      SIZED_SETS.map((set) => {
+        const view = editor.snapshot().catalog.find((item) => item.id === `omr:${set}`);
+        return [set, view ? sizeText(view.size) : null];
+      }),
+    );
+  const unloaded = listed();
+  for (const set of SIZED_SETS) await loadCatalogItem(catalog, `omr:${set}`);
+  const loaded = listed();
+
+  const read = {
+    "10017-1": "27.4 × 8.1 studs",
+    "10014-1": "19.5 × 7.6 studs",
+    "10133-1": "35.3 × 16.8 studs",
+    "10264-1": "32 × 32 studs · reaches 48.2 × 33",
+    "10185-1": "32 × 32 studs · reaches 32 × 33.5",
+  };
+  expect({ unloaded, loaded }).toEqual({ unloaded: read, loaded: read });
+}, 240_000);
+
+it("sizes my MILS straight by the stud field it stands on and what its pins reach, my brick by its studs and my own wagons, which rest on nothing, by what they reach, the same in the library, the held ghost and the selection", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const wagons = await importUserFile(
+    editor,
+    "my-container-and-tank-wagons.ldr",
+    new Uint8Array(await readFile(MY_WAGONS)),
+  );
+  const listed = (item: string) => {
+    const view = editor.snapshot().catalog.find((entry) => entry.id === item);
+    return view ? [sizeText(view.size), sizeText(view.size, "compact")] : null;
+  };
+  const sizes = { straight: listed(straight), brick: listed(brick), wagons: listed(wagons) };
+  const place = placer(editor, backend);
+  editor.chooseItem(straight);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const ghost = editor.snapshot().labels.find((label) => label.kind === "ghost")?.text ?? null;
+  await place(straight, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection;
+
+  expect({
+    sizes,
+    ghost,
+    selected: selected ? sizeText(selected.size) : null,
+  }).toEqual({
+    sizes: {
+      straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
+      brick: ["4 × 2 studs", "4×2"],
+      wagons: ["63.5 × 6 studs", "63.5×6"],
+    },
+    ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
+    selected: "32 × 32 studs · reaches 33.5 × 32",
+  });
+}, 120_000);
+
 it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -9517,9 +9587,9 @@ it("measures in studs and cm: a user's model reads its size held and selected, a
     escapedMidDrag,
     after: { mode: editor.snapshot().mode, rulers: editor.snapshot().rulers },
   }).toEqual({
-    whileHeld: ["ghost: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileHeld: ["ghost: 32 × 64 studs (25.6 × 51.2 cm)"],
     putDown: [],
-    whileSelected: ["selection: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileSelected: ["selection: 32 × 64 studs (25.6 × 51.2 cm)"],
     firstDraftDeletable: true,
     firstDraftDeleted: [],
     measured: ["ruler: 5 studs · 4 cm (3 × 4)", "ruler: 32 studs · 25.6 cm"],
@@ -10357,7 +10427,7 @@ it("assist moves a held set that would cut two studs into a placed set to a mate
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -10413,7 +10483,7 @@ async function setTwoStudsIntoSet(gate: IAssetFetcher = new BundleDirectoryFetch
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -10711,7 +10781,7 @@ it("commits the settled assist pose for a click made before the search settles, 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await placer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     const clock = sliced ? slowClock() : null;
@@ -13198,7 +13268,7 @@ it("decides a click queued while a set's tables load in the mode in effect when 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await placer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     editor.setPlacementMode(mode);
@@ -14230,6 +14300,11 @@ const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
 
+function studsReachedAcross(editor: IEditor, id: string): number {
+  const size = editor.snapshot().catalog.find((item) => item.id === id)?.size;
+  return size?.kind === "field" ? Math.round(size.reachLdu[0] / STUD) : 0;
+}
+
 function heldDetail(editor: IEditor, backend: AimedBackend, at: PlanPoint): string | null {
   backend.aim(...at);
   editor.pointerMove(0, 0);
@@ -14333,7 +14408,7 @@ it("says how big the held oval is in its holding line, one straight longer on ea
     sides: [0, 1, 2].map((step) => Number(first?.[1]) + step),
     longer: [0, straightStuds, 2 * straightStuds],
     across: [first?.[3], first?.[3], first?.[3]],
-    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs · `, "u")),
+    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs \\(`, "u")),
   });
 }, 120_000);
 

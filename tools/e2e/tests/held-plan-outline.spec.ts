@@ -278,8 +278,7 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
   await page.mouse.up();
   await editor.escape();
 
-  const { wide, deep } = await editor.itemStuds(STRAIGHT_PIECE);
-  const halfLength = Math.round(wide / 2) * STUD;
+  const halfLength = ((await editor.pieceStuds(STRAIGHT_PIECE)) / 2) * STUD;
   const pieceReachPx = halfLength * pxPerLdu + TIGHT_MARGIN_PX;
   const pieceAt = async (at: LatticePoint) => ({
     aim: await editor.screenOf(at),
@@ -300,6 +299,13 @@ test("in the 2D plan a moved selection and the track tool's held pieces draw fro
   const refusedPiece = await holdPiece("piece-over-booth", overBooth);
   const warnedPiece = await holdPiece("piece-over-edge", overEdge);
   const hint = await editor.toolHint();
+  const unlaid = new Set((await editor.footprints()).map((entry) => JSON.stringify(entry)));
+  await editor.hoverAt(onTable.aim);
+  await editor.clickAt(PIECE_ON_TABLE);
+  const laid = (await editor.footprints()).find((entry) => !unlaid.has(JSON.stringify(entry)));
+  if (!laid) throw new Error("the straight piece laid on the table has no footprint");
+  const wide = (laid.box.maxX - laid.box.minX) / STUD;
+  const deep = (laid.box.maxZ - laid.box.minZ) / STUD;
 
   expect({
     moved: movedSelection.ink > 0 && movedSelection.halo > 0,

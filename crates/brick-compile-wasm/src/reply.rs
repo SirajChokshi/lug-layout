@@ -160,7 +160,7 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        lattice_reason: Option<Reason>,
+        lattice_reason: Option<Box<Reason>>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
@@ -456,6 +456,8 @@ pub struct Lattice {
     aabb: Aabb,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     framed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_studs: Option<[u32; 2]>,
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -470,6 +472,7 @@ impl From<&ModelLattice> for Lattice {
                 max: lattice.aabb_max,
             },
             framed: lattice.framed,
+            base_studs: lattice.base_studs,
         }
     }
 }

@@ -128,6 +128,7 @@ fn parts_placed_beyond_any_stud_cover_fail_the_bake_softly_naming_both_parts() {
         .lattice(&drawn, &shapes.iter().collect::<Vec<_>>())
         .expect("both bricks agree on one lattice phase")
         .expect("both bricks have studs on the lattice");
+    assert_eq!(lattice.base_studs, None);
     let span = |ldu: f64| {
         Box::new(PartSpan {
             from: "3001.dat".to_string(),

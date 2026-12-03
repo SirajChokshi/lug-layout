@@ -118,6 +118,7 @@ export interface PartModelLattice {
   readonly aabbMin: Vec3;
   readonly aabbMax: Vec3;
   readonly framed: boolean;
+  readonly baseStuds: readonly [number, number] | null;
 }
 
 export { EMPTY_COLUMN } from "@brr/schema/bundle";

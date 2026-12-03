@@ -113,6 +113,7 @@ function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
     aabbMin: lattice.aabb.min,
     aabbMax: lattice.aabb.max,
     framed: lattice.framed === true,
+    baseStuds: lattice.baseStuds ?? null,
   };
 }
 

@@ -222,6 +222,7 @@ fn cover_summary(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
             "footprintCells": cells.footprint.len(),
+            "footingStuds": cells.footing_studs(),
             "flatCells": cells.flat.len(),
             "restY": cells.bottom_y,
             "size": [cells.width, cells.depth],
@@ -1023,6 +1024,9 @@ fn run(args: &Args) -> Result<(), String> {
                 });
                 if lattice.framed {
                     value["framed"] = json!(true);
+                }
+                if let Some(base) = lattice.base_studs {
+                    value["baseStuds"] = json!(base);
                 }
                 value
             }

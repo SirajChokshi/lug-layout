@@ -25,6 +25,7 @@ import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
 import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { roadCells } from "./road-surface.ts";
+import type { ItemSize, StudPair } from "./size-labels.ts";
 
 export type PlaceableKind = "baseplate" | "road-plate" | "model";
 
@@ -68,6 +69,7 @@ export interface Placeable {
   readonly studLattice: StudLattice;
   readonly studsPending: boolean;
   readonly bakedCoveredStuds: number | null;
+  readonly baseStuds: StudPair | null;
   readonly cells: PlaceableCells;
   readonly box: LocalBox;
   readonly partBoxes: Float32Array;
@@ -471,6 +473,7 @@ export function modelPlaceable(
     studLattice: offeredStuds,
     studsPending: cover === undefined,
     bakedCoveredStuds: cover?.covered ?? null,
+    baseStuds: baseStudsOf(lattice.baseStuds, footingStuds(placedCells)),
     cells: placedCells,
     box,
     partBoxes,
@@ -514,6 +517,53 @@ function lowestStudLayerY(part: PartShapeAsset): number | null {
     lowest = lowest === null ? base : Math.min(lowest, base);
   }
   return lowest;
+}
+
+function lowestStudLayerStuds(part: PartShapeAsset): StudPair | null {
+  const layerY = lowestStudLayerY(part);
+  if (layerY === null) return null;
+  const m = part.studMatrices;
+  const xs: number[] = [];
+  const zs: number[] = [];
+  for (let o = 0; o < m.length; o += INSTANCE_MATRIX_FLOATS) {
+    const x = m[o + 3] ?? 0;
+    const z = m[o + 11] ?? 0;
+    if (!Number.isInteger(x) || !Number.isInteger(z) || m[o + 7] !== layerY) continue;
+    xs.push(x);
+    zs.push(z);
+  }
+  return [studsSpanned(xs), studsSpanned(zs)];
+}
+
+function studsSpanned(centres: ReadonlyArray<number>): number {
+  return Math.round((Math.max(...centres) - Math.min(...centres)) / STUD_LDU) + 1;
+}
+
+export function baseStudsOf(
+  lowestLayer: StudPair | null,
+  footing: StudPair | null,
+): StudPair | null {
+  return footing === null ? null : (lowestLayer ?? footing);
+}
+
+function footingStuds({ width, depth, footprint }: PlaceableCells): StudPair | null {
+  const xs: number[] = [];
+  const zs: number[] = [];
+  for (let cell = 0; cell < width * depth; cell++) {
+    if ((footprint[cell] ?? FOOTPRINT_NONE) === FOOTPRINT_NONE) continue;
+    xs.push(cell % width);
+    zs.push(Math.floor(cell / width));
+  }
+  if (xs.length === 0) return null;
+  return [Math.max(...xs) - Math.min(...xs) + 1, Math.max(...zs) - Math.min(...zs) + 1];
+}
+
+export function placeableSize({ baseStuds, box }: Pick<Placeable, "baseStuds" | "box">): ItemSize {
+  return {
+    kind: "field",
+    studs: baseStuds,
+    reachLdu: [box.max[0] - box.min[0], box.max[2] - box.min[2]],
+  };
 }
 
 function restPlaneY(lowestY: number, studLayerY: number | null, tableDepthLdu: number): number {
@@ -564,6 +614,7 @@ export function partPlaceable(
     studLattice: offeredStuds,
     studsPending: false,
     bakedCoveredStuds: 0,
+    baseStuds: baseStudsOf(lowestStudLayerStuds(part), footingStuds(placedCells)),
     cells: placedCells,
     box,
     partBoxes,

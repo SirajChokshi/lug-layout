@@ -284,7 +284,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
-import type { Placeable } from "./placeable.ts";
+import { placeableSize, type Placeable } from "./placeable.ts";
 import {
   AssistSession,
   type AssistFrameOutcome,
@@ -420,7 +420,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
-import { boxLabel, type LabelView } from "./size-labels.ts";
+import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
@@ -2456,10 +2456,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (active && ghostAt) {
       const { x, z, yPlates } = ghostAt;
       labels.push(
-        boxLabel("ghost", "ghost", posedBox(active.box, x, z, yPlates * PLATE_LDU, state.ghostRot)),
+        sizedBoxLabel(
+          "ghost",
+          "ghost",
+          posedBox(active.box, x, z, yPlates * PLATE_LDU, state.ghostRot),
+          turnedSize(placeableSize(active), state.ghostRot),
+        ),
       );
     }
-    if (selection) labels.push(boxLabel("selection", "selection", selection.box));
+    if (selection) {
+      labels.push(sizedBoxLabel("selection", "selection", selection.box, selection.size));
+    }
     labels.push(...preview, ...heights, ...noted);
     this.labelsReusable = ghostAt === null;
     this.labelsNoted = noted;
@@ -6854,6 +6861,7 @@ export class Editor implements IEditor, IEditedWorld {
       heading: piece.heading,
       box: piece.box,
       lever: piece.lever,
+      size: piece.size,
     };
   }
 

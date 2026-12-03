@@ -407,6 +407,13 @@ pub struct InstanceFooting {
 }
 
 impl ModelCells {
+    pub fn footing_studs(&self) -> Option<[usize; 2]> {
+        let width = self.width.max(1);
+        let xs = || self.footprint.iter().map(|&cell| cell % width);
+        let zs = || self.footprint.iter().map(|&cell| cell / width);
+        Some([xs().max()? - xs().min()? + 1, zs().max()? - zs().min()? + 1])
+    }
+
     pub fn height_plates(&self) -> i32 {
         self.column_top
             .iter()

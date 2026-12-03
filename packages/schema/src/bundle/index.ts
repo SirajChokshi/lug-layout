@@ -329,6 +329,7 @@ export const ModelLattice = v.object({
   phaseLayerAgreeing: Count,
   aabb: Bounds,
   framed: v.exactOptional(v.literal(true)),
+  baseStuds: v.exactOptional(v.tuple([Count, Count])),
 });
 export type ModelLattice = v.InferOutput<typeof ModelLattice>;
 
@@ -471,6 +472,7 @@ export const BundleModelCover = v.object({
   cells: v.nullable(
     v.object({
       footprintCells: Count,
+      footingStuds: v.optional(v.nullable(v.tuple([Count, Count]))),
       flatCells: Count,
       restY: Finite,
       size: CellGridSize,

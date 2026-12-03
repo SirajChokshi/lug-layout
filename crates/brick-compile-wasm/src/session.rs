@@ -834,7 +834,7 @@ fn bake_drawn(
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
         lattice_issue,
-        lattice_reason,
+        lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,
         cover: Cover::from(&cover),
         vehicles,

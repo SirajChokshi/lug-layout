@@ -1,7 +1,13 @@
+import { STUD_LDU } from "@brr/math";
+import type { ItemSize } from "../edit/size-labels.ts";
 import { expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import { PaletteIndex, itemInColor } from "./palette-index.ts";
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
 
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 const DARK_GREEN = { code: 288, name: "Dark_Green", rgb: "#184632" };
@@ -32,6 +38,7 @@ function plate(
     parts: 1,
     studsWide: studs,
     studsDeep: studs,
+    size: studField(studs, studs),
     thumbnail: null,
     aliases: produced.rebrickable ? [produced.rebrickable] : [],
     elements: produced.elements?.[color.code] ?? [],
@@ -68,6 +75,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     parts: 663,
     studsWide: 8,
     studsDeep: 90,
+    size: studField(8, 90),
     thumbnail: null,
     aliases: [],
     elements: [],
@@ -89,6 +97,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     parts: 2,
     studsWide: 16,
     studsDeep: 8,
+    size: studField(16, 8),
     thumbnail: null,
     aliases: [],
     elements: [],
@@ -112,6 +121,7 @@ const trackSiding: CatalogItemView = {
   parts: 30,
   studsWide: 32,
   studsDeep: 32,
+  size: studField(32, 32),
   thumbnail: null,
   aliases: [],
   elements: [],
@@ -266,6 +276,7 @@ function trackPiece(number: string, title: string): CatalogItemView {
     parts: 1,
     studsWide: 16,
     studsDeep: 8,
+    size: studField(16, 8),
     thumbnail: null,
     aliases: [],
     elements: [],

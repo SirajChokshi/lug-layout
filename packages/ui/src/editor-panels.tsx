@@ -5,6 +5,7 @@ import {
   effectivePlacementMode,
   commandActive,
   commandEnabled,
+  sizeText,
   commandSpec,
   placementModeSwitchEnabled,
   tallyText,
@@ -569,10 +570,6 @@ export function StudField({
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
 const LISTED_ITEMS = 3;
 
-function studs(ldu: number): string {
-  return integer.format(ldu / STUD_LDU);
-}
-
 function itemsText(labels: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -684,7 +681,7 @@ export function SelectionPanel({
 }) {
   const { selection } = snapshot;
   if (!selection) return null;
-  const { primary, members, box, tally, movable, pivotStuds } = selection;
+  const { primary, members, tally, movable, pivotStuds } = selection;
   const single = members.length === 1;
   const poseEditable = commandEnabled("nudge-right", snapshot, play);
   const height = lowestPlates(members);
@@ -692,7 +689,7 @@ export function SelectionPanel({
     disabled: !enabled,
     onClick: (event: { readonly timeStamp: number }) => onEditorAction(id, event.timeStamp),
   });
-  const size = `${studs(box.maxX - box.minX)} × ${studs(box.maxZ - box.minZ)} studs`;
+  const size = sizeText(selection.size);
   const items = itemsText(members.map((member) => member.label));
   const owner = pivotStuds
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`

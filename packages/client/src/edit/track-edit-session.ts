@@ -1,6 +1,11 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { PoseStatus } from "@brr/schema/bundle";
-import type { InsertionEnds, LayerTable, TrackArrangement, TrackChange } from "@brr/domain";
+import {
+  type InsertionEnds,
+  type LayerTable,
+  type TrackArrangement,
+  type TrackChange,
+} from "@brr/domain";
 import {
   PLATE_LDU,
   QUARTER_TURN_16,
@@ -24,8 +29,9 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { studsText } from "./size-labels.ts";
+import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { REASON } from "../outcomes/outcome-codes.ts";
@@ -326,6 +332,7 @@ function curveRadiusStuds(curve: KitPart | null): number | null {
   const arc = curve?.piece.routes[0]?.segments.find((segment) => segment.kind === "arc");
   return arc?.kind === "arc" ? Math.round(arc.radiusLdu / STUD_LDU) : null;
 }
+
 export const TRACK_PIECE_PREFIX = "track-piece:";
 export const TRACK_BLUEPRINT_PREFIX = "track-blueprint:";
 export const TRACK_BLUEPRINT_GROUP = "track-blueprints";
@@ -1440,6 +1447,7 @@ export class TrackEditSession implements ITrackEditSession {
       parts: curve ? 2 : 1,
       studsWide: part ? Math.round((part.boundsMax[0] - part.boundsMin[0]) / STUD_LDU) : 0,
       studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
+      size: NO_SIZE,
       thumbnail: null,
       aliases: [],
       elements: [],
@@ -1471,6 +1479,7 @@ export class TrackEditSession implements ITrackEditSession {
         parts: 1,
         studsWide: part ? Math.round((part.boundsMax[0] - part.boundsMin[0]) / STUD_LDU) : 0,
         studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
+        size: trackPieceSize(kit),
         thumbnail: null,
         aliases: [],
         elements: [],
@@ -1504,6 +1513,7 @@ export class TrackEditSession implements ITrackEditSession {
       parts: 0,
       studsWide: 0,
       studsDeep: 0,
+      size: NO_SIZE,
       thumbnail: null,
       aliases: BLUEPRINT_ALIASES[blueprint],
       elements: [],

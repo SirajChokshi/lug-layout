@@ -33,6 +33,17 @@ function straightLength(move: TrackMove): bigint | undefined {
   return along;
 }
 
+export function pieceStraightStuds(piece: TrackPieceDef, from = 0, to = 1): bigint | undefined {
+  if (from >= piece.connectors.length || to >= piece.connectors.length) return undefined;
+  return straightLength(trackMove(piece, from, to));
+}
+
+export function pieceTurnSteps(piece: TrackPieceDef, from = 0, to = 1): number | undefined {
+  if (from >= piece.connectors.length || to >= piece.connectors.length) return undefined;
+  const { turn } = trackMove(piece, from, to);
+  return Math.min(turn, ZETA16_ORDER - turn);
+}
+
 function twoEndedMoves(pieces: ReadonlyArray<TrackPieceDef>): ReadonlyArray<TrackMove> {
   return pieces
     .filter((piece) => piece.connectors.length === 2)
