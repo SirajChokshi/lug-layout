@@ -171,8 +171,11 @@ export function effectiveVehicle(
     pivot: toFrame(frame, modelPivots[b] ?? bogie.pivot),
     axles: (bogieAxles[b] ?? []).map((axle) => toFrame(frame, axle)),
   }));
+  const alongFrame = (end: number): number => toFrame(frame, toModelFrame(baked, [end, 0, 0]))[0];
+  const ends = baked.ends?.map(alongFrame);
   const vehicle: PartVehicle = {
     ...baked,
+    ...(ends ? { ends: [Math.max(...ends), Math.min(...ends)] } : {}),
     origin: [frame.x, frame.z],
     yaw,
     guideKind: bogies.length === 2 ? "bogiePivot" : "fixedAxle",

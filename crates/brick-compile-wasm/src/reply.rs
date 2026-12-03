@@ -543,6 +543,7 @@ pub struct VehicleHeader {
     front_coupler: Option<CouplerHeader>,
     rear_coupler: Option<CouplerHeader>,
     rail_contacts: Vec<RailContactHeader>,
+    ends: [f64; 2],
 }
 
 impl VehicleHeader {
@@ -577,6 +578,7 @@ impl VehicleHeader {
                     spread_ldu: contact.spread,
                 })
                 .collect(),
+            ends: vehicle.ends,
         }
     }
 }
