@@ -9,6 +9,7 @@ import {
   SHEET_SETS,
   UNCHECKED_PLAN_RULES,
   type HeldItemView,
+  type IPlanService,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
@@ -217,6 +218,30 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
     applying: [
       "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
     ],
+  });
+});
+
+function rulesNotRunYet(plans: IPlanService): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) => (key === "contents" ? () => null : Reflect.get(target, key, target)),
+  });
+}
+
+it("counts no check not made yet as applying while the plan's rules haven't run, so an empty plan just opened lists them without saying any apply", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(rulesNotRunYet(plans));
+  renderPanel(container);
+
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  expect({
+    summary: notMade.querySelector(":scope > summary")?.textContent,
+    applying: notMade.querySelectorAll('li[data-applies="true"]').length,
+  }).toEqual({
+    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    applying: 0,
   });
 });
 

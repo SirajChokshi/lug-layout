@@ -213,8 +213,11 @@ export {
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";
 export {
+  notMadeReach,
+  notMadeSummary,
   planCoverage,
   type CheckedPlanRuleId,
+  type NotMadeReach,
   type NotMadeRow,
   type PlanCoverage,
   type PlanRuleRow,
