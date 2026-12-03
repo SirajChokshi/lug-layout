@@ -48,6 +48,7 @@ interface ListedPart {
   readonly group: string | null;
   readonly uses: number;
   readonly colors: ReadonlyArray<number>;
+  readonly inventoryCount: number;
 }
 
 export function inventoryColorCounts(csvText: string): InventoryColorCounts {
@@ -98,18 +99,27 @@ function ldrawColorOfRebrickable(
   return unique;
 }
 
-function producedColors(
+interface Produced {
+  readonly colors: ReadonlyArray<number>;
+  readonly inventoryCount: number;
+}
+
+function produced(
   counts: ReadonlyMap<number, number> | undefined,
   ldrawOf: ReadonlyMap<number, number>,
-): ReadonlyArray<number> {
+): Produced {
   const byLdraw = new Map<number, number>();
   for (const [rebrickable, count] of counts ?? []) {
     const code = ldrawOf.get(rebrickable);
     if (code !== undefined) byLdraw.set(code, (byLdraw.get(code) ?? 0) + count);
   }
-  return [...byLdraw]
-    .toSorted(([codeA, countA], [codeB, countB]) => countB - countA || codeA - codeB)
-    .map(([code]) => code);
+  const ordered = [...byLdraw].toSorted(
+    ([codeA, countA], [codeB, countB]) => countB - countA || codeA - codeB,
+  );
+  return {
+    colors: ordered.map(([code]) => code),
+    inventoryCount: ordered.reduce((sum, [, count]) => sum + count, 0),
+  };
 }
 
 function inventoryUses(counts: ReadonlyMap<number, number> | undefined): number {
@@ -148,7 +158,7 @@ export function deriveLibraryParts(
       continue;
     }
     const inventory = inputs.inventoryColors.get(rebrickable);
-    const colors = producedColors(inventory, ldrawOf);
+    const { colors, inventoryCount } = produced(inventory, ldrawOf);
     if (colors.length === 0) {
       withoutProducedColor++;
       continue;
@@ -162,6 +172,7 @@ export function deriveLibraryParts(
       group,
       uses: inventoryUses(inventory),
       colors,
+      inventoryCount,
     });
   }
   listed.sort(byId);
@@ -187,6 +198,7 @@ export function deriveLibraryParts(
         uses: listed.map((part) => part.uses),
         colorCount: listed.map((part) => part.colors.length),
         colors: listed.flatMap((part) => part.colors),
+        inventoryCount: listed.map((part) => part.inventoryCount),
       },
     },
     report: {

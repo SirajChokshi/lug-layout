@@ -169,6 +169,16 @@ describe("library part index", () => {
     expect(listedPart("3001").colors).toEqual([4, 15, 1]);
   });
 
+  it("counts each part's inventory lines over the same produced colours that order them", () => {
+    const { parts } = derived.file;
+    expect(parts.id.map((id, index) => [id, parts.inventoryCount[index]])).toEqual([
+      ["3001", 5],
+      ["3010", 1],
+      ["3471", 1],
+      ["3633", 1],
+    ]);
+  });
+
   it("reads quoted inventory cells", () => {
     expect(listedPart("3633").colors).toEqual([15]);
   });

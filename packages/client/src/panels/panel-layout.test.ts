@@ -56,6 +56,10 @@ it("opens with the library shown and the stats folded, and a folded library stay
 it("reads a saved layout and falls back to the default from anything it can't trust", () => {
   const saved = { version: 1, library: false, stats: true };
   expect(readPanelLayout(JSON.stringify(saved))).toEqual(saved);
+  expect(readPanelLayout(JSON.stringify({ ...saved, side: false }))).toEqual({
+    ...saved,
+    side: false,
+  });
   expect(readPanelLayout(null)).toEqual(DEFAULT_PANEL_LAYOUT);
   expect(readPanelLayout("{not json")).toEqual(DEFAULT_PANEL_LAYOUT);
   expect(readPanelLayout(JSON.stringify({ ...saved, version: 2 }))).toEqual(DEFAULT_PANEL_LAYOUT);

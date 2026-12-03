@@ -163,9 +163,10 @@ function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
         keywords: parts.map((part) => [...(part.keywords ?? [])]),
         rebrickable: parts.map((part) => part.rebrickable ?? part.id),
         group: parts.map((part) => (part.group === undefined ? null : groups.indexOf(part.group))),
-        uses: parts.map((part) => part.uses ?? 0),
         colorCount: parts.map((part) => part.colors.length),
         colors: parts.flatMap((part) => part.colors),
+        uses: parts.map((part) => part.uses ?? 0),
+        inventoryCount: parts.map((part) => part.colors.length),
       },
     },
   });

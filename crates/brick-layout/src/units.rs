@@ -1,0 +1,41 @@
+pub const SIXTEENTHS_PER_LDU: i32 = 16;
+pub const STUD_LDU: i32 = 20;
+pub const PLATE_LDU: i32 = 8;
+pub const BRICK_LDU: i32 = 24;
+pub const CHUNK_LDU: i32 = 640;
+pub const STUD_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
+pub const PLATE_SIXTEENTHS: i32 = PLATE_LDU * SIXTEENTHS_PER_LDU;
+
+pub const fn sixteenths(ldu: i32) -> i32 {
+    ldu * SIXTEENTHS_PER_LDU
+}
+
+pub const fn stud_phase(sixteenths_along: i32) -> i32 {
+    sixteenths_along.rem_euclid(STUD_SIXTEENTHS)
+}
+
+pub const fn stud_cell(sixteenths_along: i32) -> i32 {
+    sixteenths_along.div_euclid(STUD_SIXTEENTHS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_every_coordinate_into_a_stud_cell_and_a_phase_inside_it() {
+        for along in -3 * STUD_SIXTEENTHS..3 * STUD_SIXTEENTHS {
+            let phase = stud_phase(along);
+            assert!((0..STUD_SIXTEENTHS).contains(&phase));
+            assert_eq!(stud_cell(along) * STUD_SIXTEENTHS + phase, along);
+        }
+    }
+
+    #[test]
+    fn measures_the_canonical_units_in_sixteenths() {
+        assert_eq!(sixteenths(STUD_LDU), STUD_SIXTEENTHS);
+        assert_eq!(sixteenths(PLATE_LDU), PLATE_SIXTEENTHS);
+        assert_eq!(BRICK_LDU, 3 * PLATE_LDU);
+        assert_eq!(CHUNK_LDU, 32 * STUD_LDU);
+    }
+}
