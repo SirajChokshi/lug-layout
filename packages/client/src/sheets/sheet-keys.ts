@@ -256,11 +256,11 @@ interface ScheduleColumn {
 type ScheduleRow =
   | { readonly kind: "title" }
   | { readonly kind: "header" }
-  | { readonly kind: "table"; readonly index: number }
-  | { readonly kind: "total" };
+  | { readonly kind: "table"; readonly index: number };
 
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
+  private readonly title: string;
   private readonly columns: ReadonlyArray<ScheduleColumn>;
   private readonly lefts: ReadonlyArray<number>;
   private readonly rows: ReadonlyArray<ScheduleRow>;
@@ -306,12 +306,12 @@ export class TableSchedule implements KeyTable {
       if (i === 0) at += SWATCH_WIDTH_MM + typeface.widthMm(" ", SMALL_MM);
     });
     this.lefts = lefts;
-    this.widthMm = Math.min(Math.max(at, typeface.widthMm(TABLE_TITLE, TEXT_MM)), maxWidthMm);
+    this.title = `${TABLE_TITLE} · ${plural(tables.length, "table", "tables")} at ${plural(heights.heightsMm.length, "height", "heights")}`;
+    this.widthMm = Math.min(Math.max(at, typeface.widthMm(this.title, TEXT_MM)), maxWidthMm);
     this.rows = [
       { kind: "title" },
       { kind: "header" },
       ...tables.map((_, index): ScheduleRow => ({ kind: "table", index })),
-      { kind: "total" },
     ];
   }
 
@@ -345,7 +345,7 @@ export class TableSchedule implements KeyTable {
   private row(row: ScheduleRow, y: number): DrawItem[] {
     switch (row.kind) {
       case "title":
-        return [text([0, y], TABLE_TITLE, TEXT_BOLD)];
+        return [text([0, y], this.typeface.fitted(this.title, TEXT_MM, this.widthMm), TEXT_BOLD)];
       case "header":
         return this.columns.map((column, i) => this.cell(i, y, column.header, true));
       case "table": {
@@ -370,15 +370,6 @@ export class TableSchedule implements KeyTable {
           },
         ];
       }
-      case "total":
-        return [
-          rule([0, y - RULE_LIFT_MM], [this.widthMm, y - RULE_LIFT_MM]),
-          text(
-            [0, y],
-            `${plural(this.sheet.tables.length, "table", "tables")} at ${plural(this.heights.heightsMm.length, "height", "heights")}`,
-            SMALL_BOLD,
-          ),
-        ];
       default: {
         const unhandled: never = row;
         throw new Error(`unhandled schedule row ${String(unhandled)}`);
