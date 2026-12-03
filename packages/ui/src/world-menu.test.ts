@@ -8,7 +8,7 @@ import { WorldMenu } from "./world-menu.tsx";
 afterEach(cleanup);
 
 const UNSTORED =
-  "the plan opened, but its model files couldn't be stored on this device (QuotaExceededError), so this world can't reopen with them after a reload. Export the world while this tab holds them.";
+  "the plan opened, but its model files couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with them after a reload. Export the world while this tab holds them.";
 
 it("keeps a world's standing storage warning on the World card beside a newer result, which never replaces it", () => {
   const container = new Container();
