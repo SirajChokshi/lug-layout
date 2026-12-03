@@ -71,11 +71,7 @@ export class TrackGraph {
     return new TrackGraph(layout, ends, members);
   }
 
-  private constructor(
-    layout: TrackLayout,
-    ends: ReadonlyArray<PieceEnds>,
-    members: GraphMembers,
-  ) {
+  private constructor(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>, members: GraphMembers) {
     const placementCount = layout.count;
     const endStart = new Int32Array(placementCount + 1);
     let edgeTotal = 0;
