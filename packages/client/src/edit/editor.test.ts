@@ -15140,7 +15140,7 @@ function sheetPaths(svg: string, kind: string): string[] {
     .map((match) => match[2] ?? "");
 }
 
-it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings as the panel does and closes the table plan's schedule with it, with a user's own module on a table and a table drawn by hand beside them", async () => {
+it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings as the panel does and closes the table plan's schedule with it, and leaves out of all three a library table placed no more often than it's owned, with a user's own module on a table and a table drawn by hand beside them", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType({
@@ -15152,9 +15152,19 @@ it("lists a library table placed more often than the club owns it as a warning a
     owned: 1,
   });
   if (!added.ok) throw new Error("the table type was refused");
+  const ownedEnough = plans.addTableType({
+    name: "Club board",
+    widthMm: 1600,
+    depthMm: 800,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 2,
+  });
+  if (!ownedEnough.ok) throw new Error("the owned-enough table type was refused");
   const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 4500, maxZ: 1900 }, added.value);
   plans.drawTable({ minX: 4800, minZ: 0, maxX: 9300, maxZ: 1900 }, added.value);
   plans.drawTable({ minX: 9600, minZ: 0, maxX: 12685, maxZ: 1420 });
+  plans.drawTable({ minX: 0, minZ: 2400, maxX: 4000, maxZ: 4400 }, ownedEnough.value);
   await placer(editor, backend)(await milsModule(editor, MY_MILS_STRAIGHT), 1280, 960);
   editor.chooseItem(null);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
@@ -15176,8 +15186,17 @@ it("lists a library table placed more often than the club owns it as a warning a
   );
 
   const panel = planTally(plans, planId);
+  const partsList = await container
+    .get(BOM_SERVICE)
+    .billOfMaterials(editor, { kind: "plan", planId });
 
   expect({
+    placedTypes: (partsList.tables?.types ?? []).map(({ name, placed, owned, toGet }) => [
+      name,
+      placed,
+      owned,
+      toGet,
+    ]),
     tablesOwned: issues
       .join(" ")
       .replaceAll(/\s+/gu, " ")
@@ -15187,6 +15206,10 @@ it("lists a library table placed more often than the club owns it as a warning a
     verdict: texts.find((text) => text.endsWith("checks not made yet")),
     schedule: schedule.filter((text) => text.startsWith("Tables owned")),
   }).toEqual({
+    placedTypes: [
+      ["Show table", 2, 1, 1],
+      ["Club board", 1, 2, 0],
+    ],
     tablesOwned: ["Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
     panel: { errors: 2, warnings: 3 },
     verdict: `${issueTallyText(panel)} · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
