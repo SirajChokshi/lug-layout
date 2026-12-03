@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
+import { listedOnItsOwn } from "./catalog-listing.ts";
 import { PaletteIndex } from "./palette-index.ts";
 
 export interface PaletteCatalogSnapshot {
@@ -52,7 +53,10 @@ function indexCatalog(
   return {
     catalog,
     trackTerms: key,
-    index: new PaletteIndex(catalog, tool === null ? [] : [{ entryKey: tool, terms }]),
+    index: new PaletteIndex(
+      catalog.filter(listedOnItsOwn),
+      tool === null ? [] : [{ entryKey: tool, terms }],
+    ),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped

@@ -36,7 +36,7 @@ import {
   type NotDrawnSection,
   type Vec3,
 } from "@brr/schema/bundle";
-import { importRef, type ImportedFile } from "@brr/schema/world";
+import { IMPORT_REF_PREFIX, importRef, type ImportedFile } from "@brr/schema/world";
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { FrameSource } from "../edit/frame-variant.ts";
@@ -64,6 +64,7 @@ import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
+import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
@@ -102,6 +103,7 @@ export interface CatalogItemView {
   readonly unverified?: true;
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
+  readonly listing?: CatalogListing;
 }
 
 export interface SkippedCatalogModel {
@@ -202,6 +204,15 @@ interface CatalogSlot {
 interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
+}
+
+interface ResolvedListing {
+  readonly label: string;
+  readonly shortLabel: string | null;
+  readonly color: CatalogColorView | null;
+  readonly numbered: NumberedName | null;
+  readonly officialSet: boolean;
+  readonly listing?: CatalogListing;
 }
 
 interface SkippedModel extends SkippedCatalogModel {
@@ -881,8 +892,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const numbered = file.number === PLAIN_NUMBER ? null : { name: label, number: file.number };
-    const listed = numbered === null ? label : numberedText(numbered);
+    const listing = this.listingOf(file, model, parts.partIds, set, { label, officialSet });
+    const { numbered } = listing;
+    const listed = numbered === null ? listing.label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
@@ -899,13 +911,82 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
-      shelf: YOUR_MODELS,
+      shelf: listing.listing === undefined ? YOUR_MODELS : null,
+      ...(listing.shortLabel === null ? {} : { shortLabel: listing.shortLabel }),
+      ...(listing.color === null ? {} : { color: listing.color }),
+      ...(listing.listing === undefined ? {} : { listing: listing.listing }),
       ...(numbered === null ? {} : { numbered }),
-      ...(officialSet ? { officialSet } : {}),
+      ...(listing.officialSet ? { officialSet: true } : {}),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot };
+  }
+
+  private listingOf(
+    file: LibraryImport,
+    model: PlacementModel,
+    partIds: ReadonlyArray<string>,
+    set: PartBundle,
+    naming: ImportNaming,
+  ): ResolvedListing {
+    const titles = new Map(set.parts.map((part) => [part.id, part.title]));
+    const facts = importListing({
+      text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
+      partIds,
+      instanceCount: model.instanceCount,
+      ldrawColor: model.ldrawColor,
+      titleOf: (partId) => titles.get(partId),
+      colorOf: (code) => this.bundleColors.find((color) => color.code === code),
+    });
+    const asFile = (label: string): ResolvedListing => ({
+      label,
+      shortLabel: null,
+      color: null,
+      numbered: file.number === PLAIN_NUMBER ? null : { name: label, number: file.number },
+      officialSet: naming.officialSet,
+    });
+    switch (facts.kind) {
+      case "file":
+        return asFile(naming.label);
+      case "part":
+        if (this.slots.some((slot) => slot.id === facts.item)) return asFile(naming.label);
+        return {
+          label: facts.label,
+          shortLabel: facts.shortLabel,
+          color: facts.color,
+          numbered: null,
+          officialSet: false,
+          listing: { kind: "part", item: facts.item },
+        };
+      case "generated":
+        return {
+          label: facts.label,
+          shortLabel: facts.label,
+          color: null,
+          numbered: null,
+          officialSet: false,
+          listing: { kind: "generated" },
+        };
+      case "variant": {
+        const source = this.slots.find((slot) =>
+          slot.id.startsWith(`${IMPORT_REF_PREFIX}${facts.sourceTag}`),
+        )?.view;
+        if (source === undefined) return asFile(facts.sourceName);
+        return {
+          label: source.label,
+          shortLabel: source.shortLabel,
+          color: source.color,
+          numbered: source.numbered ?? null,
+          officialSet: source.officialSet === true,
+          listing: { kind: "variant", item: catalogItemOf(source) },
+        };
+      }
+      default: {
+        const unhandled: never = facts;
+        throw new Error(`unhandled import listing ${String(unhandled)}`);
+      }
+    }
   }
 
   private importedPlaceable(

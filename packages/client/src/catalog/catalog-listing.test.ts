@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { frameVariantFile } from "../edit/frame-variant.ts";
+import { pierFile, type PierCourse } from "../edit/pier-kit.ts";
+import { catalogView, importListing, type ImportFacts } from "./catalog-listing.ts";
+import { libraryPartFile } from "./library-part-placer.ts";
+import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
+
+const GREEN: CatalogColorView = { code: 2, name: "Green", rgb: "#237841" };
+const DARK_GREY: CatalogColorView = { code: 72, name: "Dark_Bluish_Gray", rgb: "#6C6E68" };
+const TITLES: ReadonlyMap<string, string> = new Map([
+  ["ldraw:3470", "Plant Tree Oval 4 x 4 x 6"],
+  ["ldraw:3005", "Brick 1 x 1"],
+  ["ldraw:3001", "Brick 2 x 4"],
+]);
+const COLORS = new Map([GREEN, DARK_GREY].map((color) => [color.code, color]));
+const TREE = { id: "3470", title: "Plant Tree Oval 4 x 4 x 6" };
+
+function text(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes);
+}
+
+function facts(
+  source: string | null,
+  instances: ReadonlyArray<readonly [string, number]>,
+): ImportFacts {
+  return {
+    text: source,
+    partIds: [...new Set(instances.map(([part]) => part))],
+    instanceCount: instances.length,
+    ldrawColor: instances.map(([, code]) => code),
+    titleOf: (partId) => TITLES.get(partId),
+    colorOf: (code) => COLORS.get(code),
+  };
+}
+
+function brickCourse(centreX: number): PierCourse {
+  return {
+    part: "ldraw:3005",
+    plates: 3,
+    columns: 1,
+    rows: 1,
+    centreX,
+    centreZ: 0,
+    topSixteenths: 0,
+    bottomSixteenths: -384,
+    studShapes: [],
+    holeShapes: [],
+  };
+}
+
+describe("catalog listing of an imported file", () => {
+  it("lists a file of one library part in one colour as that part in that colour, named by part and colour", () => {
+    const tree = text(libraryPartFile(TREE, GREEN).bytes);
+
+    expect(importListing(facts(tree, [["ldraw:3470", 2]]))).toEqual({
+      kind: "part",
+      item: "ldraw:3470@2",
+      label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      shortLabel: "Plant Tree Oval 4 x 4 x 6",
+      color: GREEN,
+    });
+  });
+
+  it("keeps a file a builder wrote as their file, even of one part, and lists a bare part reference of two parts, a custom part or an inherited colour as a file too", () => {
+    const own = "0 My brick\n0 Name: my-brick.ldr\n1 72 40 0 -20 0 0 1 0 1 0 -1 0 0 3001.dat\n";
+    const bare = "1 72 40 0 -20 0 0 1 0 1 0 -1 0 0 3001.dat\n";
+
+    expect([
+      importListing(facts(bare, [["ldraw:3001", 72]])),
+      importListing(facts(own, [["ldraw:3001", 72]])),
+      importListing(
+        facts(bare, [
+          ["ldraw:3001", 72],
+          ["ldraw:3001", 72],
+        ]),
+      ),
+      importListing(facts(bare, [["custom:my-part", 72]])),
+      importListing(facts(bare, [["ldraw:3001", 16]])),
+    ]).toEqual([
+      {
+        kind: "part",
+        item: "ldraw:3001@72",
+        label: "3001 Brick 2 x 4, Dark Bluish Gray",
+        shortLabel: "Brick 2 x 4",
+        color: DARK_GREY,
+      },
+      { kind: "file" },
+      { kind: "file" },
+      { kind: "file" },
+      { kind: "file" },
+    ]);
+  });
+
+  it("reads a frame variant as a copy of the file it was made from, and lists a variant of a bare part reference as that part", () => {
+    const source = {
+      sha256: "0123456789abcdef".repeat(4),
+      name: "station.mpd",
+      bytes: new Uint8Array(),
+    };
+    const station = frameVariantFile(
+      source,
+      { text: "0 FILE station.ldr\n0 Station\n", customFiles: [] },
+      [160, 0, -80],
+    );
+    const tree = text(libraryPartFile(TREE, GREEN).bytes);
+    const movedTree = frameVariantFile(source, { text: tree, customFiles: [] }, [0, 0, 160]);
+
+    expect({
+      model: importListing(
+        facts(text(station.bytes), [
+          ["ldraw:3001", 72],
+          ["ldraw:3005", 72],
+        ]),
+      ),
+      part: importListing(facts(text(movedTree.bytes), [["ldraw:3470", 2]])),
+    }).toEqual({
+      model: { kind: "variant", sourceTag: "0123456789abcdef", sourceName: "station.mpd" },
+      part: expect.objectContaining({ kind: "part", item: "ldraw:3470@2" }),
+    });
+  });
+
+  it("names a track pier the track tool generates by its own title and keeps it out of the library's listing", () => {
+    const stack = [brickCourse(0), brickCourse(0)];
+    const pier = pierFile(
+      { footprint: { narrow: 1, wide: 1 }, courses: stack, stacking: new Uint8Array() },
+      stack,
+      [72, 72],
+    );
+    if (pier === null) throw new Error("the pier file was not made");
+
+    expect(
+      importListing(
+        facts(pier.text, [
+          ["ldraw:3005", 72],
+          ["ldraw:3005", 72],
+        ]),
+      ),
+    ).toEqual({ kind: "generated", label: "Track pier 1 x 1, 6 plates" });
+  });
+});
+
+function view(id: string, listing?: CatalogItemView["listing"]): CatalogItemView {
+  return { id, label: id, ...(listing === undefined ? {} : { listing }) } as CatalogItemView;
+}
+
+describe("catalog view of a catalog item", () => {
+  const tree = view("import:tree", { kind: "part", item: "ldraw:3470@2" });
+  const moved = view("import:tree-moved", { kind: "variant", item: "ldraw:3470@2" });
+  const plate = view("ldraw:3811@2");
+
+  it("finds the item itself, then the file held when it stands for the item, then the first file that does", () => {
+    const catalog = [tree, moved, plate];
+
+    expect({
+      itself: catalogView(catalog, plate.id)?.id,
+      held: catalogView(catalog, "ldraw:3470@2", moved.id)?.id,
+      first: catalogView(catalog, "ldraw:3470@2")?.id,
+      heldElsewhere: catalogView(catalog, "ldraw:3470@2", plate.id)?.id,
+      absent: catalogView(catalog, "ldraw:3001@4"),
+    }).toEqual({
+      itself: plate.id,
+      held: moved.id,
+      first: tree.id,
+      heldElsewhere: tree.id,
+      absent: undefined,
+    });
+  });
+});
