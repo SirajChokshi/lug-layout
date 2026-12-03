@@ -67,6 +67,7 @@ import type {
   PlanOpening,
   StoredContents,
   WorldContents,
+  WorldLoadReport,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -168,6 +169,10 @@ class BaseplateWorld implements IEditedWorld {
     return applied;
   }
 
+  loadReport(): WorldLoadReport {
+    return { moved: null, unloaded: null };
+  }
+
   contents(): WorldContents {
     return {
       allowThirdParty: false,
@@ -177,6 +182,7 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
@@ -306,6 +312,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }

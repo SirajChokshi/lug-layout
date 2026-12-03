@@ -92,6 +92,9 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  partsMoved: "lug:parts-moved",
+  otherTabLetGo: "lug:other-tab-let-go",
+  partsUnloaded: "lug:parts-unloaded",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];
