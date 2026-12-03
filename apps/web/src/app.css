@@ -148,17 +148,21 @@ footer {
 }
 
 .toolstrip {
+  position: relative;
   height: var(--toolstrip-height);
   justify-content: space-between;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--border-chrome);
 }
 
 .toolbar,
 .view-controls {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
 }
 
 .toolbar-divider {
@@ -236,9 +240,14 @@ footer {
   white-space: nowrap;
 }
 
-.tool-button:hover .tool-tip,
 .tool-button:focus-visible .tool-tip {
   display: block;
+}
+
+@media (hover: hover) {
+  .tool-button:hover .tool-tip {
+    display: block;
+  }
 }
 
 .editor[data-layout="compact"] .tool-label,
@@ -367,6 +376,33 @@ footer {
   color: var(--text-primary);
 }
 
+.side-panel:is([data-open="false"], [data-sections="folded"]) {
+  bottom: auto;
+  width: auto;
+  max-width: var(--side-column);
+  border-bottom: 1px solid var(--border-chrome);
+}
+
+.side-panel[data-open="false"] .shell-section > :not(.world-menu),
+.side-panel[data-open="false"] .world-menu > :not(summary) {
+  display: none;
+}
+
+.side-panel[data-open="false"] .world-menu > summary {
+  margin-bottom: 0;
+}
+
+.side-panel-bar {
+  display: flex;
+  flex-shrink: 0;
+  padding: var(--space-1);
+}
+
+.side-panel[data-open="true"] .side-panel-bar {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.side-panel-body,
 .shell-section {
   flex-shrink: 0;
 }
@@ -2079,4 +2115,5 @@ footer a {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  min-height: var(--target-min);
 }
