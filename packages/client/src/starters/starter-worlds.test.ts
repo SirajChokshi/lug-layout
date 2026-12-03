@@ -22,7 +22,7 @@ import type { PlanArchive } from "@brr/schema/plan";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import {
   CREDITS_FILE,
-  WorldShardV2,
+  WorldShardV3,
   canonicalJson,
   readWorldFiles,
   noteShardEntry,
@@ -34,6 +34,7 @@ import {
   type WorldArchive,
   type WorldFiles,
   type WorldManifestV2,
+  type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
   type WorldIndexEntry,
@@ -400,7 +401,7 @@ function withMissingPart(files: ReadonlyMap<string, Uint8Array>): ReadonlyMap<st
     [...files].map(([name, bytes]) => {
       if (!name.startsWith("shards/")) return [name, bytes];
       const shard = decodedOrThrow(
-        decode(WorldShardV2, JSON.parse(decoder.decode(bytes)), name),
+        decode(WorldShardV3, JSON.parse(decoder.decode(bytes)), name),
         "the exported shard is invalid",
       );
       const placements = shard.placements.map((p) =>

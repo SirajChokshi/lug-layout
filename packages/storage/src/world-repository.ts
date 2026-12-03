@@ -13,6 +13,7 @@ import {
   decodeWorldManifest,
   decodeWorldShard,
   importPath,
+  manifestToV3,
   noteShardEntry,
   noteShardReferenceIssues,
   parseImportPath,
@@ -23,6 +24,7 @@ import {
   shardEntry,
   shardName,
   shardReferenceIssues,
+  shardToV3,
   worldArchiveFiles,
   worldManifest,
   type ConsistRecordV1,
@@ -353,12 +355,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       );
       const shards = transaction.objectStore(SHARD_STORE);
       for (const superChunk of change.drop) shards.delete(shardName(superChunk));
-      for (const shard of change.put) shards.put(canonicalJson(shard), shardName(shard.superChunk));
+      for (const shard of change.put) {
+        shards.put(canonicalJson(shardToV3(shard)), shardName(shard.superChunk));
+      }
       for (const superChunk of change.dropNotes) shards.delete(noteShardKey(superChunk));
       for (const shard of change.putNotes) {
         shards.put(canonicalJson(shard), noteShardKey(shard.superChunk));
       }
-      manifests.put(canonicalJson(next), MANIFEST_KEY);
+      manifests.put(canonicalJson(manifestToV3(next)), MANIFEST_KEY);
       await done;
       return next;
     });
@@ -451,7 +455,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         name: shardName(shard.superChunk),
         placements: shard.placements.length,
         track: shard.track.length,
-        bytes: utf8.encode(canonicalJson(shard)).length,
+        bytes: utf8.encode(canonicalJson(shardToV3(shard))).length,
       }));
   }
 

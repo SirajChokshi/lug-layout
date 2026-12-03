@@ -54,6 +54,7 @@ export {
   type Pose16,
 } from "./pose16.ts";
 export {
+  admitsPlacementPose,
   composeExactPose,
   exactPose,
   exactPoseEquals,
