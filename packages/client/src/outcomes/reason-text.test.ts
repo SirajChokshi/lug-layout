@@ -244,7 +244,7 @@ it("words the moved and unloaded parts of a world it opened from their subject p
 
 it("words the plan's track rows: a reversing loop on a table or through its first piece, and unverified track laid or held in a user's model", () => {
   const isolate = [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }];
-  const curve = placement("0:43", "Fx Bricks Curve R56 #43");
+  const fxCurve = placement("0:43", "Fx Bricks Curve R56 #43");
   const fx = { kind: "core:part" as const, id: "fx:FxTrackR56", name: "Fx Bricks Curve R56" };
   expect([
     reasonLine(
@@ -267,7 +267,7 @@ it("words the plan's track rows: a reversing loop on a table or through its firs
         },
       ),
     ),
-    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [curve], { count: 1 })),
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [fxCurve], { count: 1 })),
     reasonLine(
       reason(
         PLAN_TRACK_REASON.posesUnverified,
