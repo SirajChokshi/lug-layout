@@ -105,11 +105,15 @@ body {
 }
 
 :where(
-  input[type="checkbox"],
-  input[type="radio"],
-  input[type="color"],
-  input[type="file"]
-):focus-visible {
+  select:focus-visible,
+  input:is(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"]
+    ):focus-visible
+) {
   outline: var(--focus-visible-outline);
   outline-offset: var(--focus-visible-offset);
 }
