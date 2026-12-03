@@ -113,6 +113,14 @@ function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
 
+function trackEnds(joins: number): string {
+  return counted(joins, "track end", "track ends");
+}
+
+function joinsText(joins: number): string {
+  return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -128,7 +136,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -139,7 +147,8 @@ function gestureView(drag: GestureView): HintView {
       return {
         tone: drag.refusal === null ? "place" : "warn",
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal,
+        detail:
+          drag.refusal ?? (drag.trackJoins > 0 ? `Joins ${trackEnds(drag.trackJoins)}` : null),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
