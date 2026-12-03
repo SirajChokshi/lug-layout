@@ -18373,3 +18373,61 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     acrossAfterFollowing: [],
   });
 }, 120_000);
+
+const MINIFIG_LEGS = [
+  "1 2 0 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+];
+const MINIFIG_TORSO_WITH_ARMS = [
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+];
+const LEGS_X = 320;
+const LEGS_Z = 320;
+const HIPS_TOP_PLATES = 4;
+const HIP_PEGS = 2;
+
+function userModelEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+}
+
+it("seats a user's own minifig torso with arms and hands on the user's own hips by both hip pegs, though the pegs reach into the torso's column and the arms hang beside the hips above them", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect((await settledPlacer(editor, backend)(legs, LEGS_X, LEGS_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(LEGS_X, LEGS_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if ((hover?.placement?.joints ?? 0) === 0) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect({
+    refusal: seated?.refusal ?? null,
+    accepted: seated?.placement?.accepted,
+    yPlates: seated?.placement?.pose.yPlates,
+    joints: seated?.placement?.joints,
+  }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
+}, 180_000);
