@@ -2740,8 +2740,16 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
+    this.listPiece(piece.placeable.id);
     if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
     return { kind: "added", item: piece.placeable.id };
+  }
+
+  private listPiece(id: string): void {
+    const view = this.catalog.itemView(id);
+    if (view === undefined || this.state.catalog.some((item) => item.id === id)) return;
+    this.catalogItems = [...this.catalogItems, view];
+    this.update({ catalog: [...this.state.catalog, view] });
   }
 
   prepareModelFile(file: ModelFileInput): void {
@@ -2832,6 +2840,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { ref, color } of placed) {
       const target = this.catalog.resolveRef(ref, color);
       if (target) refIds.add(target.refId);
+      if (this.catalog.itemView(ref)?.listing?.kind === "assembly") this.listPiece(ref);
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));

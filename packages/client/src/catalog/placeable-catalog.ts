@@ -215,6 +215,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   itemIds(): ReadonlyArray<string>;
+  itemView(id: string): CatalogItemView | undefined;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
@@ -672,6 +673,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   itemIds(): ReadonlyArray<string> {
     return this.slots.map((slot) => slot.id);
+  }
+
+  itemView(id: string): CatalogItemView | undefined {
+    return this.slots.find((slot) => slot.id === id)?.view;
   }
 
   refs(): ReadonlyArray<string> {
