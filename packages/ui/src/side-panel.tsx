@@ -6,9 +6,15 @@ import { usePanelLayout } from "./use-panel-layout.ts";
 
 const SIDE_PANEL_BODY_ID = "side-panel-body";
 
+function foldOf(section: Element): HTMLDetailsElement | null {
+  if (section instanceof HTMLDetailsElement) return section;
+  const only = section.childElementCount === 1 ? section.firstElementChild : null;
+  return only instanceof HTMLDetailsElement ? only : null;
+}
+
 function everySectionFolded(body: HTMLElement): boolean {
   return [...body.querySelectorAll(":scope > .shell-section:not([hidden]) > :not([hidden])")].every(
-    (section) => section instanceof HTMLDetailsElement && !section.open,
+    (section) => foldOf(section)?.open === false,
   );
 }
 
