@@ -23,6 +23,7 @@ const HEADING_KEY = COEFFICIENTS;
 const Y_KEY = COEFFICIENTS + 1;
 const FRAME_KEY = COEFFICIENTS + 2;
 const KEY_INTS = COEFFICIENTS + 3;
+const POINT_HEADING = -1;
 const REAL_AXIS = 0;
 const QUARTER_AXIS = COEFFICIENTS / 2;
 const STEPS_PER_TURN = ZETA16_ORDER / QUARTER_TURNS;
@@ -131,7 +132,14 @@ export function latticeNetworkFrame(pose: LatticePose): Pose16 | null {
   return pose16(zeta16(position), headingOfTurn(pose.rot));
 }
 
+function isIdentity(pose: Pose16): boolean {
+  return pose.heading === 0 && pose.position.every((coefficient) => coefficient === 0n);
+}
+
 export function memberEnds(member: NetworkMember): ReadonlyArray<Pose16> {
+  if (isIdentity(member.ownerFrame) && isIdentity(member.placement)) {
+    return member.ends.map((end) => end.pose);
+  }
   const piece = composePose16(member.ownerFrame, member.placement);
   return member.ends.map((end) => composePose16(piece, end.pose));
 }
@@ -156,6 +164,7 @@ export function coefficientWord(value: bigint, what: string): number {
 
 export class TrackNetwork implements TrackNetworkIndex {
   private readonly index = new IntKeyMap(KEY_INTS);
+  private readonly points = new IntKeyMap(KEY_INTS);
   private readonly key = new Int32Array(KEY_INTS);
   private slots = 0;
   private slotPosition = new Int32Array(INITIAL_SLOTS * COEFFICIENTS);
@@ -191,6 +200,7 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   clear(): void {
     this.index.clear();
+    this.points.clear();
     this.slots = 0;
     for (const bucket of this.byHeading) bucket.length = 0;
     this.holders = 0;
@@ -224,6 +234,7 @@ export class TrackNetwork implements TrackNetworkIndex {
       this.holderNext[holder] = this.slotHead[slot] ?? NONE;
       this.slotHead[slot] = holder;
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
+      this.countAtPoint(1);
       this.memberSlots[record + MEMBER_HEADER + end] = slot;
     });
     let pieces = this.members.get(owner);
@@ -246,6 +257,8 @@ export class TrackNetwork implements TrackNetworkIndex {
       const slot = this.memberSlots[record + MEMBER_HEADER + end] ?? 0;
       this.unlink(slot, owner, piece, end);
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) - 1;
+      this.copySlotKey(slot);
+      this.countAtPoint(-1);
     }
     this.freeMember(record);
     pieces.delete(piece);
@@ -471,8 +484,22 @@ export class TrackNetwork implements TrackNetworkIndex {
     return !this.joined(slot, except);
   }
 
+  private countAtPoint(change: number): void {
+    const heading = this.key[HEADING_KEY] ?? 0;
+    this.key[HEADING_KEY] = POINT_HEADING;
+    const known = this.points.get(this.key);
+    this.points.set(this.key, (known === MISSING ? 0 : known) + change);
+    this.key[HEADING_KEY] = heading;
+  }
+
   private pointLive(except: number): number {
     const heading = this.key[HEADING_KEY] ?? 0;
+    if (except === NO_EXCEPT) {
+      this.key[HEADING_KEY] = POINT_HEADING;
+      const known = this.points.get(this.key);
+      this.key[HEADING_KEY] = heading;
+      return known === MISSING ? 0 : known;
+    }
     let live = 0;
     for (let h = 0; h < ZETA16_ORDER; h++) {
       this.key[HEADING_KEY] = h;
@@ -515,7 +542,8 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   private copySlotKey(slot: number): void {
-    this.key.set(this.slotPosition.subarray(slot * COEFFICIENTS, (slot + 1) * COEFFICIENTS));
+    const from = slot * COEFFICIENTS;
+    for (let k = 0; k < COEFFICIENTS; k++) this.key[k] = this.slotPosition[from + k] ?? 0;
     this.key[HEADING_KEY] = this.slotHeading[slot] ?? 0;
     this.key[Y_KEY] = this.slotY[slot] ?? 0;
     this.key[FRAME_KEY] = (this.slotFrame[slot] ?? 0) | 0;
