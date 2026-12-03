@@ -5972,6 +5972,35 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   });
 }, 120_000);
 
+it("frames the active plan's room with the placements on Fit all in Plan mode, and the placements alone in Build", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const fitted = (fitsPlan: boolean) => {
+    camera.setFitsPlan(fitsPlan);
+    camera.fitAll();
+    camera.frame(0);
+    camera.frame(1000);
+    return camera.target();
+  };
+  const room = { x: lduFromMm(9000) / 2, z: lduFromMm(7000) / 2 };
+
+  expect({ build: fitted(false), plan: fitted(true), buildAgain: fitted(false) }).toEqual({
+    build: { x: 320, z: 320 },
+    plan: room,
+    buildAgain: { x: 320, z: 320 },
+  });
+}, 120_000);
+
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
