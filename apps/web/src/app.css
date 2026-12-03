@@ -383,7 +383,8 @@ footer {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
-.editor[data-layout="narrow"][data-drawer] .scale-bar {
+.editor[data-layout="narrow"][data-drawer] .scale-bar,
+.editor[data-layout="narrow"][data-drawer] .canvas-key {
   display: none;
 }
 
