@@ -131,6 +131,12 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Place", done: "Placed" };
     case "fill":
       return { name: "Fill", done: "Filled" };
+    case "replace":
+      return {
+        name: "Replace",
+        done: "Replaced",
+        object: counted(summary.placements, "placed copy", "placed copies"),
+      };
     case "rotate":
       return { name: "Rotate", done: "Rotated" };
     case "move":
