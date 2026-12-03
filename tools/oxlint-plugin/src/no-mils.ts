@@ -1,11 +1,5 @@
 import { defineRule } from "@oxlint/plugins";
-
-const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
-const MILS = "mils";
-
-function namesMils(text: string): boolean {
-  return (text.match(WORD) ?? []).some((word) => word.toLowerCase() === MILS);
-}
+import { namesMils } from "./mils-words.ts";
 
 export const noMils = defineRule({
   meta: {
@@ -29,8 +23,7 @@ export const noMils = defineRule({
         if (namesMils(node.name)) context.report({ node, messageId: "geometryOnly" });
       },
       Literal(node) {
-        const text = "regex" in node ? node.regex.pattern : node.value;
-        if (typeof text === "string" && namesMils(text)) {
+        if (node.raw !== null && namesMils(node.raw)) {
           context.report({ node, messageId: "geometryOnly" });
         }
       },
