@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 4;
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
