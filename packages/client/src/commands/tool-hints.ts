@@ -41,7 +41,7 @@ import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
 
-export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "warn";
+export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
 
 export type ToolHint =
   | { readonly kind: "key"; readonly command: CommandId; readonly text: string }
@@ -617,6 +617,11 @@ function clickText(tone: PlacementTone | undefined): string {
   return tone === "waiting" ? "place when ready" : "place";
 }
 
+function placeTone(tone: PlacementTone | undefined): ToolTone {
+  if (tone === "refused") return "warn";
+  return tone === "partial" ? "caution" : "place";
+}
+
 function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null): ToolHint[] {
   const click = gesture("Click", clickText(feedback?.tone));
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
@@ -659,7 +664,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   return {
-    tone: feedback?.tone === "refused" || feedback?.tone === "partial" ? "warn" : "place",
+    tone: placeTone(feedback?.tone),
     title,
     detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,

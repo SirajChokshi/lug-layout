@@ -8131,6 +8131,7 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
     return {
       pose: snapshot.hover?.placement?.pose,
       tone: feedback?.tone,
+      hud: toolHints(snapshot).tone,
       seamLines: lines.filter((said) =>
         /^(Joins at|Track misses|\d+ track ends? joins?)/u.test(said),
       ),
@@ -8144,11 +8145,13 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
     flushCopy: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
+      hud: "place",
       seamLines: [`1 track end joins ${MY_MILS_STRAIGHT}`],
     },
     trackModule: {
       pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
       tone: "partial",
+      hud: "caution",
       seamLines: [
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
         `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,

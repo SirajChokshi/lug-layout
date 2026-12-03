@@ -48,6 +48,7 @@ export type PlacementLineKind =
   | "street"
   | "partial"
   | "track"
+  | "miss"
   | "rails";
 
 export interface PlacementLine {
@@ -451,7 +452,7 @@ function seamLines(seam: SeamView): PlacementLine[] {
   for (const miss of seam.trackMisses) {
     const missed =
       miss.partner === null ? "the laid track" : `${partnerName(miss.partner)}'s track`;
-    lines.push(line("track", `Track misses ${missed} ${missText(miss)}`));
+    lines.push(line("miss", `Track misses ${missed} ${missText(miss)}`));
   }
   return lines;
 }
