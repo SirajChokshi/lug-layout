@@ -111,6 +111,7 @@ import {
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import { planSubject } from "../outcomes/reason-subjects.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
 import { errorText } from "./error-text.ts";
@@ -300,6 +301,18 @@ function issuesError(issues: ReadonlyArray<Issue>): Error {
   const text = issueText(issues);
   const reason = issuesReason(issues);
   return reason === null ? new Error(text) : new ReasonError(reason, text);
+}
+
+function planClosed(planId: string, name: string): ReasonError {
+  const reason: Reason = {
+    code: REASON.planClosed,
+    subjects: [planSubject(planId, name)],
+    remedies: [
+      { code: REMEDY.reopenPlan, subjects: [] },
+      { code: REMEDY.exportAnotherPlan, subjects: [] },
+    ],
+  };
+  return new ReasonError(reason, reasonText(reason));
 }
 
 function failedBecause(detail: string): Reason {
@@ -1298,7 +1311,7 @@ export class WorldSession implements IWorldSession {
       await this.fileAction(
         "saving the plan",
         async () => {
-          if (followed === null) throw new Error(`"${name}" is no longer open`);
+          if (followed === null) throw planClosed(planId, name);
           const packed = await this.packPlan(followed);
           exported = packed;
           this.update({ fileError: null });
