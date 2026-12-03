@@ -399,6 +399,7 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
       uses: [12],
       colorCount: [2],
       colors,
+      inventoryCount: [3],
     };
     const file = {
       format: LIBRARY_PARTS_FORMAT,
