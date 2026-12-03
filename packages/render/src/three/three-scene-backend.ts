@@ -36,7 +36,7 @@ import {
   Sphere,
   type TextureNode,
 } from "three/webgpu";
-import { texture } from "three/tsl";
+import { texture, uniform } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -146,6 +146,7 @@ import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import { ShadowRange } from "./shadow-range.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
+import { STUD_PITCH_LDU } from "./stud-detail.ts";
 import { isInstanced, StudMesh, studGeometry } from "./stud-mesh.ts";
 import { skyEnvironment } from "./sky-environment.ts";
 
@@ -174,7 +175,6 @@ const SHADOW_LIGHT_MARGIN_LDU = 4000;
 const SHADOW_BIAS = -0.0005;
 const SHADOW_NORMAL_BIAS = 1.5;
 const SHADOW_MIN_FAR_LDU = 2000;
-const STUD_PITCH_LDU = 20;
 const NEAR_MIN_STUD_PITCH_PX = 12;
 const MID_MIN_STUD_PITCH_PX = 3;
 const TIER_NEAR = 0;
@@ -726,6 +726,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly studLookups: StudLookups = {
     studBasisTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     linearColorTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
+    studPitchPxAtUnitDepth: uniform(STUD_PITCH_LDU),
   };
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
@@ -2421,6 +2422,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const bufferWidth = this.renderer?.domElement.width ?? width;
     const bufferHeight = this.renderer?.domElement.height ?? height;
     this.focalLengthPx = bufferHeight / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
+    this.studLookups.studPitchPxAtUnitDepth.value = STUD_PITCH_LDU * this.focalLengthPx;
     this.pipeline?.resize(bufferWidth, bufferHeight, this.focalLengthPx);
     if (this.shadowNode?.camera) this.shadowNode.updateFrustums();
     this.applyTiers();
