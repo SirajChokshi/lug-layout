@@ -8,6 +8,7 @@ import {
   zeta16ToStuds,
   type Zeta16,
 } from "@brr/math";
+import { byCodePoints } from "../code-point-order.ts";
 import { applyToPoint, type Vec3 } from "../ldraw/affine.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { isStudPrimitive, LDCAD_META, metaValues, subfilePlacement } from "../ldraw/parse.ts";
@@ -518,7 +519,7 @@ function cellGroups(
     (p, q) =>
       p.columns - q.columns ||
       p.rows - q.rows ||
-      p.openEdges.join().localeCompare(q.openEdges.join()),
+      byCodePoints(p.openEdges.join(), q.openEdges.join()),
   );
 }
 
