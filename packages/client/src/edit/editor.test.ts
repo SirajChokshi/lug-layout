@@ -3352,7 +3352,7 @@ it("saves the plan file of the plan it was asked for when plans are deleted befo
   }).toEqual({
     harbour: "Harbour",
     station: null,
-    error: 'saving the plan failed: "Station" is no longer open',
+    error: 'Save the plan file: "Station" is no longer open · open it again or export another plan',
   });
 }, 240_000);
 

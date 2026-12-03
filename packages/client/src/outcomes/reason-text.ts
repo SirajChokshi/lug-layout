@@ -225,6 +225,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the part library didn't serve ${sectionName(subjects[0])}`,
   [REASON.libraryBusy]: ({ subjects }) =>
     `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.planClosed]: ({ subjects }) => {
+    const plan = subjects[0]?.name;
+    return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
+  },
   [CORE_REASON.emptyFile]: "the file is empty",
   [CORE_REASON.notLdraw]: "it isn't an LDraw file: none of its lines are LDraw",
   [CORE_REASON.noParts]: "it has only comments, no parts",
@@ -295,6 +299,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.retrySave]: () => "retry the save",
   [REMEDY.exportWorld]: () => "export the world to keep a copy",
   [REMEDY.tryInAMinute]: () => "try again in a minute",
+  [REMEDY.reopenPlan]: () => "open it again",
+  [REMEDY.exportAnotherPlan]: () => "export another plan",
 };
 
 function isPhrased(code: string): code is PhrasedCode {

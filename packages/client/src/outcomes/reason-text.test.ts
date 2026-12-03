@@ -15,6 +15,7 @@ import {
   layoutPieceSubject,
   ledBy,
   memberSubject,
+  planSubject,
 } from "./reason-subjects.ts";
 import { reasonLine, reasonText } from "./reason-text.ts";
 
@@ -182,6 +183,15 @@ it.each<[Reason, string]>([
       remedies: [{ code: REMEDY.tryInAMinute, subjects: [] }],
     }),
     "the part library is busy and didn't send 3001.dat · try again in a minute",
+  ],
+  [
+    reason(REASON.planClosed, [planSubject("plan-2", "Station")], {
+      remedies: [
+        { code: REMEDY.reopenPlan, subjects: [] },
+        { code: REMEDY.exportAnotherPlan, subjects: [] },
+      ],
+    }),
+    '"Station" is no longer open · open it again or export another plan',
   ],
 ])("says what was wrong with a file, and what to do, for %j", (said, line) => {
   expect(reasonText(said)).toBe(line);
