@@ -10,6 +10,8 @@ import {
   issueTallyText,
   lduFromMm,
   lowestFreeTableNumber,
+  notMadeReach,
+  notMadeSummary,
   placedTableCounts,
   planCoverage,
   planVerdict,
@@ -26,6 +28,7 @@ import {
   type ISheetSets,
   type IssueTally,
   type MmRect,
+  type NotMadeReach,
   type NotMadeRow,
   type PlanIssue,
   type PlanRegion,
@@ -1062,6 +1065,13 @@ function RuleRow({
   );
 }
 
+const NOT_MADE_STATUS: Record<NotMadeReach, { readonly className: string; readonly text: string }> =
+  {
+    applies: { className: "plan-unchecked", text: "not checked" },
+    nothingToCheck: { className: "plan-idle", text: "nothing to check" },
+    notKnownYet: { className: "plan-idle", text: "not checked" },
+  };
+
 function NotMadeChecks({
   rows,
   open,
@@ -1070,25 +1080,19 @@ function NotMadeChecks({
   readonly open: boolean;
 }) {
   if (rows.length === 0) return null;
-  const applying = rows.filter((row) => row.scope?.count !== 0).length;
   return (
     <details className="plan-not-made" open={open} data-not-made={rows.length}>
-      <summary>
-        {counted(rows.length, "check", "checks")} not made yet
-        {applying > 0 && ` · ${applying} apply to this plan`}
-      </summary>
+      <summary>{notMadeSummary(rows)}</summary>
       <ul>
         {rows.map((row) => {
-          const applies = row.scope?.count !== 0;
+          const reach = notMadeReach(row);
+          const { className, text } = NOT_MADE_STATUS[reach];
           return (
-            <li key={row.id} data-not-made-check={row.id} data-applies={applies}>
+            <li key={row.id} data-not-made-check={row.id} data-applies={reach === "applies"}>
               <details className="plan-not-made-check">
                 <summary>
-                  <span className={applies ? "plan-unchecked" : "plan-idle"}>
-                    {applies ? "not checked" : "nothing to check"}
-                  </span>{" "}
-                  {row.label}
-                  {row.scope !== null && applies && (
+                  <span className={className}>{text}</span> {row.label}
+                  {reach === "applies" && row.scope !== null && (
                     <span className="plan-idle"> · {row.scope.text}</span>
                   )}
                 </summary>

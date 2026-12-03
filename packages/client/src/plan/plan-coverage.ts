@@ -154,6 +154,17 @@ function rankOf({ coverage }: PlanRuleRow): number {
   return COVERAGE_RANK[coverage.kind];
 }
 
+export type NotMadeReach = "applies" | "nothingToCheck" | "notKnownYet";
+
+export function notMadeReach({ scope }: NotMadeRow): NotMadeReach {
+  if (scope === null) return "notKnownYet";
+  return scope.count === 0 ? "nothingToCheck" : "applies";
+}
+
+function applies(row: NotMadeRow): boolean {
+  return notMadeReach(row) === "applies";
+}
+
 export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMadeRow> {
   const rows = UNCHECKED_PLAN_RULES.map(({ id, label, detail, scope }) => ({
     id,
@@ -161,13 +172,30 @@ export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMad
     detail,
     scope: contents === null ? null : scope(contents),
   }));
-  return rows.toSorted((a, b) => Number(b.scope?.count !== 0) - Number(a.scope?.count !== 0));
+  return rows.toSorted((a, b) => Number(applies(b)) - Number(applies(a)));
+}
+
+export function notMadeSummary(rows: ReadonlyArray<NotMadeRow>): string {
+  const listed = `${scopeOf(rows.length, "check", "checks").text} not made yet`;
+  const applying = rows.filter(applies).length;
+  if (applying === 0) return listed;
+  return `${listed} · ${applying} ${applying === 1 ? "applies" : "apply"} to this plan`;
 }
 
 export function notMadeText(row: NotMadeRow): string {
-  if (row.scope === null) return `${row.label} (not checked)`;
-  if (row.scope.count === 0) return `${row.label} (nothing in this plan to check)`;
-  return `${row.label} (not checked for ${row.scope.text})`;
+  const reach = notMadeReach(row);
+  switch (reach) {
+    case "notKnownYet":
+      return `${row.label} (not checked)`;
+    case "nothingToCheck":
+      return `${row.label} (nothing in this plan to check)`;
+    case "applies":
+      return `${row.label} (not checked for ${row.scope?.text ?? ""})`;
+    default: {
+      const unhandled: never = reach;
+      throw new Error(`unhandled reach ${String(unhandled)}`);
+    }
+  }
 }
 
 export function planCoverage(plans: IPlanService, planId: string): PlanCoverage {
