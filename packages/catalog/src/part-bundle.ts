@@ -16,6 +16,7 @@ import {
   type ElementExistenceFile,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
+  type LibraryFilesRef,
   type LibraryPartsFile,
   type OmrSetsFile,
   type ShadowLibraryIndexRef,
@@ -75,6 +76,7 @@ export interface PartShapeAsset {
   readonly outline: PlanOutline | null;
   readonly glyph?: Uint8Array;
   readonly cells?: ModelCells;
+  readonly movedFrom?: ReadonlyArray<string>;
 }
 
 export interface PartAsset extends PartShapeAsset {
@@ -239,6 +241,7 @@ export interface ImportContext {
   readonly libraryBake: LibraryBakeIndexRef | null;
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
+  readonly libraryFiles: LibraryFilesRef | null;
 }
 
 export interface CompiledPartGlb {
