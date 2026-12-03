@@ -11,6 +11,7 @@ import {
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
+  Line2NodeMaterial,
   Matrix3,
   Matrix4,
   Mesh,
@@ -36,6 +37,7 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -899,6 +901,30 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
     container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
   );
 }
+
+it("outlines every selected box with a wide white halo under a narrower selection-blue core, never in the open-join amber", () => {
+  const backend = edgeBackend();
+  backend.setSelectionBoxes([worldBox(0, 0, 20), worldBox(100, 0, 20)]);
+  const selection: Object3D = backend["selectionGroup"];
+  const strokes = selection.children.map((holder) =>
+    holder.children
+      .filter((stroke): stroke is Mesh => stroke instanceof Mesh)
+      .toSorted((a, b) => a.renderOrder - b.renderOrder)
+      .map((stroke) => {
+        const { material } = stroke;
+        if (!(material instanceof Line2NodeMaterial)) throw new Error("not a wide line");
+        return { srgb: material.color.getHex().toString(16), widthPx: material.linewidth };
+      }),
+  );
+  const halo = { srgb: CUE_SELECTION_HALO_SRGB.toString(16), widthPx: 5 };
+  const core = { srgb: CUE_SELECTION_SRGB.toString(16), widthPx: 2.5 };
+
+  expect(strokes).toEqual([
+    [halo, core],
+    [halo, core],
+  ]);
+  expect(strokes.flat().some(({ srgb }) => srgb === CUE_OPEN_SRGB.toString(16))).toBe(false);
+});
 
 it("keeps every holder under its own container, and the scene's direct children unchanged, through repeated updates", () => {
   const backend = edgeBackend();
