@@ -1800,10 +1800,9 @@ async function editorWithNotesLayer(extraNotes: ReadonlyArray<NoteRecordV2> = []
   if (!archive.ok) throw new Error(issueText(archive.issues));
   const { manifest, shards, credits, imports } = archive.value;
   const notes = noteShards(extraNotes);
-  const header = { ...worldHeader(manifest), layers: [...manifest.layers, NOTES_LAYER] };
   const reopened = await editor.importWorld(
     repository.packArchive({
-      manifest: worldManifest(header, manifest.shards, notes.map(noteShardEntry)),
+      manifest: worldManifest(worldHeader(manifest), manifest.shards, notes.map(noteShardEntry)),
       shards,
       notes,
       credits,
@@ -2265,24 +2264,30 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
-  it("refuses to draw a note in a world without a notes layer, saying why and changing nothing", async () => {
+  it("draws a note in a fresh world straight away, on the Notes layer every world has", async () => {
     const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
     const annotations = container.get(ANNOTATION_SERVICE);
     const depth = editor.snapshot().history.undoDepth;
     editor.setNoteTool("zone");
+    const offered = editor.snapshot().noteTool;
 
     noteDrag(editor, backend, [0, 0], [200, 200]);
 
     expect({
-      notes: annotations.notes(),
+      layers: offered?.layers,
+      layer: offered?.layer,
+      refusal: offered?.refusal,
+      notes: annotations.notes().map(({ note }) => [note.kind, note.layer]),
       steps: editor.snapshot().history.undoDepth - depth,
-      refusal: editor.snapshot().noteTool?.refusal,
       tone: toolHints(editor.snapshot()).tone,
     }).toEqual({
-      notes: [],
-      steps: 0,
-      refusal: "No notes layer",
-      tone: "warn",
+      layers: [NOTES_LAYER],
+      layer: NOTES_LAYER.id,
+      refusal: null,
+      notes: [["zone", NOTES_LAYER.id]],
+      steps: 1,
+      tone: "place",
     });
   }, 240_000);
 });
@@ -2329,7 +2334,7 @@ function itemsOnLayers(editor: IEditor): ReadonlyArray<string> {
 }
 
 describe("layers", () => {
-  it("draws a zone with the note tool on a notes layer made after the world opened, refuses once that layer is locked, and still refuses a note on a parts layer", async () => {
+  it("offers a notes layer made after the world opened beside the Notes layer, draws on the one chosen, falls back to an open one when it's locked, refuses once every notes layer is locked, and still refuses a note on a parts layer", async () => {
     const { editor, backend, container } = await startEditor();
     backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
     const layers = container.get(LAYER_SERVICE);
@@ -2337,10 +2342,13 @@ describe("layers", () => {
     const created = layers.create("Labels", "notes");
     if (!created.ok) throw new Error("the layer wasn't created");
     editor.setNoteTool("zone");
-    const offered = editor.snapshot().noteTool?.layer;
+    const offered = editor.snapshot().noteTool?.layers.map((layer) => layer.name);
+    container.get(NOTE_EDIT_SESSION).setLayer(created.value);
     noteDrag(editor, backend, [0, 0], [200, 200]);
     const drawn = annotations.notes().map(({ note }) => [note.kind, note.layer]);
     layers.setLocked(created.value, true);
+    const fallback = editor.snapshot().noteTool?.layer;
+    layers.setLocked(NOTES_LAYER.id, true);
     const lockedRefusal = editor.snapshot().noteTool?.refusal;
     noteDrag(editor, backend, [400, 0], [600, 200]);
     const label = (layer: number) =>
@@ -2358,12 +2366,14 @@ describe("layers", () => {
     expect({
       offered,
       drawn,
+      fallback,
       lockedRefusal,
       afterLocking: annotations.notes().length,
       onParts: label(BASE_LAYER_ID),
     }).toEqual({
-      offered: created.value,
+      offered: ["Notes", "Labels"],
       drawn: [["zone", created.value]],
+      fallback: NOTES_LAYER.id,
       lockedRefusal: "Notes layers hidden or locked",
       afterLocking: 1,
       onParts: false,
