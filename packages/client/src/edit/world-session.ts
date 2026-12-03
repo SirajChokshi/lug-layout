@@ -60,11 +60,13 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WorldNotStored,
   contentSha256,
+  type IPersistenceRequests,
   type IWorldLocks,
   type PersistentStorage,
   type IWorldRepository,
@@ -454,6 +456,8 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
+    @inject(PERSISTENCE_REQUESTS)
+    private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
@@ -475,6 +479,7 @@ export class WorldSession implements IWorldSession {
     this.edited = edited;
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
+    this.persistence.onSettled(() => void this.checkStorageKept());
     void this.checkStorageKept();
   }
 
