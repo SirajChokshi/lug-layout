@@ -142,7 +142,7 @@ export interface DrawnTable {
 }
 
 export interface MarkedEndView extends MarkedEnd {
-  readonly matched: boolean;
+  readonly stale: boolean;
 }
 
 export interface IsolatedLoopView extends IsolatedLoop {
@@ -1027,12 +1027,17 @@ export class PlanService implements IPlanService {
     const index = this.indexOf(planId);
     const region = this.regions[index];
     if (!region) return [];
-    const checked = !this.evaluation.unchecked();
     const { marks } = this.evaluation.context(index);
     return markedEnds(region).map((mark) => ({
       ...mark,
-      matched: checked && this.evaluation.markMatches(index, marks.find(mark.x, mark.z)),
+      stale: this.checkedAndUnmatched(
+        this.evaluation.markMatches(index, marks.find(mark.x, mark.z)),
+      ),
     }));
+  }
+
+  private checkedAndUnmatched(matched: boolean): boolean {
+    return !matched && !this.evaluation.unchecked();
   }
 
   markedEndCounts(planId: string): MarkedEndCounts {
@@ -1048,10 +1053,9 @@ export class PlanService implements IPlanService {
     const index = this.indexOf(planId);
     const region = this.regions[index];
     if (!region) return [];
-    const checked = !this.evaluation.unchecked();
     return isolatedLoops(region).map((loop, i) => ({
       ...loop,
-      stale: checked && !this.evaluation.isolatedLoopMatches(index, i),
+      stale: this.checkedAndUnmatched(this.evaluation.isolatedLoopMatches(index, i)),
     }));
   }
 

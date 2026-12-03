@@ -1183,10 +1183,10 @@ function MarkedEndRow({
   const other: EndMark = mark.kind === "continues" ? "dead-end" : "continues";
   const what = mark.kind === "continues" ? "Continues to the next module" : "Dead end by design";
   return (
-    <li data-marked-end={mark.kind} data-matched={mark.matched}>
+    <li data-marked-end={mark.kind} data-stale={mark.stale}>
       <span>
         {what} at {planPointText(plan, mark.x, mark.z)}
-        {mark.matched ? "" : ": no track end is there now, so the end is reported again"}
+        {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
       </span>
       <span className="plan-end-actions">
         <button

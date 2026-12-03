@@ -13,6 +13,7 @@ import {
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
+  TRACK_OPEN_END,
   TRACK_REVERSING,
   type PieceBox,
 } from "@brr/domain";
@@ -139,24 +140,86 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   expect(backend.issueBoxes).toEqual([]);
 });
 
-const MY_BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
 const ONE_STUD = 20;
 
-function rebuiltWithBalloonLoop(
-  models: ReadonlyArray<PlanModelSource>,
-  balloon: PieceBox,
-): PlanDelta {
+interface TrackRow {
+  readonly kind: number;
+  readonly x: number;
+  readonly z: number;
+  readonly owner: string;
+  readonly box: ReadonlyArray<number>;
+  readonly stud: readonly [number, number];
+}
+
+function rebuiltWithTrackRow(models: ReadonlyArray<PlanModelSource>, row: TrackRow): PlanDelta {
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, null);
   const rows = delta.writeTrackIssues();
-  const loop = rows.add(TRACK_REVERSING, "", "");
-  rows.x[loop] = -440;
-  rows.z[loop] = 1040;
-  const owner = rows.addOwner(loop, LABEL_AT, "my-balloon.ldr", 0);
-  rows.setOwnerBox(owner, Float64Array.from(balloon), 0);
-  rows.ownerLabelA[owner] = -62;
-  rows.ownerLabelB[owner] = 52;
+  const issue = rows.add(row.kind, "", "");
+  rows.x[issue] = row.x;
+  rows.z[issue] = row.z;
+  const owner = rows.addOwner(issue, LABEL_AT, row.owner, 0);
+  rows.setOwnerBox(owner, Float64Array.from(row.box), 0);
+  [rows.ownerLabelA[owner], rows.ownerLabelB[owner]] = row.stud;
   return delta;
+}
+
+const MY_MODULE_END = { x: 1280, z: 960.2843137254902 } as const;
+
+function myModuleOpenEnd(end: { readonly x: number; readonly z: number }): TrackRow {
+  return {
+    kind: TRACK_OPEN_END,
+    ...end,
+    owner: "my-mils-straight.ldr",
+    box: [640, 0, 640, 1280, 56, 1280],
+    stud: [48, 48],
+  };
+}
+
+it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the end has moved a stud", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Club room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.markEnd(planId, MY_MODULE_END, "continues");
+  const stateAfter = (delta: PlanDelta) => {
+    plans.apply(delta);
+    return {
+      marks: plans.markedEnds(planId),
+      rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
+    };
+  };
+  const mark = { ...MY_MODULE_END, kind: "continues" };
+  const end = myModuleOpenEnd(MY_MODULE_END);
+
+  expect({
+    unchecked: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], end)),
+    checked: stateAfter(rebuiltWithTrackRow([], end)),
+    moved: stateAfter(
+      rebuiltWithTrackRow([], myModuleOpenEnd({ ...MY_MODULE_END, x: MY_MODULE_END.x + ONE_STUD })),
+    ),
+  }).toEqual({
+    unchecked: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
+    checked: { marks: [{ ...mark, stale: false }], rows: [] },
+    moved: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+  });
+});
+
+const MY_BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
+
+function myBalloonLoop(balloon: PieceBox): TrackRow {
+  return {
+    kind: TRACK_REVERSING,
+    x: -440,
+    z: 1040,
+    owner: "my-balloon.ldr",
+    box: balloon,
+    stud: [-62, 52],
+  };
 }
 
 it("never calls my balloon loop's isolated mark stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the loop has moved a stud", () => {
@@ -184,11 +247,12 @@ it("never calls my balloon loop's isolated mark stale while the plan can't be ch
       rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
     };
   };
+  const loop = myBalloonLoop(MY_BALLOON);
 
   expect({
-    unchecked: stateAfter(rebuiltWithBalloonLoop([baseplateWithBox(unreadableBox())], MY_BALLOON)),
-    checked: stateAfter(rebuiltWithBalloonLoop([], MY_BALLOON)),
-    moved: stateAfter(rebuiltWithBalloonLoop([], moved)),
+    unchecked: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], loop)),
+    checked: stateAfter(rebuiltWithTrackRow([], loop)),
+    moved: stateAfter(rebuiltWithTrackRow([], myBalloonLoop(moved))),
   }).toEqual({
     unchecked: {
       marks: [{ pieces: [MY_BALLOON], stale: false }],
