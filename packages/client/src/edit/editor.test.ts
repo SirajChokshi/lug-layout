@@ -3562,7 +3562,7 @@ function drawnPartCentres(
 
 async function startTrainEditor(
   trains: ReadonlyArray<string>,
-  halfStraightLdu = 400,
+  halfStraightLdu: number | null = 400,
   sim: InThreadSim | null = null,
 ) {
   const started = await startEditor(
@@ -3582,7 +3582,7 @@ async function startTrainEditor(
     },
   );
   const { editor, backend, catalog } = started;
-  drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
+  if (halfStraightLdu !== null) drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
   const wagons = await importUserFile(
     editor,
@@ -3798,10 +3798,19 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
 }, 120_000);
 
 const LONG_STRAIGHT_HALF_LDU = 2400;
+const SECOND_STRAIGHT_Z = 800;
 
 async function coupledTrainEditor(sim: InThreadSim | null = null) {
-  const started = await startTrainEditor([LOCOMOTIVE], LONG_STRAIGHT_HALF_LDU, sim);
+  const started = await startTrainEditor([LOCOMOTIVE], null, sim);
   const { editor, backend, wagons } = started;
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const z of [0, SECOND_STRAIGHT_Z]) {
+    const along = Array.from({ length: DRAG_STEPS + 1 }, (_, step) => {
+      const x = -LONG_STRAIGHT_HALF_LDU + (2 * LONG_STRAIGHT_HALF_LDU * step) / DRAG_STEPS;
+      return [x, z] as const;
+    });
+    strokeTrack(editor, backend, along);
+  }
   await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
   const hold = async (item: string, x: number, turned: boolean) => {
@@ -3894,18 +3903,17 @@ it("refuses to turn a vehicle round so it would have no coupler facing its neigh
   const coach = editor.snapshot().modelImport?.item ?? "";
   await importUserFile(editor, "my-log-train.ldr", await readFile(MY_LOG_TRAIN));
   const logTrain = editor.snapshot().modelImport?.item ?? "";
-  const farStraight = trackFarStraight(editor);
   for (const [item, x] of [
     [coach, 0],
-    [logTrain, 700],
+    [logTrain, -700],
   ] as const) {
     await chosen(editor, item);
-    backend.aim(x, farStraight);
+    backend.aim(x, SECOND_STRAIGHT_Z);
     editor.pointerMove(0, 0);
     editor.click(0, 0, 0);
   }
   editor.chooseItem(null);
-  selectAt(editor, backend, 0, farStraight);
+  selectAt(editor, backend, 0, SECOND_STRAIGHT_Z);
   editor.click(0, 0, 0);
   const coachPicked = editor.snapshot().selection?.primary;
   editor.rotate(0);
@@ -4003,10 +4011,6 @@ it("uncouples a train with a builder's own models in it where it stands, so both
   expect(recoupled).toEqual({ labels: [`${LOCOMOTIVE_NAME} + 2`], undo: "move" });
   expect(middleOut).toEqual([LOCOMOTIVE_NAME, MY_WAGONS_LABEL]);
 }, 240_000);
-
-function trackFarStraight(editor: IEditor): number {
-  return Math.max(...editor.trackRoutes().map((route) => route.from.zLdu));
-}
 
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
