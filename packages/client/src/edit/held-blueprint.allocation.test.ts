@@ -226,15 +226,20 @@ function heldSample(session: TrackEditSession) {
 
 type HeldSample = ReturnType<typeof heldSample>;
 
-function checkedPastTheCursor(session: TrackEditSession, insertion: boolean): HeldSample | null {
+interface WantedSnap {
+  readonly insertion: boolean;
+  readonly onLaid: boolean;
+}
+
+function checkedPastTheCursor(session: TrackEditSession, wanted: WantedSnap): HeldSample | null {
   const sample = heldSample(session);
   const { held, snap, aim } = sample;
   const track = session["trackWorld"].drawing();
   const under = track?.laidPieceUnder(aim.latticeX, aim.latticeZ) ?? null;
   const qualifies =
     held.blocked?.kind === "track" &&
-    held.onLaid &&
-    snap.replaces.size > 0 === insertion &&
+    held.onLaid === wanted.onLaid &&
+    snap.replaces.size > 0 === wanted.insertion &&
     (under === null || !session["laidPieces"].has(under));
   return qualifies ? sample : null;
 }
@@ -244,13 +249,13 @@ function sampled(
   backend: AimedBackend,
   session: TrackEditSession,
   points: ReadonlyArray<Ground>,
-  insertion: boolean,
+  wanted: WantedSnap,
 ): ReadonlyArray<HeldSample> {
   const samples: HeldSample[] = [];
   for (const at of points) {
     backend.aim(at);
     editor.pointerMove(0, 0);
-    const sample = checkedPastTheCursor(session, insertion);
+    const sample = checkedPastTheCursor(session, wanted);
     if (sample && !samples.some((known) => known.snap.placement === sample.snap.placement)) {
       samples.push(sample);
     }
@@ -333,12 +338,13 @@ function bytesPerSnapChange(
   }, collect);
 }
 
-function stillOnLaid(session: TrackEditSession, samples: ReadonlyArray<HeldSample>): boolean {
+function verdicts(session: TrackEditSession, samples: ReadonlyArray<HeldSample>): boolean[] {
   const track = session["trackWorld"].drawing();
-  return (
-    track !== null &&
-    samples.every((sample) => session["sitsOnLaid"](track, sample.held, sample.snap, sample.aim))
+  if (!track) throw new Error("there is no track drawing");
+  const seen = new Set(
+    samples.map((sample) => session["sitsOnLaid"](track, sample.held, sample.snap, sample.aim)),
   );
+  return [...seen];
 }
 
 function gcOrThrow(): () => void {
@@ -349,26 +355,9 @@ function gcOrThrow(): () => void {
   return collect;
 }
 
-it("checks a double oval just laid on a user's own table against what it laid without allocating, with inlining off, while the held one moves stud by stud inside it", async () => {
-  const collect = gcOrThrow();
-  const { editor, backend, session } = await onUsersTable();
-  lay(editor, backend, "double-oval", [0, 0]);
-  const points: Ground[] = [];
-  for (let x = -FREE_SWEEP_STUDS; x <= FREE_SWEEP_STUDS; x++) points.push([x * STUD, STUD]);
-  const samples = sampled(editor, backend, session, points, false);
-
-  const bytes = bytesPerSnapChange(session, samples, collect);
-
-  expect({
-    snaps: samples.length >= MIN_SNAPS,
-    onLaid: stillOnLaid(session, samples),
-    bytesPerChange: bytes,
-  }).toEqual({ snaps: true, onLaid: true, bytesPerChange: 0 });
-}, 240_000);
-
-it("checks a crossover dropped beside a crossover just laid into a user's double oval against what it laid without allocating, with inlining off, across the drops it snaps to", async () => {
-  const collect = gcOrThrow();
-  const { editor, backend, session } = await onUsersTable();
+async function crossoverJustLaid() {
+  const placed = await onUsersTable();
+  const { editor, backend } = placed;
   lay(editor, backend, "double-oval", [0, 0]);
   const { inner, outer } = innerAndOuterSides(editor);
   lay(editor, backend, "crossover", inner);
@@ -382,13 +371,50 @@ it("checks a crossover dropped beside a crossover just laid into a user's double
       points.push([inner[0] + along * STUD, z]);
     }
   }
-  const samples = sampled(editor, backend, session, points, true);
+  return { ...placed, points };
+}
+
+it("checks a double oval just laid on a user's own table against what it laid without allocating, with inlining off, while the held one moves stud by stud inside it", async () => {
+  const collect = gcOrThrow();
+  const { editor, backend, session } = await onUsersTable();
+  lay(editor, backend, "double-oval", [0, 0]);
+  const points: Ground[] = [];
+  for (let x = -FREE_SWEEP_STUDS; x <= FREE_SWEEP_STUDS; x++) points.push([x * STUD, STUD]);
+  const samples = sampled(editor, backend, session, points, { insertion: false, onLaid: true });
 
   const bytes = bytesPerSnapChange(session, samples, collect);
 
   expect({
     snaps: samples.length >= MIN_SNAPS,
-    onLaid: stillOnLaid(session, samples),
+    onLaid: verdicts(session, samples),
     bytesPerChange: bytes,
-  }).toEqual({ snaps: true, onLaid: true, bytesPerChange: 0 });
+  }).toEqual({ snaps: true, onLaid: [true], bytesPerChange: 0 });
+}, 240_000);
+
+it("checks a crossover dropped beside a crossover just laid into a user's double oval against what it laid without allocating, with inlining off, across the drops it snaps to", async () => {
+  const collect = gcOrThrow();
+  const { editor, backend, session, points } = await crossoverJustLaid();
+  const samples = sampled(editor, backend, session, points, { insertion: true, onLaid: true });
+
+  const bytes = bytesPerSnapChange(session, samples, collect);
+
+  expect({
+    snaps: samples.length >= MIN_SNAPS,
+    onLaid: verdicts(session, samples),
+    bytesPerChange: bytes,
+  }).toEqual({ snaps: true, onLaid: [true], bytesPerChange: 0 });
+}, 240_000);
+
+it("finds a crossover held free over a user's double oval blocked by the oval, not by the crossover just laid, without allocating, with inlining off, across the snaps it moves through", async () => {
+  const collect = gcOrThrow();
+  const { editor, backend, session, points } = await crossoverJustLaid();
+  const samples = sampled(editor, backend, session, points, { insertion: false, onLaid: false });
+
+  const bytes = bytesPerSnapChange(session, samples, collect);
+
+  expect({
+    snaps: samples.length >= MIN_SNAPS,
+    onLaid: verdicts(session, samples),
+    bytesPerChange: bytes,
+  }).toEqual({ snaps: true, onLaid: [false], bytesPerChange: 0 });
 }, 240_000);
