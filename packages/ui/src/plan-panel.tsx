@@ -1174,6 +1174,7 @@ function ActivePlan({
           Delete plan
         </button>
       </div>
+      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
@@ -1188,7 +1189,6 @@ function ActivePlan({
         <VenueEditors plan={plan} plans={plans} />
       </PlanEdits>
       <PrintSheets editor={editor} sheets={sheets} sheetSets={sheetSets} plan={plan} />
-      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
     </>
   );
 }

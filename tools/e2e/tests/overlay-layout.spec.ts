@@ -10,6 +10,13 @@ const VIEWPORTS = [
   { width: 1440, height: 900, compact: false },
 ] as const;
 
+const PHONE_VIEWPORTS = [
+  { width: 393, height: 852 },
+  { width: 852, height: 393 },
+] as const;
+
+const SHELL_MODES = ["build", "plan", "play"] as const;
+
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
 
@@ -197,6 +204,59 @@ function coveredLibraryControls(stepPx: number): string[] {
   return found;
 }
 
+function unreachableToolstripControls(): string[] {
+  const strip = document.querySelector(".toolstrip");
+  if (!strip) throw new Error("the toolstrip is not mounted");
+  const found: string[] = [];
+  for (const control of strip.querySelectorAll("button, select")) {
+    control.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const rect = control.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const name = control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "";
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const onScreen = x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight;
+    const hit = document.elementFromPoint(x, y);
+    if (!onScreen) found.push(`${name} stays off the screen`);
+    else if (!hit || !control.contains(hit)) found.push(`${name} is covered`);
+  }
+  return found;
+}
+
+interface FocusStop {
+  readonly name: string;
+  readonly inStrip: boolean;
+  readonly left: number;
+  readonly right: number;
+}
+
+function focusStop(): FocusStop {
+  const focused = document.activeElement;
+  const rect = focused?.getBoundingClientRect();
+  return {
+    name: focused?.getAttribute("aria-label") ?? focused?.textContent?.trim() ?? "",
+    inStrip: focused?.closest(".toolstrip") !== null,
+    left: rect?.left ?? 0,
+    right: rect?.right ?? 0,
+  };
+}
+
+async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<string>> {
+  await page.locator(".toolstrip").locator("button, select").first().focus();
+  const clipped: string[] = [];
+  const width = page.viewportSize()?.width ?? 0;
+  for (
+    let stop = await page.evaluate(focusStop);
+    stop.inStrip;
+    stop = await page.evaluate(focusStop)
+  ) {
+    if (Math.round(stop.left) < 0 || Math.round(stop.right) > width)
+      clipped.push(`${stop.name} is clipped when Tab reaches it`);
+    await page.keyboard.press("Tab");
+  }
+  return clipped;
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -247,6 +307,27 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
       placed.bottom <= viewport.height,
     pointerEvents: placed.pointerEvents,
   }).toEqual({ onScreen: true, pointerEvents: "none" });
+}
+
+for (const viewport of PHONE_VIEWPORTS) {
+  test.describe(`phone ${viewport.width}×${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: true, actionTimeout: ACTION_TIMEOUT_MS });
+    test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      const unreachable: Record<string, ReadonlyArray<string>> = {};
+      for (const mode of SHELL_MODES) {
+        await chooseShellMode(page, mode);
+        await settle(page);
+        unreachable[mode] = [
+          ...(await page.evaluate(unreachableToolstripControls)),
+          ...(await toolstripStopsClippedByTab(page)),
+        ];
+      }
+      expect(unreachable).toEqual({ build: [], plan: [], play: [] });
+    });
+  });
 }
 
 for (const viewport of VIEWPORTS) {
