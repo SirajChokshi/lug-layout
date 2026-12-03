@@ -276,6 +276,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
   nextConnector(): void;
   mirror(): string | null;
@@ -1199,6 +1200,10 @@ export class TrackEditSession implements ITrackEditSession {
 
   clearEnds(): void {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
+  }
+
+  targetEnds(targets: ReadonlyArray<number>): void {
+    this.showTrackEnds(targets, NO_ENDS);
   }
 
   turnHeld(direction: TurnDirection): void {

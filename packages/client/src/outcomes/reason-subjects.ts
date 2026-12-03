@@ -39,6 +39,10 @@ export function planSubject(id: string, name: string): Subject {
   return { kind: SUBJECT.plan, id, name };
 }
 
+export function oldPartSubject(id: string, name: string): Subject {
+  return { kind: SUBJECT.oldPart, id, name };
+}
+
 export function colourSubject(code: number, name: string): Subject {
   return { kind: SUBJECT.colour, id: String(code), name };
 }

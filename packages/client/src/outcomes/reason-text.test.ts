@@ -7,8 +7,10 @@ import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
 import { WORLD_FILE_REASON } from "@brr/schema/world";
 import { REASON, REMEDY } from "./outcome-codes.ts";
 import {
+  colourSubject,
   heldSubject,
   layerSubject,
+  oldPartSubject,
   partSubject,
   trackPieceSubject,
   trainSubject,
@@ -195,6 +197,48 @@ it.each<[Reason, string]>([
   ],
 ])("says what was wrong with a file, and what to do, for %j", (said, line) => {
   expect(reasonText(said)).toBe(line);
+});
+
+it("words the moved and unloaded parts of a world it opened from their subject pairs, tallying repeated parts in a colour", () => {
+  const baseplate = partSubject("ldraw:3811", "3811");
+  const yellow = colourSubject(14, "Yellow");
+  expect({
+    moved: reasonText(
+      reason(
+        REASON.partsMoved,
+        [
+          oldPartSubject("ldraw:262", "262"),
+          baseplate,
+          oldPartSubject("ldraw:2865", "2865"),
+          partSubject("ldraw:74746", "74746"),
+        ],
+        { count: 2 },
+      ),
+    ),
+    unloaded: reasonText(
+      reason(
+        REASON.partsUnloaded,
+        [
+          baseplate,
+          yellow,
+          partSubject("ldraw:3811m", "3811m"),
+          colourSubject(2, "Green"),
+          baseplate,
+          yellow,
+        ],
+        { count: 3 },
+      ),
+    ),
+    one: reasonText(
+      reason(REASON.partsUnloaded, [baseplate, colourSubject(4, "Red")], { count: 1 }),
+    ),
+  }).toEqual({
+    moved:
+      "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    unloaded:
+      "3 placements couldn't be loaded: 3811 in Yellow ×2, 3811m in Green. They're kept in the world file but not drawn or counted.",
+    one: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
+  });
 });
 
 it("keeps R6's own phrases, and reads an unknown code by its detail and leaves an unknown remedy out", () => {
