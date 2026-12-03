@@ -691,6 +691,7 @@ export class WorldSession implements IWorldSession {
         ...(this.saveFailed ? { fileError: null } : {}),
         ...(restored ? { fileError: restoredWorldText(current.name) } : {}),
       });
+      if (restored) this.copyLost = false;
       this.saveFailed = false;
       this.lastSaveError = null;
       this.syncUnsaved();
@@ -753,7 +754,11 @@ export class WorldSession implements IWorldSession {
     try {
       const check = await this.repository.checkStored(id, this.importedFiles.keys());
       const cleared = !check.listed || !check.manifest;
-      if (!cleared && check.missingImports.length === 0) return null;
+      if (!cleared && check.missingImports.length === 0) {
+        this.copyLost = false;
+        this.syncUnsaved();
+        return null;
+      }
       failureText = cleared ? unrestoredWorldText : unstoredModelsText;
       this.copyLost = true;
       this.syncUnsaved();
@@ -1064,7 +1069,10 @@ export class WorldSession implements IWorldSession {
   private wholeWorld() {
     const contents = this.editedWorld().contents();
     return {
-      shards: worldShards(worldPlacements(contents.world, contents.refs), contents.track),
+      shards: worldShards(
+        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+        contents.track,
+      ),
       notes: noteShards(contents.notes),
       consists: contents.consists,
     };
@@ -1078,9 +1086,41 @@ export class WorldSession implements IWorldSession {
     return this.repository.restore(id, this.header(current), whole.shards, whole.notes);
   }
 
-  private storeWholeWorld(current: OpenWorld, id: string) {
+  private async storeWholeWorld(current: OpenWorld, id: string) {
+    const contents = this.editedWorld().contents();
     const whole = this.wholeWorld();
-    return this.repository.restore(id, this.header(current), whole.shards, whole.notes);
+    const header = this.header(current);
+    const pending = this.dirty.take(
+      contents.world,
+      contents.refs,
+      contents.track,
+      contents.unresolved,
+    );
+    const flags = {
+      notes: this.notesDirty,
+      consists: this.consistsDirty,
+      document: this.documentDirty,
+      plans: this.plansDirty,
+      camera: this.cameraDirty,
+    };
+    this.notesDirty = false;
+    this.consistsDirty = false;
+    this.documentDirty = false;
+    this.plansDirty = false;
+    this.cameraDirty = false;
+    try {
+      const summary = await this.repository.restore(id, header, whole.shards, whole.notes);
+      this.savedNotes.reset(whole.notes);
+      return summary;
+    } catch (error) {
+      this.dirty.restore(pending);
+      this.notesDirty ||= flags.notes;
+      this.consistsDirty ||= flags.consists;
+      this.documentDirty ||= flags.document;
+      this.plansDirty ||= flags.plans;
+      this.cameraDirty ||= flags.camera;
+      throw error;
+    }
   }
 
   private libraryImport(file: ImportedFile): LibraryImport {

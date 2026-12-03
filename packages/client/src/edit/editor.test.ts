@@ -2991,7 +2991,24 @@ function clearingUnannounced(repository: IWorldRepository): IWorldRepository {
   });
 }
 
-async function clubWorldWithItsModel(factory: IDBFactory, clearsAnnounced: boolean) {
+function fullOnceWhenRestoring(repository: IWorldRepository): IWorldRepository {
+  let full = true;
+  const restore: IWorldRepository["restore"] = (...args) => {
+    if (!full) return repository.restore(...args);
+    full = false;
+    return Promise.reject(new Error("QuotaExceededError"));
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) =>
+      key === "restore" ? restore : Reflect.get(target, key, receiver),
+  });
+}
+
+async function clubWorldWithItsModel(
+  factory: IDBFactory,
+  clearsAnnounced: boolean,
+  storageFullOnce = false,
+) {
   const starterFiles = new MemoryStarterFiles();
   const started = await startEditor(
     [USER_BRICK],
@@ -3003,10 +3020,11 @@ async function clubWorldWithItsModel(factory: IDBFactory, clearsAnnounced: boole
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
       bound.rebind(INDEXED_DB).toConstantValue(factory);
       bound.rebind(STARTER_FILES).toConstantValue(starterFiles);
-      if (!clearsAnnounced) {
-        const repository = bound.get(WORLD_REPOSITORY);
-        bound.rebind(WORLD_REPOSITORY).toConstantValue(clearingUnannounced(repository));
-      }
+      const repository = bound.get(WORLD_REPOSITORY);
+      const filling = storageFullOnce ? fullOnceWhenRestoring(repository) : repository;
+      bound
+        .rebind(WORLD_REPOSITORY)
+        .toConstantValue(clearsAnnounced ? filling : clearingUnannounced(filling));
     },
   );
   const { editor, backend, container } = started;
@@ -3114,6 +3132,58 @@ describe("a world whose stored copy the browser clears", () => {
     },
     240_000,
   );
+
+  it("lets the builder leave the world once a save has written it again after a rewrite failed on a full disk, with nothing left waiting to save", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false, true);
+
+    await clearSiteData(factory);
+    await club.editor.keepStoredWorld();
+    const failed = {
+      save: club.editor.snapshot().world?.save,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    };
+    await placer(club.editor, club.backend)(BASEPLATE, 1280, 1280);
+    await vi.waitFor(() =>
+      expect(club.editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+    );
+    const recovered = { unsaved: club.editor.snapshot().unsavedEdits };
+    const left = await club.editor.newWorld("Next layout");
+
+    expect({
+      failed,
+      recovered,
+      left,
+      told: club.editor.snapshot().fileError,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    }).toEqual({
+      failed: { save: "failed", unsaved: true },
+      recovered: { unsaved: false },
+      left: true,
+      told: null,
+      unsaved: false,
+    });
+  }, 240_000);
+
+  it("writes an edit the builder made just before the tab noticed the cleared copy as part of the whole world, leaving nothing waiting to save", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false);
+    const repository = club.container.get(WORLD_REPOSITORY);
+
+    await clearSiteData(factory);
+    await placer(club.editor, club.backend)(BASEPLATE, 1280, 1280);
+    await club.editor.keepStoredWorld();
+    const kept = {
+      save: club.editor.snapshot().world?.save,
+      unsaved: club.editor.snapshot().unsavedEdits,
+    };
+    const stored = await repository.read(club.club);
+
+    expect({
+      kept,
+      stored: stored.ok && stored.value.shards.flatMap((shard) => shard.placements).length,
+    }).toEqual({ kept: { save: "saved", unsaved: false }, stored: 3 });
+  }, 240_000);
 
   it("stores the open world again, with the user's own model it places, as soon as the browser closes its copy, so the World panel's Saved is true, a reload finds the world, and the list drops worlds that are gone", async () => {
     const factory = new IDBFactory();
