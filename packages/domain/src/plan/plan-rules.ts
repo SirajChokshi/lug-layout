@@ -1208,17 +1208,35 @@ function coverageMovedBack(coverage: CoverageContext, axis: number, move: number
 
 interface TablesNow {
   readonly outlines: ReadonlyArray<boolean>;
-  readonly runs: number;
+  readonly runs: ReadonlyArray<ReadonlyArray<boolean>>;
   readonly footing: boolean;
+}
+
+function runOutlineOffTable(
+  coverage: CoverageContext,
+  outline: TrackOutline,
+  shift: LduRect,
+): boolean {
+  return runOutlineOffTableVerdict(coverage, outline, shift, moveScratch) !== RUN_CLEAR;
 }
 
 function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
   return {
     outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline, moveScratch)),
-    runs: runsOffTableVerdict(coverage, body.runs, moveScratch),
+    runs: body.runs.map((run) =>
+      run.outlines.map((outline) => runOutlineOffTable(coverage, outline, run.shift)),
+    ),
     footing:
       body.footing !== null && measuredFitIssueCount(coverage, body.footing, 0, moveScratch) > 0,
   };
+}
+
+function keptOnTables(
+  outlines: ReadonlyArray<TrackOutline>,
+  offNow: ReadonlyArray<boolean>,
+  offMoved: (outline: TrackOutline) => boolean,
+): boolean {
+  return outlines.every((outline, k) => offNow[k] === true || !offMoved(outline));
 }
 
 function staysOnTables(
@@ -1237,11 +1255,15 @@ function staysOnTables(
   ) {
     return false;
   }
-  if (now.runs === RUN_CLEAR && runsOffTableVerdict(moved, body.runs, moveScratch) !== RUN_CLEAR) {
-    return false;
-  }
-  return body.outlines.every(
-    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline, moveScratch),
+  return (
+    keptOnTables(body.outlines, now.outlines, (outline) =>
+      outlineOffTable(moved, outline, moveScratch),
+    ) &&
+    body.runs.every((run, r) =>
+      keptOnTables(run.outlines, now.runs[r] ?? [], (outline) =>
+        runOutlineOffTable(moved, outline, run.shift),
+      ),
+    )
   );
 }
 
