@@ -188,6 +188,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly emissive: Node<"vec3"> | null = null,
   ) {}
 
   get tint(): MaterialTint {
@@ -240,6 +241,7 @@ export class PlasticMaterials {
     let material = cache.get(alpha);
     if (!material) {
       material = create();
+      if (this.emissive) material.emissiveNode = this.emissive;
       this.applyTint(material);
       cache.set(alpha, material);
     }

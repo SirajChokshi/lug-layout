@@ -579,6 +579,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly pastStage: boolean;
 }
 
 export interface PlaceableCoverView {
@@ -4380,6 +4381,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const pastStage = !onRails && this.heldPastStage(placement, yPlates);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4391,7 +4393,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      shown.pastStage === pastStage
     ) {
       return shown;
     }
@@ -4404,7 +4407,22 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      pastStage,
     };
+  }
+
+  private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
+    const held = this.active;
+    const stage = this.ground.stage();
+    if (held === null || stage === null) return false;
+    const pose = placement?.pose ?? { x: this.hoverX, z: this.hoverZ, yPlates, rot: this.placeRot };
+    const box = posedBox(held.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
+    return (
+      box.minX < stage.minX ||
+      box.minZ < stage.minZ ||
+      box.maxX > stage.maxX ||
+      box.maxZ > stage.maxZ
+    );
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -7968,7 +7986,6 @@ export class Editor implements IEditor, IEditedWorld {
     const fullRebuild = new PlanDelta();
     writeFullRebuild(fullRebuild, this.placed.models(), this.trackWorld);
     this.plans.apply(fullRebuild);
-    this.ground.fit();
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
     this.update(this.tracks.view());
