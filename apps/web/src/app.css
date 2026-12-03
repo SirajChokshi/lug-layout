@@ -1404,6 +1404,10 @@ footer a {
   text-align: center;
 }
 
+.track-smart p {
+  font-size: var(--text-small);
+}
+
 .gear-panel select {
   width: 100%;
   margin-bottom: var(--space-3);

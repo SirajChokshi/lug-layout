@@ -37,7 +37,7 @@ import {
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
 import type { SupportBandAt } from "./track-bands.ts";
-import { TrackDrawing } from "./track-drawing.ts";
+import { TrackDrawing, type SmartDragOptions } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -47,6 +47,7 @@ const SMART_OFF_GOLDEN = new URL(
 );
 const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
 const STRAIGHT = "ldraw:74746";
+const SIX_WIDE_STRAIGHT = "ldraw:53401";
 const LINE_STRAIGHTS = 8;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
@@ -93,8 +94,14 @@ function drawing(smart: boolean): TrackDrawing {
   return made;
 }
 
-function layLine(layout: TrackDrawing, start: StudPoint, heading: number, count: number): void {
-  const straight = pieceIndex(STRAIGHT);
+function layLine(
+  layout: TrackDrawing,
+  start: StudPoint,
+  heading: number,
+  count: number,
+  piece = STRAIGHT,
+): void {
+  const straight = pieceIndex(piece);
   const along = heading === 0 ? [1, 0] : [0, 1];
   for (let i = 0; i < count; i++) {
     const pose = studPose(
@@ -122,7 +129,7 @@ function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
   });
 }
 
-function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>) {
+function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>, smart?: SmartDragOptions) {
   const [first, ...rest] = points;
   if (!first) throw new Error("a stroke has at least one point");
   const before = layout.pieceCount;
@@ -131,6 +138,7 @@ function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>) {
     first[1] * STUD_LDU,
     Math.round(first[0]) * STUD_LDU,
     Math.round(first[1]) * STUD_LDU,
+    smart,
   );
   for (const [x, z] of rest) layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
   const view = layout.dragView();
@@ -415,6 +423,104 @@ it(
 
     expect(view).toMatchObject({ noFit: false, replaces: 0, blocked: { kind: "track" } });
     expect(outcome.change.lift).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "with Smart track off, says it is what stops a stroke across or pressed on laid track it would handle, on a 9V line, a 6 Studs Wide run and a user's own yard read from their .ldr and laid as track, and not while it is on or where it may not lift the piece",
+  async () => {
+    const tracks: ReadonlyArray<{
+      readonly name: string;
+      readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+      readonly across: ReadonlyArray<StudPoint>;
+      readonly pressed: ReadonlyArray<StudPoint>;
+    }> = [
+      {
+        name: "9V line",
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        across: [
+          [72, -40],
+          [72, 40],
+        ],
+        pressed: [
+          [40, 0.5],
+          [70, 10],
+          [110, 40],
+        ],
+      },
+      {
+        name: "6 Studs Wide run",
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, SIX_WIDE_STRAIGHT);
+          return Promise.resolve();
+        },
+        across: [
+          [72, -40],
+          [72, 40],
+        ],
+        pressed: [
+          [40, 0.5],
+          [70, 10],
+          [110, 40],
+        ],
+      },
+      {
+        name: "user's yard",
+        lay: usersYardLaid,
+        across: [
+          [40, 24],
+          [40.6, -8],
+          [40, -56],
+        ],
+        pressed: [
+          [40, 0.4],
+          [60, 14],
+          [90, 40],
+        ],
+      },
+    ];
+    const locked: SmartDragOptions = { canLift: () => false, thirdParty: false };
+    const observed = [];
+    for (const track of tracks) {
+      for (const [kind, points] of [
+        ["across", track.across],
+        ["pressed on", track.pressed],
+      ] as const) {
+        const drawn = async (smart: boolean, options?: SmartDragOptions) => {
+          const layout = drawing(smart);
+          await track.lay(layout);
+          return stroke(layout, polyline(points), options);
+        };
+        const off = await drawn(false);
+        const lockedOff = await drawn(false, locked);
+        const on = await drawn(true);
+        observed.push({
+          stroke: `${kind} the ${track.name}`,
+          blocked: off.view?.blocked,
+          shown: off.view?.smartSkip,
+          released: off.outcome.smartSkip,
+          locked: lockedOff.view?.smartSkip,
+          on: [on.view?.smartSkip, on.outcome.smartSkip],
+        });
+      }
+    }
+
+    expect(observed).toEqual(
+      tracks.flatMap((track) =>
+        ["across", "pressed on"].map((kind) => ({
+          stroke: `${kind} the ${track.name}`,
+          blocked: { kind: "track" },
+          shown: { kind: "off" },
+          released: { kind: "off" },
+          locked: null,
+          on: [null, null],
+        })),
+      ),
+    );
   },
   TIMEOUT_MS,
 );

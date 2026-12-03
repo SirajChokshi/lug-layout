@@ -39,7 +39,8 @@ import type { PlaySnapshot } from "../play/train-play.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
-import { commandEnabled, type CommandId } from "./editor-commands.ts";
+import type { SmartSkip } from "../edit/track-drag.ts";
+import { commandEnabled, commandSpec, type CommandId } from "./editor-commands.ts";
 
 export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "warn";
 
@@ -175,6 +176,52 @@ function pieces(count: number): string {
   return counted(count, "piece", "pieces");
 }
 
+const SMART_TRACK = "Smart track";
+
+function smartSaid(reason: string): string {
+  return `${SMART_TRACK}: ${reason}`;
+}
+
+function smartKeyText(): string {
+  return commandSpec("toggle-smart-track").keys[0]?.key.toUpperCase() ?? "";
+}
+
+function smartSkipText(skip: SmartSkip): string {
+  switch (skip.kind) {
+    case "off":
+      return `${SMART_TRACK} is off (${smartKeyText()})`;
+    default: {
+      const unhandled: never = skip.kind;
+      throw new Error(`unhandled smart skip ${String(unhandled)}`);
+    }
+  }
+}
+
+function withSmartSkip(
+  shown: Omit<HintView, "hints">,
+  block: TrackBlockView | null,
+  skip: SmartSkip | null,
+): Omit<HintView, "hints"> {
+  return skip !== null && block?.kind === "track" ? warned(shown, smartSkipText(skip)) : shown;
+}
+
+function releaseNamesBlock(track: TrackView): boolean {
+  const { lastCommit } = track;
+  const stopped = lastCommit === null || lastCommit === "laid" || lastCommit === "refused-blocked";
+  return (
+    stopped &&
+    track.lastWithheld === null &&
+    track.lastUnsupported === null &&
+    track.lastLowClearance === null
+  );
+}
+
+function releaseWithSkip(track: TrackView): Omit<HintView, "hints"> | null {
+  const released = releaseView(track);
+  if (released === null || !releaseNamesBlock(track)) return released;
+  return withSmartSkip(released, track.lastBlock, track.lastSmartSkip);
+}
+
 function replacedText(replaces: number, newOpenEnds: number): string {
   const replaced = `replaces ${pieces(replaces)}`;
   return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
@@ -231,7 +278,7 @@ function smartDetail(detail: string | null, replaces: number, noFit: boolean): s
   const parts = [
     detail,
     replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? NO_PART_FITS : null,
+    noFit ? smartSaid(NO_PART_FITS) : null,
   ];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
@@ -515,7 +562,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
+    detail: track.lastNoFit ? `${would}; ${smartSaid(NO_PART_FITS)}` : would,
   };
 }
 
@@ -737,11 +784,14 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const track = snapshot.track;
       const drag = track?.drag ?? null;
       if (drag && track) {
-        return { ...dragView(drag, track.overhangs), hints: [key("select-tool", "stop drawing")] };
+        return {
+          ...withSmartSkip(dragView(drag, track.overhangs), drag.blocked, drag.smartSkip),
+          hints: [key("select-tool", "stop drawing")],
+        };
       }
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
-      const released = track ? releaseView(track) : null;
+      const released = track ? releaseWithSkip(track) : null;
       if (track?.extend) return extendView(track.extend, released, track.overhangs);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [

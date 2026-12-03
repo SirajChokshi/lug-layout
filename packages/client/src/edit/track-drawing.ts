@@ -150,6 +150,7 @@ import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
 import {
+  SMART_OFF,
   TrackDrag,
   type DragField,
   type DragEnds,
@@ -157,6 +158,7 @@ import {
   type DragTargetView,
   type DragRefusal,
   type JoinWithheld,
+  type SmartSkip,
   type SupportedPiece,
   type TrackBlockView,
   type TrackDragView,
@@ -463,6 +465,7 @@ export interface DragOutcome {
   readonly change: TrackChange;
   readonly goal: Pose16 | null;
   readonly end: Pose16 | null;
+  readonly smartSkip: SmartSkip | null;
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
@@ -473,6 +476,7 @@ const NOTHING_LAID: DragOutcome = {
   change: NO_TRACK_CHANGE,
   goal: null,
   end: null,
+  smartSkip: null,
   refusal: null,
   blocked: null,
   withheld: null,
@@ -1651,7 +1655,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       band.field,
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
+      level ? (field, blocker) => this.smartSkip(field, blocker, smart.canLift) : null,
     );
+  }
+
+  private smartSkip(
+    field: DragField,
+    blocker: number,
+    canLift: (placement: number) => boolean,
+  ): SmartSkip | null {
+    const placement = field.placementOf(blocker);
+    if (this.smartOn || placement === null || placement >= this.layout.count) return null;
+    return canLift(placement) ? SMART_OFF : null;
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
@@ -2894,6 +2909,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   endDrag(): DragOutcome {
+    const smartSkip = this.drag?.route().smartSkip ?? null;
+    return { ...this.dragOutcome(), smartSkip };
+  }
+
+  private dragOutcome(): Omit<DragOutcome, "smartSkip"> {
     const run = this.dragRun();
     const route = this.drag?.route();
     this.drag = null;

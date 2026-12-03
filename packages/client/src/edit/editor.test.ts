@@ -5958,6 +5958,65 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
+function strokeHints(
+  editor: IEditor,
+  backend: AimedBackend,
+  from: readonly [number, number],
+  to: readonly [number, number],
+) {
+  backend.aim(...from);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(...to);
+  editor.dragMove(0, 0);
+  const during = toolHints(editor.snapshot()).detail;
+  editor.dragEnd(0, 0, 0);
+  return { during, released: toolHints(editor.snapshot()).detail };
+}
+
+it('says what Smart track does as S turns it off and on, says "Smart track is off (S)" when that is what stops a stroke across or pressed on a laid 6 Studs Wide run, and names Smart track when it finds no part that fits', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const notices = container.get(NOTICES);
+  const said = () => notices.notices().map((notice) => notice.text);
+  const apart = CROSSOVER_LINES_APART + 8 * STUD;
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [0, apart], [128 * STUD, apart]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const lineToLine = strokeHints(editor, backend, [20 * STUD, 8], [100 * STUD, apart - 8]);
+  editor.undo(0);
+  const quiet = said();
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOff = said();
+  const across = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  editor.undo(0);
+  const pressed = strokeHints(editor, backend, [100 * STUD, 8], [120 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = said();
+
+  expect(lineToLine.released).toBe(
+    "would cross the track laid there; Smart track: no part fits there exactly",
+  );
+  expect(quiet).toEqual([]);
+  expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
+  expect(across).toEqual({
+    during: "stops short: would cross the track laid there; Smart track is off (S)",
+    released: "would cross the track laid there; Smart track is off (S)",
+  });
+  expect(pressed.during).toBe(across.during);
+  expect(turnedOn).toEqual([
+    "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
+  ]);
+}, 120_000);
+
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -14276,7 +14335,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
     stopDetail:
-      "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
+      "would cross the track laid there; Smart track: no part fits there exactly; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);

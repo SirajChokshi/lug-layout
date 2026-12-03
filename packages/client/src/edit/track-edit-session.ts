@@ -27,7 +27,7 @@ import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import type { DragTargetView } from "./track-drag.ts";
+import type { DragTargetView, SmartSkip } from "./track-drag.ts";
 import {
   RAMP_RATES,
   type JoinWithheld,
@@ -123,6 +123,7 @@ export interface TrackView {
   readonly lastLowClearance: TrackLowClearanceView | null;
   readonly height: TrackHeightView;
   readonly smart: boolean;
+  readonly lastSmartSkip: SmartSkip | null;
 }
 
 export interface TrackHeightView {
@@ -163,6 +164,7 @@ export type LayOrigin =
   | {
       readonly kind: "drag";
       readonly goal: Pose16 | null;
+      readonly smartSkip: SmartSkip | null;
       readonly end: Pose16 | null;
       readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
@@ -540,12 +542,14 @@ export class TrackEditSession implements ITrackEditSession {
   private trackDrawingPlates = 0;
   private trackRampPlates = 0;
   private trackTallest: TallestTrain | null = null;
+  private trackSmartSkip: SmartSkip | null = null;
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
   private smartOn: boolean;
+  private lastSmartSkip: SmartSkip | null = null;
 
   constructor(
     @inject(TRACK_WORLD) private readonly trackWorld: ITrackWorld,
@@ -797,6 +801,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
@@ -849,6 +854,7 @@ export class TrackEditSession implements ITrackEditSession {
           origin: {
             kind: "drag",
             goal: outcome.goal,
+            smartSkip: outcome.smartSkip,
             end: outcome.end,
             firstLaid,
             blocked: outcome.blocked,
@@ -861,6 +867,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
     this.lastNoFit = outcome.noFit;
+    this.lastSmartSkip = outcome.smartSkip;
     return { kind: "settled" };
   }
 
@@ -878,6 +885,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (plan.run.choice.blocked !== null) {
       this.lastCommit = null;
@@ -962,6 +970,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     return {
       change: plan.change,
@@ -981,6 +990,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (block) {
       const label = this.heldLabel(track, held);
@@ -1137,6 +1147,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
         this.lastNoFit = origin.noFit;
+        this.lastSmartSkip = origin.smartSkip;
         return;
       case "extension":
       case "loop":
@@ -1616,7 +1627,8 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastLow === this.trackLastLow &&
       track.drawingPlates === this.trackDrawingPlates &&
       track.rampPlates === this.trackRampPlates &&
-      track.tallestTrain === this.trackTallest
+      track.tallestTrain === this.trackTallest &&
+      this.lastSmartSkip === this.trackSmartSkip
     ) {
       return last;
     }
@@ -1658,6 +1670,7 @@ export class TrackEditSession implements ITrackEditSession {
       },
       solve,
       smart: this.smartOn,
+      lastSmartSkip: this.lastSmartSkip,
     };
     this.lastTrack = view;
     this.trackDrawing = track;
@@ -1684,6 +1697,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackDrawingPlates = track.drawingPlates;
     this.trackRampPlates = track.rampPlates;
     this.trackTallest = track.tallestTrain;
+    this.trackSmartSkip = this.lastSmartSkip;
     return view;
   }
 }
