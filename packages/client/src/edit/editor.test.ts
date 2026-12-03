@@ -157,6 +157,7 @@ import {
   SIM_CLIENT,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  TRACK_END_FINDER,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
@@ -12219,6 +12220,56 @@ describe.each([
     });
     expect(turned).toMatchObject({ pose: { x: 2 * STUD, z: STUD }, joints: 0 });
   }, 120_000);
+
+  it("constructs no typed array once warm while that file hovers along the run it joins", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    await chosen(editor, file);
+    let joined = 0;
+    const sweep = async () => {
+      for (let step = 0; step <= HOVER_SWEEP_STEPS; step++) {
+        backend.aim((step % 5) * STUD, (step % 3) * STUD - STUD);
+        editor.pointerMove(0, 0);
+        joined += (await settledHover(editor, frame))?.placement?.joints ?? 0;
+      }
+    };
+    await sweep();
+    joined = 0;
+    const constructed = await typedArraysConstructedDuring(sweep);
+
+    expect({ constructed, joinedSomewhere: joined > 0 }).toEqual({
+      constructed: 0,
+      joinedSomewhere: true,
+    });
+  }, 240_000);
 });
 
 const GANTRY_SIDING = "my-gantry-siding.ldr";
@@ -12685,6 +12736,91 @@ it("keeps a laid straight joined to the run it came from when it's dragged a stu
   });
 }, 120_000);
 
+const ASSIST_MOVE_STEPS = 24;
+const ASSIST_FAR_STUDS = 120;
+const WINDOWS_THE_ASSIST_MOVE_ASKS_WITH = 2;
+
+it("asks the placement search and the track ends the same assist question on every pointer move, holding a user's crane yard over a laid run it can join and away from it, building nothing per move", async () => {
+  const exemptPerDuring = new Map<unknown, Set<unknown>>();
+  const movesPerDuring = new Map<unknown, number>();
+  const seen = { windows: new Set<unknown>(), poses: new Set<unknown>(), proposals: 0, counts: 0 };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    const search = bound.get(PLACEMENT_SEARCH);
+    const withdrawn = search.withdrawn.bind(search);
+    search.withdrawn = (placements, during) => {
+      const exempt = exemptPerDuring.get(during) ?? new Set<unknown>();
+      exempt.add(placements);
+      exemptPerDuring.set(during, exempt);
+      movesPerDuring.set(during, (movesPerDuring.get(during) ?? 0) + 1);
+      return withdrawn(placements, during);
+    };
+    const finder = bound.get(TRACK_END_FINDER);
+    const propose = finder.propose.bind(finder);
+    const count = finder.count.bind(finder);
+    finder.propose = (model, window, out) => {
+      seen.windows.add(window);
+      seen.proposals++;
+      propose(model, window, out);
+    };
+    finder.count = (model, pose) => {
+      seen.poses.add(pose);
+      seen.counts++;
+      return count(model, pose);
+    };
+  });
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  const runEnd = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [runEnd, east.zLdu]);
+  editor.chooseItem(null);
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  editor.pasteClipboard();
+  editor.setPlacementMode("assist");
+  const sweepAt = (x: number, z: number) => {
+    for (let step = 0; step <= ASSIST_MOVE_STEPS; step++) {
+      backend.aim(x + (step % 5) * STUD, z + ((step % 3) - 1) * STUD);
+      editor.pointerMove(0, 0);
+    }
+  };
+  sweepAt(runEnd + 2 * STUD, east.zLdu + STUD);
+  const pasteHeld = editor.snapshot().gesture?.kind === "paste";
+  sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
+  const moves = 2 * (ASSIST_MOVE_STEPS + 1);
+  const joinSearches = [...movesPerDuring.values()].reduce((most, n) => Math.max(most, n), 0);
+  const asked = [...movesPerDuring].find(([, n]) => n === joinSearches)?.[0];
+
+  expect({
+    joinSearchesInOneCallback: joinSearches >= moves,
+    exemptSetsItSaw: exemptPerDuring.get(asked)?.size,
+    windowsSeen: seen.windows.size,
+    posesSeen: seen.poses.size,
+    proposedEveryMove: seen.proposals >= moves,
+    countedCandidates: seen.counts > 0,
+    pasteHeld,
+  }).toEqual({
+    joinSearchesInOneCallback: true,
+    exemptSetsItSaw: 1,
+    windowsSeen: WINDOWS_THE_ASSIST_MOVE_ASKS_WITH,
+    posesSeen: 1,
+    proposedEveryMove: true,
+    countedCandidates: true,
+    pasteHeld: true,
+  });
+}, 240_000);
+
+const HOVER_SWEEP_STEPS = 24;
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
