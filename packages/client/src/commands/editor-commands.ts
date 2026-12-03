@@ -520,7 +520,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     id: "toggle-shadows",
     title: "Show shadows",
     group: "View",
-    keys: [{ key: "h" }],
+    keys: [],
     keywords: "toggle shadows sun light shade depth quality performance",
   },
   {

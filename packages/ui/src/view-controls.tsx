@@ -71,7 +71,7 @@ export function ViewControls({ editor, camera, snapshot, compact }: ViewControls
         data-action="toggle-shadows"
         aria-pressed={snapshot.shadows}
         disabled={plan}
-        title={`${snapshot.shadows ? "Hide" : "Show"} shadows (${shortcutText("toggle-shadows")})`}
+        title={snapshot.shadows ? "Hide shadows" : "Show shadows"}
         onClick={() => editor.setShadows(!snapshot.shadows)}
       >
         <Icon name="shadows" />
