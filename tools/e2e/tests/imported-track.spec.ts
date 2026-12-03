@@ -26,6 +26,7 @@ const STRAIGHT_FILE = "74746.dat";
 const RENUMBERED_STRAIGHT_FILE = "2865.dat";
 const RUN_OFFSET_LDU = -960;
 const RUN_HALF_SPAN_LDU = 160;
+const RUN_PAST_BASEPLATE_EAST_LDU = 480;
 const EAST = 0;
 const DRAWN_RUN_LDU = 640;
 const HALF_TURN_CURVES = 8;
@@ -539,7 +540,10 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
     (references) => {
       const run = references.filter(
         ({ file, position: [x, , z] }) =>
-          file === STRAIGHT_FILE && z === 0 && Math.abs(x) <= RUN_HALF_SPAN_LDU,
+          file === STRAIGHT_FILE &&
+          z === 0 &&
+          x >= RUN_HALF_SPAN_LDU &&
+          x <= RUN_PAST_BASEPLATE_EAST_LDU,
       );
       references.splice(0, references.length, ...run);
     },
