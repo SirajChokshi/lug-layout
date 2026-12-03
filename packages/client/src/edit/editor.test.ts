@@ -18431,3 +18431,45 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
     joints: seated?.placement?.joints,
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
+
+const ONE_HIP_PEG = 1;
+const QUARTER_TURN = 1;
+
+it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip pegs, from the two parts' own connectors", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect((await settledPlacer(editor, backend)(legs, LEGS_X, LEGS_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  editor.rotate(0, QUARTER_TURN);
+  backend.aim(LEGS_X, LEGS_Z);
+  const twisted = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+      if (!hover?.placement?.accepted || !onTheLegs) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect({
+    joints: twisted?.placement?.joints,
+    lines: (placementFeedback(editor.snapshot())?.lines ?? []).map(lineText),
+  }).toEqual({
+    joints: ONE_HIP_PEG,
+    lines: [
+      "1 round socket takes 1 round peg from my-minifig-legs.ldr · held by 1 of 2 round pegs",
+      `Lands ${HIPS_TOP_PLATES} plates up on my-minifig-legs.ldr`,
+    ],
+  });
+}, 180_000);
