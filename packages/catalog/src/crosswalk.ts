@@ -1,7 +1,20 @@
-import type { CrosswalkFile, ManifestPart } from "@brr/schema/bundle";
+import type { BrickLinkVia, CrosswalkFile, ManifestPart } from "@brr/schema/bundle";
 import type { CatalogCrosswalk } from "./part-bundle.ts";
 
 const BRICKLINK_FROM_KEYWORD = "ldraw-keyword";
+const BRICKLINK_FROM_AGREEING_VARIANTS = "variants:";
+const BRICKLINK_FROM_REPLACEMENT = "obsolete:";
+const LDRAW_NAMESPACE = "ldraw:";
+
+function bricklinkFromKeywordOnly(file: CrosswalkFile, via: BrickLinkVia | null): boolean {
+  if (via === null) return false;
+  if (via === BRICKLINK_FROM_KEYWORD || via.startsWith(BRICKLINK_FROM_AGREEING_VARIANTS)) {
+    return true;
+  }
+  if (!via.startsWith(BRICKLINK_FROM_REPLACEMENT)) return false;
+  const replacement = via.slice(BRICKLINK_FROM_REPLACEMENT.length);
+  return file.parts[LDRAW_NAMESPACE + replacement]?.via.bricklink === BRICKLINK_FROM_KEYWORD;
+}
 
 export function crosswalkMaps(
   file: CrosswalkFile,
@@ -17,7 +30,7 @@ export function crosswalkMaps(
         {
           rebrickable: ids.rebrickable,
           bricklink: ids.bricklink,
-          ...(ids.via.bricklink === BRICKLINK_FROM_KEYWORD
+          ...(bricklinkFromKeywordOnly(file, ids.via.bricklink)
             ? { bricklinkFromKeywordOnly: true }
             : {}),
           ...(ids.components ? { components: ids.components } : {}),

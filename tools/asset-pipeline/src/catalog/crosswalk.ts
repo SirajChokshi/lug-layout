@@ -12,6 +12,12 @@ import {
 export const LDRAW_NAMESPACE = "ldraw:";
 
 const MOVED_PREFIX = "~Moved to ";
+const OBSOLETE_PREFIX = "~";
+const OBSOLETE_TITLE_SUFFIX = /\s*\(Obsolete\)\s*$/u;
+const OBSOLETE_CATEGORY = "Obsolete";
+const LEADING_NUMBER = /^\d+/u;
+const VARIANT_LETTER = /^[a-z]$/u;
+const MIN_AGREEING_VARIANTS = 2;
 const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
@@ -81,6 +87,24 @@ export function movedTarget(facts: LdrawPartFacts | undefined): string | undefin
     .slice(MOVED_PREFIX.length)
     .trim()
     .replace(/\.dat$/iu, "");
+}
+
+function isObsolete(facts: LdrawPartFacts | undefined): boolean {
+  if (!facts?.title.startsWith(OBSOLETE_PREFIX)) return false;
+  return OBSOLETE_TITLE_SUFFIX.test(facts.title) || facts.category === OBSOLETE_CATEGORY;
+}
+
+function replacementTitle(title: string): string {
+  return title
+    .replace(OBSOLETE_PREFIX, "")
+    .replace(OBSOLETE_TITLE_SUFFIX, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function replacementKey(id: string, title: string): string | undefined {
+  const number = LEADING_NUMBER.exec(id)?.[0];
+  return number === undefined ? undefined : `${number}\u0000${replacementTitle(title)}`;
 }
 
 function sortedUnique<T extends string | number>(values: Iterable<T>): T[] {
@@ -189,10 +213,23 @@ class AssemblyRejections {
   }
 }
 
+function isUnresolved(part: CrosswalkPart): boolean {
+  return (
+    part.rebrickable === null &&
+    part.bricklink === null &&
+    part.components === undefined &&
+    part.rebrickableAlternatives === undefined &&
+    part.bricklinkAlternatives === undefined &&
+    part.rejectedAssemblyIds === undefined
+  );
+}
+
 class PartResolver {
   private readonly rebrickableByLdraw = new Map<string, string[]>();
   private readonly bricklinkByRebrickable = new Map<string, ReadonlyArray<string>>();
   private readonly rebrickableByBrickLink = new Map<string, string[]>();
+  private readonly replacementsByTitle = new Map<string, string[]>();
+  private readonly variantsByName = new Map<string, string[]>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
 
@@ -205,6 +242,12 @@ class PartResolver {
         pushTo(this.rebrickableByLdraw, ldraw, part.r);
       }
       for (const bricklink of part.b) pushTo(this.rebrickableByBrickLink, bricklink, part.r);
+    }
+    for (const [id, facts] of inputs.ldrawParts) {
+      if (fileKind(facts) !== "canonical") continue;
+      const key = replacementKey(id, facts.title);
+      if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
+      if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
     }
   }
 
@@ -254,6 +297,60 @@ class PartResolver {
   }
 
   resolve(id: string): CrosswalkPart {
+    const direct = this.resolveDirect(id);
+    if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
+    return this.fromReplacement(id) ?? this.fromAgreeingVariants(id) ?? direct;
+  }
+
+  private fromReplacement(id: string): CrosswalkPart | null {
+    const facts = this.inputs.ldrawParts.get(id);
+    const key = facts === undefined ? undefined : replacementKey(id, facts.title);
+    const candidates = key === undefined ? [] : (this.replacementsByTitle.get(key) ?? []);
+    const [replacement] = candidates;
+    if (candidates.length !== 1 || replacement === undefined) return null;
+    const { rebrickable, bricklink } = this.resolveDirect(replacement);
+    if (rebrickable === null && bricklink === null) return null;
+    const rejections = new AssemblyRejections(id, this.assemblyIds);
+    if (rebrickable !== null && !rejections.keeps("rebrickable", rebrickable)) return null;
+    if (bricklink !== null && !rejections.keeps("bricklink", bricklink)) return null;
+    const via = `obsolete:${replacement}`;
+    return {
+      rebrickable,
+      bricklink,
+      via: {
+        rebrickable: rebrickable === null ? null : via,
+        bricklink: bricklink === null ? null : via,
+      },
+    };
+  }
+
+  private fromAgreeingVariants(id: string): CrosswalkPart | null {
+    const variants = sortedUnique(this.variantsByName.get(id) ?? []);
+    if (variants.length < MIN_AGREEING_VARIANTS) return null;
+    const named = variants.map((variant) =>
+      keywordIds(this.inputs.ldrawParts.get(variant), BRICKLINK_KEYWORD),
+    );
+    const agreed = sortedUnique(named.flat());
+    const [bricklink] = agreed;
+    if (bricklink === undefined || agreed.length !== 1 || named.some((ids) => ids.length !== 1)) {
+      return null;
+    }
+    if (!new AssemblyRejections(id, this.assemblyIds).keeps("bricklink", bricklink)) return null;
+    const rebrickableAlternatives = sortedUnique(
+      variants.flatMap((variant) => {
+        const { rebrickable } = this.resolveDirect(variant);
+        return rebrickable === null ? [] : [rebrickable];
+      }),
+    );
+    return {
+      rebrickable: null,
+      bricklink,
+      via: { rebrickable: null, bricklink: `variants:${variants.join("+")}` },
+      ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
+    };
+  }
+
+  private resolveDirect(id: string): CrosswalkPart {
     const rejections = new AssemblyRejections(id, this.assemblyIds);
     const found = this.candidates(id, new Set([id]), rejections);
     const rebrickable = this.keptRebrickable(found ? this.choose(id, found.ids) : null, rejections);
