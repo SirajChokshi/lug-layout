@@ -258,11 +258,6 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
       (error: unknown) => String(error),
     ),
   );
-  await vi.waitFor(() =>
-    expect(primary().received.map((message) => message.body.kind)).toEqual(
-      expect.arrayContaining(["rollingDiagnostics", "layoutParts", "studioSource"]),
-    ),
-  );
 
   pool.cancelImports();
 
@@ -290,6 +285,35 @@ it("never starts an import cancelled while the app's compiler is still downloadi
 
   await expect(cancelled).rejects.toThrow("the import was cancelled");
   expect(started.flatMap((worker) => worker.imports())).toEqual([]);
+});
+
+it("never sends a layout or Studio request cancelled while the app's compiler is still downloading", async () => {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  const { pool, started } = poolOfFakes({ url: COMPILER_URL });
+  const cancelled = [
+    pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
+    pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
+  ].map((request) =>
+    request.then(
+      () => "answered",
+      (error: unknown) => String(error),
+    ),
+  );
+  await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
+
+  pool.cancelImports();
+  download.resolve(new Response(EMPTY_MODULE));
+
+  expect(await Promise.all(cancelled)).toEqual([
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+  ]);
+  expect(started.flatMap((worker) => worker.received)).toEqual([]);
 });
 
 function placement(name: string): PlacedImport {

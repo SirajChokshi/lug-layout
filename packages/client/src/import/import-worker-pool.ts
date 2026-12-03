@@ -130,7 +130,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     const generation = this.generation;
     const result = this.queue.then(() =>
       generation === this.generation
-        ? this.runAlone(request, transfer, onPlaced, generation)
+        ? this.runAlone(request, transfer, onPlaced)
         : Promise.reject(new ImportCancelled()),
     );
     this.queue = result.catch(() => undefined);
@@ -163,11 +163,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
     request: ImportRun,
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
-    generation: number,
   ): Promise<ImportResult> {
     this.cancelIdleRelease();
     const { primary, compiler } = await this.withCompiler();
-    if (generation !== this.generation) throw new ImportCancelled();
     if (this.helperFailed) this.releaseHelpers();
     if (this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
     const ticket = this.nextTicket++;
@@ -271,7 +269,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
+    const generation = this.generation;
     const compiler = await this.postedCompiler();
+    if (generation !== this.generation) throw new ImportCancelled();
     const primary = this.primary ?? this.startPrimary();
     if (primary.compilerKey !== compiler.key) {
       primary.endpoint.post({ kind: "useCompiler", ...compiler }, []);
