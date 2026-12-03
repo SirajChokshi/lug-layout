@@ -667,4 +667,24 @@ describe("a model's own track in a run frame, judged over every translation its 
       ],
     ]);
   });
+
+  it("a seam move for the model's exact track keeps each run-frame piece that stands on the tables on them, as it keeps each exact piece, though another piece of that run already overhangs", () => {
+    const tables = [WEST_TABLE, { ...EAST_TABLE, maxX: SEAM_LDU + 400 }];
+    const model = {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+    };
+    const overTheWestEdge = { start: studPose(-12n, 20n, EAST), track: [STRAIGHT, STRAIGHT] };
+    const rows = [
+      "trackOffTable: Track carried by my-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      carriedAcross('Move 8 studs toward "B".'),
+    ];
+    expect([
+      outlineRows(carriedIn(tables, { ...model, beside: overTheWestEdge })),
+      outlineRows(
+        carriedIn(tables, { ...model, runFrame: { ...overTheWestEdge, shift: STRADDLING } }),
+      ),
+    ]).toEqual([rows, rows]);
+  });
 });
