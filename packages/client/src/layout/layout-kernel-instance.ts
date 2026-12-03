@@ -72,6 +72,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_envelope_new: take("brr_layout_envelope_new"),
     brr_layout_envelope_size: take("brr_layout_envelope_size"),
     brr_layout_envelope_check: take("brr_layout_envelope_check"),
+    brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
     brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
   };

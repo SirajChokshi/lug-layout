@@ -35,6 +35,7 @@ import {
   type PlanShape,
   type PlanState,
   type TrainBlock,
+  type TrainClearanceGap,
   type PlacementFacts,
 } from "@brr/domain";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
@@ -265,7 +266,7 @@ function todaysEvaluate(
   plans: ReadonlyArray<PlanRegion>,
   placed: ReadonlyArray<PlacedForPlan>,
   extras: ReadonlyArray<DomainExtras>,
-  trainGap: string | null,
+  trainGap: TrainClearanceGap | null,
 ): Evaluation {
   try {
     const domain = placed.map((placement, i) => todaysToDomain(placement, extras[i]));
@@ -319,7 +320,7 @@ class TodaysPlanService {
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
   private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
-  private trainGap: string | null = null;
+  private trainGap: TrainClearanceGap | null = null;
   private state: PlanSnapshot = {
     plans: [],
     activePlanId: null,
@@ -550,7 +551,7 @@ class TodaysPlanService {
     this.commit({});
   }
 
-  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: string | null): void {
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
     this.trainBlocks = new Map(models);
     this.trainGap = gap;
     this.commit({});
@@ -1035,9 +1036,9 @@ export class Pair {
   }
 
   private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
-  private trainGap: string | null = null;
+  private trainGap: TrainClearanceGap | null = null;
 
-  setTrainClearance(blocks: ReadonlyMap<number, TrainBlock>, gap: string | null): void {
+  setTrainClearance(blocks: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
     this.trainBlocks = blocks;
     this.trainGap = gap;
     this.both((s) => s.setTrainClearance(blocks, gap));
@@ -1081,7 +1082,13 @@ export class Pair {
     if (this.next() < 0.2) {
       blocks.set(this.nextModel, { train: "10133-1 Locomotive", piece: null, proved: true });
     }
-    const gap = this.next() < 0.3 ? "the layout engine didn't load in this browser" : null;
+    const roll = this.next();
+    const gap: TrainClearanceGap | null =
+      roll < 0.15
+        ? { kind: "unchecked", reason: "the layout engine didn't load in this browser" }
+        : roll < 0.3
+          ? { kind: "checking" }
+          : null;
     this.setTrainClearance(blocks, gap);
   }
 

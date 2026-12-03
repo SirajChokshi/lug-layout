@@ -89,6 +89,38 @@ enum Config {
     Unknown,
 }
 
+struct Stretch {
+    a: f64,
+    b: f64,
+    start: Config,
+    finish: Config,
+    live: Vec<usize>,
+    depth: u32,
+}
+
+enum Examined {
+    Clear,
+    Unsure,
+    Conflict(f64),
+    Split(Box<[Stretch; 2]>),
+}
+
+pub struct RangeCheck {
+    stack: Vec<Stretch>,
+    unsure: bool,
+    settled: Option<Outcome>,
+}
+
+impl RangeCheck {
+    fn settled(outcome: Outcome) -> RangeCheck {
+        RangeCheck {
+            stack: Vec::new(),
+            unsure: false,
+            settled: Some(outcome),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     centre: Point,
@@ -594,37 +626,91 @@ impl<'a> Sweep<'a> {
     }
 
     pub fn check_range(&self, a: f64, b: f64, boxes: &[WorldBox], budget: &mut u32) -> Outcome {
-        if boxes.is_empty() {
-            return Outcome::Clear;
+        let mut range = self.begin_range(a, b, boxes);
+        let mut units = usize::MAX;
+        loop {
+            if let Some(outcome) = self.advance_range(&mut range, boxes, budget, &mut units) {
+                return outcome;
+            }
         }
-        if !self.steerable() {
-            return Outcome::Unsure;
-        }
-        let live: Vec<usize> = (0..boxes.len()).collect();
-        let start = self.configure(a);
-        let finish = self.configure(b);
-        self.examine(a, b, start, finish, &live, boxes, 0, budget)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn examine(
+    pub fn begin_range(&self, a: f64, b: f64, boxes: &[WorldBox]) -> RangeCheck {
+        if boxes.is_empty() {
+            return RangeCheck::settled(Outcome::Clear);
+        }
+        if !self.steerable() {
+            return RangeCheck::settled(Outcome::Unsure);
+        }
+        RangeCheck {
+            stack: vec![Stretch {
+                a,
+                b,
+                start: self.configure(a),
+                finish: self.configure(b),
+                live: (0..boxes.len()).collect(),
+                depth: 0,
+            }],
+            unsure: false,
+            settled: None,
+        }
+    }
+
+    pub fn advance_range(
         &self,
-        a: f64,
-        b: f64,
-        start: Config,
-        finish: Config,
-        live: &[usize],
+        range: &mut RangeCheck,
         boxes: &[WorldBox],
-        depth: u32,
         budget: &mut u32,
-    ) -> Outcome {
+        units: &mut usize,
+    ) -> Option<Outcome> {
+        if let Some(outcome) = range.settled {
+            return Some(outcome);
+        }
+        while let Some(stretch) = range.stack.pop() {
+            if *units == 0 {
+                range.stack.push(stretch);
+                return None;
+            }
+            *units -= 1;
+            match self.examine(stretch, boxes, budget) {
+                Examined::Clear => {}
+                Examined::Unsure => range.unsure = true,
+                Examined::Conflict(s) => {
+                    range.stack.clear();
+                    range.settled = Some(Outcome::Conflict { s });
+                    return range.settled;
+                }
+                Examined::Split(halves) => {
+                    let [left, right] = *halves;
+                    range.stack.push(right);
+                    range.stack.push(left);
+                }
+            }
+        }
+        range.settled = Some(if range.unsure {
+            Outcome::Unsure
+        } else {
+            Outcome::Clear
+        });
+        range.settled
+    }
+
+    fn examine(&self, stretch: Stretch, boxes: &[WorldBox], budget: &mut u32) -> Examined {
+        let Stretch {
+            a,
+            b,
+            start,
+            finish,
+            live,
+            depth,
+        } = stretch;
         if *budget == 0 {
-            return Outcome::Unsure;
+            return Examined::Unsure;
         }
         *budget -= 1;
         let splittable = depth < MAX_DEPTH && b - a > SMALLEST_STEP * b.abs().max(1.0);
         let Some(placed) = self.placed(a, b, start, finish) else {
-            return Outcome::Clear;
+            return Examined::Clear;
         };
         let certain = matches!(
             start,
@@ -634,31 +720,39 @@ impl<'a> Sweep<'a> {
             }
         );
         let mut still = Vec::new();
-        for &index in live {
+        for index in live {
             match Self::contact(&placed, &boxes[index], &self.window.rail) {
-                Contact::Overlap if certain => return Outcome::Conflict { s: a },
+                Contact::Overlap if certain => return Examined::Conflict(a),
                 Contact::Overlap | Contact::Unsure => still.push(index),
                 Contact::Apart => {}
             }
         }
         if still.is_empty() {
-            return Outcome::Clear;
+            return Examined::Clear;
         }
         if !splittable {
-            return Outcome::Unsure;
+            return Examined::Unsure;
         }
         let middle = a + (b - a) / 2.0;
         let centre = self.configure(middle);
-        let left = self.examine(a, middle, start, centre, &still, boxes, depth + 1, budget);
-        if let Outcome::Conflict { .. } = left {
-            return left;
-        }
-        let right = self.examine(middle, b, centre, finish, &still, boxes, depth + 1, budget);
-        match (left, right) {
-            (_, Outcome::Conflict { .. }) => right,
-            (Outcome::Clear, Outcome::Clear) => Outcome::Clear,
-            _ => Outcome::Unsure,
-        }
+        Examined::Split(Box::new([
+            Stretch {
+                a,
+                b: middle,
+                start,
+                finish: centre,
+                live: still.clone(),
+                depth: depth + 1,
+            },
+            Stretch {
+                a: middle,
+                b,
+                start: centre,
+                finish,
+                live: still,
+                depth: depth + 1,
+            },
+        ]))
     }
 
     pub fn bounds(&self, a: f64, b: f64) -> Option<WorldBox> {

@@ -31,7 +31,9 @@ import {
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
+  sameTrainClearanceGap,
   trainClearanceGapIssue,
+  type TrainClearanceGap,
   type TrainBlock,
 } from "./plan-rules.ts";
 import {
@@ -145,7 +147,7 @@ class RegionState {
     track: TrackIssueRows,
     runOf: RunOf,
     connections: ConnectionCheck | null,
-    trainGap: string | null,
+    trainGap: TrainClearanceGap | null,
   ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion) return this.cached;
     const issues = [...this.ctx.footprintIssues];
@@ -275,7 +277,7 @@ export class PlanEvaluation {
   private readonly lowClearanceSources = new Map<number, ReadonlyMap<number, PlateHeights>>();
   private readonly trainBlockRows = new Set<number>();
   private readonly trainBlockSources = new Map<number, ReadonlyMap<number, TrainBlock>>();
-  private trainGap: string | null = null;
+  private trainGap: TrainClearanceGap | null = null;
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -590,9 +592,9 @@ export class PlanEvaluation {
     return true;
   }
 
-  setTrainClearanceGap(reason: string | null): boolean {
-    if (this.trainGap === reason) return false;
-    this.trainGap = reason;
+  setTrainClearanceGap(gap: TrainClearanceGap | null): boolean {
+    if (sameTrainClearanceGap(this.trainGap, gap)) return false;
+    this.trainGap = gap;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
     return true;

@@ -1486,11 +1486,42 @@ function trainBlockIssue(key: PlacementKey, label: string, block: TrainBlock): P
   );
 }
 
-export function trainClearanceGapIssue(reason: string): PlanIssue {
-  return {
-    ...issue("trainClearance", [], `Trains weren't checked against the models: ${reason}`),
-    severity: "warning",
-  };
+export type TrainClearanceGap =
+  | { readonly kind: "unchecked"; readonly reason: string }
+  | { readonly kind: "checking" };
+
+export function sameTrainClearanceGap(
+  a: TrainClearanceGap | null,
+  b: TrainClearanceGap | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  switch (a.kind) {
+    case "unchecked":
+      return b.kind === "unchecked" && a.reason === b.reason;
+    case "checking":
+      return b.kind === "checking";
+    default: {
+      const unhandled: never = a;
+      throw new Error(`unhandled train clearance gap ${String(unhandled)}`);
+    }
+  }
+}
+
+function trainClearanceGapText(gap: TrainClearanceGap): string {
+  switch (gap.kind) {
+    case "unchecked":
+      return `Trains weren't checked against the models: ${gap.reason}`;
+    case "checking":
+      return "Checking the trains against the models…";
+    default: {
+      const unhandled: never = gap;
+      throw new Error(`unhandled train clearance gap ${String(unhandled)}`);
+    }
+  }
+}
+
+export function trainClearanceGapIssue(gap: TrainClearanceGap): PlanIssue {
+  return { ...issue("trainClearance", [], trainClearanceGapText(gap)), severity: "warning" };
 }
 
 export function bomMappingIssueCount(rebrickable: number, brickLink: number): number {
@@ -1515,7 +1546,7 @@ export function bomMappingIssues(rebrickable: number, brickLink: number, out: Pl
 export function checkPlan(
   region: PlanRegion,
   placements: ReadonlyArray<PlanPlacement>,
-  trainGap: string | null = null,
+  trainGap: TrainClearanceGap | null = null,
 ): PlanCheck {
   const ctx = regionContext(region);
   const issues = [...ctx.footprintIssues];

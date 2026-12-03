@@ -1,6 +1,6 @@
 use brick_rolling::{
-    Bogie, Envelope, Guide, Guideway, LocalBox, Outline, RailBand, Real, Rigid, Section, Train,
-    Verdict, WorldBox,
+    Bogie, Check, Envelope, Guide, Guideway, LocalBox, Outline, Progress, RailBand, Real, Rigid,
+    Section, Train, Verdict, WorldBox,
 };
 use brick_track::laid::ZETA_COEFFICIENTS;
 use brick_track::{LaidTrack, Route, Segment, TrackPose};
@@ -14,7 +14,8 @@ pub const UNKNOWN_GUIDEWAY: i32 = -50;
 pub const UNKNOWN_ENVELOPE: i32 = -51;
 pub const BAD_ENVELOPE_STAGING: i32 = -52;
 pub const BAD_SECTION: i32 = -53;
-pub const OUTLINE_PENDING: i32 = -54;
+pub const WORK_PENDING: i32 = -54;
+pub const NO_CHECK: i32 = -55;
 const EDGE_BIN_STEPS: f64 = 2.0;
 
 const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
@@ -33,6 +34,7 @@ pub struct Envelopes {
     guideways: Vec<Option<LaidTrack>>,
     envelopes: Vec<Option<Envelope>>,
     outlines: Vec<Option<Outline>>,
+    checks: Vec<Option<Check>>,
     pub(crate) out_floats: Vec<f64>,
 }
 
@@ -298,6 +300,9 @@ impl State {
         if let Some(entry) = self.envelopes.outlines.get_mut(handle as usize) {
             *entry = None;
         }
+        if let Some(entry) = self.envelopes.checks.get_mut(handle as usize) {
+            *entry = None;
+        }
     }
 
     pub fn envelope_size(&self, handle: u32) -> i32 {
@@ -310,7 +315,7 @@ impl State {
             })
     }
 
-    pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32) -> i32 {
+    pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32, units: u32) -> i32 {
         let Some(staged) = self.floats.get(..boxes * BOX_FLOATS) else {
             return BAD_ENVELOPE_STAGING;
         };
@@ -323,17 +328,42 @@ impl State {
                 max: [b[3], b[4], b[5]],
             })
             .collect();
-        let Some(envelope) = self
-            .envelopes
-            .envelopes
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
+        let Envelopes {
+            envelopes, checks, ..
+        } = &mut self.envelopes;
+        let Some(envelope) = envelopes.get(handle as usize).and_then(Option::as_ref) else {
             return UNKNOWN_ENVELOPE;
         };
+        if checks.len() <= handle as usize {
+            checks.resize_with(handle as usize + 1, || None);
+        }
+        checks[handle as usize] = Some(envelope.begin_check(&obstacles, budget));
+        self.envelope_resume(handle, units)
+    }
+
+    pub fn envelope_resume(&mut self, handle: u32, units: u32) -> i32 {
+        let Envelopes {
+            envelopes,
+            checks,
+            out_floats,
+            ..
+        } = &mut self.envelopes;
+        let Some(envelope) = envelopes.get_mut(handle as usize).and_then(Option::as_mut) else {
+            return UNKNOWN_ENVELOPE;
+        };
+        let Some(entry) = checks.get_mut(handle as usize) else {
+            return NO_CHECK;
+        };
+        let Some(check) = entry.as_mut() else {
+            return NO_CHECK;
+        };
+        let Progress::Done(verdict) = envelope.advance_check(check, units.max(1) as usize) else {
+            return WORK_PENDING;
+        };
+        *entry = None;
         self.out.clear();
-        self.envelopes.out_floats.clear();
-        match envelope.check(&obstacles, budget) {
+        out_floats.clear();
+        match verdict {
             Verdict::Clear => ENVELOPE_CLEAR,
             Verdict::Unsure => ENVELOPE_UNSURE,
             Verdict::Conflict(witness) => {
@@ -341,9 +371,7 @@ impl State {
                 let [x, z] = run.window.path.fast_point(witness.s);
                 self.out
                     .extend_from_slice(&[witness.section, witness.edge, witness.run]);
-                self.envelopes
-                    .out_floats
-                    .extend_from_slice(&[witness.s, x, z]);
+                out_floats.extend_from_slice(&[witness.s, x, z]);
                 ENVELOPE_CONFLICT
             }
         }
@@ -373,7 +401,7 @@ impl State {
             return UNKNOWN_ENVELOPE;
         };
         if !envelope.advance_outline(outline, pairs.max(1) as usize) {
-            return OUTLINE_PENDING;
+            return WORK_PENDING;
         }
         out_floats.clear();
         envelope.outline_segments(outline, out_floats);

@@ -14270,8 +14270,18 @@ async function clearanceEditor(layout: Uint8Array<ArrayBuffer> | null) {
   return started;
 }
 
-it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, and leaves one standing well clear unlisted", async () => {
-  const { editor, backend, catalog, container } = await clearanceEditor(
+async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(editor.snapshot().trainClearance).toMatchObject({ state: "ready", checking: false });
+    },
+    { timeout: 120_000, interval: 0 },
+  );
+}
+
+it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(
     await engineModuleBytes("layout"),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -14288,14 +14298,18 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
   const far = await importUserFile(editor, "my-far-gantry.ldr", gantry("my-far-gantry.ldr"));
   await place(far, 8 * STUD, 24 * STUD);
   editor.chooseItem(null);
-  await vi.waitFor(() => expect(editor.snapshot().trainClearance.blocked).toHaveLength(1), {
-    timeout: 60_000,
-  });
+  const listedNow = () =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]);
+  await clearanceSettled(editor, frame);
   const clearance = editor.snapshot().trainClearance;
-  const listed = plans
-    .issues(planId)
-    .filter((issue) => issue.rule === "trainClearance")
-    .map((issue) => [issue.severity, issue.message]);
+  const listed = listedNow();
+  selectAt(editor, backend, 8 * STUD, -9 * STUD);
+  editor.moveSelectionBy(0, -20 * STUD, 0);
+  const whileChecking = listedNow();
+  await clearanceSettled(editor, frame);
 
   expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
   expect(clearance).toMatchObject({ state: "ready", gap: null });
@@ -14311,7 +14325,9 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
       ),
     ],
   ]);
-}, 180_000);
+  expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
+  expect(listedNow()).toEqual([]);
+}, 240_000);
 
 it("says under Plan rules that trains weren't checked against the models when the layout engine isn't loaded", async () => {
   const { editor, backend, catalog, container } = await clearanceEditor(null);

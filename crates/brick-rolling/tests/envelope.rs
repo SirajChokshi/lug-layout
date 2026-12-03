@@ -1,6 +1,6 @@
 use brick_rolling::{
-    Bogie, Element, Envelope, Guide, GuideEdge, Guideway, LocalBox, Outcome, Path, Point, RailBand,
-    Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
+    Bogie, Element, Envelope, Guide, GuideEdge, Guideway, LocalBox, Outcome, Path, Point, Progress,
+    RailBand, Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
 };
 
 const R40: f64 = 800.0;
@@ -305,6 +305,43 @@ fn an_envelope_over_a_loop_names_the_curve_where_a_post_inside_it_is_hit() {
     assert!(owner <= 2, "named piece {owner}");
     let infield = plan_box(200.0, 1400.0, 300.0, 1300.0, 0.0, 100.0);
     assert_eq!(envelope.check(&[infield], BUDGET), Verdict::Clear);
+}
+
+#[test]
+fn a_check_advanced_a_unit_at_a_time_reaches_the_verdict_of_one_run_to_the_end() {
+    let track = oval();
+    let trains = || {
+        vec![Train {
+            section: coach(),
+            starts: vec![0],
+        }]
+    };
+    let centre = [1600.0, R40];
+    let half = core::f64::consts::FRAC_1_SQRT_2;
+    let at = [centre[0] + 720.0 * half, centre[1] - 720.0 * half];
+    let post = plan_box(
+        at[0] - 2.0,
+        at[0] + 2.0,
+        at[1] - 2.0,
+        at[1] + 2.0,
+        0.0,
+        100.0,
+    );
+    let infield = plan_box(200.0, 1400.0, 300.0, 1300.0, 0.0, 100.0);
+    for obstacles in [vec![post], vec![infield], vec![infield, post]] {
+        let whole = Envelope::new(&track, trains()).check(&obstacles, BUDGET);
+        let mut sliced = Envelope::new(&track, trains());
+        let mut check = sliced.begin_check(&obstacles, BUDGET);
+        let mut calls = 0;
+        let verdict = loop {
+            calls += 1;
+            if let Progress::Done(verdict) = sliced.advance_check(&mut check, 1) {
+                break verdict;
+            }
+        };
+        assert_eq!(verdict, whole);
+        assert!(calls > 1, "{calls} call");
+    }
 }
 
 #[test]

@@ -25,6 +25,7 @@ const MIN_Y = 1;
 const MAX_Y = 4;
 export const CLEARANCE_BUDGET = 20_000;
 const OUTLINE_PAIRS_PER_CALL = 1;
+const CHECK_UNITS_PER_CALL = 1;
 
 export interface ClearanceSources {
   kernel(): LayoutKernel | null;
@@ -175,6 +176,7 @@ interface Built {
 
 export class ClearanceEnvelopes {
   private built: Built | null = null;
+  private checking: Built | null = null;
   private version = 0;
 
   constructor(private readonly sources: ClearanceSources) {}
@@ -190,10 +192,54 @@ export class ClearanceEnvelopes {
     return this.current()?.state ?? NO_TRAINS;
   }
 
-  check(boxes: Float64Array): TrainClearance {
+  peek(): EnvelopeState | null {
+    const kernel = this.sources.kernel();
+    if (!kernel) return NO_ENGINE;
+    const rails = this.sources.rails();
+    const trains = this.sources.trains();
+    if (!rails || trains.length === 0) return NO_TRAINS;
+    const built = this.built;
+    if (
+      built &&
+      built.kernel === kernel &&
+      built.rails === rails &&
+      sameTrains(built.trains, trains)
+    ) {
+      return built.state;
+    }
+    return null;
+  }
+
+  startCheck(boxes: Float64Array, deadlineMs: number): TrainClearance | null {
     const built = this.current();
+    this.checking = null;
     if (!built || built.envelope === null || boxes.length === 0) return CLEAR;
-    return this.explain(built, built.kernel.envelopeCheck(built.envelope, boxes, CLEARANCE_BUDGET));
+    const first = built.kernel.envelopeCheckStart(
+      built.envelope,
+      boxes,
+      CLEARANCE_BUDGET,
+      CHECK_UNITS_PER_CALL,
+    );
+    if (first) return this.explain(built, first);
+    this.checking = built;
+    return this.continueCheck(deadlineMs);
+  }
+
+  continueCheck(deadlineMs: number): TrainClearance | null {
+    const built = this.current();
+    if (!built || built !== this.checking || built.envelope === null) return null;
+    while (performance.now() < deadlineMs) {
+      const verdict = built.kernel.envelopeCheckResume(built.envelope, CHECK_UNITS_PER_CALL);
+      if (verdict) {
+        this.checking = null;
+        return this.explain(built, verdict);
+      }
+    }
+    return null;
+  }
+
+  checkInProgress(): boolean {
+    return this.checking !== null && this.checking === this.built;
   }
 
   outline(stepLdu: number, deadlineMs: number): Float64Array | null {
@@ -242,6 +288,7 @@ export class ClearanceEnvelopes {
 
   private release(): void {
     const built = this.built;
+    this.checking = null;
     if (!built) return;
     if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
     built.kernel.guidewayDrop(built.guideway);

@@ -34,7 +34,9 @@ const UNKNOWN_GUIDEWAY = -50;
 const UNKNOWN_ENVELOPE = -51;
 const BAD_ENVELOPE_STAGING = -52;
 const BAD_SECTION = -53;
-const OUTLINE_PENDING = -54;
+const WORK_PENDING = -54;
+const NO_CHECK = -55;
+const MAX_UNITS = 0xffff_ffff;
 const ROUTE_WORDS = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS = 5;
 const SEGMENT_FLOATS = 3;
@@ -90,6 +92,7 @@ export interface LayoutExports {
   readonly brr_layout_envelope_new: Call;
   readonly brr_layout_envelope_size: Call;
   readonly brr_layout_envelope_check: Call;
+  readonly brr_layout_envelope_resume: Call;
   readonly brr_layout_envelope_outline: Call;
   readonly brr_layout_envelope_drop: Call;
 }
@@ -134,6 +137,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_new",
   "brr_layout_envelope_size",
   "brr_layout_envelope_check",
+  "brr_layout_envelope_resume",
   "brr_layout_envelope_outline",
   "brr_layout_envelope_drop",
 ];
@@ -759,10 +763,30 @@ export class LayoutKernel {
   }
 
   envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
+    const verdict = this.envelopeCheckStart(handle, boxes, budget, MAX_UNITS);
+    if (!verdict) throw this.failure(WORK_PENDING);
+    return verdict;
+  }
+
+  envelopeCheckStart(
+    handle: number,
+    boxes: Float64Array,
+    budget: number,
+    units: number,
+  ): KernelClearance | null {
     const count = boxCount(boxes);
     this.floatsView(boxes.length).set(boxes);
-    const verdict = this.exports.brr_layout_envelope_check(handle, count, budget);
+    return this.clearanceOf(this.exports.brr_layout_envelope_check(handle, count, budget, units));
+  }
+
+  envelopeCheckResume(handle: number, units: number): KernelClearance | null {
+    return this.clearanceOf(this.exports.brr_layout_envelope_resume(handle, units));
+  }
+
+  private clearanceOf(verdict: number): KernelClearance | null {
     switch (verdict) {
+      case WORK_PENDING:
+        return null;
       case ENVELOPE_CLEAR:
         return CLEAR;
       case ENVELOPE_UNSURE:
@@ -792,7 +816,7 @@ export class LayoutKernel {
 
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null {
     const segments = this.exports.brr_layout_envelope_outline(handle, stepLdu, pairs);
-    if (segments === OUTLINE_PENDING) return null;
+    if (segments === WORK_PENDING) return null;
     if (segments < 0) throw this.failure(segments);
     return new Float64Array(
       this.exports.memory.buffer,
@@ -855,6 +879,10 @@ export class LayoutKernel {
         return new Error("the layout module has no envelope with that handle");
       case BAD_ENVELOPE_STAGING:
         return new RangeError("the layout module could not read the staged guideway or envelope");
+      case WORK_PENDING:
+        return new Error("the layout module had more work left than it was given");
+      case NO_CHECK:
+        return new Error("the layout module has no clearance check under way for that envelope");
       default:
         return new Error(`the layout module answered ${status}`);
     }

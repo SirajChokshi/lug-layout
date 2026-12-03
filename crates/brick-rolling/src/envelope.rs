@@ -4,7 +4,7 @@ use crate::edges::{quad_points, Centreline, Sides};
 use crate::guideway::{reachable, runs_from, Guideway, Run};
 use crate::path::element_length;
 use crate::section::Section;
-use crate::sweep::{Outcome, Sweep, WorldBox};
+use crate::sweep::{Outcome, RangeCheck, Sweep, WorldBox};
 
 const CELL_LDU: f64 = 640.0;
 const TILES_PER_ELEMENT: u32 = 4;
@@ -44,8 +44,25 @@ struct Tile {
 struct Pair {
     run: u32,
     section: u32,
-    coarse: WorldBox,
+    coarse: Option<WorldBox>,
     tiles: Option<Vec<Tile>>,
+}
+
+pub struct Check {
+    boxes: Vec<WorldBox>,
+    bounds: Option<WorldBox>,
+    left: u32,
+    unsure: bool,
+    candidates: Option<Vec<u32>>,
+    at: usize,
+    tile: usize,
+    active: Option<(Vec<WorldBox>, RangeCheck)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Pending,
+    Done(Verdict),
 }
 
 pub struct Outline {
@@ -77,6 +94,7 @@ pub struct Envelope {
     routes: BTreeMap<u32, Centreline>,
     runs: Vec<Run>,
     pairs: Vec<Pair>,
+    prepared: usize,
     grid: BTreeMap<(i64, i64), Vec<u32>>,
 }
 
@@ -124,15 +142,11 @@ impl Envelope {
                     runs_from(guideway, edge, reach, &mut runs);
                     (from, runs.len())
                 });
-                for (run_index, run) in runs.iter().enumerate().take(range.1).skip(range.0) {
-                    let sweep = Sweep::new(&run.window, &sections[section_index]);
-                    let Some(coarse) = sweep.bounds(0.0, run.window.rear_end) else {
-                        continue;
-                    };
+                for run_index in range.0..range.1 {
                     pairs.push(Pair {
                         run: run_index as u32,
                         section: section_index as u32,
-                        coarse,
+                        coarse: None,
                         tiles: None,
                     });
                 }
@@ -145,19 +159,14 @@ impl Envelope {
                 .entry(route)
                 .or_insert_with(|| Centreline::of(&guideway.edges()[edge & !1].elements));
         }
-        let mut grid: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
-        for (index, pair) in pairs.iter().enumerate() {
-            for key in cells(&pair.coarse) {
-                grid.entry(key).or_default().push(index as u32);
-            }
-        }
         Envelope {
             sections,
             origins,
             routes,
             runs,
             pairs,
-            grid,
+            prepared: 0,
+            grid: BTreeMap::new(),
         }
     }
 
@@ -182,7 +191,11 @@ impl Envelope {
             .filter_map(|key| self.grid.get(&key))
             .flatten()
             .copied()
-            .filter(|&pair| self.pairs[pair as usize].coarse.meets(bounds))
+            .filter(|&pair| {
+                self.pairs[pair as usize]
+                    .coarse
+                    .is_some_and(|coarse| coarse.meets(bounds))
+            })
             .collect();
         found.sort_unstable();
         found.dedup();
@@ -213,49 +226,123 @@ impl Envelope {
         self.pairs[pair].tiles.as_deref().unwrap_or(&[])
     }
 
+    fn prepare_next(&mut self) {
+        let index = self.prepared;
+        let Pair { run, section, .. } = self.pairs[index];
+        let window = &self.runs[run as usize].window;
+        let coarse =
+            Sweep::new(window, &self.sections[section as usize]).bounds(0.0, window.rear_end);
+        if let Some(coarse) = coarse {
+            for key in cells(&coarse) {
+                self.grid.entry(key).or_default().push(index as u32);
+            }
+        }
+        self.pairs[index].coarse = coarse;
+        self.prepared += 1;
+    }
+
     pub fn check(&mut self, boxes: &[WorldBox], budget: u32) -> Verdict {
-        let Some(bounds) = hull_of(boxes) else {
-            return Verdict::Clear;
+        let mut check = self.begin_check(boxes, budget);
+        loop {
+            if let Progress::Done(verdict) = self.advance_check(&mut check, usize::MAX) {
+                return verdict;
+            }
+        }
+    }
+
+    pub fn begin_check(&self, boxes: &[WorldBox], budget: u32) -> Check {
+        Check {
+            boxes: boxes.to_vec(),
+            bounds: hull_of(boxes),
+            left: budget,
+            unsure: false,
+            candidates: None,
+            at: 0,
+            tile: 0,
+            active: None,
+        }
+    }
+
+    pub fn advance_check(&mut self, check: &mut Check, units: usize) -> Progress {
+        let mut units = units.max(1);
+        let Some(bounds) = check.bounds else {
+            return Progress::Done(Verdict::Clear);
         };
-        let mut left = budget;
-        let mut unsure = false;
-        for pair in self.candidates(&bounds) {
-            let tiles: Vec<Tile> = self.tiles(pair as usize).to_vec();
+        while self.prepared < self.pairs.len() {
+            if units == 0 {
+                return Progress::Pending;
+            }
+            self.prepare_next();
+            units -= 1;
+        }
+        let candidates = check
+            .candidates
+            .get_or_insert_with(|| self.candidates(&bounds))
+            .clone();
+        while let Some(&pair) = candidates.get(check.at) {
+            if self.pairs[pair as usize].tiles.is_none() {
+                if units == 0 {
+                    return Progress::Pending;
+                }
+                self.tiles(pair as usize);
+                units -= 1;
+            }
             let Pair { run, section, .. } = self.pairs[pair as usize];
             let window = &self.runs[run as usize].window;
             let sweep = Sweep::new(window, &self.sections[section as usize]);
-            for tile in tiles {
-                let Some(tile_bounds) = tile.bounds else {
+            let tiles = self.pairs[pair as usize].tiles.as_deref().unwrap_or(&[]);
+            while let Some(tile) = tiles.get(check.tile) {
+                if check.active.is_none() {
+                    let near: Vec<WorldBox> = match tile.bounds {
+                        Some(tile_bounds) if tile_bounds.meets(&bounds) => check
+                            .boxes
+                            .iter()
+                            .filter(|b| b.meets(&tile_bounds))
+                            .copied()
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    if near.is_empty() {
+                        check.tile += 1;
+                        continue;
+                    }
+                    if units == 0 {
+                        return Progress::Pending;
+                    }
+                    units -= 1;
+                    let range = sweep.begin_range(tile.a, tile.b, &near);
+                    check.active = Some((near, range));
+                }
+                let Some((near, range)) = check.active.as_mut() else {
                     continue;
                 };
-                if !tile_bounds.meets(&bounds) {
-                    continue;
-                }
-                let near: Vec<WorldBox> = boxes
-                    .iter()
-                    .filter(|b| b.meets(&tile_bounds))
-                    .copied()
-                    .collect();
-                match sweep.check_range(tile.a, tile.b, &near, &mut left) {
+                let Some(outcome) = sweep.advance_range(range, near, &mut check.left, &mut units)
+                else {
+                    return Progress::Pending;
+                };
+                check.active = None;
+                check.tile += 1;
+                match outcome {
                     Outcome::Clear => {}
-                    Outcome::Unsure => unsure = true,
+                    Outcome::Unsure => check.unsure = true,
                     Outcome::Conflict { s } => {
-                        let run_ref = &self.runs[run as usize];
-                        return Verdict::Conflict(Witness {
+                        return Progress::Done(Verdict::Conflict(Witness {
                             section: self.origins[section as usize],
                             run,
-                            edge: run_ref.edge_at(s),
+                            edge: self.runs[run as usize].edge_at(s),
                             s,
-                        });
+                        }));
                     }
                 }
             }
+            check.at += 1;
+            check.tile = 0;
         }
-        if unsure {
+        Progress::Done(if check.unsure {
             Verdict::Unsure
         } else {
             Verdict::Clear
-        }
+        })
     }
 
     pub fn edges(&self, step_ldu: f64, bin_ldu: f64, out: &mut Vec<f64>) {
