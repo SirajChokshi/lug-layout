@@ -1,10 +1,11 @@
+use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, PluginLoadError, Probes,
     Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -30,6 +31,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) tracks: Tracks,
+    pub(crate) network: Network,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -56,6 +58,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             tracks: Tracks::default(),
+            network: Network::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
