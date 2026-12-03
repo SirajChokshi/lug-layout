@@ -855,7 +855,12 @@ export function SelectionPanel({
             Throw
           </button>
         )}
-        <button type="button" className="selection-delete" {...action("delete")}>
+        <button
+          type="button"
+          className="selection-delete"
+          data-action="delete"
+          {...action("delete")}
+        >
           {primary.kind === "vehicle" ? "Take out" : "Delete"}
         </button>
       </div>
