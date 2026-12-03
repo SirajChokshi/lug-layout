@@ -6,7 +6,7 @@ import {
   type EditorOptions,
   type InputShell,
 } from "@brr/client";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
 import { createElement, useState } from "react";
@@ -95,6 +95,24 @@ describe("dialog focus", () => {
       shiftTabStaysInside: true,
       afterKeyboardOpen: true,
       afterClickOpen: true,
+    });
+  });
+
+  it("gives focus back to a control focused from script right after a click on another control, before that press has settled", async () => {
+    const user = userEvent.setup();
+    render(createElement(Editor));
+    const opener = screen.getByRole("button", { name: "Shortcuts" });
+    const clicked = screen.getByRole("button", { name: "Play" });
+    fireEvent.pointerDown(clicked);
+    fireEvent.pointerUp(clicked);
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const opened = screen.queryByRole("dialog", { name: "Keyboard shortcuts" }) !== null;
+    await user.keyboard("{Enter}");
+
+    expect({ opened, focusBack: document.activeElement === opener }).toEqual({
+      opened: true,
+      focusBack: true,
     });
   });
 });
