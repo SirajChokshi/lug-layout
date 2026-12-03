@@ -157,24 +157,36 @@ export class ConnectionSolver {
   private readonly pose = new CandidatePose();
   private readonly wholeProposal = new ProposalProgress();
   private readonly withdrawal = new Withdrawal();
+  private placedRevision = 0;
 
   constructor(private readonly finders: ReadonlyArray<MateFinder>) {
     if (finders.length === 0) throw new RangeError("a connection solver needs at least one finder");
   }
 
+  get revision(): number {
+    return this.placedRevision;
+  }
+
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     this.reinsertWithdrawn();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     this.reinsertWithdrawn();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.remove(model, pose, owner);
+  }
+
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    for (let f = 0; f < this.finders.length; f++) this.finders[f]?.pinModels(models);
   }
 
   clear(): void {
     this.withdrawal.take();
     this.withdrawal.releaseModels();
+    this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.clear();
   }
 
@@ -182,12 +194,14 @@ export class ConnectionSolver {
     const withdrawal = this.withdrawal;
     if (withdrawal.owed && withdrawal.holds(placements)) {
       withdrawal.owed = false;
+      this.placedRevision++;
       for (let f = 0; f < this.finders.length; f++) this.finders[f]?.placedChanged();
     } else {
       if (withdrawal.count > 0 && !withdrawal.owed) {
         throw new Error("connectors are already withdrawn");
       }
       this.reinsertWithdrawn();
+      this.placedRevision++;
       for (let k = 0; k < placements.length; k++) {
         const entry = placements[k];
         if (!entry) continue;
@@ -211,6 +225,7 @@ export class ConnectionSolver {
   private reinsertOwed(): void {
     const withdrawal = this.withdrawal;
     const count = withdrawal.take();
+    this.placedRevision++;
     for (let k = 0; k < count; k++) {
       const model = withdrawal.modelAt(k);
       if (!model) continue;
@@ -290,7 +305,7 @@ export class ConnectionSolver {
     this.mates(model, pose, out, false);
   }
 
-  partneredMates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
+  partMates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.reinsertWithdrawn();
     this.mates(model, pose, out, true);
   }
@@ -305,7 +320,7 @@ export class ConnectionSolver {
     this.reinsertWithdrawn();
     for (let f = 0; f < this.finders.length; f++) {
       const finder = this.finders[f];
-      if (!finder?.namesPartners) continue;
+      if (!finder?.namesPartnerParts) continue;
       if (finder.joinsPart(model, pose, instance, partner, partnerInstance)) return true;
     }
     return false;
@@ -315,12 +330,12 @@ export class ConnectionSolver {
     model: ModelConnectors,
     pose: LatticePose,
     out: MateReport,
-    partneredOnly: boolean,
+    partsNamedOnly: boolean,
   ): void {
     out.clear();
     for (let f = 0; f < this.finders.length; f++) {
       const finder = this.finders[f];
-      if (!finder || (partneredOnly && !finder.namesPartners)) continue;
+      if (!finder || (partsNamedOnly && !finder.namesPartnerParts)) continue;
       const from = out.count;
       finder.mates(model, pose, out);
       out.assignFamily(from, f);
