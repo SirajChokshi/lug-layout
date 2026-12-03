@@ -4,7 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
 import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
-import { readGzipCsv } from "./csv.ts";
+import { readGzipCsv, type CsvRecord } from "./csv.ts";
 import { readTarGz } from "./tar.ts";
 import type { CatalogSourceUse, CrosswalkSourcePin } from "@brr/schema/bundle";
 import type {
@@ -19,6 +19,8 @@ const LDCONFIG = "LDConfig.ldr";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
 const INVENTORY_SOURCE = "rebrickable-inventories";
 const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
+const ELEMENTS_FILE = "elements.csv.gz";
+const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
@@ -59,6 +61,21 @@ export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSou
 
 export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
+}
+
+export async function readElementsAndRelationships(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<{
+  readonly elements: ReadonlyArray<CsvRecord>;
+  readonly relationships: ReadonlyArray<CsvRecord>;
+}> {
+  const [elements, relationships] = await Promise.all(
+    [ELEMENTS_FILE, PART_RELATIONSHIPS_FILE].map((file) =>
+      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+    ),
+  );
+  return { elements: elements ?? [], relationships: relationships ?? [] };
 }
 
 export async function readSetCatalog(

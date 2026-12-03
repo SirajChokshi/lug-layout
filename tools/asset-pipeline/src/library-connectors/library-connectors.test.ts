@@ -144,6 +144,58 @@ it("publishes each part's records under their content addresses, whatever licenc
   }
 });
 
+it("assembles a byte-identical index whatever locale the pipeline runs in", async () => {
+  const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
+  directories.push(build);
+  const listing = ["ldraw:3hx", "ldraw:3chx", "ldraw:3cz"].map((part) => ({
+    part,
+    path: `parts/${part.slice("ldraw:".length)}.dat`,
+    license: PART_LICENSE,
+    connectivity: null,
+    connectors: null,
+  }));
+  await writeFile(
+    join(build, "parts-0-of-1.jsonl"),
+    listing.map((line) => JSON.stringify(line)).join("\n"),
+  );
+  const assembleScript = [
+    `const { assembleLibraryConnectors } = await import("./src/library-connectors/assemble.ts");`,
+    `const pin = await assembleLibraryConnectors(JSON.parse(process.env.BRR_ASSEMBLE));`,
+    `process.stdout.write(pin.index.sha256);`,
+  ].join("\n");
+  const indexHashIn = async (locale: string): Promise<string> => {
+    const out = await mkdtemp(join(tmpdir(), "brr-library-out-"));
+    directories.push(out);
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "--eval", assembleScript],
+      {
+        cwd: toolRoot,
+        env: {
+          ...process.env,
+          LANG: locale,
+          LC_ALL: locale,
+          BRR_ASSEMBLE: JSON.stringify({
+            build,
+            out,
+            ldraw,
+            shadow,
+            sectionVocabulary: VOCABULARY,
+          }),
+        },
+      },
+    );
+    return stdout;
+  };
+
+  const english = await indexHashIn("C.UTF-8");
+  const czech = await indexHashIn("cs_CZ.UTF-8");
+
+  expect(english).toMatch(/^[0-9a-f]{64}$/u);
+  expect(czech).toBe(english);
+});
+
 class RecordingStore implements ObjectStore {
   readonly types = new Map<string, string | undefined>();
 
