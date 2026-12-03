@@ -1,5 +1,10 @@
 import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
-import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
+import {
+  catalogItemOf,
+  catalogKind,
+  catalogView,
+  type CatalogKind,
+} from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
@@ -24,6 +29,7 @@ export interface CommandResult {
 export interface ItemResult {
   readonly kind: "item";
   readonly item: CatalogItemView;
+  readonly catalogKind: CatalogKind;
   readonly recent: boolean;
 }
 
@@ -36,6 +42,7 @@ export interface PartResult {
 export interface PlacedResult {
   readonly kind: "placed";
   readonly item: CatalogItemView;
+  readonly catalogKind: CatalogKind;
   readonly key: PlacementKey;
   readonly label: string;
 }
@@ -136,10 +143,15 @@ function itemsInHitOrder(
   return preferred ? [preferred, ...items.filter((item) => item !== preferred)] : items;
 }
 
+function itemResult(item: CatalogItemView, recent: boolean): ItemResult {
+  return { kind: "item", item, catalogKind: catalogKind(item), recent };
+}
+
 function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
   return {
     kind: "placed",
     item,
+    catalogKind: catalogKind(item),
     key: copy.key,
     label: placementLabel(LABEL_AT, item.label, copy.x, copy.z),
   };
@@ -148,7 +160,7 @@ function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
 function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   const recent = sources.recent.flatMap((id): ItemResult[] => {
     const item = catalogView(sources.catalog, id);
-    return item ? [{ kind: "item", item, recent: true }] : [];
+    return item ? [itemResult(item, true)] : [];
   });
   const commands = LISTED.map((spec): CommandResult => ({
     kind: "command",
@@ -176,7 +188,7 @@ function serverItems(
   return workerHits.flatMap((hit): ItemResult[] => {
     const item = byId.get(hit.id);
     if (item === undefined || shown.has(item.id) || !index.admits(item.id, query)) return [];
-    return [{ kind: "item", item, recent: recent.includes(catalogItemOf(item)) }];
+    return [itemResult(item, recent.includes(catalogItemOf(item)))];
   });
 }
 
@@ -217,7 +229,7 @@ export function searchPalette(
       matched.set(catalogItemOf(item), { item, score, fuzzy });
       if (partOf.has(catalogItemOf(item))) return;
       scored.push({
-        result: { kind: "item", item, recent },
+        result: itemResult(item, recent),
         score: recent ? score + RECENT_BONUS : score,
         order: scored.length,
         fuzzy,

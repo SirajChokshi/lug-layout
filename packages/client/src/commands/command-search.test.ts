@@ -167,6 +167,22 @@ function name(result: PaletteResult | undefined): string {
   }
 }
 
+function kindOf(result: PaletteResult): string {
+  switch (result.kind) {
+    case "item":
+    case "placed":
+      return result.catalogKind;
+    case "part":
+      return "part";
+    case "command":
+      return "command";
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
+}
+
 function copyOf(item: string, slot: number, x: number, z: number): PlacedCopy {
   return { item, key: { chunkKey: 0, slot }, x, z };
 }
@@ -280,7 +296,7 @@ describe("palette search", () => {
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
   });
 
-  it("lists a picked library part once, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant or, when the parts library lists the part, for the picked file", () => {
+  it("lists a picked library part once, as a part, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant or, when the parts library lists the part, for the picked file", () => {
     const tree: CatalogItemView = {
       ...baseplate("3470", 4, 2, "Green", "#00852B"),
       id: "import:tree",
@@ -311,7 +327,7 @@ describe("palette search", () => {
       readonly hits: ReadonlyArray<LibraryPartHit>;
     }) =>
       searchPalette("tree", { ...sources, library })
-        .map(name)
+        .map((result) => `${name(result)} (${kindOf(result)})`)
         .filter((found) => found.includes("tree") || found.includes("3470"));
 
     expect({
@@ -319,14 +335,14 @@ describe("palette search", () => {
       inTheLibrary: treeRows({ query: "tree", hits: [TREE] }),
     }).toEqual({
       picked: [
-        "import:tree",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0",
+        "import:tree (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
       ],
       inTheLibrary: [
-        "part:3470",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0",
-        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0",
+        "part:3470 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
       ],
     });
   });

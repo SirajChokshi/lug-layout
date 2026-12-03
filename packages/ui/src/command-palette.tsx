@@ -15,6 +15,8 @@ import {
   type IEditorCamera,
   type ITrainPlay,
   type PaletteResult,
+  type CatalogKind,
+  type ItemResult,
   type PlacedResult,
   type ShellCommandId,
 } from "@brr/client";
@@ -38,17 +40,19 @@ interface CommandPaletteProps {
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-const KIND_LABELS: Readonly<Record<CatalogItemView["kind"], string>> = {
+const KIND_LABELS: Readonly<Record<CatalogKind, string>> = {
   baseplate: "Baseplate",
   "road-plate": "Road",
   model: "Set",
+  part: "Part",
   track: "Track",
 };
 
-const KIND_ICONS: Readonly<Record<CatalogItemView["kind"], IconName>> = {
+const KIND_ICONS: Readonly<Record<CatalogKind, IconName>> = {
   baseplate: "baseplate",
   "road-plate": "road",
   model: "set",
+  part: "part",
   track: "track-straight",
 };
 
@@ -104,16 +108,17 @@ function PartRow({ hit, recent }: { readonly hit: LibraryPartHit; readonly recen
   );
 }
 
-function ItemMeta({ item }: { readonly item: CatalogItemView }) {
+function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kind: CatalogKind }) {
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
+      {KIND_LABELS[kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
     </span>
   );
 }
 
-function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly recent: boolean }) {
+function ItemRow({ result }: { readonly result: ItemResult }) {
+  const { item, catalogKind, recent } = result;
   return (
     <>
       <span
@@ -121,11 +126,11 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
         style={item.color ? { background: item.color.rgb } : undefined}
         aria-hidden="true"
       >
-        {item.color ? null : <Icon name={KIND_ICONS[item.kind]} />}
+        {item.color ? null : <Icon name={KIND_ICONS[catalogKind]} />}
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
-        <ItemMeta item={item} />
+        <ItemMeta item={item} kind={catalogKind} />
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
     </>
@@ -140,7 +145,7 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
       </span>
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(result.label)}</span>
-        <ItemMeta item={result.item} />
+        <ItemMeta item={result.item} kind={result.catalogKind} />
       </span>
       <span className="cmdk-result-side" />
     </>
@@ -156,7 +161,7 @@ function ResultRow({
 }) {
   switch (result.kind) {
     case "item":
-      return <ItemRow item={result.item} recent={result.recent} />;
+      return <ItemRow result={result} />;
     case "part":
       return <PartRow hit={result.hit} recent={result.recent} />;
     case "placed":
