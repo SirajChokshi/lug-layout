@@ -318,7 +318,6 @@ it("counts the files a builder's import fetches from its first request, the libr
     {
       kind: "import",
       ticket: 1,
-      compilerUrl: new URL(context.compilerPath, base).href,
       bundleBaseUrl: base,
       connectorIndexes: context.connectorIndexes,
       connectorVocabulary: context.sectionVocabulary.sha256,
