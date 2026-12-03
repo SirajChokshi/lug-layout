@@ -46,6 +46,21 @@ export type TrackBlockView =
   | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
   | { readonly kind: "locked"; readonly layer: string };
 
+export interface PieceCount {
+  readonly kind: PieceKind;
+  readonly count: number;
+}
+
+export interface NamedPieceCount extends PieceCount {
+  readonly part: string;
+}
+
+export interface SmartPieces {
+  readonly inserted: ReadonlyArray<NamedPieceCount>;
+  readonly leads: ReadonlyArray<PieceCount>;
+  readonly lifted: ReadonlyArray<PieceCount>;
+}
+
 export function trackBlockText(block: TrackBlockView): string {
   switch (block.kind) {
     case "track":
@@ -63,21 +78,6 @@ export function trackBlockText(block: TrackBlockView): string {
       throw new Error(`unhandled block ${String(unhandled)}`);
     }
   }
-}
-
-export interface PieceCount {
-  readonly kind: PieceKind;
-  readonly count: number;
-}
-
-export interface NamedPieceCount extends PieceCount {
-  readonly part: string;
-}
-
-export interface SmartPieces {
-  readonly inserted: ReadonlyArray<NamedPieceCount>;
-  readonly leads: ReadonlyArray<PieceCount>;
-  readonly lifted: ReadonlyArray<PieceCount>;
 }
 
 export interface TrackDragView {

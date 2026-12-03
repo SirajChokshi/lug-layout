@@ -15,7 +15,7 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { GHOST_PART_LIFTED, INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -37,6 +37,7 @@ import {
   drawCorpusStroke,
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
+import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
 import type { PieceCount } from "./track-drag.ts";
 import { TrackDrawing, type PreviewGhost } from "./track-drawing.ts";
