@@ -117,6 +117,7 @@ struct Holder {
 pub struct HeldTrack {
     ends: Box<[HeldEnd]>,
     turned: [Box<[Pose16]>; 4],
+    crowded: Box<[bool]>,
 }
 
 impl HeldTrack {
@@ -127,9 +128,21 @@ impl HeldTrack {
                 .map(|end| compose_pose16(&frame, &end.pose))
                 .collect()
         });
+        let crowded = ends
+            .iter()
+            .enumerate()
+            .map(|(e, end)| {
+                ends.iter().enumerate().any(|(other, at)| {
+                    other != e
+                        && at.y_plates == end.y_plates
+                        && at.pose.position == end.pose.position
+                })
+            })
+            .collect();
         HeldTrack {
             ends: ends.into(),
             turned,
+            crowded,
         }
     }
 
@@ -363,6 +376,9 @@ impl TrackNetwork {
             let turn = window.pose.turn.then(QuarterTurn::ALL[usize::from(t % 4)]);
             let turned = &held.turned[usize::from(turn.index())];
             for (end, at) in turned.iter().enumerate() {
+                if held.crowded[end] {
+                    continue;
+                }
                 let facing = heading_index(at.heading + HALF_TURN);
                 for &slot in &self.by_heading[usize::from(facing)] {
                     probes.slots_scanned += 1;
@@ -461,6 +477,9 @@ impl TrackNetwork {
         pose: LatticePose,
         except: Option<u32>,
     ) -> Option<u32> {
+        if held.crowded[end] {
+            return None;
+        }
         let key = held.placed(end, pose)?;
         if self.point_live(&key, except) != 1 {
             return None;
@@ -673,6 +692,45 @@ mod tests {
                 end: 0
             })
         );
+    }
+
+    #[test]
+    fn a_held_model_whose_own_ends_crowd_a_point_joins_nothing_there() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        let next = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        let single = held_from(&next);
+        let doubled = held_from(&[next.as_slice(), next.as_slice()].concat());
+        let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        let window = Window {
+            pose: at,
+            cells: 40,
+            turns: 1,
+        };
+        let mut single_proposals = Vec::new();
+        let mut doubled_proposals = Vec::new();
+        network.propose(
+            &single,
+            window,
+            None,
+            &mut single_proposals,
+            &mut NetworkProbes::default(),
+        );
+        network.propose(
+            &doubled,
+            window,
+            None,
+            &mut doubled_proposals,
+            &mut NetworkProbes::default(),
+        );
+
+        assert_eq!(network.count(&single, at, None), 1);
+        assert_eq!(network.count(&doubled, at, None), 0);
+        assert!(single_proposals.contains(&at));
+        assert!(doubled_proposals.is_empty());
     }
 
     #[test]
