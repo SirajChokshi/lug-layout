@@ -1,10 +1,15 @@
 import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseShellMode } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
-const JOINED_MARKER_RGB = [0x1f, 0xbf, 0x4a] as const;
-const MARKER_TOLERANCE = 10;
+const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
+const SELECTION_TOLERANCE = 10;
+const LOOP_MIDDLE = { x: 800, y: 470 } as const;
+const BASEPLATE = "ldraw:3811@2";
+const RUN_FROM = { x: -200, z: -200 } as const;
+const RUN_TO = { x: 200, z: -200 } as const;
+const BASEPLATE_CLEAR_OF_RUN = { x: 160, z: 160 } as const;
 const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
@@ -69,17 +74,24 @@ interface PictureFile {
 interface PictureLook {
   readonly widthPx: number;
   readonly heightPx: number;
-  readonly markerPixels: number;
+  readonly selectionPixels: number;
 }
 
-async function openMainStreet(page: Page): Promise<void> {
+async function openTrainLoop(page: Page): Promise<void> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
-  await page.locator('.welcome [data-starter="main-street"]').click();
+  await page.locator('.welcome [data-starter="train-loop"]').click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
+}
+
+async function selectInLoop(page: Page): Promise<string | null> {
+  const editor = page.locator(".editor");
+  await page.locator("canvas.scene").click({ position: LOOP_MIDDLE });
+  await expect(editor).not.toHaveAttribute("data-selection-count", "0");
+  return editor.getAttribute("data-selection-count");
 }
 
 async function settled(page: Page): Promise<void> {
@@ -96,7 +108,7 @@ async function resting(page: Page, camera: Locator): Promise<boolean> {
 
 function lookAt(page: Page, png: Buffer): Promise<PictureLook> {
   return page.evaluate(
-    async ({ base64, marker, tolerance }) => {
+    async ({ base64, selection, tolerance }) => {
       const image = new Image();
       image.src = `data:image/png;base64,${base64}`;
       await image.decode();
@@ -105,17 +117,17 @@ function lookAt(page: Page, png: Buffer): Promise<PictureLook> {
       if (!context) throw new Error("no 2D canvas to read the picture with");
       context.drawImage(image, 0, 0);
       const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-      let markerPixels = 0;
+      let selectionPixels = 0;
       for (let i = 0; i < data.length; i += 4) {
         const near =
-          Math.abs((data[i] ?? 0) - marker[0]) <= tolerance &&
-          Math.abs((data[i + 1] ?? 0) - marker[1]) <= tolerance &&
-          Math.abs((data[i + 2] ?? 0) - marker[2]) <= tolerance;
-        if (near) markerPixels++;
+          Math.abs((data[i] ?? 0) - selection[0]) <= tolerance &&
+          Math.abs((data[i + 1] ?? 0) - selection[1]) <= tolerance &&
+          Math.abs((data[i + 2] ?? 0) - selection[2]) <= tolerance;
+        if (near) selectionPixels++;
       }
-      return { widthPx: canvas.width, heightPx: canvas.height, markerPixels };
+      return { widthPx: canvas.width, heightPx: canvas.height, selectionPixels };
     },
-    { base64: png.toString("base64"), marker: JOINED_MARKER_RGB, tolerance: MARKER_TOLERANCE },
+    { base64: png.toString("base64"), selection: SELECTION_RGB, tolerance: SELECTION_TOLERANCE },
   );
 }
 
@@ -137,11 +149,15 @@ async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: numb
 test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back", async ({
   page,
 }) => {
-  await openMainStreet(page);
+  const built = await EditorPage.open(page);
+  await built.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await built.choose(TRACK_ITEM);
+  await built.dragTrack(RUN_FROM, RUN_TO);
+  await built.escape();
+  expect(await built.select(BASEPLATE_CLEAR_OF_RUN)).toBe(BASEPLATE);
+  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeVisible();
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
-  await page.locator("canvas.scene").click({ position: { x: 800, y: 470 } });
-  await expect(editor).not.toHaveAttribute("data-selection-count", "0");
   const selected = await editor.getAttribute("data-selection-count");
   const placements = await page.locator("#edit-state").getAttribute("data-placements");
   await settled(page);
@@ -168,12 +184,12 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   for (const panel of PANELS) await expect(page.locator(panel)).toBeVisible();
   await expect(page.locator(".showcase-bar")).toBeHidden();
 
-  expect(editingLook.markerPixels).toBeGreaterThan(0);
-  expect({ ...showcase, markerPixels: showcaseLook.markerPixels }).toEqual({
+  expect(editingLook.selectionPixels).toBeGreaterThan(0);
+  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels }).toEqual({
     camera: view,
     placements,
     mode: "select",
-    markerPixels: 0,
+    selectionPixels: 0,
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
 });
@@ -181,7 +197,8 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
 test("Save picture saves the 3D view and the 2D plan at the canvas size, named after the world, with none of the editor's overlays, and twice the size on request", async ({
   page,
 }) => {
-  await openMainStreet(page);
+  await openTrainLoop(page);
+  await selectInLoop(page);
   const menu = page.locator(".world-menu");
   await menu.locator("> summary").click();
   const canvas = await canvasSize(page);
@@ -199,17 +216,19 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
   const planView = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
   const plan = await savedPicture(page, '.world-menu [data-action="save-picture-2x"]');
 
-  expect([orbitView.markerPixels, planView.markerPixels].every((count) => count > 0)).toBe(true);
+  expect([orbitView.selectionPixels, planView.selectionPixels].every((count) => count > 0)).toBe(
+    true,
+  );
   expect([
     { name: orbit.name, ...(await lookAt(page, orbit.bytes)) },
     { name: plan.name, ...(await lookAt(page, plan.bytes)) },
   ]).toEqual([
-    { name: "Main-street.3d.png", ...canvas, markerPixels: 0 },
+    { name: "Train-loop.3d.png", ...canvas, selectionPixels: 0 },
     {
-      name: "Main-street.plan.2x.png",
+      name: "Train-loop.plan.2x.png",
       widthPx: canvas.widthPx * 2,
       heightPx: canvas.heightPx * 2,
-      markerPixels: 0,
+      selectionPixels: 0,
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
@@ -218,11 +237,8 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
 test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({
   page,
 }) => {
-  await page.goto("/?api=webgl2&state=1");
+  await openTrainLoop(page);
   const editor = page.locator(".editor");
-  await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
-  await page.locator('.welcome [data-starter="station-stop"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await chooseShellMode(page, "play");
   const cab = page.locator("section.play-panel");
   await cab.locator('[data-action="play"]').click();
@@ -242,7 +258,7 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
   await settled(page);
 
   expect({ pictures, showcase: await editor.getAttribute("data-showcase") }).toEqual({
-    pictures: ["Station-stop.3d.png"],
+    pictures: ["Train-loop.3d.png"],
     showcase: "on",
   });
 });
@@ -253,7 +269,7 @@ test.describe("on a touchscreen", () => {
   test("the showcase view turns a finger drag into an orbit and a two-finger spread into a zoom, and a tap selects nothing", async ({
     page,
   }) => {
-    await openMainStreet(page);
+    await openTrainLoop(page);
     const editor = page.locator(".editor");
     const camera = page.locator("#camera-state");
     const canvas = page.locator("canvas.scene");

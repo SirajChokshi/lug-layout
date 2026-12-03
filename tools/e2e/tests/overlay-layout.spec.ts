@@ -372,10 +372,10 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
-    test("the showcase view leaves only its own bar and the status bar over the layout, apart and on screen, in Build and while the Station stop train runs", async ({
+    test("the showcase view leaves only its own bar and the status bar over the layout, apart and on screen, in Build and while the train loop's train runs", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "train-loop");
       const editor = page.locator(".editor");
       await page.locator('.view-controls [data-action="toggle-showcase"]').click();
       await expect(editor).toHaveAttribute("data-showcase", "on");
