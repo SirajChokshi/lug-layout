@@ -14,6 +14,7 @@ import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
+import type { IAssemblyPlacer } from "./catalog/assembly-placer.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
 import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -122,6 +123,9 @@ export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
   Symbol.for("brr.client.OmrSetSearch");
 export const OMR_SET_PLACER: ServiceIdentifier<IOmrSetPlacer> =
   Symbol.for("brr.client.OmrSetPlacer");
+export const ASSEMBLY_PLACER: ServiceIdentifier<IAssemblyPlacer> = Symbol.for(
+  "brr.client.AssemblyPlacer",
+);
 export const PALETTE_DRAG: ServiceIdentifier<IPaletteDrag> = Symbol.for("brr.client.PaletteDrag");
 export const PALETTE_PREFETCH: ServiceIdentifier<IPalettePrefetch> = Symbol.for(
   "brr.client.PalettePrefetch",

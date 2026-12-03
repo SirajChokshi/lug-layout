@@ -36,6 +36,8 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogRow } from "./catalog-results.ts";
+import { catalogItemOf } from "./catalog-listing.ts";
+import type { SetAssemblyView } from "./set-assemblies.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -47,6 +49,7 @@ import {
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
+  ASSEMBLY_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -286,6 +289,7 @@ function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
     case "set":
       return row.set.theme;
     case "part":
+    case "assembly":
       return undefined;
     default: {
       const unhandled: never = row;
@@ -302,6 +306,8 @@ function titleOf(row: CatalogRow | undefined): string {
       return row.row.entry.title;
     case "set":
       return row.set.name;
+    case "assembly":
+      return row.assembly.title;
     default:
       return "";
   }
@@ -1011,7 +1017,11 @@ describe("parts library", () => {
         lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
-          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+          hits.length +
+            unplaceable.length +
+            (library?.total ?? 0) +
+            (omrSets?.total ?? 0) +
+            ranked.filter((row) => row.kind === "assembly").length,
       };
     };
     const results = [];
@@ -1019,7 +1029,8 @@ describe("parts library", () => {
       const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
       results.push({
         query,
-        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        placeableFirst:
+          first?.kind === "part" || first?.kind === "item" || first?.kind === "assembly",
         namesIt: titleOf(first)
           .toLowerCase()
           .split(/[^a-z0-9]+/u)
@@ -1224,6 +1235,50 @@ describe("parts library", () => {
         color: RED,
         reason: `model import failed: ${WORKER_UNREACHABLE}`,
       },
+    });
+  }, 120_000);
+});
+
+describe("assemblies from a set", () => {
+  it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and places one from the set's own pinned file opened at that sub-model, listed as that assembly and not under Your models", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const [first] = found;
+    if (first === undefined) throw new Error("no assembly of 2150-1 matched");
+    const setFile = await readFile(new URL("2150-1.mpd", PINNED_OMR));
+    vi.stubGlobal("fetch", async (url: string) =>
+      url === first.file.url ? new Response(setFile) : new Response(null, { status: 404 }),
+    );
+
+    const placed = await container.get(ASSEMBLY_PLACER).place(first);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === first.item);
+
+    expect({
+      titles: found.map((assembly) => assembly.title).toSorted(),
+      sets: [...new Set(found.map((assembly) => assembly.setLabel))],
+      placed,
+      held: heldItem(editor.snapshot())?.item === view?.id,
+      shelf: view?.shelf,
+      label: view?.label,
+      parts: view?.parts,
+    }).toEqual({
+      titles: Array.from({ length: 8 }, (_, n) => `2150 - minifig ${n + 1}`),
+      sets: ["2150-1 Train Station (1996)"],
+      placed: true,
+      held: true,
+      shelf: null,
+      label: "2150 - minifig 1, from 2150-1 Train Station (1996)",
+      parts: first.parts,
     });
   }, 120_000);
 });

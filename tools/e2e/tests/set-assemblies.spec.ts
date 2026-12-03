@@ -1,0 +1,72 @@
+import { Palette } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { expect, test } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
+import { EditorPage, type LatticePoint } from "./editor-page.ts";
+
+const PALETTE_FILE = new URL("../../asset-pipeline/palette.json", import.meta.url);
+const PINNED_OMR = new URL("../../../.cache/omr/", import.meta.url);
+const STATION = "2150-1";
+const MINIFIG = `omr:${STATION}/2150 - minifig 1.ldr`;
+const ORIGIN: LatticePoint = { x: 0, z: 0 };
+const PLATFORM_BRICKS = 1;
+const PLATFORM_PLATES = 1;
+const PLATES_PER_BRICK = 3;
+
+function customPlatform(): string {
+  return [
+    "0 Station platform built for the assembly test: a course of 2 x 4 bricks under a 4 x 8 plate",
+    "0 Name: custom-platform.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 72 -40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 72 40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 72 -40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 72 40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 71 0 -8 0 1 0 0 0 1 0 0 0 1 3035.dat",
+    "",
+  ].join("\n");
+}
+
+async function stationSource(): Promise<{ readonly url: string; readonly bytes: Buffer }> {
+  const palette = decodedOrThrow(
+    decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+    "palette",
+  );
+  const station = palette.models.find((model) => model.name === STATION);
+  if (!station) throw new Error(`the palette pins no ${STATION}`);
+  return { url: station.source, bytes: await readFile(new URL(station.file, PINNED_OMR)) };
+}
+
+test("a set's own minifig, offered as an assembly from the set and found by its title, stands on a custom platform by the studs its feet really have", async ({
+  page,
+}) => {
+  const station = await stationSource();
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.context().route(station.url, (route) => route.fulfill({ body: station.bytes }));
+  await editor.zoom(500);
+  const platformFile = test.info().outputPath("custom-platform.ldr");
+  await writeFile(platformFile, customPlatform());
+  const platform = await editor.importModel(platformFile);
+  expect(platform.status, platform.text).toBe("placeable");
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  const platformBox = (await editor.footprints()).find(
+    (footprint) => footprint.ref === platform.item,
+  )?.box;
+  if (!platformBox) throw new Error("the placed platform has no footprint");
+
+  await editor.searchPalette("minifig");
+  const row = page.locator(`.palette-ranked [data-assembly-item="${MINIFIG}"]`);
+  await expect(row).toContainText("Assembly");
+  await expect(row).toContainText(`from ${STATION} Train Station (1996)`);
+  const minifig = await editor.pickAssembly(MINIFIG);
+  expect(minifig.status, minifig.text).toBe("placeable");
+  const onThePlatform = await editor.screenOfTopFace(platformBox);
+  await page.mouse.click(onThePlatform.sx, onThePlatform.sy);
+  await editor.escape();
+
+  const standing = (await editor.poses()).find((pose) => pose.item === minifig.item);
+  expect(standing?.yPlates).toBe(PLATFORM_BRICKS * PLATES_PER_BRICK + PLATFORM_PLATES);
+  await expect(page.locator(".palette [data-shelf='yours']")).not.toContainText("minifig");
+});

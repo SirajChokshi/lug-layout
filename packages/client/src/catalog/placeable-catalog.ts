@@ -12,7 +12,12 @@ import {
   type PartShapeRecord,
   type PartVehicle,
 } from "@brr/catalog";
-import { ModelAssembly, type AssemblyVehicle, type PlacementTarget } from "@brr/domain";
+import {
+  directAssemblies,
+  ModelAssembly,
+  type AssemblyVehicle,
+  type PlacementTarget,
+} from "@brr/domain";
 import type {
   CompiledSource,
   ImportedTrack,
@@ -71,6 +76,7 @@ import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import type { SetAssemblies, SetFile } from "./set-assemblies.ts";
 import { RequestOrder } from "./request-order.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
 
@@ -106,6 +112,7 @@ export interface CatalogItemView {
   readonly officialSet?: true;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
+  readonly assemblies?: SetAssemblies;
 }
 
 export interface SkippedCatalogModel {
@@ -208,6 +215,7 @@ interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
   readonly theme?: ReadonlyArray<string>;
+  readonly setFile?: SetFile;
 }
 
 interface ResolvedListing {
@@ -228,6 +236,20 @@ type BakedStructure = Pick<
   PartModel,
   "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles"
 >;
+
+function importedAssemblies(
+  file: SetFile,
+  name: string,
+  model: Pick<PartModel, "instanceCount" | "submodels">,
+): SetAssemblies {
+  const { instanceCount, submodels } = model;
+  const assembly = ModelAssembly.of({ name, instanceCount, submodels, vehicles: [] });
+  return { file, listed: directAssemblies(assembly) };
+}
+
+function bundleSetFile(entry: Pick<BundleModelEntry, "source" | "sha256">): SetFile {
+  return { url: entry.source, sha256: entry.sha256, name: entry.source.split("/").at(-1) ?? "" };
+}
 
 function vehicleAssembly(vehicle: PartVehicle): AssemblyVehicle {
   return {
@@ -399,6 +421,9 @@ function lazySlot(
       customParts: 0,
       shelf,
       ...(entry.set?.theme === undefined ? {} : { theme: entry.set.theme }),
+      ...(entry.assemblies === undefined
+        ? {}
+        : { assemblies: { file: bundleSetFile(entry), listed: entry.assemblies } }),
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -855,7 +880,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
         if (pinned === null) return asFile;
-        return { label: omrModelLabel(pinned), officialSet: true, theme: pinned.set.theme };
+        const { model } = pinned;
+        return {
+          label: omrModelLabel(pinned),
+          officialSet: true,
+          theme: pinned.set.theme,
+          setFile: { url: model.url, sha256: model.sha256, name: model.file },
+        };
       },
       () => asFile,
     );
@@ -900,7 +931,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
-    { label, officialSet }: ImportNaming,
+    { label, officialSet, setFile }: ImportNaming,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
@@ -938,6 +969,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
       ...(listing.theme === undefined ? {} : { theme: listing.theme }),
+      ...(setFile === undefined ? {} : { assemblies: importedAssemblies(setFile, listed, model) }),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
@@ -989,6 +1021,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           numbered: null,
           officialSet: false,
           listing: { kind: "generated" },
+        };
+      case "assembly":
+        return {
+          label: facts.label,
+          shortLabel: facts.shortLabel,
+          color: null,
+          numbered: null,
+          officialSet: false,
+          listing: { kind: "assembly", item: facts.item },
         };
       case "variant": {
         const source = this.slots.find((slot) =>
