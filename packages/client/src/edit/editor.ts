@@ -455,6 +455,13 @@ export type GestureView =
       readonly refusal: string | null;
     } & SelectionTally);
 
+export interface PlacedCopy {
+  readonly item: string;
+  readonly key: PlacementKey;
+  readonly x: number;
+  readonly z: number;
+}
+
 export interface ItemUse {
   readonly item: string;
   readonly serial: number;
@@ -790,6 +797,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -4898,6 +4906,17 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     this.select(members);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
+  }
+
+  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy> {
+    const copies: PlacedCopy[] = [];
+    for (const model of this.placed.models()) {
+      const item = model.placeable.id;
+      if (!items.has(item) || !this.selectableModel(model)) continue;
+      const { chunkKey, slot, x, z } = model.handle;
+      copies.push({ item, key: { chunkKey, slot }, x, z });
+    }
+    return copies;
   }
 
   private onShownLockedLayer(member: SelectionMember): boolean {
