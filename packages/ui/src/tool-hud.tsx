@@ -146,18 +146,18 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       className="hotbar-slot"
       data-item={slot.item}
       aria-pressed={pressed}
-      aria-label={`Slot ${keyLabel}: ${slot.label}`}
       title={slot.label}
       disabled={disabled}
       onClick={onPick}
     >
       <span className="hotbar-shape" style={shapeStyle(slot)} />
-      <span className="hotbar-size">
+      <span className="hotbar-size" aria-hidden="true">
         {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
       </span>
+      <span className="visually-hidden">slot</span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );
