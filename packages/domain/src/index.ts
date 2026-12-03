@@ -311,6 +311,19 @@ export {
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
+export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export {
+  MEETING_AXIS,
+  MEETING_FLOATS,
+  MEETING_FROM,
+  MEETING_JOINED,
+  MEETING_LINE,
+  MEETING_TO,
+  NO_MEETINGS,
+  meetingStretches,
+  sameMeetings,
+  type SeamTally,
+} from "./plan/seam-meetings.ts";
 export {
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
@@ -444,6 +457,15 @@ export {
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
 export {
+  realElementsOf,
+  type CheckedElement,
+  type MappedElement,
+  type RealElements,
+  type RealElementsLevel,
+  type UnverifiableElement,
+  type UnverifiableReason,
+} from "./bom/real-elements.ts";
+export {
   brickLinkWantedListXml,
   plainBomCsv,
   rebrickableCsv,
@@ -497,7 +519,17 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating, type MateFreedom } from "./connect/mating.ts";
-export { ModelConnectors, NO_INSTANCE } from "./connect/model-connectors.ts";
+export {
+  ModelConnectors,
+  NO_INSTANCE,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
+} from "./connect/model-connectors.ts";
 export { SideConnectors, type PlanCells } from "./connect/side-connectors.ts";
 export { rotatedAxis } from "./connect/lattice-frame.ts";
 export {
