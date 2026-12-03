@@ -3185,6 +3185,41 @@ describe("a world whose stored copy the browser clears", () => {
     }).toEqual({ kept: { save: "saved", unsaved: false }, stored: 3 });
   }, 240_000);
 
+  it("keeps the placements a world couldn't load when it writes the whole world again after the browser cleared it", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false);
+    const repository = club.container.get(WORLD_REPOSITORY);
+    const archive = await repository.readArchive(club.exported);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) =>
+        placement.ref === "ldraw:3811" ? { ...placement, ref: "ldraw:3811m" } : placement,
+      ),
+    }));
+    expect(
+      await club.editor.importWorld(repository.packArchive({ ...archive.value, shards })),
+    ).toBe(true);
+    const id = club.editor.snapshot().world?.id ?? "";
+    const storedUnknown = async () => {
+      const stored = await repository.read(id);
+      return stored.ok
+        ? stored.value.shards
+            .flatMap((shard) => shard.placements)
+            .filter((placement) => placement.ref === "ldraw:3811m")
+        : [];
+    };
+    const before = await storedUnknown();
+
+    await clearSiteData(factory);
+    await club.editor.keepStoredWorld();
+
+    expect({ before, after: await storedUnknown() }).toEqual({
+      before: [{ ref: "ldraw:3811m", color: 2, x: 0, z: 1280, yPlates: 0, rot: 0 }],
+      after: [{ ref: "ldraw:3811m", color: 2, x: 0, z: 1280, yPlates: 0, rot: 0 }],
+    });
+  }, 240_000);
+
   it("stores the open world again, with the user's own model it places, as soon as the browser closes its copy, so the World panel's Saved is true, a reload finds the world, and the list drops worlds that are gone", async () => {
     const factory = new IDBFactory();
     const club = await clubWorldWithItsModel(factory, true);
