@@ -405,8 +405,8 @@ describe("palette search over the editor's catalog", () => {
     const unpicked = sectionOf(search, "track");
     editor.chooseTrackBrush("rebrickable-theme:66");
     const plastic = sectionOf(search, "track");
-    editor.chooseTrackBrush("rebrickable-theme:234");
-    const twelveVolt = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:235");
+    const fourAndAHalfVolt = sectionOf(search, "track");
     search.setQuery("powered up");
     const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
     search.setQuery("curved");
@@ -434,9 +434,12 @@ describe("palette search over the editor's catalog", () => {
       `${TRACK_PIECE_PREFIX}ldraw:53400`,
       `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
     ]);
-    expect({ rows: twelveVolt.rows, chosen: twelveVolt.track?.chosen?.name }).toEqual({
+    expect({
+      rows: fourAndAHalfVolt.rows,
+      chosen: fourAndAHalfVolt.track?.chosen?.name,
+    }).toEqual({
       rows: [],
-      chosen: "12V",
+      chosen: "4.5V",
     });
     expect(byBrushName).toEqual(
       expect.arrayContaining([
@@ -453,7 +456,7 @@ describe("palette search over the editor's catalog", () => {
     );
     expect(held).toBe("ldraw:74747");
     expect({ chosen: afterPick.track?.chosen?.name, rows: afterPick.rows }).toEqual({
-      chosen: "12V",
+      chosen: "4.5V",
       rows: [],
     });
   }, 120_000);
