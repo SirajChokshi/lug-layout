@@ -42,6 +42,7 @@ import {
   type SeamTally,
   type TableTop,
   type TableType,
+  type UnloadedPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
@@ -132,6 +133,8 @@ export interface IPlanService {
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
   contents(planId: string): PlanContents | null;
+  unloadedCount(planId: string): number;
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -462,6 +465,18 @@ export class PlanService implements IPlanService {
   contents(planId: string): PlanContents | null {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? null : this.evaluation.contents(index);
+  }
+
+  unloadedCount(planId: string): number {
+    return this.evaluation.unloadedCount(this.indexOf(planId));
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
   }
 
   seamTally(planId: string): SeamTally {

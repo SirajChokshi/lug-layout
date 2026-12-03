@@ -53,6 +53,7 @@ import {
 } from "./seam-meetings.ts";
 import { LAYOUT_RULES, SANDBOX_REGION, WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
+import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -119,6 +120,20 @@ function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<A
   return array.length >= length ? array : new Uint8Array(Math.max(length, array.length * 2));
 }
 
+interface RowIssues {
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly written: number;
+}
+
+interface IssueInputs {
+  readonly rows: PlanRows;
+  readonly track: TrackIssueRows;
+  readonly runOf: RunOf;
+  readonly rowWrites: Uint32Array;
+  readonly connections: ConnectionCheck | null;
+  readonly unloaded: ReadonlyArray<UnloadedPoint>;
+}
+
 class RegionState {
   inside: Uint8Array<ArrayBuffer>;
   issues: Uint32Array<ArrayBuffer>;
@@ -142,6 +157,8 @@ class RegionState {
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
+  private rowIssues = new Map<number, RowIssues>();
+  private rowIssuesCtx: PlanRegionContext | null = null;
   private seamsAt = -1;
   private readonly seamIssues: number[] = [];
   private readonly seamRows: number[] = [];
@@ -205,24 +222,34 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(
-    rows: PlanRows,
-    track: TrackIssueRows,
-    runOf: RunOf,
-    connections: ConnectionCheck | null,
-  ): ReadonlyArray<PlanIssue> {
+  issueList(inputs: IssueInputs): ReadonlyArray<PlanIssue> {
+    const { rows, track, runOf, connections } = inputs;
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
     }
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
+    if (this.rowIssuesCtx !== this.ctx) {
+      this.rowIssues = new Map();
+      this.rowIssuesCtx = this.ctx;
+    }
     const issues = [...this.ctx.footprintIssues];
+    for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
+      issues.push(unloadedIssue(point));
+    }
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
     this.seamRows.length = 0;
+    const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
+      if (!dependsOnOtherRows(rows, row)) {
+        const entry = this.issuesOfRow(inputs, row);
+        kept.set(row, entry);
+        for (const rowIssue of entry.issues) issues.push(rowIssue);
+        continue;
+      }
       const before = issues.length;
       placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
@@ -232,6 +259,7 @@ class RegionState {
         this.seamRows.push(row);
       }
     }
+    this.rowIssues = kept;
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
     }
@@ -259,6 +287,23 @@ class RegionState {
     this.staleSeamRows.clear();
     return true;
   }
+
+  private issuesOfRow(inputs: IssueInputs, row: number): RowIssues {
+    const written = inputs.rowWrites[row] ?? 0;
+    const known = this.rowIssues.get(row);
+    if (known?.written === written) return known;
+    const issues: PlanIssue[] = [];
+    placementIssues(this.ctx, placementOf(inputs.rows, row, null, inputs.connections), issues);
+    return { issues, written };
+  }
+}
+
+function dependsOnOtherRows(rows: PlanRows, row: number): boolean {
+  return (
+    rows.segment[row] === TRACK_SEGMENT ||
+    (rows.carried[row] ?? null) !== null ||
+    (rows.facts[row * FACT_STRIDE + FACT_OVERLAP_SEGMENT] ?? -1) >= 0
+  );
 }
 
 function factsOf(rows: PlanRows, row: number): PlacementFacts {
@@ -368,9 +413,11 @@ export class PlanEvaluation {
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
   private sandbox: ReadonlyArray<PlanIssue> = NO_ISSUES;
   private sandboxAt = -1;
+  private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -405,6 +452,7 @@ export class PlanEvaluation {
   issueCount(region: number): number {
     const state = this.state(region);
     return (
+      this.unloadedCount(region) +
       state.ctx.footprintIssues.length +
       state.bomIssueCount() +
       state.rowIssueCount +
@@ -439,7 +487,25 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf, this.connections);
+    return this.state(region).issueList({
+      rows: this.rows,
+      track: this.trackIssues,
+      runOf: this.runOf,
+      rowWrites: this.rowWrites,
+      connections: this.connections,
+      unloaded: this.unloaded,
+    });
+  }
+
+  unloadedCount(region: number): number {
+    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.unloaded.length === 0) return;
+    this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   sandboxIssues(): ReadonlyArray<PlanIssue> {
@@ -835,6 +901,7 @@ export class PlanEvaluation {
     if (capacity === this.capacity) return;
     this.regionsIn = grownUint32(this.regionsIn, capacity);
     this.flagged = grownUint32(this.flagged, capacity);
+    this.rowWrites = grownUint32(this.rowWrites, capacity);
     this.flaggedRows.grow(capacity);
     for (let r = 0; r < this.regions.length; r++) this.regions[r]?.grow(capacity);
     this.capacity = capacity;
@@ -860,6 +927,7 @@ export class PlanEvaluation {
   }
 
   private copyRow(delta: PlanDelta, entry: number, row: number): void {
+    this.noteWritten(row);
     const rows = this.rows;
     rows.write(
       row,
@@ -923,6 +991,7 @@ export class PlanEvaluation {
   }
 
   private removeRow(row: number): void {
+    this.noteWritten(row);
     this.lowClearanceRows.delete(row);
     if (this.rows.boxState[row] === BOX_PLAN_UNREADABLE) {
       this.planUnreadableCount--;
@@ -951,7 +1020,12 @@ export class PlanEvaluation {
     this.endRewrite(row, wasUnreadable);
   }
 
+  private noteWritten(row: number): void {
+    this.rowWrites[row] = (this.rowWrites[row] ?? 0) + 1;
+  }
+
   private beginRewrite(row: number): boolean {
+    this.noteWritten(row);
     const wasUnreadable = this.rows.boxState[row] === BOX_PLAN_UNREADABLE;
     for (let r = 0; r < this.regions.length; r++) {
       this.before[r] = this.regions[r]?.issues[row] ?? 0;

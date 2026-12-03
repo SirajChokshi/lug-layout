@@ -45,3 +45,16 @@ export function crosswalkMaps(
     ),
   };
 }
+
+export function lowestLdrawCodeOfRebrickableColor(
+  claims: Iterable<readonly [ldrawCode: number, rebrickable: number | null]>,
+  knownLdrawCodes: ReadonlySet<number>,
+): ReadonlyMap<number, number> {
+  const chosen = new Map<number, number>();
+  for (const [code, rebrickable] of claims) {
+    if (rebrickable === null || !knownLdrawCodes.has(code)) continue;
+    const held = chosen.get(rebrickable);
+    if (held === undefined || code < held) chosen.set(rebrickable, code);
+  }
+  return chosen;
+}
