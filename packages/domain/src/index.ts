@@ -80,6 +80,7 @@ export {
 } from "./notes/ruler-snap.ts";
 export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
+  DEFAULT_NOTES_LAYER_NAME,
   LayerTable,
   type CreatedLayer,
   type LayerAction,
