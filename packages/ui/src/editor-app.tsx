@@ -37,6 +37,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { CanvasKey } from "./canvas-key.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
@@ -318,6 +319,7 @@ export function EditorApp({
         shellMode={mode}
         onTryAgain={() => editor.retryStart()}
       />
+      <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
