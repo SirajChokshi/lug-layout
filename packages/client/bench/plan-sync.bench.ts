@@ -658,6 +658,7 @@ function planLaid(
         rise: 0,
         layer: 0,
         group: null,
+        color: null,
       };
     }),
   };
@@ -1255,6 +1256,7 @@ function openStraight(straight: number, slot: number): TrackPieceAt {
     rise: 0,
     layer: 0,
     group: null,
+    color: null,
   };
 }
 

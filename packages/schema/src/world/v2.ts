@@ -65,7 +65,18 @@ export const PlacementRecordV2 = v.strictObject(
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;
 
 export const TrackRecordV2 = v.strictObject(
-  { ...TrackRecordV1.entries, ...RecordTags },
+  {
+    ...TrackRecordV1.entries,
+    ...RecordTags,
+    color: v.exactOptional(
+      v.pipe(
+        Count,
+        v.description(
+          "the LDraw colour the piece was laid in, written only when it isn't the colour its part is drawn in",
+        ),
+      ),
+    ),
+  },
   strictMessage,
 );
 export type TrackRecordV2 = v.InferOutput<typeof TrackRecordV2>;

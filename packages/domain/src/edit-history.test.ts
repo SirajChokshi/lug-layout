@@ -87,6 +87,7 @@ function straightAt(index: number, x: bigint): TrackPieceAt {
     rise: 0,
     layer: 0,
     group: null,
+    color: null,
   };
 }
 
@@ -585,6 +586,7 @@ describe("EditHistory", () => {
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     };
     expect(() =>
       history.commit("remove", [{ placement, to: null }], {

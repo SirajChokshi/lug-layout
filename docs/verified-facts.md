@@ -279,6 +279,8 @@ RC, Power Functions and Powered Up trains all run on the same plastic pieces, so
 - **Colours.** A brush's colours are the ones its straight was produced in (every piece's, when it has no straight), with the rule `producedColors` uses for baseplates: a colour counts only when its Rebrickable id and name equal an LDConfig code and name. The straight's `palette.json` display colour comes first, then the rest by code. Each colour lists the brush's pieces produced in it, with their elements.
 - **Third-party sources.** `cli.ts bundle` adds one brush per third-party source in the catalog, named after its vendor, in the colour its parts are drawn in, behind `allowThirdParty` like its pieces.
 
+**In the editor.** Each of a brush's colours is its own choice in the track tool and the library, named with its colour when the brush has more than one ("9V · Dark Bluish Grey", "9V · Dark Grey"), and offering only the brush's pieces made in that colour. A piece is laid in its choice's colour. A v2 track record writes that colour as `color` only when it isn't the colour the piece's part is drawn in, so worlds without such pieces are unchanged; a world whose record names a colour no brush offers for that piece is refused. The parts list counts each piece in its laid colour. The 2D plan's glyphs still draw every laid piece in its part's colour.
+
 The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails when a catalog system is in no brush, a brush names a system the catalog doesn't have or another brush claims, or a brush's piece is made in none of its colours, so a catalog change can't leave a piece out of every brush.
 
 **At the pin (S13, 2026-11-14):**

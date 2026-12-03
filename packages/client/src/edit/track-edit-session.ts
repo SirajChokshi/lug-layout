@@ -32,6 +32,8 @@ import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
+import { colorDisplayName } from "../catalog/palette-index.ts";
+import type { ColorTable } from "../scene/viewer-scene.ts";
 import {
   RAMP_RATES,
   type JoinWithheld,
@@ -47,6 +49,8 @@ import {
   type PreviewGhost,
   type TrackBlueprint,
   type TrackBrushView,
+  systemOfTool,
+  toolKeyOf,
 } from "./track-drawing.ts";
 import type { ExtensionRun, ExtensionTurn, TrackExtendView } from "./track-extension.ts";
 import type { Lever } from "./track-pieces.ts";
@@ -145,6 +149,7 @@ export interface TrackToolView {
 export interface TrackBrushChoice {
   readonly brush: string;
   readonly name: string;
+  readonly label: string;
   readonly aliases: ReadonlyArray<string>;
   readonly color: CatalogColorView | null;
   readonly tool: string | null;
@@ -312,9 +317,10 @@ function blueprintOf(
   id: string,
 ): { readonly blueprint: TrackBlueprint; readonly system: string } | null {
   if (!id.startsWith(TRACK_BLUEPRINT_PREFIX)) return null;
-  const [name = "", ...system] = id.slice(TRACK_BLUEPRINT_PREFIX.length).split(":");
-  const blueprint = track.blueprints(system.join(":")).find((known) => known === name);
-  return blueprint === undefined ? null : { blueprint, system: system.join(":") };
+  const [name = "", ...rest] = id.slice(TRACK_BLUEPRINT_PREFIX.length).split(":");
+  const tool = rest.join(":");
+  const blueprint = track.blueprints(systemOfTool(tool)).find((known) => known === name);
+  return blueprint === undefined ? null : { blueprint, system: tool };
 }
 
 function curveRadiusStuds(curve: KitPart | null): number | null {
@@ -358,12 +364,19 @@ const TRACK_PIECE_GROUP_LABEL = "Track pieces";
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
 const NO_BRUSHES: ReadonlyArray<TrackBrushChoice> = [];
 
-type DrawingBrush = TrackBrushView & { readonly system: string };
+type DrawingBrush = TrackBrushView & { readonly system: string; readonly tool: string };
 
 function drawingBrushes(track: TrackDrawing): ReadonlyArray<DrawingBrush> {
-  return track
-    .brushes()
-    .flatMap((brush) => (brush.system === null ? [] : [{ ...brush, system: brush.system }]));
+  return track.brushes().flatMap((brush) => {
+    const tool = toolKeyOf(brush);
+    return brush.system === null || tool === null ? [] : [{ ...brush, system: brush.system, tool }];
+  });
+}
+
+function brushLabel(brush: TrackBrushView, colors: Pick<ColorTable, "nameOfCode">): string {
+  if (brush.variants < 2 || brush.color === null) return brush.name;
+  const name = colors.nameOfCode(brush.color);
+  return `${brush.name} · ${name === null ? `LDraw colour ${brush.color}` : colorDisplayName(name)}`;
 }
 const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
@@ -442,7 +455,7 @@ function heldBlueprintLabel(
     case "oval":
       return `${label} · ${size} a side · ${extentStuds(track, arrangement)}`;
     case "double-oval": {
-      const crossover = track.blueprint("crossover", 0, hand, system);
+      const crossover = track.blueprint("crossover", 0, hand, systemOfTool(system));
       const apart = crossover ? ` · ${linesApartStuds(crossover)} apart` : "";
       return `${label} · inner ${size} a side${apart} · ${extentStuds(track, arrangement)}`;
     }
@@ -577,7 +590,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return [];
     const remembered = this.brushStore.load();
-    if (remembered !== null && track.brushes().some((brush) => brush.id === remembered)) {
+    if (remembered !== null && track.brushes().some((brush) => brush.key === remembered)) {
       track.useBrush(remembered);
       this.category = remembered;
     }
@@ -620,13 +633,13 @@ export class TrackEditSession implements ITrackEditSession {
   private toolViews(): ReadonlyArray<TrackToolView> {
     const track = this.trackWorld.drawing();
     if (!track) return NO_TOOLS;
-    if (this.tools !== NO_TOOLS && this.toolsFor === track.activeSystem) return this.tools;
-    this.toolsFor = track.activeSystem;
+    if (this.tools !== NO_TOOLS && this.toolsFor === track.activeTool) return this.tools;
+    this.toolsFor = track.activeTool;
     const status = new Map(track.systems().map((system) => [system.system, system.status]));
-    this.tools = drawingBrushes(track).map(({ system }) => ({
-      item: trackToolId(system),
-      status: status.get(system) ?? "unverified",
-      active: system === track.activeSystem,
+    this.tools = drawingBrushes(track).map((brush) => ({
+      item: trackToolId(brush.tool),
+      status: status.get(brush.system) ?? "unverified",
+      active: brush.tool === track.activeTool,
     }));
     return this.tools;
   }
@@ -634,29 +647,33 @@ export class TrackEditSession implements ITrackEditSession {
   private brushViews(): ReadonlyArray<TrackBrushChoice> {
     const track = this.trackWorld.drawing();
     if (!track) return NO_BRUSHES;
-    if (this.brushes !== NO_BRUSHES && this.brushesFor === track.activeSystem) return this.brushes;
-    this.brushesFor = track.activeSystem;
-    const active = track.activeBrush?.id ?? null;
+    if (this.brushes !== NO_BRUSHES && this.brushesFor === track.activeTool) return this.brushes;
+    this.brushesFor = track.activeTool;
+    const active = track.activeBrush?.key ?? null;
     const colors = this.catalog.colors();
-    this.brushes = track.brushes().map((brush) => ({
-      brush: brush.id,
-      name: brush.name,
-      aliases: brush.aliases,
-      color: brush.color === null ? null : colors.bundleColor(brush.color),
-      tool: brush.system === null ? null : trackToolId(brush.system),
-      pieces: brush.pieces.length,
-      active: brush.id === active,
-      thirdPartyVendor: brush.thirdParty?.vendor ?? null,
-    }));
+    this.brushes = track.brushes().map((brush) => {
+      const tool = toolKeyOf(brush);
+      return {
+        brush: brush.key,
+        name: brush.name,
+        label: brushLabel(brush, colors),
+        aliases: brush.aliases,
+        color: brush.color === null ? null : colors.bundleColor(brush.color),
+        tool: tool === null ? null : trackToolId(tool),
+        pieces: brush.pieces.length,
+        active: brush.key === active,
+        thirdPartyVendor: brush.thirdParty?.vendor ?? null,
+      };
+    });
     return this.brushes;
   }
 
-  chooseBrush(id: string): boolean {
+  chooseBrush(key: string): boolean {
     const track = this.trackWorld.drawing();
-    const brush = track?.brushes().find((candidate) => candidate.id === id);
+    const brush = track?.brushes().find((candidate) => candidate.key === key);
     if (!track || !brush) return false;
-    if (brush.system !== null) track.useBrush(id);
-    this.chooseCategory(brush.id);
+    if (brush.system !== null) track.useBrush(key);
+    this.chooseCategory(brush.key);
     return true;
   }
 
@@ -673,9 +690,9 @@ export class TrackEditSession implements ITrackEditSession {
     const tool = trackToolSystem(id);
     if (tool === null && blueprint === null && pieceIndex === null) return false;
     if (tool !== null) {
-      if (!track.useSystem(tool)) return false;
+      if (!track.useTool(tool)) return false;
       const brush = track.activeBrush;
-      if (brush !== null) this.chooseCategory(brush.id);
+      if (brush !== null) this.chooseCategory(brush.key);
     }
     const source: HeldSource | null = blueprint
       ? {
@@ -888,7 +905,7 @@ export class TrackEditSession implements ITrackEditSession {
         kind: "lay",
         lay: {
           change: outcome.change,
-          sample: { item: trackToolId(track.activeSystem), rot: 0, x: latticeX, z: latticeZ },
+          sample: { item: trackToolId(track.activeTool), rot: 0, x: latticeX, z: latticeZ },
           origin: {
             kind: "drag",
             goal: outcome.goal,
@@ -1027,7 +1044,7 @@ export class TrackEditSession implements ITrackEditSession {
       const reason = blockRefusalText(label, block);
       return {
         kind: "refused",
-        refusal: { item: trackToolId(track.activeSystem), x: latticeX, z: latticeZ, reason },
+        refusal: { item: trackToolId(track.activeTool), x: latticeX, z: latticeZ, reason },
       };
     }
     const joinsBefore = track.joinedPairs();
@@ -1096,7 +1113,7 @@ export class TrackEditSession implements ITrackEditSession {
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
-    const item = trackToolId(track.activeSystem);
+    const item = trackToolId(track.activeTool);
     const locked = this.lockedLayerName(piece);
     if (locked !== null) {
       return {
@@ -1327,7 +1344,12 @@ export class TrackEditSession implements ITrackEditSession {
       case "piece":
         return track.arrangementOfPiece(source.catalogIndex);
       case "blueprint":
-        return track.blueprint(source.blueprint, source.size, source.hand, source.system);
+        return track.blueprint(
+          source.blueprint,
+          source.size,
+          source.hand,
+          systemOfTool(source.system),
+        );
       default: {
         const unhandled: never = source;
         throw new Error(`unhandled held source ${String(unhandled)}`);
@@ -1445,16 +1467,18 @@ export class TrackEditSession implements ITrackEditSession {
 
   private trackItem(
     track: TrackDrawing,
-    { id: brush, system, name }: DrawingBrush,
+    brush: DrawingBrush,
     parts: ReadonlyArray<PartShapeAsset>,
   ): CatalogItemView {
+    const { system, tool } = brush;
+    const name = brushLabel(brush, this.catalog.colors());
     const kit = track.systems().find((candidate) => candidate.system === system);
     if (!kit) throw new Error(`brush ${name} draws with ${system}, which has no drawing kit`);
     const { straight, curve } = kit;
     const part = parts[straight.partIndex];
     const radius = curveRadiusStuds(curve);
     const label = `Track: ${name} straights${radius === null ? "" : ` and R${radius} curves`}`;
-    const id = trackToolId(system);
+    const id = trackToolId(tool);
     return {
       id,
       label,
@@ -1475,7 +1499,7 @@ export class TrackEditSession implements ITrackEditSession {
       listedUnder: null,
       customParts: 0,
       shelf: null,
-      trackBrush: brush,
+      trackBrushes: [brush.key],
     };
   }
 
@@ -1486,8 +1510,8 @@ export class TrackEditSession implements ITrackEditSession {
     return track.pieceSet.palette().map((catalogIndex) => {
       const kit = track.pieceByIndex(catalogIndex);
       const part = parts[kit.partIndex];
-      const brush = track.brushOf(catalogIndex);
-      const drawsWith = brush?.system ?? null;
+      const brushes = track.brushes().filter((brush) => brush.pieces.includes(catalogIndex));
+      const drawsWith = brushes.map(toolKeyOf).find((tool) => tool !== null) ?? null;
       return {
         id: `${TRACK_PIECE_PREFIX}${kit.piece.id}`,
         label: track.pieceSet.label(catalogIndex),
@@ -1510,7 +1534,7 @@ export class TrackEditSession implements ITrackEditSession {
         shelf: null,
         ...(kit.piece.thirdParty ? { thirdPartyVendor: kit.piece.thirdParty.vendor } : {}),
         ...(kit.piece.status === "unverified" ? { unverified: true as const } : {}),
-        ...(brush ? { trackBrush: brush.id } : {}),
+        ...(brushes.length > 0 ? { trackBrushes: brushes.map((brush) => brush.key) } : {}),
       };
     });
   }
@@ -1519,11 +1543,11 @@ export class TrackEditSession implements ITrackEditSession {
     track: TrackDrawing,
     tool: CatalogItemView,
   ): ReadonlyArray<CatalogItemView> {
-    const first = drawingBrushes(track)[0]?.system;
-    const system = trackToolSystem(tool.id) ?? first ?? "";
-    const of = system === first ? "" : ` (${tool.shortLabel})`;
-    return track.blueprints(system).map((blueprint) => ({
-      id: blueprintId(blueprint, system),
+    const first = drawingBrushes(track)[0]?.tool;
+    const key = trackToolSystem(tool.id) ?? first ?? "";
+    const of = key === first ? "" : ` (${tool.shortLabel})`;
+    return track.blueprints(systemOfTool(key)).map((blueprint) => ({
+      id: blueprintId(blueprint, key),
       label: `${BLUEPRINT_LABELS[blueprint]}${of}`,
       shortLabel: BLUEPRINT_LABELS[blueprint],
       group: TRACK_BLUEPRINT_GROUP,
@@ -1539,10 +1563,10 @@ export class TrackEditSession implements ITrackEditSession {
       displayColor: false,
       draggable: false,
       toggleable: true,
-      listedUnder: trackToolId(system),
+      listedUnder: trackToolId(key),
       customParts: 0,
       shelf: null,
-      ...(tool.trackBrush === undefined ? {} : { trackBrush: tool.trackBrush }),
+      ...(tool.trackBrushes === undefined ? {} : { trackBrushes: tool.trackBrushes }),
     }));
   }
 

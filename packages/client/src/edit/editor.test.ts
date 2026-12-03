@@ -811,6 +811,9 @@ const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 const NINE_VOLT_BRUSH = "rebrickable-theme:236";
 const PLASTIC_BRUSH = "rebrickable-theme:66";
+const DARK_GREY = 8;
+const DARK_GREY_9V_BRUSH = `${NINE_VOLT_BRUSH}@${DARK_GREY}`;
+const DARK_GREY_9V_TRACK = `${TRACK_ITEM_ID}@${DARK_GREY}`;
 
 function activeTool(editor: IEditor): string {
   const tool = editor.snapshot().trackTools.find((candidate) => candidate.active)?.item;
@@ -878,6 +881,35 @@ it("a piece of another system is held and laid without changing the system the t
   });
 }, 120_000);
 
+it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, and a crossing, made only in Dark Bluish Grey, hands the tool back to that brush", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
+  const tool = activeTool(editor);
+  dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+  const laid = editor.dump().laidTrack;
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  const { bytes } = await editor.exportWorld();
+  const reopened = await startEditor([]);
+  const opened = await reopened.editor.importWorld(bytes);
+  reopened.editor.chooseItem(TRACK_ITEM_ID);
+  reopened.editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
+  reopened.editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+
+  expect(tool).toBe(DARK_GREY_9V_TRACK);
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid.map(({ ref, color }) => ({ ref, color }))).toEqual(
+    laid.map(() => ({ ref: "ldraw:74746", color: DARK_GREY })),
+  );
+  expect(bom.ldraw.map(({ part, ldrawColor }) => ({ part, ldrawColor }))).toEqual([
+    { part: "ldraw:74746", ldrawColor: DARK_GREY },
+  ]);
+  expect(opened).toBe(true);
+  expect(reopened.editor.dump().laidTrack).toEqual(laid);
+  expect(activeBrush(reopened.editor)).toBe(NINE_VOLT_BRUSH);
+}, 120_000);
+
 it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again once the 9V brush is picked", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
@@ -892,7 +924,7 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
   const tools = offered.catalog
     .filter((item) => offered.trackTools.some((tool) => tool.item === item.id))
     .map((item) => [item.id, item.label]);
-  const brushes = offered.trackBrushes.map(({ name, tool, pieces }) => ({ name, tool, pieces }));
+  const brushes = offered.trackBrushes.map(({ label, tool, pieces }) => ({ label, tool, pieces }));
   editor.chooseItem(TRACK_ITEM_ID);
   editor.chooseTrackBrush(PLASTIC_BRUSH);
   drawOval(editor, backend, activeTool(editor));
@@ -910,15 +942,17 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
   const curves = plastic.filter((piece) => piece.ref === "ldraw:53400").length;
 
   expect(tools).toEqual([
-    [TRACK_ITEM_ID, "Track: 9V straights and R40 curves"],
+    [TRACK_ITEM_ID, "Track: 9V · Dark Bluish Grey straights and R40 curves"],
+    [DARK_GREY_9V_TRACK, "Track: 9V · Dark Grey straights and R40 curves"],
     [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
   ]);
   expect(brushes).toEqual([
-    { name: "9V", tool: TRACK_ITEM_ID, pieces: 7 },
-    { name: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
-    { name: "12V", tool: null, pieces: 0 },
-    { name: "4.5V", tool: null, pieces: 0 },
-    { name: "Fx Bricks", tool: null, pieces: 2 },
+    { label: "9V · Dark Bluish Grey", tool: TRACK_ITEM_ID, pieces: 7 },
+    { label: "9V · Dark Grey", tool: DARK_GREY_9V_TRACK, pieces: 6 },
+    { label: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
+    { label: "12V", tool: null, pieces: 0 },
+    { label: "4.5V", tool: null, pieces: 0 },
+    { label: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
     new Set(["ldraw:53401", "ldraw:53400"]),
@@ -929,6 +963,7 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
   });
   expect(toolStates).toEqual([
     { item: TRACK_ITEM_ID, status: "certified", active: false },
+    { item: DARK_GREY_9V_TRACK, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "unverified", active: true },
   ]);
   expect(warnings).toEqual([

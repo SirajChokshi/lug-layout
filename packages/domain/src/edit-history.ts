@@ -39,6 +39,7 @@ export interface TrackPieceAt {
   readonly rise: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly color: number | null;
 }
 
 export interface LayerLocks {

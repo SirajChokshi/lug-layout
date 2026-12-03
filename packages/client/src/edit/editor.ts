@@ -1089,6 +1089,7 @@ interface PieceMember {
   readonly rise: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly color: number | null;
 }
 
 interface GroupTargets {
@@ -2855,7 +2856,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.tracks.refuseOnLayer();
       const at = lay.sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
       this.refuse(
-        refusedAt(lay.sample?.item ?? trackToolId(track.activeSystem), at, layerRefusal),
+        refusedAt(lay.sample?.item ?? trackToolId(track.activeTool), at, layerRefusal),
         null,
       );
       return;
@@ -6670,8 +6671,8 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return NO_PIECES;
     return indices.map((index) => {
-      const { piece, pose, yPlates, rise, layer, group } = track.laidPiece(index);
-      return { index, piece, pose, yPlates, rise, layer, group };
+      const { piece, pose, yPlates, rise, layer, group, color } = track.laidPiece(index);
+      return { index, piece, pose, yPlates, rise, layer, group, color };
     });
   }
 
@@ -6686,12 +6687,12 @@ export class Editor implements IEditor, IEditedWorld {
     const lay: TrackPieceAt[] = [];
     let appended = track.pieceCount;
     const active = this.layers.activeLayer();
-    pieces.forEach(({ index, piece, yPlates, rise, layer, group }, member) => {
+    pieces.forEach(({ index, piece, yPlates, rise, layer, group, color }, member) => {
       if (index !== null) lift.push(track.laidPiece(index));
       const pose = targets?.[member];
       if (!pose) return;
       const tags = index === null ? { layer: active, group: newGroup } : { layer, group };
-      lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, ...tags });
+      lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, color, ...tags });
     });
     return { lift: lift.toSorted(byIndex), lay: lay.toSorted(byIndex) };
   }
@@ -6761,7 +6762,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (reason === null) return null;
     const at = added?.pose ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
     const track = this.trackWorld.drawing();
-    const item = added?.placeable.id ?? (track ? trackToolId(track.activeSystem) : null);
+    const item = added?.placeable.id ?? (track ? trackToolId(track.activeTool) : null);
     return item === null ? null : refusedAt(item, at, reason);
   }
 
@@ -7313,7 +7314,7 @@ export class Editor implements IEditor, IEditedWorld {
       pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group }) => ({
+    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group, color }) => ({
       index: null,
       piece,
       pose,
@@ -7321,6 +7322,7 @@ export class Editor implements IEditor, IEditedWorld {
       rise,
       layer,
       group,
+      color,
     }));
     return { ok: true, value: { models, pieces } };
   }

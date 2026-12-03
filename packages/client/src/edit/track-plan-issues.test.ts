@@ -241,6 +241,7 @@ function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): Track
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -536,6 +537,7 @@ function layAt(at: Room, pieces: ReadonlyArray<readonly [string, Pose16]>): Trac
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
