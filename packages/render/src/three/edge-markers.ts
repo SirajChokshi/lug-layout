@@ -96,6 +96,7 @@ export class EdgeMarkers {
     open: STROKE_RHYTHMS[EDGE_STROKES.open],
     flush: STROKE_RHYTHMS[EDGE_STROKES.flush],
     mismatch: STROKE_RHYTHMS[EDGE_STROKES.mismatch],
+    ramp: STROKE_RHYTHMS[EDGE_STROKES.ramp],
   };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;

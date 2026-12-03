@@ -1170,6 +1170,14 @@ button.plan-issue:hover {
   stroke: var(--cue-flush);
 }
 
+.cue-glyph[data-cue="ramp-suggested"] :is(.cue-ink, .cue-paint) {
+  stroke-dasharray: 3 1.5 3 4.5;
+}
+
+.cue-glyph[data-cue="ramp-suggested"] .cue-paint {
+  stroke: var(--cue-ramp);
+}
+
 .cue-glyph[data-cue="edge-mismatch"] :is(.cue-ink, .cue-paint) {
   stroke-dasharray: 2 2;
 }
