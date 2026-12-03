@@ -108,6 +108,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
     )
     .map_err(|e| e.to_string())?;
     let drawn = drawable(&mut baker, &model.instances);
+    let framed_by_origin = model.framed_by_origin;
     let instances: Vec<ModelInstance> = model
         .instances
         .into_iter()
@@ -124,9 +125,12 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
         .collect::<Result<Vec<LatticeShape>, _>>()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let drawn_shapes: Vec<&LatticeShape> = shapes.iter().collect();
-    let seated = baker
-        .seated(&instances, &drawn_shapes)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let seated = if framed_by_origin {
+        baker.framed_by_origin(&instances, &drawn_shapes)
+    } else {
+        baker.seated(&instances, &drawn_shapes)
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))?;
     let mut entry = match baker.glyph(&seated.instances) {
         Ok(glyph) => {
             let file = format!("{index:03}-{name}{GLYPH_EXTENSION}");

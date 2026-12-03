@@ -17363,3 +17363,94 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const MINIFIG_BODY = [
+  "1 2 0 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "1 1 0 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+];
+const MINIFIG_HEAD = ["1 14 0 -24 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat"];
+const FIGURE_X = 320;
+const FIGURE_Z = 320;
+const NECK_PEG = 1;
+const HEAD_ABOVE_TORSO_ORIGIN = 24;
+
+function drawnTranslations(backend: HeadlessBackend, partId: string): number[][] {
+  const found: number[][] = [];
+  for (const chunk of backend.chunks.values()) {
+    for (let i = 0; i < chunk.count; i++) {
+      if (backend.partIds[chunk.partIndex[i] ?? -1] !== partId) continue;
+      const at = i * INSTANCE_MATRIX_FLOATS;
+      found.push([3, 7, 11].map((k) => chunk.matrices[at + k] ?? Number.NaN));
+    }
+  }
+  return found;
+}
+
+function headOnNeck(backend: HeadlessBackend): number[] {
+  const [head] = drawnTranslations(backend, "ldraw:3626bp03");
+  const [torso] = drawnTranslations(backend, "ldraw:973");
+  if (!head || !torso) throw new Error("the head and the torso are drawn");
+  return head.map((value, k) => value - (torso[k] ?? Number.NaN));
+}
+
+it("seats a user's own minifig head on the neck peg of the user's own figure, whose axis stands off the stud grid, through a frame variant that keeps its seat through save, reload and export", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  expect(await editor.newWorld("Figures")).toBe(true);
+  const body = await importUserFile(
+    editor,
+    "my-minifig-body.ldr",
+    userRoadFile("my-minifig-body.ldr", MINIFIG_BODY),
+  );
+  const head = await importUserFile(
+    editor,
+    "my-minifig-head.ldr",
+    userRoadFile("my-minifig-head.ldr", MINIFIG_HEAD),
+  );
+  expect((await settledPlacer(editor, backend)(body, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+  await chosen(editor, head);
+  backend.aim(FIGURE_X, FIGURE_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if (!hover?.placement?.accepted || (hover.placement.joints ?? 0) === 0) {
+        throw new Error(hover?.refusal ?? "unseated");
+      }
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect(seated?.placement?.joints).toBe(NECK_PEG);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const onNeck = [0, HEAD_ABOVE_TORSO_ORIGIN, 0];
+  expect(headOnNeck(backend)).toEqual(onNeck);
+  const poses = posesOf(editor);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  const id = editor.snapshot().world?.id;
+  if (!id) throw new Error("no current world");
+
+  expect(await editor.newWorld("Other")).toBe(true);
+  expect(await editor.openWorld(id)).toBe(true);
+  await vi.waitFor(() => expect(posesOf(editor)).toEqual(poses), { timeout: 60_000 });
+  await vi.waitFor(() => expect(headOnNeck(backend)).toEqual(onNeck), { timeout: 60_000 });
+
+  const exported = (await editor.exportWorld()).bytes;
+  expect(await editor.deleteWorld(id)).toBe(true);
+  expect(await editor.importWorld(exported)).toBe(true);
+  await vi.waitFor(() => expect(posesOf(editor)).toEqual(poses), { timeout: 60_000 });
+  await vi.waitFor(() => expect(headOnNeck(backend)).toEqual(onNeck), { timeout: 60_000 });
+}, 240_000);

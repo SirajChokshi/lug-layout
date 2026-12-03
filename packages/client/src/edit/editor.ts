@@ -185,7 +185,7 @@ import {
   type FramedTrackPiece,
 } from "../connect/model-track-ends.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
-import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
+import { FRAME_OFFSET_INTS, FrameSnap, addFrameOffsets } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -2016,6 +2016,8 @@ export class Editor implements IEditor, IEditedWorld {
   private shownFrameRefusal: FrameRefusal | null = null;
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -3416,7 +3418,9 @@ export class Editor implements IEditor, IEditedWorld {
     const mode = this.placementMode();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
-    const refusal = framed ? this.followFrame(placeable, connected.model) : null;
+    const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
+    const refusal =
+      framed || seatsByConnector ? this.followFrame(placeable, connected.model, framed) : null;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
     if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -3432,7 +3436,11 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private followFrame(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+  private followFrame(
+    placeable: Placeable,
+    held: ModelConnectors,
+    framed: boolean,
+  ): FrameRefusal | null {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
     const { frameOffset, frameSeat } = this;
@@ -3450,13 +3458,29 @@ export class Editor implements IEditor, IEditedWorld {
     this.frameModels.length = 0;
     this.framePoses.length = 0;
     if (!found) return null;
+    if (!framed) return this.followConnectorSeat(placeable);
     if (isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
       this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
       this.pick.z = frameSeat[2] ?? this.pick.z;
       return null;
     }
-    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
+    return this.holdVariantAt(placeable, frameOffset);
+  }
+
+  private followConnectorSeat(placeable: Placeable): FrameRefusal | null {
+    if (this.studShapes.has(this.frameSnap.maleShape)) return null;
+    const shift = fileShift(placeable);
+    for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
+      this.fileShiftSixteenths[d] = Math.round((shift[d] ?? 0) * SIXTEENTHS_PER_LDU);
+    }
+    addFrameOffsets(this.frameOffset, this.fileShiftSixteenths, this.sourceOffset);
+    if (isZeroOffset(this.sourceOffset)) return null;
+    return this.holdVariantAt(placeable, this.sourceOffset);
+  }
+
+  private holdVariantAt(placeable: Placeable, offset: Int32Array): FrameRefusal | null {
+    const lookup = this.frameVariants.variantFor(placeable.id, offset);
     switch (lookup.kind) {
       case "variant":
         if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);

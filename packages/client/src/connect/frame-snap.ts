@@ -52,8 +52,13 @@ export function addFrameOffsets(a: ArrayLike<number>, b: ArrayLike<number>, out:
 
 export class FrameSnap {
   private readonly turned = new Int32Array(VECTOR_INTS);
+  private seatMale = -1;
 
   constructor(private readonly mating: SnapMating) {}
+
+  get maleShape(): number {
+    return this.seatMale;
+  }
 
   nearest(
     held: ModelConnectors,
@@ -112,6 +117,7 @@ export class FrameSnap {
           seat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
           best = distance;
           found = true;
+          this.seatMale = heldMale ? (held.shape[i] ?? -1) : (model.shape[j] ?? -1);
           break;
         }
       }

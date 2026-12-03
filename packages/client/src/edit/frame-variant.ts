@@ -17,6 +17,7 @@ const EXTENSION = /\.[^.]*$/u;
 const TRAILING_NEWLINE = /\r?\n$/u;
 const IDENTITY_ROTATION = "1 0 0 0 1 0 0 0 1";
 const INHERITED_COLOUR = 16;
+export const FRAME_ORIGIN_META = "0 !BRR FRAME ORIGIN";
 const NAME_DIGITS = 16;
 
 function ldu(sixteenths: number): string {
@@ -45,6 +46,7 @@ export function frameVariantFile(
     `0 FILE ${wrapper}`,
     `0 ${source.name}, ${offset} LDU from its own origin`,
     `0 Name: ${wrapper}`,
+    FRAME_ORIGIN_META,
     `1 ${INHERITED_COLOUR} ${ldu(x)} ${ldu(-y)} ${ldu(-z)} ${IDENTITY_ROTATION} ${inner}`,
     ...(mainModel === undefined
       ? section(inner, frame.text)
