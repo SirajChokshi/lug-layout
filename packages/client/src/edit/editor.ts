@@ -1291,6 +1291,27 @@ class FixedHeight implements RestingHeights {
   }
 }
 
+interface ShownRoadReadout extends RoadSnapView {
+  readonly equalCells: number;
+}
+
+function readsAlike(
+  shown: ShownRoadReadout,
+  state: RoadSnapState,
+  fit: RoadFit,
+  overlapping: number,
+): boolean {
+  return (
+    shown.state === state &&
+    shown.metCells === fit.metCells &&
+    shown.equalCells === fit.equalCells &&
+    shown.joinedCells === fit.joinedCells &&
+    shown.joinedRoadCells === fit.joinedRoadCells &&
+    shown.mismatchedCells === fit.mismatchedCells &&
+    shown.overlappingCells === overlapping
+  );
+}
+
 interface KeptRoadSnap {
   readonly item: string;
   readonly cursorX: number;
@@ -1988,6 +2009,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
+  private shownRoadReadout: ShownRoadReadout | null = null;
   private pendingTurns = HELD_TURN;
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
@@ -4415,7 +4437,11 @@ export class Editor implements IEditor, IEditedWorld {
     const fit = this.placedRoads.network.fit(probe, this.roadFit);
     const overlapping = roadOverlapCells(this.placedRoads, probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
-    return { state, ...fit, overlappingCells: overlapping };
+    const shown = this.shownRoadReadout;
+    if (shown !== null && readsAlike(shown, state, fit, overlapping)) return shown;
+    const view: ShownRoadReadout = { state, ...fit, overlappingCells: overlapping };
+    this.shownRoadReadout = view;
+    return view;
   }
 
   private cursorPose(): LatticePose {
