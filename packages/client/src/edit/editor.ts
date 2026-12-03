@@ -1362,6 +1362,14 @@ interface LayoutMembers {
   readonly leftOut: ReadonlyArray<string>;
 }
 
+function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, number, number] {
+  return [
+    frameShift[0] + seatOffset[0],
+    frameShift[1] + seatOffset[1],
+    frameShift[2] + seatOffset[2],
+  ];
+}
+
 function nearestStudLatticeLdu(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
 }
@@ -1378,15 +1386,23 @@ function movedText(label: string, dx: number, dz: number): string {
   return `${label} by ${along.join(" and ")}`;
 }
 
+function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefined {
+  let anchor = pieces[0];
+  for (const piece of pieces) {
+    if (piece.placeable.parts.count > (anchor?.placeable.parts.count ?? 0)) anchor = piece;
+  }
+  return anchor;
+}
+
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
-  const [anchor] = pieces;
+  const anchor = layoutAnchor(pieces);
   if (!anchor) return { members: [], moved: [], leftOut: [] };
-  const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
+  const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
   const members: ModelMember[] = [];
   const moved: string[] = [];
   const leftOut: string[] = [];
   for (const { refId, placeable } of pieces) {
-    const [shiftX, shiftY, shiftZ] = placeable.frameShift;
+    const [shiftX, shiftY, shiftZ] = fileShift(placeable);
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
@@ -7860,7 +7876,7 @@ export class Editor implements IEditor, IEditedWorld {
         .toSorted((a, b) => a[0] - b[0] || a[1] - b[1]),
       laidTrack: this.trackWorld.records(),
       trackEnds: this.trackWorld.openEnds(),
-      frameShifts: this.loadedPlaceables().map((p) => p.frameShift),
+      frameShifts: this.loadedPlaceables().map(fileShift),
       covers: this.loadedPlaceables().map((p) => ({
         id: p.id,
         studsDrawnPerPlacement: p.studs.count,
