@@ -679,6 +679,7 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
+    if (sources.heldByUnheld.has(source)) return HELD_BY_UNHELD;
     return sources.carriedTrack.has(source) ? CARRIED_TRACK_NOT_HELD : HELD;
   }
 

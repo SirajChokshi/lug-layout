@@ -35,6 +35,38 @@ it("gives today's results for a NaN reach and an infinite reach", () => {
   expect(pair.mismatchList).toEqual([]);
 });
 
+it("flags both rows of a user's pinned pair held only by each other's pin when their rows are added after the pair was found unheld, so a table drawn over them lists both, and matches today's full recompute", () => {
+  const pair = new Pair(9, lcg(9));
+  pair.both((s) => s.drawTable({ minX: -1280, minZ: -1280, maxX: -640, maxZ: -640 }));
+  const pinned = pair.newModel(
+    { minX: 640, minY: 32, minZ: 320, maxX: 660, maxY: 56, maxZ: 360 },
+    "my-pinned-brick.ldr",
+  );
+  const hanging = pair.newModel(
+    { minX: 660, minY: 32, minZ: 320, maxX: 680, maxY: 56, maxZ: 360 },
+    "my-technic-brick.ldr",
+  );
+  pair.both((s) =>
+    s.setUnsupported(new Set(), new Set(), new Set(), new Set([pinned.id, hanging.id])),
+  );
+  pair.place(pinned);
+  pair.place(hanging);
+  pair.both((s) => s.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 }));
+  pair.compare();
+  const planId = pair.planIds()[0] ?? "";
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+  ).toEqual([
+    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+  ]);
+});
+
 it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, and matches today's full recompute after each", () => {
   const pair = new Pair(8, lcg(8));
   const [apart, joined, split] = runsJoinedAndSplitAcrossASeam(pair);
