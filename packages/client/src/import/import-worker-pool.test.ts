@@ -5,7 +5,7 @@ import type {
   ImportWorkerResponse,
   PlacedImport,
 } from "@brr/import";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
@@ -165,24 +165,42 @@ it("rejects the import in flight when the primary crashes, and runs the next one
   await expect(nextImport).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
-it("rejects an import the worker failed because the part library didn't answer as that, naming the part, and any other failure with its message", async () => {
-  const { pool, primary } = poolOfFakes();
-  const unanswered = pool.run(run, []);
-  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
-  primary().answer(primary().imports()[0] as Sent, {
-    kind: "failed",
-    message: "the part library didn't answer for 3001.dat",
-    unansweredPart: "3001.dat",
-  });
-  const failure = await unanswered.catch((error: unknown) => error);
-  const other = pool.run(run, []);
-  await vi.waitFor(() => expect(primary().imports()).toHaveLength(2));
-  primary().answer(primary().imports()[1] as Sent, { kind: "failed", message: "compile failed" });
+function described(error: unknown): string {
+  if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
+  if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
+  return error instanceof Error ? `other ${error.message}` : String(error);
+}
 
-  expect(failure).toBeInstanceOf(PartLibraryUnanswered);
-  expect(failure).toMatchObject({ part: "3001.dat" });
-  await expect(other).rejects.toThrow("compile failed");
-  await expect(other).rejects.not.toBeInstanceOf(PartLibraryUnanswered);
+it("rejects an import the worker failed because the part library didn't answer or didn't serve a part as that, naming the part, and any other failure with its message", async () => {
+  const { pool, primary } = poolOfFakes();
+  let sent = 0;
+  const failed = async (reply: ImportWorkerResponse): Promise<unknown> => {
+    const running = pool.run(run, []);
+    sent++;
+    await vi.waitFor(() => expect(primary().imports()).toHaveLength(sent));
+    primary().answer(primary().imports()[sent - 1] as Sent, reply);
+    return running.catch((error: unknown) => error);
+  };
+
+  const failures = [
+    await failed({
+      kind: "failed",
+      message: "the part library didn't answer for 3001.dat",
+      libraryFailure: { kind: "unanswered", part: "3001.dat" },
+    }),
+    await failed({
+      kind: "failed",
+      message: "the part library didn't serve 3001.dat",
+      libraryFailure: { kind: "unserved", part: "3001.dat" },
+    }),
+    await failed({ kind: "failed", message: "compile failed" }),
+  ];
+
+  expect(failures.map(described)).toEqual([
+    "unanswered 3001.dat",
+    "unserved 3001.dat",
+    "other compile failed",
+  ]);
 });
 
 function placement(name: string): PlacedImport {

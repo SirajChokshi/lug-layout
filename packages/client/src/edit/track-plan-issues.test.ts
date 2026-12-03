@@ -57,6 +57,7 @@ const CURVE = "ldraw:74747";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_CURVE = "ldraw:53400";
+const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
@@ -411,7 +412,7 @@ it("counts a point where laid track meets without joining only in a room one of 
   expect(at.backend.boxes).toEqual([]);
 });
 
-it("joins a user's model's plastic curves to its straight on their unverified connector poses, warns that they're unverified with the part and count, and lists the run's two open ends", () => {
+it("joins a user's model's plastic curves to its straight, so the run lists only its two open ends", () => {
   const at = room();
   const run = chainedPoses(bundle, studPose(0n, 0n, 0), [
     PLASTIC_STRAIGHT,
@@ -431,15 +432,30 @@ it("joins a user's model's plastic curves to its straight on their unverified co
   ).toEqual([
     ["trackOpenEnd", "error", `Open end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}`],
     ["trackOpenEnd", "error", `Open end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}`],
+  ]);
+});
+
+it("reports as an error that a user's model holds a third-party curve whose connector poses are unverified, with the part and count", () => {
+  const at = room();
+  place(
+    at,
+    userModel("My wide run", chainedPoses(bundle, studPose(0n, 0n, 0), [STRAIGHT, WIDE_CURVE])),
+  );
+
+  expect(
+    at.plans
+      .issues(at.planId)
+      .filter((issue) => issue.rule === "trackUnverified")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
     [
-      "trackUnverified",
-      "warning",
-      `My plastic run ${MODEL_LABEL_AT} holds 2 × 53400 Train Track 6 Studs Wide Curved, ${UNVERIFIED_POSES}`,
+      "error",
+      `My wide run ${MODEL_LABEL_AT} holds 1 × FxTrackR56 Fx Bricks Curve R56, ${UNVERIFIED_POSES}`,
     ],
   ]);
 });
 
-it("warns that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
+it("reports as an error that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
   const at = room();
   place(
     at,
@@ -457,7 +473,7 @@ it("warns that a user's model holds a straight turned off the exact track field,
     ["trackOpenEnd", "error", `Open end at ${KINK} on My bent run ${MODEL_LABEL_AT}`],
     [
       "trackUnidentified",
-      "warning",
+      "error",
       `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
     ],
   ]);
@@ -564,7 +580,7 @@ function reversingRows(at: Room) {
   return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackReversing");
 }
 
-it("warns once about a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
+it("reports once, as an error, a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
   const at = room();
   const throat = userModel("My balloon throat", throatOfBalloon());
   place(at, throat);
@@ -583,7 +599,7 @@ it("warns once about a reversing loop that laid track closes through the switch 
   expect(closed).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [
         ...loop.lay.map(({ index }) => at.drawing.footprintAt(index).key),
         { chunkKey: throat.model.handle.chunkKey, slot: 0 },
@@ -595,7 +611,7 @@ it("warns once about a reversing loop that laid track closes through the switch 
   expect(reversingRows(at)).toEqual(closed);
 });
 
-it("warns once about a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
+it("reports once, as an error, a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
   const at = room();
   const throat = throatOfBalloon();
   const [turnout] = throat;
@@ -610,7 +626,7 @@ it("warns once about a user's own model that holds a whole balloon loop, naming 
   expect(reversingRows(at)).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
       message: `Reversing loop through My balloon ${MODEL_LABEL_AT}, ${WEST_END}`,
     },

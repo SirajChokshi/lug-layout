@@ -44,6 +44,7 @@ export const REGION_MAX_Z = 5;
 export const REGION_FLOATS = 6;
 const SPAN_BOX_FLOATS = 6;
 let reachingScratch = new Uint32Array(0);
+const NO_CONNECTORS = new Uint32Array(0);
 const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
 const X = 0;
 const Y = 1;
@@ -550,6 +551,9 @@ export class ModelConnectors {
     readonly transient = false,
   ) {}
 
+  private spanBounds: Float64Array | null = null;
+  private reachingNone: ModelConnectors | null = null;
+
   get internalMates(): number {
     return this.mates.count;
   }
@@ -567,25 +571,23 @@ export class ModelConnectors {
     const highZ = Math.max(sin * x0 + cos * z0, sin * x1 + cos * z1);
     const lowY = (region[REGION_MIN_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
     const highY = (region[REGION_MAX_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
+    const span = reachingSpan;
+    const bounds = this.spanBounds ?? this.measureSpans(shapes);
+    if (
+      (bounds[X + VECTOR_FLOATS] ?? 0) < lowX ||
+      (bounds[X] ?? 0) > highX ||
+      (bounds[Y + VECTOR_FLOATS] ?? 0) < lowY ||
+      (bounds[Y] ?? 0) > highY ||
+      (bounds[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
+      (bounds[Z] ?? 0) > highZ
+    ) {
+      return (this.reachingNone ??= this.subset(NO_CONNECTORS));
+    }
     if (reachingScratch.length < this.count) reachingScratch = new Uint32Array(this.count);
     const keep = reachingScratch;
-    const span = reachingSpan;
     let kept = 0;
     for (let i = 0; i < this.count; i++) {
-      const axis = this.axis[i] ?? AXIS_FREE;
-      const at = i * VECTOR_FLOATS;
-      for (let d = 0; d < VECTOR_FLOATS; d++) {
-        span[d] = this.origin[at + d] ?? 0;
-        span[d + VECTOR_FLOATS] = span[d] ?? 0;
-      }
-      const reach =
-        shapes.length(this.shape[i] ?? 0) *
-        SIXTEENTHS_PER_LDU *
-        extentSign(this.gender[i] ?? GENDER_MALE, axis);
-      const d = axisDimension(axis);
-      const end = (span[d] ?? 0) + reach;
-      span[d] = Math.min(span[d] ?? 0, end);
-      span[d + VECTOR_FLOATS] = Math.max(span[d + VECTOR_FLOATS] ?? 0, end);
+      this.spanOf(shapes, i, span);
       if (
         (span[X + VECTOR_FLOATS] ?? 0) < lowX ||
         (span[X] ?? 0) > highX ||
@@ -599,6 +601,51 @@ export class ModelConnectors {
       keep[kept++] = i;
     }
     return kept === this.count ? this : this.subset(keep.subarray(0, kept));
+  }
+
+  private measureSpans(shapes: SnapShapes): Float64Array {
+    const bounds = Float64Array.of(
+      Number.POSITIVE_INFINITY,
+      Number.POSITIVE_INFINITY,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    );
+    const span = reachingSpan;
+    for (let i = 0; i < this.count; i++) {
+      this.spanOf(shapes, i, span);
+      for (let d = 0; d < VECTOR_FLOATS; d++) {
+        bounds[d] = Math.min(bounds[d] ?? 0, span[d] ?? 0);
+        bounds[d + VECTOR_FLOATS] = Math.max(
+          bounds[d + VECTOR_FLOATS] ?? 0,
+          span[d + VECTOR_FLOATS] ?? 0,
+        );
+      }
+    }
+    this.spanBounds = bounds;
+    return bounds;
+  }
+
+  private spanOf(shapes: SnapShapes, i: number, out: Float64Array): void {
+    const at = i * VECTOR_FLOATS;
+    const x = this.origin[at + X] ?? 0;
+    const y = this.origin[at + Y] ?? 0;
+    const z = this.origin[at + Z] ?? 0;
+    out[X] = x;
+    out[Y] = y;
+    out[Z] = z;
+    out[X + VECTOR_FLOATS] = x;
+    out[Y + VECTOR_FLOATS] = y;
+    out[Z + VECTOR_FLOATS] = z;
+    const axis = this.axis[i] ?? AXIS_FREE;
+    const d = axisDimension(axis);
+    const reach =
+      shapes.length(this.shape[i] ?? 0) *
+      SIXTEENTHS_PER_LDU *
+      extentSign(this.gender[i] ?? GENDER_MALE, axis);
+    if (reach < 0) out[d] = (out[d] ?? 0) + reach;
+    else out[d + VECTOR_FLOATS] = (out[d + VECTOR_FLOATS] ?? 0) + reach;
   }
 
   private subset(keep: Uint32Array): ModelConnectors {

@@ -1,5 +1,14 @@
 {
   "name": "@brr/test-fixtures",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": {
+    "./engine-module-bytes": "./src/engine-module-bytes.ts"
+  },
+  "dependencies": {
+    "@brr/engine-wasm": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5"
+  }
 }
