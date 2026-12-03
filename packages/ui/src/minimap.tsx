@@ -15,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
+const CPU_BACKED_2D: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 const MAP_PADDING_PX = 10;
 const MIN_SPAN_LDU = 2_560;
 const TRACK_STROKE = "#3b3f45";
@@ -260,10 +261,10 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas?.getContext("2d", CPU_BACKED_2D);
     if (!canvas || !context) return;
     const layer = document.createElement("canvas");
-    const layerContext = layer.getContext("2d");
+    const layerContext = layer.getContext("2d", CPU_BACKED_2D);
     if (!layerContext) return;
     const footprint = new Float64Array(FOOTPRINT_FLOATS);
     const map: MapTransform = {

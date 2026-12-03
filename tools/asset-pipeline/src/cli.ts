@@ -11,6 +11,8 @@ import {
   type PlanOutline,
   type CatalogSourceUse,
   type CrosswalkFile,
+  ElementExistence,
+  type OmrErratum,
   type LibraryFilesFile,
   type Palette,
   type PaletteModel,
@@ -45,9 +47,18 @@ import {
   inventoryPartsPath,
   ldrawArchivePath,
   readCrosswalkInputs,
+  extractTopLevelParts,
   readElementsAndRelationships,
+  readInventoryTables,
   readSetCatalog,
 } from "./catalog/inputs.ts";
+import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import {
+  correctedModels,
+  modelPartUses,
+  rewrittenLines,
+  type ErrataInputs,
+} from "./catalog/native-omr-errata.ts";
 import {
   deriveLibraryParts,
   readInventoryColorCounts,
@@ -108,6 +119,7 @@ import {
   deriveOmrSets,
   fetchOmrLibrary,
   omrLibraryProblems,
+  omrModelSet,
   type DerivedOmrSets,
 } from "./catalog/omr-sets.ts";
 import {
@@ -185,6 +197,7 @@ const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
+const omrErrataScratch = join(repoRoot, ".cache", "omr-errata");
 const auditRoot = join(repoRoot, ".cache", "ldraw-audit");
 const connectivityRoot = join(repoRoot, ".cache", "ldcad-shadow");
 const bundleConnectivityRoot = join(repoRoot, ".cache", "ldcad-shadow-bundle");
@@ -260,8 +273,19 @@ async function fetchCommand(): Promise<void> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
+  const corrected = await correctedModels(
+    errataInputs(omrErrataPath, join(omrErrataScratch, "applied")),
+  );
+  const paletteModels = new Set(palette.models);
   const modelSources = await Promise.all(
-    models.map((model) => readFile(modelPath(model, modelRoots), "utf8")),
+    models.map((model) =>
+      readFile(
+        paletteModels.has(model)
+          ? correctedPath(corrected, model.name)
+          : modelPath(model, modelRoots),
+        "utf8",
+      ),
+    ),
   );
   const inferred = await inferredConnectors();
   const { closure, connectivity } = await fetchClosure(
@@ -406,6 +430,110 @@ async function verifyCommand(): Promise<void> {
   process.stdout.write(
     "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, third-party track matches third-party-track.json\n",
   );
+}
+
+function erratumKey({ model, line }: OmrErratum): string {
+  return `${model}\u0000${line}`;
+}
+
+function errataInputs(omrErrata: string, out: string): ErrataInputs {
+  return { palette: palettePath, omrErrata, omr: omrRoot, fixtures: fixturesRoot, out };
+}
+
+function correctedPath(corrected: ReadonlyMap<string, string>, name: string): string {
+  const path = corrected.get(name);
+  if (path === undefined) throw new Error(`omr-errata wrote no text for palette model ${name}`);
+  return path;
+}
+
+async function inventoryErrataCommand(check: boolean): Promise<void> {
+  await restoreCommand();
+  const lock = await readLock();
+  const catalog = catalogLock(lock);
+  const palette = await readPalette(palettePath);
+  const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
+  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const inventoryColors = await readInventoryColorCounts(inventoryPartsPath(catalog, catalogRoot));
+  const elementsAndRelationships = await readElementsAndRelationships(catalog, catalogRoot);
+  const existence = new ElementExistence(
+    deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
+  );
+  const committedText = await readFile(omrErrataPath, "utf8");
+  const committed = await readOmrErrata(omrErrataPath);
+  const kept = committed.errata.filter((erratum) => !isInventoryErratum(erratum));
+  const withSets = palette.models.flatMap((model) => {
+    const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+    return set === null ? [] : [{ model, set }];
+  });
+  const geometryErrata = join(omrErrataScratch, "geometry-errata.json");
+  await mkdir(omrErrataScratch, { recursive: true });
+  await writeFile(geometryErrata, `${JSON.stringify({ errata: kept }, null, 2)}\n`);
+  const corrected = await correctedModels(
+    errataInputs(geometryErrata, join(omrErrataScratch, "geometry-applied")),
+  );
+  const native = modelPartUses(
+    withSets.map(({ model }) => ({ name: model.name, path: correctedPath(corrected, model.name) })),
+    await extractTopLevelParts(
+      catalog,
+      catalogRoot,
+      lock.source,
+      join(omrErrataScratch, "library"),
+    ),
+  );
+  const usesOf = new Map(native.models.map(({ name, uses }) => [name, uses]));
+  const models = withSets.map(({ model, set }) => ({
+    name: model.name,
+    file: model.file,
+    sha256: model.sha256,
+    set,
+    uses: usesOf.get(model.name) ?? [],
+  }));
+  const generated = inventoryErrata({
+    models,
+    sameComponents: native.sameComponents,
+    crosswalk,
+    ldrawParts: crosswalkInputs.ldrawParts,
+    relationships: elementsAndRelationships.relationships,
+    existence,
+    ...(await readInventoryTables(catalog, catalogRoot)),
+  });
+  const replacements = rewrittenLines(
+    generated.drafts.map((draft) => ({ text: draft.from, ...draft.edit })),
+  );
+  const errata = generated.drafts.map((draft, index) => {
+    const to = replacements[index];
+    if (to === undefined) throw new Error(`${draft.model} line ${draft.line} was not rewritten`);
+    return erratumOf(draft, to);
+  });
+  const taken = new Set(kept.map(erratumKey));
+  const clashing = errata.filter((erratum) => taken.has(erratumKey(erratum)));
+  const added = errata.filter((erratum) => !taken.has(erratumKey(erratum)));
+  const text = `${JSON.stringify({ errata: [...kept, ...added] }, null, 2)}\n`;
+  for (const erratum of clashing) {
+    process.stdout.write(
+      `${erratum.model} line ${erratum.line}: left out, another erratum already edits this line\n`,
+    );
+  }
+  for (const pair of generated.skipped) {
+    process.stdout.write(
+      `${pair.model}: ${pair.part} in LDraw ${pair.ldrawColor} ×${pair.quantity} was never produced and gets no erratum: ${pair.reason}\n`,
+    );
+  }
+  const kinds = (kind: string): number => added.filter((e) => e.evidence.kind === kind).length;
+  const summary = `${kinds("inventory-colour")} inventory-colour and ${kinds("inventory-part")} inventory-part errata on ${new Set(added.map((e) => e.model)).size} models; ${generated.skipped.length} never-produced pairs left without one`;
+  if (!check) {
+    await writeFile(omrErrataPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrErrata}: ${summary}\n`);
+    return;
+  }
+  if (text !== committedText) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.omrErrata} differs from the inventory errata the pinned inventories give (${summary}); run inventory-errata and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.omrErrata} matches: ${summary}\n`);
 }
 
 async function sectionVocabularyCommand(check: boolean): Promise<void> {
@@ -1372,6 +1500,9 @@ switch (command) {
   case "section-vocabulary":
     await sectionVocabularyCommand(process.argv.includes("--check"));
     break;
+  case "inventory-errata":
+    await inventoryErrataCommand(process.argv.includes("--check"));
+    break;
   case "colors":
     await colorsCommand(
       process.argv.slice(3).find((arg) => !arg.startsWith("--")),
@@ -1407,7 +1538,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
     );
     process.exitCode = 2;
 }
