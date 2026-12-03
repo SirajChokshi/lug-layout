@@ -1919,6 +1919,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studShapes: Pick<ReadonlySet<number>, "has"> = {
     has: (shape) => this.studShapeFlags[shape] === 1,
   };
+  private readonly isStudShape = (shape: number): boolean => this.studShapeFlags[shape] === 1;
   private readonly frozenVolumes = new Map<string, FrozenVolumes>();
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
@@ -3420,7 +3421,14 @@ export class Editor implements IEditor, IEditedWorld {
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
     const refusal =
-      framed || seatsByConnector ? this.followFrame(placeable, connected.model, framed) : null;
+      framed || seatsByConnector
+        ? this.followFrame(
+            placeable,
+            connected.model,
+            framed,
+            !framed || this.carriesStud(connected.model),
+          )
+        : null;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
     if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -3436,10 +3444,20 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private carriesStud(model: ModelConnectors): boolean {
+    for (let c = 0; c < model.count; c++) {
+      if (model.gender[c] === GENDER_MALE && this.isStudShape(model.shape[c] ?? NO_SHAPE)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private followFrame(
     placeable: Placeable,
     held: ModelConnectors,
     framed: boolean,
+    pegsAndHolesOnly: boolean,
   ): FrameRefusal | null {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
@@ -3454,6 +3472,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.assistLdu,
       frameOffset,
       frameSeat,
+      pegsAndHolesOnly ? this.isStudShape : undefined,
     );
     this.frameModels.length = 0;
     this.framePoses.length = 0;
@@ -3469,7 +3488,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private followConnectorSeat(placeable: Placeable): FrameRefusal | null {
-    if (this.studShapes.has(this.frameSnap.maleShape)) return null;
     const shift = fileShift(placeable);
     for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
       this.fileShiftSixteenths[d] = Math.round((shift[d] ?? 0) * SIXTEENTHS_PER_LDU);

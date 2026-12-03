@@ -20,6 +20,7 @@ const X = 0;
 const Y = 1;
 const Z = 2;
 const RAY_DIRECTION = 3;
+const NO_SKIPPED_MALE = (): boolean => false;
 
 function lattice(value: number, step: number): number {
   return ((value % step) + step) % step;
@@ -52,13 +53,8 @@ export function addFrameOffsets(a: ArrayLike<number>, b: ArrayLike<number>, out:
 
 export class FrameSnap {
   private readonly turned = new Int32Array(VECTOR_INTS);
-  private seatMale = -1;
 
   constructor(private readonly mating: SnapMating) {}
-
-  get maleShape(): number {
-    return this.seatMale;
-  }
 
   nearest(
     held: ModelConnectors,
@@ -70,6 +66,7 @@ export class FrameSnap {
     reachLdu: number,
     out: Int32Array,
     seat: Int32Array,
+    skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
     let best = reachLdu;
     let found = false;
@@ -96,6 +93,7 @@ export class FrameSnap {
           if (held.gender[i] === model.gender[j]) continue;
           if (rotatedAxis(held.axis[i] ?? 0, rot) !== wanted) continue;
           const heldMale = held.gender[i] === GENDER_MALE;
+          if (skipsMale(heldMale ? (held.shape[i] ?? -1) : (model.shape[j] ?? -1))) continue;
           const ranges = this.mating.ranges(
             heldMale ? (held.shape[i] ?? 0) : (model.shape[j] ?? 0),
             heldMale ? (model.shape[j] ?? 0) : (held.shape[i] ?? 0),
@@ -117,7 +115,6 @@ export class FrameSnap {
           seat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
           best = distance;
           found = true;
-          this.seatMale = heldMale ? (held.shape[i] ?? -1) : (model.shape[j] ?? -1);
           break;
         }
       }

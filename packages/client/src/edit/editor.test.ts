@@ -17395,7 +17395,7 @@ function headOnNeck(backend: HeadlessBackend): number[] {
   return head.map((value, k) => value - (torso[k] ?? Number.NaN));
 }
 
-it("seats a user's own minifig head on the neck peg of the user's own figure, whose axis stands off the stud grid, through a frame variant that keeps its seat through save, reload and export", async () => {
+it("seats a user's own minifig head on the neck peg of the user's own figure standing on a 3811, whose axis stands off the stud grid, through a frame variant that keeps its seat through save, reload and export", async () => {
   const { editor, backend, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -17418,7 +17418,9 @@ it("seats a user's own minifig head on the neck peg of the user's own figure, wh
     "my-minifig-head.ldr",
     userRoadFile("my-minifig-head.ldr", MINIFIG_HEAD),
   );
-  expect((await settledPlacer(editor, backend)(body, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(body, FIGURE_X, FIGURE_Z)).reason).toBeNull();
 
   await chosen(editor, head);
   backend.aim(FIGURE_X, FIGURE_Z);
