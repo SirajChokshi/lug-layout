@@ -1,14 +1,14 @@
-import type {
-  BillOfMaterials,
-  BomScope,
-  CatalogBom,
-  IBomService,
-  IBomSource,
-  IPaletteThumbnails,
-  IPlanService,
-  IOwnedParts,
-  PlacementRegion,
-  PlanRegion,
+import {
+  type BillOfMaterials,
+  type BomScope,
+  type CatalogBom,
+  type IBomService,
+  type IBomSource,
+  type IPaletteThumbnails,
+  type IPlanService,
+  type IOwnedParts,
+  type PlacementRegion,
+  type PlanRegion,
 } from "@brr/client";
 import { useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
@@ -147,12 +147,16 @@ function scopeKeyOf(
     case "region":
       return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
     case "plan":
-      return `${kind}:${plan?.id ?? ""}`;
+      return planScopeKey(plan?.id ?? "");
     default: {
       const unhandled: never = kind;
       throw new Error(`unhandled scope ${String(unhandled)}`);
     }
   }
+}
+
+function planScopeKey(planId: string): string {
+  return `plan:${planId}`;
 }
 
 interface LiveList {
