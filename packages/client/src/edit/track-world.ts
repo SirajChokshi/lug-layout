@@ -171,7 +171,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
   syncModelTrack(): boolean;
-  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined): void;
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void;
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
@@ -267,6 +267,7 @@ export class TrackWorld implements ITrackWorld {
   private clash: PartClash | null = null;
   private awaitingSolids = false;
   private trackOwnerOf: (model: PlacedModel) => number | undefined = () => undefined;
+  private settleTrackOwners: () => void = () => undefined;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -839,7 +840,10 @@ export class TrackWorld implements ITrackWorld {
     drawing.setModelMeets(this.meetsModel);
     drawing.useWorldNetwork({
       network: this.network,
-      syncLaid: (members) => this.network.syncLaid(members),
+      syncLaid: (members) => {
+        this.settleTrackOwners();
+        this.network.syncLaid(members);
+      },
       carrierOwner: (carrier) => {
         const model = this.heldTrackModels[carrier];
         return model ? this.trackOwnerOf(model) : undefined;
@@ -848,8 +852,9 @@ export class TrackWorld implements ITrackWorld {
     return drawing;
   }
 
-  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined): void {
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void {
     this.trackOwnerOf = ownerOf;
+    this.settleTrackOwners = settle;
   }
 
   private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {
