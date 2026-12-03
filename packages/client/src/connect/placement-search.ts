@@ -55,6 +55,7 @@ const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
+const MAX_STAMP = 0x7fffffff;
 
 function bearsAcrossItsAxis(axis: number): boolean {
   return axis !== AXIS_FREE && axisDimension(axis) !== Y;
@@ -156,6 +157,12 @@ export interface IPlacementSearch {
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   check(
@@ -198,6 +205,84 @@ function verticalBoxesMeet(a: Placed, b: Placed): boolean {
     a.verticalZ0 <= b.verticalZ1 &&
     b.verticalZ0 <= a.verticalZ1
   );
+}
+
+type RemovedPlacement = [number, Placed];
+
+class RemovedPlacements {
+  private readonly pool: RemovedPlacement[] = [];
+  private readonly lists: RemovedPlacement[][] = [[]];
+  private count = 0;
+  private placed: ReadonlyMap<number, Placed> = new Map();
+  private everyPlaced = false;
+
+  private readonly collect = (placement: number): void => {
+    const placed = this.placed.get(placement);
+    if (!placed) {
+      if (this.everyPlaced) throw new RangeError(`placement ${placement} is not placed`);
+      return;
+    }
+    const kept = this.pool[this.count];
+    if (kept) {
+      kept[0] = placement;
+      kept[1] = placed;
+    } else {
+      this.pool.push([placement, placed]);
+    }
+    this.count++;
+  };
+
+  of(
+    placements: ReadonlySet<number>,
+    placed: ReadonlyMap<number, Placed>,
+    everyPlaced: boolean,
+  ): ReadonlyArray<readonly [number, Placed]> {
+    this.count = 0;
+    this.placed = placed;
+    this.everyPlaced = everyPlaced;
+    try {
+      placements.forEach(this.collect);
+    } finally {
+      this.placed = NO_PLACED;
+    }
+    return this.listOf(this.count);
+  }
+
+  private listOf(count: number): ReadonlyArray<readonly [number, Placed]> {
+    for (let n = this.lists.length; n <= count; n++) this.lists.push(this.pool.slice(0, n));
+    return this.lists[count] ?? NO_REMOVED;
+  }
+}
+
+const NO_PLACED: ReadonlyMap<number, Placed> = new Map();
+const NO_REMOVED: ReadonlyArray<readonly [number, Placed]> = [];
+const NO_RESTING_OWNERS: number[] = [];
+
+class PlacementStamps {
+  private stamps = new Int32Array(INITIAL_STRAND_CANDIDATES);
+  private epoch = 0;
+
+  next(): void {
+    if (this.epoch === MAX_STAMP) {
+      this.stamps.fill(0);
+      this.epoch = 0;
+    }
+    this.epoch++;
+  }
+
+  mark(placement: number): void {
+    if (placement < 0) return;
+    if (placement >= this.stamps.length) {
+      const grown = new Int32Array(Math.max(this.stamps.length * 2, placement + 1));
+      grown.set(this.stamps);
+      this.stamps = grown;
+    }
+    this.stamps[placement] = this.epoch;
+  }
+
+  has(placement: number): boolean {
+    return placement >= 0 && this.stamps[placement] === this.epoch;
+  }
 }
 
 function meetsAnyVerticalBox(
@@ -532,6 +617,29 @@ export class PlacementSearch implements IPlacementSearch {
   private leader: Placed | null = null;
   private readonly restingPlaced: Array<Placed | undefined> = [];
   private strandCandidates = new Int32Array(INITIAL_STRAND_CANDIDATES);
+  private restingMoving: number | null = null;
+  private restingOwners: number[] = NO_RESTING_OWNERS;
+  private restingCount = 0;
+  private strandCount = 0;
+  private strandRemovals: ReadonlySet<number> = NO_PLACEMENTS;
+  private strandRemoved: ReadonlyArray<readonly [number, Placed]> = NO_REMOVED;
+  private readonly withdrawing = new RemovedPlacements();
+  private readonly stranding = new RemovedPlacements();
+  private readonly partners = new PlacementStamps();
+
+  private readonly considerStranded = (placed: Placed, other: number): void => {
+    if (this.strandRemovals.has(other)) return;
+    if (!this.partners.has(other) && !meetsAnyVerticalBox(placed, this.strandRemoved)) return;
+    this.solver.evaluate(placed.model, placed.pose, this.report);
+    if (this.report.count === 0) return;
+    const candidates = this.strandCount;
+    if (candidates === this.strandCandidates.length) {
+      const grownCandidates = new Int32Array(candidates * 2);
+      grownCandidates.set(this.strandCandidates);
+      this.strandCandidates = grownCandidates;
+    }
+    this.strandCandidates[this.strandCount++] = other;
+  };
 
   private readonly ahead: OwnerOrder = (owner, than) => {
     const placed = this.placedAt(owner);
@@ -1148,25 +1256,48 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {
-    const placed = this.scratch.place(volumes, pose);
     const owners: number[] = [];
-    const passed = (owner: number): boolean => owner === moving || owners.includes(owner);
-    for (let c = 0; c < placed.count; c++) {
-      if ((placed.topLdu[c] ?? 0) <= (placed.bottomLdu[c] ?? 0)) continue;
-      const x = placed.cellX[c] ?? 0;
-      const z = placed.cellZ[c] ?? 0;
-      while (this.volumes.firstContactBelow(x, z, placed, c, passed, this.contact)) {
-        owners.push(this.contact.owner);
-      }
-    }
-    if (owners.length > 1) this.sortByPlacement(owners);
+    this.restingOnInto(volumes, pose, moving, owners);
     return owners;
   }
 
-  private sortByPlacement(owners: number[]): void {
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number {
+    const placed = this.scratch.place(volumes, pose);
+    this.restingMoving = moving;
+    this.restingOwners = out;
+    this.restingCount = 0;
+    try {
+      for (let c = 0; c < placed.count; c++) {
+        if ((placed.topLdu[c] ?? 0) <= (placed.bottomLdu[c] ?? 0)) continue;
+        const x = placed.cellX[c] ?? 0;
+        const z = placed.cellZ[c] ?? 0;
+        while (this.volumes.firstContactBelow(x, z, placed, c, this.restingPassed, this.contact)) {
+          out[this.restingCount++] = this.contact.owner;
+        }
+      }
+    } finally {
+      this.restingOwners = NO_RESTING_OWNERS;
+    }
+    const count = this.restingCount;
+    if (count > 1) this.sortByPlacement(out, count);
+    return count;
+  }
+
+  private readonly restingPassed = (owner: number): boolean => {
+    if (owner === this.restingMoving) return true;
+    for (let i = 0; i < this.restingCount; i++) if (this.restingOwners[i] === owner) return true;
+    return false;
+  };
+
+  private sortByPlacement(owners: number[], count: number): void {
     const order = this.restingPlaced;
-    for (let i = 0; i < owners.length; i++) order[i] = this.records[owners[i] ?? NO_PLACEMENT];
-    for (let i = 1; i < owners.length; i++) {
+    for (let i = 0; i < count; i++) order[i] = this.records[owners[i] ?? NO_PLACEMENT];
+    for (let i = 1; i < count; i++) {
       const owner = owners[i] ?? NO_PLACEMENT;
       const resting = order[i];
       if (resting === undefined) continue;
@@ -1178,7 +1309,7 @@ export class PlacementSearch implements IPlacementSearch {
       owners[j + 1] = owner;
       order[j + 1] = resting;
     }
-    for (let i = 0; i < owners.length; i++) order[i] = undefined;
+    for (let i = 0; i < count; i++) order[i] = undefined;
   }
 
   private restsBefore(placed: Placed, other: Placed | undefined): boolean {
@@ -1186,29 +1317,22 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding {
-    const removed: Array<readonly [number, Placed]> = [];
-    for (const placement of placements) {
-      const placed = this.placed.get(placement);
-      if (!placed) throw new RangeError(`placement ${placement} is not placed`);
-      removed.push([placement, placed]);
-    }
+    const removed = this.stranding.of(placements, this.placed, true);
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const partners = this.partnersOf(removed);
-    let candidates = 0;
-    for (const [other, placed] of this.placed) {
-      if (placements.has(other)) continue;
-      if (!partners.has(other) && !meetsAnyVerticalBox(placed, removed)) continue;
-      this.solver.evaluate(placed.model, placed.pose, this.report);
-      if (this.report.count === 0) continue;
-      if (candidates === this.strandCandidates.length) {
-        const grownCandidates = new Int32Array(candidates * 2);
-        grownCandidates.set(this.strandCandidates);
-        this.strandCandidates = grownCandidates;
-      }
-      this.strandCandidates[candidates++] = other;
+    this.markPartners(removed);
+    this.strandCount = 0;
+    this.strandRemovals = placements;
+    this.strandRemoved = removed;
+    try {
+      this.placed.forEach(this.considerStranded);
+    } finally {
+      this.strandRemovals = NO_PLACEMENTS;
+      this.strandRemoved = NO_REMOVED;
     }
-    for (const [placement, placed] of removed) {
-      this.solver.remove(placed.model, placed.pose, placement);
+    const candidates = this.strandCount;
+    for (let r = 0; r < removed.length; r++) {
+      const entry = removed[r];
+      if (entry) this.solver.remove(entry[1].model, entry[1].pose, entry[0]);
     }
     let stranded: number | null = null;
     let strandedPlaced: Placed | undefined;
@@ -1223,30 +1347,28 @@ export class PlacementSearch implements IPlacementSearch {
         strandedPlaced = placed;
       }
     }
-    for (const [placement, placed] of removed) {
-      this.solver.insert(placed.model, placed.pose, placement);
+    for (let r = 0; r < removed.length; r++) {
+      const entry = removed[r];
+      if (entry) this.solver.insert(entry[1].model, entry[1].pose, entry[0]);
     }
     return stranded === null ? NOT_STRANDED : { kind: "stranded", placement: stranded };
   }
 
-  private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
-    const partners = new Set<number>();
-    for (const [, placed] of removed) {
+  private markPartners(removed: ReadonlyArray<readonly [number, Placed]>): void {
+    this.partners.next();
+    for (let r = 0; r < removed.length; r++) {
+      const placed = removed[r]?.[1];
+      if (!placed) continue;
       this.solver.partneredMates(placed.model, placed.pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
-        partners.add(this.report.partner[k] ?? NO_PARTNER);
+        this.partners.mark(this.report.partner[k] ?? NO_PARTNER);
       }
     }
-    return partners;
   }
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const removed: Array<readonly [number, Placed]> = [];
-    for (const placement of placements) {
-      const placed = this.placed.get(placement);
-      if (placed) removed.push([placement, placed]);
-    }
+    const removed = this.withdrawing.of(placements, this.placed, false);
     this.withheld = placements;
     try {
       return this.solver.withdrawn(removed, during);

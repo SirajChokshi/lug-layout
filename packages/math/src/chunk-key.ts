@@ -27,3 +27,11 @@ export function chunkKey(chunkX: number, chunkZ: number): number {
   assertChunkInRange(chunkX, chunkZ);
   return (chunkX + CHUNK_KEY_OFFSET) * CHUNK_KEY_STRIDE + (chunkZ + CHUNK_KEY_OFFSET);
 }
+
+export function chunkXOfKey(key: number): number {
+  return Math.floor(key / CHUNK_KEY_STRIDE) - CHUNK_KEY_OFFSET;
+}
+
+export function chunkZOfKey(key: number): number {
+  return (key % CHUNK_KEY_STRIDE) - CHUNK_KEY_OFFSET;
+}

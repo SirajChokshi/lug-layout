@@ -46,6 +46,7 @@ export interface LiftOffer {
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
@@ -158,6 +159,7 @@ export class AssistSession {
   private ticket = SETTLED_AT_ONCE;
   private target: AssistTarget | null = null;
   private readonly pick = new CursorPick();
+  private readonly chosen = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
   private readonly mates = new MateReport();
@@ -370,15 +372,26 @@ export class AssistSession {
   private publish({ placeable, connected, mode }: AssistTarget, stage: HeldStage): void {
     const startedMs = performance.now();
     const choice = this.choice;
-    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
-    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
+    const chosen = this.chosen;
+    chosen.x = choice.x;
+    chosen.z = choice.z;
+    chosen.yPlates = choice.yPlates;
+    chosen.rot = choice.rot;
+    const liftable = !choice.accepted && this.host.liftable(choice.overlap);
     const offer =
-      hit && stage !== "provisional"
+      liftable && stage !== "provisional"
         ? this.host.lift(placeable, connected, this.pick, chosen)
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const pose = offer && lifting ? offer.pose : chosen;
+    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap);
+    const shownPose = offer && lifting ? offer.pose : chosen;
+    const pose = {
+      x: shownPose.x,
+      z: shownPose.z,
+      yPlates: shownPose.yPlates,
+      rot: shownPose.rot,
+    };
     const magnet = magnetOffset(this.pick, pose);
     this.search.evaluate(connected.model, pose, this.mates);
     const mates = this.host.mateCounts(this.mates);
