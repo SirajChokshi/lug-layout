@@ -161,7 +161,12 @@ export function PrintSheets({
   const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
-  const add = (): void => setChosenId(sheetSets.add(plan.id).id);
+  const show = (id: string | null): void => {
+    setSaved([]);
+    setRefused([]);
+    setChosenId(id);
+  };
+  const add = (): void => show(sheetSets.add(plan.id).id);
   if (!chosen) {
     return (
       <section className="print-sheets" aria-label="Print sheets">
@@ -204,14 +209,7 @@ export function PrintSheets({
       <div className="plan-grid">
         <label className="mm-field">
           Sheet
-          <select
-            name="sheet-set"
-            value={chosen.id}
-            onChange={(event) => {
-              setSaved([]);
-              setChosenId(event.target.value);
-            }}
-          >
+          <select name="sheet-set" value={chosen.id} onChange={(event) => show(event.target.value)}>
             {sets.map((set) => (
               <option key={set.id} value={set.id}>
                 {set.name || "Untitled"}
@@ -439,7 +437,7 @@ export function PrintSheets({
           data-action="remove-sheet"
           onClick={() => {
             sheetSets.remove(plan.id, chosen.id);
-            setChosenId(null);
+            show(null);
           }}
         >
           Delete sheet

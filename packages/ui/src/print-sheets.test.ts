@@ -219,6 +219,23 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
   expect(field("sheet-name").value).toBe("Main plan");
 });
 
+it("clears what the last download saved when a sheet is added or deleted, as it does when another sheet is chosen", async () => {
+  setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+  const savedLine = () => screen.queryByText(/^Saved /u)?.textContent ?? null;
+
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Add sheet" }));
+  const afterAdd = savedLine();
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Delete sheet" }));
+  const afterDelete = savedLine();
+
+  expect({ afterAdd, afterDelete }).toEqual({ afterAdd: null, afterDelete: null });
+});
+
 it("keeps a sheet's paper and orientation through a change of layout to Image and back, and its pixels per stud through a change to Fit and back, for one sheet and for all", async () => {
   const { single, all } = setUp();
   const download = screen.getByRole("button", { name: "Download sheet" });
