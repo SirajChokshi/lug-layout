@@ -543,6 +543,7 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
