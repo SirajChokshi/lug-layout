@@ -13881,6 +13881,48 @@ const MY_COTTAGE = [
   "",
 ].join("\n");
 
+it("warns while a user's own cottage is held over a table edge just as the plan does once it lands: 8 mm over when a stud hangs off, off the tables past the edge, and nothing over the middle", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return { at: [hover?.placement?.pose.x, hover?.placement?.pose.z], plan: hover?.plan };
+  };
+  const middle = await heldAt(0, 0);
+  const pastTheEdge = await heldAt(800, 0);
+  const oneStudOver = await heldAt(500, 0);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  const placed = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "fit")
+    .map((issue) => ({ overhangMm: issue.overhangMm, offTables: issue.entirelyOffTables }));
+
+  expect({ middle, pastTheEdge, oneStudOver, placed }).toEqual({
+    middle: { at: [0, 0], plan: [] },
+    pastTheEdge: { at: [800, 0], plan: [{ kind: "offTables" }] },
+    oneStudOver: { at: [500, 0], plan: [{ kind: "overhang", mm: 8 }] },
+    placed: [{ overhangMm: 8, offTables: false }],
+  });
+}, 120_000);
+
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
     (match[1] ?? "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),

@@ -656,8 +656,9 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const lines = feedback?.lines ?? [];
   const said = lines.filter((placementLine) => !showsLate(placementLine)).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const planWarned = lines.some((placementLine) => placementLine.kind === "plan");
   return {
-    tone: feedback?.tone === "refused" ? "warn" : "place",
+    tone: feedback?.tone === "refused" || planWarned ? "warn" : "place",
     title,
     detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,

@@ -18,6 +18,7 @@ import {
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "refused" | "pending" | "waiting";
@@ -41,7 +42,8 @@ export type PlacementLineKind =
   | "lift"
   | "lifts"
   | "turn"
-  | "rails";
+  | "rails"
+  | "plan";
 
 export interface PlacementLine {
   readonly kind: PlacementLineKind;
@@ -59,6 +61,7 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly plan?: ReadonlyArray<HeldPlanHint>;
 }
 
 export type PlacementGestureView =
@@ -457,6 +460,10 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   if (!hover) return null;
   const tone = placementTone(hover);
   const lines = heldLines(hover, tone);
+  const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
+  if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
+    lines.push(line("plan", heldPlanText(plan)));
+  }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   const queued = view.queuedPlacement;

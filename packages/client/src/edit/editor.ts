@@ -131,6 +131,8 @@ import {
   type IBomSource,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
+import { HeldPlanCheck } from "./held-plan-check.ts";
+import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -550,6 +552,7 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly plan: ReadonlyArray<HeldPlanHint>;
 }
 
 export interface PlaceableCoverView {
@@ -1737,6 +1740,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private world = new World();
   private consists = new ConsistLayout();
+  private readonly heldPlan = new HeldPlanCheck();
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
@@ -4067,6 +4071,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const plan = onRails ? NO_HELD_PLAN_HINTS : this.heldPlanHints(yPlates);
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4078,7 +4083,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      shown.plan === plan
     ) {
       return shown;
     }
@@ -4091,7 +4097,22 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      plan,
     };
+  }
+
+  private heldPlanHints(yPlates: number): ReadonlyArray<HeldPlanHint> {
+    const placeable = this.active;
+    if (placeable === null || this.state.mode !== "place") return NO_HELD_PLAN_HINTS;
+    const pose = this.assist.placement?.pose ?? this.cursorPose();
+    return this.heldPlan.hintsFor({
+      placeable,
+      x: pose.x,
+      z: pose.z,
+      yPlates,
+      rot: pose.rot,
+      regions: this.plans.tableRegions(),
+    });
   }
 
   private roadReadout(): RoadSnapView | null {
