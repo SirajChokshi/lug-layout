@@ -1324,6 +1324,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return members;
   }
 
+  pieceEndsAt(
+    catalogIndex: number,
+    placement: Pose16,
+    yPlates: number,
+    rise: number,
+  ): ReadonlyArray<TrackEnd> {
+    const connectors = this.layout.pieces[catalogIndex]?.connectors ?? [];
+    return connectors.map((local, c) => ({
+      pose: composePose16(placement, local),
+      yPlates: c === RAMP_HIGH_END ? yPlates + rise : yPlates,
+      frame: WORLD_TRACK_FRAME,
+    }));
+  }
+
   get trackGraph(): TrackGraph {
     return this.graph;
   }

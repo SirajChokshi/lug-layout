@@ -12340,6 +12340,103 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
   });
 }, 120_000);
 
+it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
+  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  const copyAt = () => {
+    const { placements } = editor.dump();
+    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  const pasteAt = (x: number, z: number) => {
+    editor.pasteClipboard();
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    const refusal = gesture?.kind === "paste" ? gesture.refusal : null;
+    editor.click(0, 0, 0);
+    return { copy: copyAt(), joins: groupOutcome(editor).joins, refusal };
+  };
+
+  editor.setPlacementMode("precise");
+  const probeAim = { x: target.x, z: target.z + 40 * STUD };
+  const probe = pasteAt(probeAim.x, probeAim.z);
+  editor.undo(0);
+  const aim = {
+    x: probeAim.x + target.x - (probe.copy?.x ?? 0) + 2 * STUD,
+    z: probeAim.z + target.z - (probe.copy?.z ?? 0) + STUD,
+  };
+  const precise = pasteAt(aim.x, aim.z);
+  editor.undo(0);
+  editor.setPlacementMode("assist");
+  const magnetic = pasteAt(aim.x, aim.z);
+  editor.undo(0);
+  editor.setPlacementMode("precise");
+  pasteAt(aim.x, aim.z);
+  editor.setPlacementMode("assist");
+  dragGroup(editor, backend, [aim.x, aim.z], [aim.x - STUD, aim.z]);
+  const dragged = { copy: copyAt(), joins: groupOutcome(editor).joins };
+
+  expect({ precise: { copy: precise.copy, refusal: precise.refusal }, magnetic, dragged }).toEqual({
+    precise: { copy: { x: target.x + 2 * STUD, z: target.z + STUD }, refusal: null },
+    magnetic: { copy: target, joins: (precise.joins ?? 0) + 1, refusal: null },
+    dragged: { copy: target, joins: (precise.joins ?? 0) + 1 },
+  });
+  expect(precise.joins).toBeGreaterThan(laid.joins ?? 0);
+}, 120_000);
+
+it("keeps a laid straight joined to the run it came from when it's dragged a stud along its line in magnetic placement, and moves it the stud in precise placement", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  expect(selectAt(editor, backend, 8 * STUD, 0)?.item).toBe(STRAIGHT_PIECE);
+  const selected = groupOutcome(editor);
+  dragGroup(editor, backend, [8 * STUD, 0], [9 * STUD, 0]);
+  const magnetic = groupOutcome(editor);
+  editor.setPlacementMode("precise");
+  dragGroup(editor, backend, [8 * STUD, 0], [9 * STUD, 0]);
+  const precise = groupOutcome(editor);
+
+  expect({ laid: { joins: laid.joins, openEnds: laid.openEnds }, magnetic, precise }).toEqual({
+    laid: { joins: 1, openEnds: 2 },
+    magnetic: selected,
+    precise: {
+      ...selected,
+      joins: 0,
+      openEnds: 4,
+      undo: "move",
+      undoDepth: selected.undoDepth + 1,
+      pieces: [`${9 * STUD},0`],
+    },
+  });
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
