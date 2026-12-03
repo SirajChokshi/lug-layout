@@ -12,7 +12,11 @@ interface ImportPanelProps {
 
 function ModuleReport({ module }: { readonly module: ImportedModule }) {
   return (
-    <ImportReportDetails report={module.result.report} studio={module.result.studio ?? null}>
+    <ImportReportDetails
+      report={module.result.report}
+      studio={module.result.studio ?? null}
+      refused={false}
+    >
       <div>
         <dt>Placed in the world at</dt>
         <dd>
