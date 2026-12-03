@@ -97,28 +97,19 @@ const libraryConnectorsRoot = new URL(
 );
 const LIBRARY_CONNECTORS_URL = "https://library-connectors.test/";
 
-const libraryConnectorFiles: FetchFunction = async (url) =>
-  readFile(new URL(url.slice(LIBRARY_CONNECTORS_URL.length), libraryConnectorsRoot)).then(
-    (bytes) => new Response(bytes),
-    () => new Response(null, { status: HTTP_NOT_FOUND }),
-  );
-
 const LIBRARY_CONNECTORS_COMMAND = "pnpm --filter @brr/asset-pipeline library-connectors";
 
-function servedLibraryRecords(library: PartConnectorSource): PartConnectorSource {
-  return {
-    read: async (partId) => {
-      const loaded = await library.read(partId);
-      expect
-        .soft(
-          loaded.kind === "refused" ? loaded.reason : null,
-          `${partId} isn't in the part bundle, so its connectors come from the library connector records, which tools/asset-pipeline/dist/library-connectors doesn't serve for this bundle: run ${LIBRARY_CONNECTORS_COMMAND} first`,
-        )
-        .toBeNull();
-      return loaded;
-    },
-  };
-}
+const libraryConnectorFiles: FetchFunction = async (url) => {
+  const file = url.slice(LIBRARY_CONNECTORS_URL.length);
+  const bytes = await readFile(new URL(file, libraryConnectorsRoot)).catch(() => null);
+  expect
+    .soft(
+      bytes,
+      `tools/asset-pipeline/dist/library-connectors has no ${file}, so a part outside the part bundle gets no connectors: run ${LIBRARY_CONNECTORS_COMMAND} first`,
+    )
+    .not.toBeNull();
+  return bytes === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(bytes);
+};
 
 async function bundleThenLibrary(
   loader: IPartBundleLoader,
@@ -133,7 +124,7 @@ async function bundleThenLibrary(
     libraryConnectorFiles,
     NO_BYTE_CACHE,
   ).source({ source: context.source, sectionVocabulary: context.sectionVocabulary.sha256 });
-  return new BundleThenLibraryConnectors(bundle, servedLibraryRecords(library));
+  return new BundleThenLibraryConnectors(bundle, library);
 }
 
 export function servedConnectors(
