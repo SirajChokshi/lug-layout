@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
+import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { searchPalette, type PaletteResult } from "./command-search.ts";
@@ -99,6 +100,21 @@ const catalog: ReadonlyArray<CatalogItemView> = [
 
 const index = new PaletteIndex(catalog);
 const SERVER_OFF: CatalogSearchView = { query: "", status: "off", hits: [] };
+const NO_PARTS = { query: "", hits: [] };
+const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
+const TREE: LibraryPartHit = {
+  part: {
+    id: "3470",
+    title: "Plant Tree Oval 4 x 4 x 6",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 70,
+    rebrickable: "3470",
+    colors: [LIBRARY_GREEN],
+  },
+  colors: [LIBRARY_GREEN],
+  quality: "exact",
+};
 
 function served(query: string, ids: ReadonlyArray<string>): CatalogSearchView {
   return {
@@ -118,19 +134,32 @@ function search(
   query: string,
   recent: ReadonlyArray<string> = [],
   remote: CatalogSearchView = SERVER_OFF,
+  library: { readonly query: string; readonly hits: ReadonlyArray<LibraryPartHit> } = NO_PARTS,
 ) {
   return searchPalette(query, {
     catalog,
     index,
     recent,
     remote,
+    library,
     enabled: (id: CommandId) => id !== "delete",
   });
 }
 
 function name(result: PaletteResult | undefined): string {
   if (!result) return "nothing";
-  return result.kind === "item" ? result.item.id : result.spec.id;
+  switch (result.kind) {
+    case "item":
+      return result.item.id;
+    case "part":
+      return `part:${result.hit.part.id}`;
+    case "command":
+      return result.spec.id;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled result ${String(unhandled)}`);
+    }
+  }
 }
 
 describe("palette search", () => {
@@ -210,6 +239,19 @@ describe("palette search", () => {
     expect(search("road", [], served("roa", ["ldraw:3811@1"])).map(name)).toEqual(
       search("road").map(name),
     );
+  });
+
+  it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
+    const trees = { query: "tree", hits: [TREE] };
+    const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
+    const typos = search("tree").map(name);
+
+    expect({
+      typos: typos.length > 0,
+      order: results.map(name),
+      recent: results[0]?.kind === "part" && results[0].recent,
+      stale: search("tre", [], SERVER_OFF, trees).map(name).includes("part:3470"),
+    }).toEqual({ typos: true, order: ["part:3470", ...typos], recent: true, stale: false });
   });
 
   it("lists every matching part once before any part's other colours", () => {

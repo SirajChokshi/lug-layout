@@ -10,6 +10,8 @@ import {
   type EditorSnapshot,
   type ICommandPaletteSearch,
   type IEditor,
+  type ILibraryPartPlacer,
+  type LibraryPartHit,
   type IEditorCamera,
   type ITrainPlay,
   type PaletteResult,
@@ -27,6 +29,7 @@ interface CommandPaletteProps {
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
+  readonly placer: ILibraryPartPlacer;
   readonly snapshot: EditorSnapshot;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
@@ -61,7 +64,41 @@ function displayName(text: string): string {
 }
 
 function resultKey(result: PaletteResult): string {
-  return result.kind === "item" ? `item:${result.item.id}` : `command:${result.spec.id}`;
+  switch (result.kind) {
+    case "item":
+      return `item:${result.item.id}`;
+    case "part":
+      return `part:${result.hit.part.id}`;
+    case "command":
+      return `command:${result.spec.id}`;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled find result ${String(unhandled)}`);
+    }
+  }
+}
+
+function PartRow({ hit, recent }: { readonly hit: LibraryPartHit; readonly recent: boolean }) {
+  const [color] = hit.colors;
+  const colours = `${hit.colors.length} ${hit.colors.length === 1 ? "colour" : "colours"}`;
+  return (
+    <>
+      <span
+        className="cmdk-glyph swatch"
+        style={color ? { background: color.rgb } : undefined}
+        aria-hidden="true"
+      />
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">
+          {hit.part.id} {hit.part.title}
+        </span>
+        <span className="cmdk-result-meta">
+          Part · {hit.part.group ?? hit.part.category} · {colours}
+        </span>
+      </span>
+      <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>
+    </>
+  );
 }
 
 function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly recent: boolean }) {
@@ -120,6 +157,7 @@ export function CommandPalette({
   camera,
   play,
   search,
+  placer,
   snapshot,
   onClose,
   onShellCommand,
@@ -145,6 +183,13 @@ export function CommandPalette({
     if (!result) return;
     if (result.kind === "item") {
       editor.chooseItem(result.item.id);
+      onClose();
+      return;
+    }
+    if (result.kind === "part") {
+      const [color] = result.hit.colors;
+      if (!color || snapshot.readOnly) return;
+      void placer.place(result.hit.part, color);
       onClose();
       return;
     }
@@ -222,11 +267,9 @@ export function CommandPalette({
               onPointerMove={() => index !== active && setCursor(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
-              {result.kind === "item" ? (
-                <ItemRow item={result.item} recent={result.recent} />
-              ) : (
-                <CommandRow result={result} snapshot={snapshot} />
-              )}
+              {result.kind === "item" && <ItemRow item={result.item} recent={result.recent} />}
+              {result.kind === "part" && <PartRow hit={result.hit} recent={result.recent} />}
+              {result.kind === "command" && <CommandRow result={result} snapshot={snapshot} />}
             </li>
           ))}
           {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}

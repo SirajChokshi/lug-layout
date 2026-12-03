@@ -17,14 +17,17 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 type HitColor = LibraryPartHit["colors"][number];
 
-function useLibraryPlacement(placer: ILibraryPartPlacer): LibraryPlacementView {
+export function useLibraryPlacement(placer: ILibraryPartPlacer): LibraryPlacementView {
   return useSyncExternalStore(
     (listener) => placer.subscribe(listener),
     () => placer.view(),
   );
 }
 
-function defaultColor(hit: LibraryPartHit, preferred: number | null): HitColor | undefined {
+export function defaultColor(
+  hit: Pick<LibraryPartHit, "colors">,
+  preferred: number | null,
+): HitColor | undefined {
   return hit.colors.find((color) => color.code === preferred) ?? hit.colors[0];
 }
 
@@ -63,39 +66,22 @@ function usePrepareOnHover(
   });
 }
 
-function libraryCount({ status, total, hits, parts }: LibrarySearchView): string {
-  switch (status) {
-    case "loading":
-      return "searching…";
-    case "ready":
-      return total > hits.length
-        ? `${hits.length} of ${integer.format(total)}`
-        : `${integer.format(total)} of ${integer.format(parts)} parts`;
-    case "off":
-    case "idle":
-    case "unavailable":
-      return "";
-    default: {
-      const unhandled: never = status;
-      throw new Error(`unhandled library search status ${String(unhandled)}`);
-    }
-  }
-}
-
-function LibraryPartRow({
+export function LibraryPartRow({
   hit,
   placer,
   placement,
   preferredColor,
   held,
   readOnly,
+  highlighted = false,
 }: {
-  readonly hit: LibraryPartHit;
+  readonly hit: Pick<LibraryPartHit, "part" | "colors">;
   readonly placer: ILibraryPartPlacer;
   readonly placement: LibraryPlacementView;
   readonly preferredColor: number | null;
   readonly held: string | null;
   readonly readOnly: boolean;
+  readonly highlighted?: boolean;
 }) {
   const [allColors, setAllColors] = useState(false);
   const { part } = hit;
@@ -110,8 +96,19 @@ function LibraryPartRow({
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [highlighted]);
   return (
-    <li className="palette-result library-part" data-library-part={part.id}>
+    <li
+      ref={rowRef}
+      className="palette-result library-part"
+      data-library-part={part.id}
+      data-highlighted={highlighted}
+      aria-selected={highlighted}
+      role="option"
+    >
       <button
         type="button"
         className="palette-result-main"
@@ -171,65 +168,6 @@ function LibraryPartRow({
         </p>
       )}
     </li>
-  );
-}
-
-export function LibraryPartResults({
-  library,
-  placer,
-  preferredColor,
-  held,
-  readOnly,
-}: {
-  readonly library: LibrarySearchView;
-  readonly placer: ILibraryPartPlacer;
-  readonly preferredColor: number | null;
-  readonly held: string | null;
-  readonly readOnly: boolean;
-}) {
-  const placement = useLibraryPlacement(placer);
-  const offering = library.status === "ready" && library.hits.length > 0;
-  useEffect(() => {
-    if (!readOnly && offering) placer.warm();
-  }, [placer, readOnly, offering]);
-  if (library.status === "off" || library.status === "idle") return null;
-  return (
-    <section
-      className="palette-library"
-      aria-label="Parts library"
-      data-library-status={library.status}
-      data-library-total={library.total}
-    >
-      <h3 className="palette-library-head">
-        <span>Parts library</span>
-        <span className="palette-count">{libraryCount(library)}</span>
-      </h3>
-      {library.status === "unavailable" && (
-        <p className="palette-hint" data-library-error title={library.error ?? undefined}>
-          Library unavailable
-        </p>
-      )}
-      {library.status === "ready" && library.hits.length === 0 && (
-        <p className="palette-hint" data-library-empty>
-          No parts
-        </p>
-      )}
-      {library.hits.length > 0 && (
-        <ul className="palette-results library-results" aria-label="Single parts">
-          {library.hits.map((hit) => (
-            <LibraryPartRow
-              key={hit.part.id}
-              hit={hit}
-              placer={placer}
-              placement={placement}
-              preferredColor={preferredColor}
-              held={held}
-              readOnly={readOnly}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }
 

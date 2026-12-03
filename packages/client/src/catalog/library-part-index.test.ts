@@ -262,6 +262,28 @@ describe("library part search", () => {
     expect(index().part("3001")?.title).toBe("Brick 2 x 4");
   });
 
+  it("finds a part by the plural of a word of its title, as exactly as by the word itself", () => {
+    expect(ids("trees", NOTHING, GROUPED)).toEqual(ids("tree", NOTHING, GROUPED));
+    expect(ids("bricks 1 x", NOTHING, GROUPED)).toEqual(["3004", "3010", "4066bp2i"]);
+  });
+
+  it("ranks a part whose title and category both name the word above a more used part whose title only mentions it", () => {
+    const treeTile: Part = {
+      id: "98138p0n",
+      title: "Tile 1 x 1 Round with Tree Stump Pattern",
+      category: "Tile",
+      group: "Tiles Round and Curved",
+      uses: 9000,
+      colors: [2],
+    };
+    expect(ids("tree", NOTHING, [...GROUPED, treeTile])).toEqual([
+      "3470",
+      "3471",
+      "98138p0n",
+      "3741",
+    ]);
+  });
+
   it("finds a part by the words of its Rebrickable part category", () => {
     expect(ids("plants", NOTHING, GROUPED)).toEqual(["3741", "3470", "3471"]);
     expect(ids("heads", NOTHING, GROUPED)).toEqual(["3626c"]);

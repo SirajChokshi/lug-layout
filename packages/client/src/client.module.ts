@@ -95,6 +95,7 @@ import {
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
+  COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
   LATTICE_STUD_FINDER,
@@ -264,6 +265,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
+  bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();

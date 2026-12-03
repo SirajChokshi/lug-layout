@@ -59,3 +59,43 @@ export function phraseScore(
 ): number {
   return textScore(text, words.join(SPACE), scores) * words.length;
 }
+
+export type MatchQuality = "exact" | "prefix" | "fuzzy";
+
+const QUALITY_RANK: Readonly<Record<MatchQuality, number>> = { exact: 2, prefix: 1, fuzzy: 0 };
+
+export function qualityRank(quality: MatchQuality): number {
+  return QUALITY_RANK[quality];
+}
+
+export function weaker(a: MatchQuality, b: MatchQuality): MatchQuality {
+  return QUALITY_RANK[a] <= QUALITY_RANK[b] ? a : b;
+}
+
+export function scoredQuality(
+  perWord: number,
+  exactFrom: number,
+  prefixFrom: number,
+): MatchQuality {
+  if (perWord >= exactFrom) return "exact";
+  return perWord >= prefixFrom ? "prefix" : "fuzzy";
+}
+
+const MIN_STEMMED_LENGTH = 4;
+const SIBILANT_PLURAL = /(?:ss|x|z|ch|sh)es$/u;
+const KEPT_FINAL_S = /(?:ss|us|is)$/u;
+
+export function stem(word: string): string {
+  if (word.length < MIN_STEMMED_LENGTH || DIGIT.test(word)) return word;
+  if (word.endsWith("ies") && word.length > MIN_STEMMED_LENGTH) return `${word.slice(0, -3)}y`;
+  if (SIBILANT_PLURAL.test(word)) return word.slice(0, -2);
+  if (word.endsWith("s") && !KEPT_FINAL_S.test(word)) return word.slice(0, -1);
+  return word;
+}
+
+export function withStems(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  return words.flatMap((word) => {
+    const stemmed = stem(word);
+    return stemmed === word ? [word] : [word, stemmed];
+  });
+}

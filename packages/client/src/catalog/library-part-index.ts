@@ -4,10 +4,14 @@ import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
   normalizedSearchText,
   phraseScore,
+  scoredQuality,
   searchWords,
   spaced,
   textScore,
+  weaker,
   withSpellings,
+  withStems,
+  type MatchQuality,
   type MatchScores,
 } from "./search-text.ts";
 
@@ -29,6 +33,7 @@ export interface LibraryPartShelf {
 export interface LibraryPartHit {
   readonly part: LibraryPartView;
   readonly colors: ReadonlyArray<CatalogColorView>;
+  readonly quality: MatchQuality;
 }
 
 export interface LibraryPartMatches {
@@ -39,6 +44,7 @@ export interface LibraryPartMatches {
 interface Ranked {
   readonly part: number;
   readonly score: number;
+  readonly quality: MatchQuality;
   readonly colors: ReadonlyArray<CatalogColorView>;
 }
 
@@ -52,6 +58,7 @@ const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER 
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const PRODUCED_COLOR = TITLE_WORD.exact;
+const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
 const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
 const SPACE = " ";
@@ -61,6 +68,10 @@ const SHELF_LOCALE = "en";
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
+}
+
+function termLength(term: QueryTerm): number {
+  return term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
 }
 
 function byUses(a: LibraryPartView, b: LibraryPartView): number {
@@ -140,8 +151,8 @@ export class LibraryPartIndex {
         ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
       ];
       parts.push(part);
-      titleText.push(spaced(withSpellings(withSwappedSizes(ownTitle))));
-      tagText.push(spaced(withSpellings(withSwappedSizes(tags.flat()))));
+      titleText.push(spaced(withStems(withSpellings(withSwappedSizes(ownTitle)))));
+      tagText.push(spaced(withStems(withSpellings(withSwappedSizes(tags.flat())))));
       titlePhrase.push(spaced(ownTitle));
       tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
       numberText.push(
@@ -198,9 +209,9 @@ export class LibraryPartIndex {
         a.part - b.part,
     );
     return {
-      hits: ranked.slice(0, limit).flatMap(({ part, colors }) => {
+      hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
-        return view ? [{ part: view, colors }] : [];
+        return view ? [{ part: view, colors, quality }] : [];
       }),
       total: ranked.length,
     };
@@ -208,12 +219,14 @@ export class LibraryPartIndex {
 
   private ownScore(index: number, term: QueryTerm): number {
     switch (term.kind) {
-      case "word":
-        return Math.max(
+      case "word": {
+        const own = Math.max(
           textScore(this.numberText[index] ?? "", term.word, NUMBER),
           textScore(this.titleText[index] ?? "", term.word, TITLE_WORD),
-          textScore(this.tagText[index] ?? "", term.word, TAG),
         );
+        const tag = textScore(this.tagText[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
+      }
       case "number":
         return textScore(this.numberText[index] ?? "", term.number, NUMBER);
       case "phrase":
@@ -252,6 +265,7 @@ export class LibraryPartIndex {
   ): Ranked | null {
     let score = 0;
     let ownMatches = 0;
+    let quality: MatchQuality = "exact";
     let colors = part.colors;
     for (const term of terms) {
       const own = this.ownScore(index, term);
@@ -266,12 +280,13 @@ export class LibraryPartIndex {
       } else if (own > 0) {
         const lead = term.kind === "word" && this.leadWord[index] === term.word;
         score += own + (lead ? LEAD_WORD : 0);
+        quality = weaker(quality, scoredQuality(own / termLength(term), TAG.exact, TAG.prefix));
         ownMatches++;
       } else {
         return null;
       }
       if (colors.length === 0) return null;
     }
-    return ownMatches === 0 ? null : { part: index, score, colors };
+    return ownMatches === 0 ? null : { part: index, score, quality, colors };
   }
 }

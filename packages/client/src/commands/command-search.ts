@@ -1,5 +1,8 @@
 import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
+import type { LibraryPartHit } from "../catalog/library-part-index.ts";
+import { libraryPartItem } from "../catalog/library-part-placer.ts";
+import type { LibrarySearchView } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
 import { workerHitsFor } from "../catalog/palette-results.ts";
@@ -22,13 +25,20 @@ export interface ItemResult {
   readonly recent: boolean;
 }
 
-export type PaletteResult = CommandResult | ItemResult;
+export interface PartResult {
+  readonly kind: "part";
+  readonly hit: LibraryPartHit;
+  readonly recent: boolean;
+}
+
+export type PaletteResult = CommandResult | ItemResult | PartResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
   readonly remote: CatalogSearchView;
+  readonly library: Pick<LibrarySearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
 }
 
@@ -40,6 +50,7 @@ const RECENT_BONUS = 20;
 const DISABLED_PENALTY = 30;
 const OTHER_COLOR_PENALTY = 5;
 const RESULT_LIMIT = 60;
+const PART_RESULT_LIMIT = 30;
 const LISTED = COMMANDS.filter((spec): spec is PaletteCommandSpec => !isHotbarCommand(spec.id));
 const DIMENSION = /(\d)\s*[x×]\s*(\d)/gu;
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
@@ -87,6 +98,7 @@ interface Scored {
   readonly result: PaletteResult;
   readonly score: number;
   readonly order: number;
+  readonly fuzzy: boolean;
 }
 
 function titleLength(scored: Scored): number {
@@ -160,6 +172,7 @@ export function searchPalette(
       result: { kind: "command", spec, enabled },
       score: enabled ? score : score - DISABLED_PENALTY,
       order: scored.length,
+      fuzzy: false,
     });
   }
   const parsed = LibraryQuery.parse(query);
@@ -172,9 +185,25 @@ export function searchPalette(
         result: { kind: "item", item, recent },
         score: recent ? score + RECENT_BONUS : score,
         order: scored.length,
+        fuzzy: hit.quality === "fuzzy",
       });
     });
   }
-  const ranked = scored.toSorted(byScore).map((entry) => entry.result);
+  const sorted = scored.toSorted(byScore);
+  const strong = sorted.filter((entry) => !entry.fuzzy).map((entry) => entry.result);
+  const fuzzy = sorted.filter((entry) => entry.fuzzy).map((entry) => entry.result);
+  const ranked = [...strong, ...partResults(parsed, sources), ...fuzzy];
   return [...ranked, ...serverItems(parsed, sources, ranked)].slice(0, RESULT_LIMIT);
+}
+
+function partResults(
+  query: LibraryQuery,
+  { library, recent }: PaletteSources,
+): ReadonlyArray<PartResult> {
+  if (library.query !== query.text) return [];
+  return library.hits.slice(0, PART_RESULT_LIMIT).map((hit) => ({
+    kind: "part",
+    hit,
+    recent: hit.colors.some((color) => recent.includes(libraryPartItem(hit.part.id, color.code))),
+  }));
 }

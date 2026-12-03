@@ -35,6 +35,7 @@ import {
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
+import type { CatalogRow } from "./catalog-results.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -257,6 +258,19 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .snapshot()
     .find(query, () => true)
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
+}
+
+function titleOf(row: CatalogRow | undefined): string {
+  switch (row?.kind) {
+    case "part":
+      return row.hit.part.title;
+    case "item":
+      return row.row.entry.title;
+    case "set":
+      return row.set.name;
+    default:
+      return "";
+  }
 }
 
 function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
@@ -943,6 +957,51 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      search.setQuery(query);
+      await vi.waitFor(() => {
+        expect(search.snapshot().library?.status).toBe("ready");
+        expect(search.snapshot().omrSets?.status).toBe("ready");
+      });
+      const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      return {
+        first: ranked[0],
+        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        countsTheList:
+          counts.get("all") ===
+          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+      };
+    };
+    const results = [];
+    for (const query of ["tree", "trees", "minifig", "signal", "crossing"]) {
+      const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
+      results.push({
+        query,
+        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        namesIt: titleOf(first)
+          .toLowerCase()
+          .split(/[^a-z0-9]+/u)
+          .some((word) => word.replace(/s$/u, "") === query.replace(/s$/u, "")),
+        nearMissesLast: firstNearMiss < 0 || firstNearMiss > lastExact,
+        countsTheList,
+      });
+    }
+
+    expect(results).toEqual(
+      ["tree", "trees", "minifig", "signal", "crossing"].map((query) => ({
+        query,
+        placeableFirst: true,
+        namesIt: true,
+        nearMissesLast: true,
+        countsTheList: true,
+      })),
+    );
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
