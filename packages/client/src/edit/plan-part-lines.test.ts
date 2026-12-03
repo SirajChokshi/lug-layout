@@ -1,4 +1,5 @@
 import { STUD_LDU, zeta16ToStuds } from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { planPartLines } from "./plan-part-lines.ts";
@@ -40,4 +41,44 @@ it("starts and ends every track piece's centrelines on its own connectors, in it
 
   expect(checked.length).toBeGreaterThan(0);
   expect(checked.filter((entry) => entry.missing.length > 0)).toEqual([]);
+});
+
+function extent(points: Float32Array, axis: 0 | 1): readonly [number, number] {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (let i = axis; i < points.length; i += 2) {
+    min = Math.min(min, points[i] ?? 0);
+    max = Math.max(max, points[i] ?? 0);
+  }
+  return [min, max];
+}
+
+it("lays a straight piece's raised deck across its whole plan outline, sleeper end to sleeper end, and along its centreline end to end", async () => {
+  const loader = fixtureBundleLoader();
+  const index = await loader.loadIndex("standard");
+  const pieces = index.trackCatalog.pieces;
+  const decks = [];
+  const plans = [];
+  for (const part of index.catalogParts.filter((entry) => entry.role === "track")) {
+    const own = pieces.filter((piece) => piece.part === part.id);
+    const straight = own.every(
+      (piece) =>
+        piece.routes.length === 1 &&
+        piece.routes[0]?.segments.every((segment) => segment.kind === "straight"),
+    );
+    if (own.length === 0 || !straight) continue;
+    const shape = await loader.loadPartShape("standard", part);
+    const lines = planPartLines(shape, pieces);
+    if (!lines) continue;
+    const outlineZ = (shape.outline?.flat() ?? []).map(([, z = 0]) => z / OUTLINE_UNITS_PER_LDU);
+    decks.push({ part: part.id, across: extent(lines.deck, 1), along: extent(lines.deck, 0) });
+    plans.push({
+      part: part.id,
+      across: [Math.min(...outlineZ), Math.max(...outlineZ)],
+      along: extent(lines.centre, 0),
+    });
+  }
+
+  expect(decks.length).toBeGreaterThan(0);
+  expect(decks).toEqual(plans);
 });

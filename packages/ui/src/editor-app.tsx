@@ -27,6 +27,7 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IPlanTrackHeights,
   type IStarterWorlds,
   type ITrainPlay,
   tallyText,
@@ -86,6 +87,7 @@ interface EditorAppProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
+  readonly trackHeights: IPlanTrackHeights;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -186,6 +188,7 @@ export function EditorApp({
   editor,
   camera,
   scaleBar,
+  trackHeights,
   plans,
   annotations,
   notes,
@@ -327,7 +330,7 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <PlanScaleBar scaleBar={scaleBar} />
+      <PlanScaleBar scaleBar={scaleBar} trackHeights={trackHeights} />
       <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />

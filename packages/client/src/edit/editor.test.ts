@@ -34,6 +34,7 @@ import type {
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
+  PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -149,6 +150,7 @@ import {
   LAYER_SERVICE,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  PLAN_TRACK_HEIGHTS,
   SHEET_SETS,
   RAIL_YARD,
   RUNNING_GEAR,
@@ -182,7 +184,7 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { UNCHECKED_PLAN_RULES } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { onePixelGlyph } from "./plan-scene.test-support.ts";
+import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
@@ -14958,6 +14960,140 @@ it("draws drags in flight, a held piece and the height readout at a drawing heig
   );
   expect(early.laid.some(([yPlates = 0, rise = 0]) => yPlates > 0 && rise > 0)).toBe(true);
   expect(late).toEqual(early);
+}, 180_000);
+
+const VIADUCT_PLATES = 8;
+const VIADUCT_RAMP_PLATES = 2;
+const MODULE_Z = 64 * STUD;
+const SUPPORT_BOX_FLOATS = 5;
+const RUN_HALF_WIDTH_LDU = 4 * STUD;
+
+function heightPills(editor: IEditor): ReadonlyArray<string> {
+  return editor
+    .snapshot()
+    .labels.filter(
+      (label) =>
+        label.kind === "height" && label.id !== "height:preview" && !label.text.includes("clear"),
+    )
+    .map((label) => label.text)
+    .toSorted();
+}
+
+async function viaductAndModule() {
+  const plan = new RecordingPlanScene();
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+  });
+  const { editor, backend } = started;
+  const place = placer(editor, backend);
+  for (const x of [-64, -32, 0, 32, 64, 96]) await place(BASEPLATE, x * STUD, 0);
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  await place(module, 0, MODULE_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(VIADUCT_RAMP_PLATES);
+  editor.raiseTrack(VIADUCT_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [96 * STUD, 0]);
+  return { ...started, plan, module };
+}
+
+function pierCount(editor: IEditor, module: string): number {
+  return placedImports(editor).filter((placed) => placed.ref !== module).length;
+}
+
+it("reads raised track's own exact heights out of the track tool: one pill per ramp or deck in Draw track, a pill for the piece under the pointer and for a selected run or a user's own module in Select, and the heights and supports the 2D plan shades and keys by", async () => {
+  const { editor, backend, container, frame, plan, module } = await viaductAndModule();
+  const moduleTrackZ = editor.dump().trackEnds.find((end) => end.yPlates > 0 && end.zLdu > 0)?.zLdu;
+  if (moduleTrackZ === undefined) throw new Error("the user's module has no raised track end");
+  const laid = laidHeights(editor);
+  const drawn = heightPills(editor);
+  editor.chooseItem(null);
+  const selectIdle = heightPills(editor);
+  const hoverAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return heightPills(editor);
+  };
+  const hovered = {
+    deck: hoverAt(72 * STUD, 0),
+    ramp: hoverAt(8 * STUD, 0),
+    module: hoverAt(0, moduleTrackZ),
+    ground: hoverAt(-32 * STUD, 0),
+  };
+  backend.aim(72 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const onePiece = heightPills(editor);
+  editor.selectTrackPath(0, 0, "run");
+  const run = heightPills(editor);
+  backend.aim(-12 * STUD, MODULE_Z - 12 * STUD);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const moduleSelected = {
+    item: editor.snapshot().selection?.primary.item,
+    height: editor.snapshot().selection?.members[0],
+    pills: heightPills(editor),
+  };
+  await frame();
+  const keyOutsidePlan = container.get(PLAN_TRACK_HEIGHTS).view();
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(container.get(PLAN_TRACK_HEIGHTS).view()).not.toBeNull();
+  });
+  const key = container.get(PLAN_TRACK_HEIGHTS).view();
+  const supports = Array.from(
+    { length: plan.trackSupports.length / SUPPORT_BOX_FLOATS },
+    (_, s) => {
+      const o = s * SUPPORT_BOX_FLOATS;
+      return {
+        widthStuds: ((plan.trackSupports[o + 2] ?? 0) - (plan.trackSupports[o] ?? 0)) / STUD,
+        underRun:
+          (plan.trackSupports[o + 1] ?? 0) >= -RUN_HALF_WIDTH_LDU &&
+          (plan.trackSupports[o + 3] ?? 0) <= RUN_HALF_WIDTH_LDU,
+      };
+    },
+  );
+
+  expect(laid).toEqual([
+    [0, 0],
+    [0, 0],
+    [0, 2],
+    [2, 2],
+    [4, 2],
+    [6, 2],
+    [8, 0],
+    [8, 0],
+    [8, 0],
+  ]);
+  expect(drawn).toEqual(["4 plates (12.8 mm)", "8 plates (25.6 mm)", "Ramp 0–8 plates"]);
+  expect(selectIdle).toEqual([]);
+  expect(hovered).toEqual({
+    deck: ["8 plates (25.6 mm)"],
+    ramp: ["Ramp 2–4 plates"],
+    module: ["4 plates (12.8 mm)"],
+    ground: [],
+  });
+  expect(onePiece).toEqual(["8 plates (25.6 mm)"]);
+  expect(run).toEqual(["8 plates (25.6 mm)", "Ramp 0–8 plates"]);
+  expect(moduleSelected).toMatchObject({
+    item: module,
+    height: { kind: "model", yPlates: 0 },
+    pills: ["4 plates (12.8 mm)"],
+  });
+  expect(Array.from(plan.trackLevels)).toEqual([4 * PLATE_LDU, VIADUCT_PLATES * PLATE_LDU]);
+  expect(keyOutsidePlan).toBeNull();
+  expect(key).toMatchObject({
+    rows: [{ text: "4 plates (12.8 mm)" }, { text: "8 plates (25.6 mm)" }],
+    rampFoot: expect.anything(),
+    supports: pierCount(editor, module),
+  });
+  expect(supports.length).toBe(pierCount(editor, module));
+  expect(supports.every((support) => support.widthStuds < 8 && support.underRun)).toBe(true);
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;

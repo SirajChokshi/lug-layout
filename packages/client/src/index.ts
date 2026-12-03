@@ -307,6 +307,7 @@ export {
   HOTBAR,
   NOTICES,
   SCALE_BAR,
+  PLAN_TRACK_HEIGHTS,
   STARTER_WORLDS,
 } from "./tokens.ts";
 export type {
@@ -451,6 +452,12 @@ export {
 } from "./commands/key-chord.ts";
 export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
+export type {
+  IPlanTrackHeights,
+  TrackHeightKeyView,
+  TrackHeightRow,
+  TrackHeightSwatch,
+} from "./edit/plan-track-heights.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
 export {
   PANEL_GAP_PX,

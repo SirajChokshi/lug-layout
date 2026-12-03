@@ -351,6 +351,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
+import { pieceHeightLabel, stretchLabels, type TrackHeightProfile } from "./track-height-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
@@ -1844,6 +1845,12 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsHeights: ReadonlyArray<LabelView> = NO_LABELS;
   private labelsPreview: ReadonlyArray<LabelView> = NO_LABELS;
   private lastLabels: ReadonlyArray<LabelView> = NO_LABELS;
+  private hoveredTrack: number | null = null;
+  private hoveredProfile: TrackHeightProfile | null = null;
+  private heightsProfile: TrackHeightProfile | null = null;
+  private heightsSelection: SelectionView | null = null;
+  private heightsHovered: number | null = null;
+  private heightsFocused: ReadonlyArray<LabelView> = NO_LABELS;
   private readonly searchIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly connected = new Map<string, Connected>();
@@ -2071,7 +2078,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { selection } = state;
     const track = this.trackWorld.drawing();
     const drawn = state.mode === "track" ? track : null;
-    const heights = drawn ? drawn.heightLabels() : NO_LABELS;
+    const heights = drawn ? drawn.heightLabels() : this.focusHeightLabels(track, selection);
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     if (
@@ -2107,6 +2114,60 @@ export class Editor implements IEditor, IEditedWorld {
     this.labelsPreview = preview;
     this.lastLabels = labels;
     return labels;
+  }
+
+  private focusHeightLabels(
+    track: TrackDrawing | null,
+    selection: SelectionView | null,
+  ): ReadonlyArray<LabelView> {
+    const profile = track?.heightProfile() ?? null;
+    if (
+      profile === this.heightsProfile &&
+      selection === this.heightsSelection &&
+      this.hoveredTrack === this.heightsHovered
+    ) {
+      return this.heightsFocused;
+    }
+    this.heightsProfile = profile;
+    this.heightsSelection = selection;
+    this.heightsHovered = this.hoveredTrack;
+    if (!profile) {
+      this.heightsFocused = NO_LABELS;
+      return NO_LABELS;
+    }
+    const focus = this.selectedTrack(track?.pieceCount ?? 0);
+    const selected = focus.size > 0 ? stretchLabels(profile, focus) : NO_LABELS;
+    const hovered =
+      this.hoveredTrack === null || this.hoveredProfile !== profile || focus.has(this.hoveredTrack)
+        ? null
+        : pieceHeightLabel(profile, this.hoveredTrack);
+    this.heightsFocused = hovered ? [...selected, hovered] : selected;
+    return this.heightsFocused;
+  }
+
+  private selectedTrack(laid: number): ReadonlySet<number> {
+    const pieces = new Set<number>();
+    for (const member of this.selection.members) {
+      if (member.kind === "track") pieces.add(member.placement);
+      if (member.kind !== "model") continue;
+      const range = this.trackWorld.carriedRange(member.model);
+      if (!range) continue;
+      for (let i = range[0]; i < range[1]; i++) pieces.add(laid + i);
+    }
+    return pieces;
+  }
+
+  private hoverTrack(): void {
+    const track = this.trackWorld.drawing();
+    const hovered =
+      this.state.mode === "select" && this.gesture === null && this.hovering && track
+        ? track.pieceUnderRay(this.ray, this.layers.table())
+        : null;
+    const profile = track?.heightProfile() ?? null;
+    if (hovered === this.hoveredTrack && profile === this.hoveredProfile) return;
+    this.hoveredTrack = hovered;
+    this.hoveredProfile = profile;
+    this.update({ labels: this.labelsOf(this.state) });
   }
 
   private showGhostVerdict(): void {
@@ -4278,6 +4339,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerMove(ndcX: number, ndcY: number): void {
     this.hovering = this.groundHit(ndcX, ndcY);
+    this.hoverTrack();
     if (noteToolOf(this.state.mode) !== null) {
       this.notes.hover(this.hovering ? this.notePointer(ndcX, ndcY) : null);
     }
@@ -4333,6 +4395,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerLeave(): void {
     this.hovering = false;
+    this.hoverTrack();
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
     this.assist.leave();
