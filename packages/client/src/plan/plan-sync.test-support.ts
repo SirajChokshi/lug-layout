@@ -23,12 +23,14 @@ import {
   NO_MEETINGS,
   NO_OVERLAP_PARTNER,
   NO_ROW,
+  OutlineEdges,
   PlanDelta,
   regionAround,
   regionOf,
   roomRect,
   tableName,
   TRACK_SEGMENT,
+  TrackOutline,
   uncheckedPlan,
   type LduRect,
   type PlacementKey,
@@ -39,12 +41,24 @@ import {
   type PlanState,
   type PlacementFacts,
 } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
+import {
+  CHUNK_LDU,
+  STUD_LDU,
+  chunkKey,
+  chunkOf,
+  lduFromMm,
+  mmFromLdu,
+  pose16,
+  zeta16,
+  type Pose16,
+} from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
 import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
+import { planIdAt, tableIdOf, venueItemIdOf, withPlanIds } from "./plan-document.ts";
 import {
   writeFullRebuild,
   writeModelUpdates,
@@ -248,7 +262,13 @@ interface DomainExtras {
   readonly shape: PlanShape | null;
   readonly anchor: { readonly x: number; readonly z: number };
   readonly facts: PlacementFacts | undefined;
+  readonly track: PieceGeometry | null;
   readonly meetings: Float64Array;
+}
+
+interface PieceGeometry {
+  readonly outline: TrackOutline;
+  readonly run: ReadonlyArray<TrackOutline>;
 }
 
 function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFacts {
@@ -299,6 +319,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     shape: extras?.shape ?? null,
     anchor: extras?.anchor ?? { x: 0, z: 0 },
     ...(extras?.facts ? { facts: extras.facts } : {}),
+    ...(extras?.track ? { outline: extras.track.outline, run: extras.track.run } : {}),
     meetings: extras?.meetings ?? NO_MEETINGS,
   };
 }
@@ -314,8 +335,8 @@ interface TodaysModel {
 
 class TodaysPlanService {
   private readonly listeners = new Set<() => void>();
-  private nextId = 1;
   private models: ReadonlyArray<TodaysModel> = [];
+  private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
@@ -339,10 +360,6 @@ class TodaysPlanService {
     return this.state;
   }
 
-  private newId(prefix: string): string {
-    return `${prefix}-${this.nextId++}`;
-  }
-
   private plan(planId: string): PlanRegion {
     const plan = this.state.plans.find((p) => p.id === planId);
     if (!plan) throw new Error(`no plan ${planId}`);
@@ -356,7 +373,7 @@ class TodaysPlanService {
   }
 
   createPlan(plan: NewPlan): string {
-    const id = this.newId("plan");
+    const id = planIdAt(this.state.plans.length);
     const region: PlanRegion = {
       id,
       name: plan.name,
@@ -395,11 +412,14 @@ class TodaysPlanService {
 
   removePlan(planId: string): void {
     this.plan(planId);
-    const plans = this.state.plans.filter((p) => p.id !== planId);
+    const kept = this.state.plans.filter((p) => p.id !== planId);
+    const plans = kept.map((plan, i) => withPlanIds(plan, i));
+    const { activePlanId } = this.state;
+    const active = kept.findIndex((plan) => plan.id === activePlanId);
     this.commit({
       plans,
       activePlanId:
-        this.state.activePlanId === planId ? (plans[0]?.id ?? null) : this.state.activePlanId,
+        activePlanId === null ? null : active < 0 ? (plans[0]?.id ?? null) : planIdAt(active),
     });
   }
 
@@ -409,15 +429,13 @@ class TodaysPlanService {
   }
 
   addTable(planId: string, table: TableInput): string {
-    const id = this.newId("table");
+    const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
+    const id = tableIdOf(planId, number);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
-        tables: [
-          ...plan.footprint.tables,
-          { ...table, id, number: lowestFreeTableNumber(plan.footprint.tables) },
-        ],
+        tables: [...plan.footprint.tables, { ...table, id, number }],
       },
     }));
     return id;
@@ -445,7 +463,7 @@ class TodaysPlanService {
 
   drawTable(rect: LduRect): { planId: string; tableId: string } {
     const planId = this.state.activePlanId ?? this.createPlanAround(rect);
-    const tableId = this.newId("table");
+    const tableId = tableIdOf(planId, lowestFreeTableNumber(this.plan(planId).footprint.tables));
     this.replacePlan(planId, (plan) => {
       const grown = regionAround(plan, rect);
       const { tables } = grown.footprint;
@@ -495,7 +513,7 @@ class TodaysPlanService {
   }
 
   addVenueItem(planId: string, _list: "obstacles", obstacle: VenueInput<"obstacles">): string {
-    const id = this.newId("obstacles");
+    const id = venueItemIdOf(planId, "obstacles", this.plan(planId).footprint.obstacles.length);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -528,13 +546,20 @@ class TodaysPlanService {
       ...plan,
       footprint: {
         ...plan.footprint,
-        obstacles: plan.footprint.obstacles.filter((o) => o.id !== obstacleId),
+        obstacles: plan.footprint.obstacles
+          .filter((o) => o.id !== obstacleId)
+          .map((o, i) => ({ ...o, id: venueItemIdOf(planId, "obstacles", i) })),
       },
     }));
   }
 
-  setPlacements(models: ReadonlyArray<TodaysModel>, track: ReadonlyArray<PlacedForPlan>): void {
+  setPlacements(
+    models: ReadonlyArray<TodaysModel>,
+    track: ReadonlyArray<PlacedForPlan>,
+    trackGeometry: ReadonlyArray<PieceGeometry | null>,
+  ): void {
     this.models = models;
+    this.trackGeometry = trackGeometry;
     this.commit({ placements: [...models.map((model) => model.todays), ...track] });
   }
 
@@ -560,6 +585,7 @@ class TodaysPlanService {
           shape: null,
           anchor: { x: 0, z: 0 },
           facts: undefined,
+          track: this.trackGeometry[i - models.length] ?? null,
           meetings: NO_MEETINGS,
         };
       }
@@ -570,6 +596,7 @@ class TodaysPlanService {
         shape: model.shape,
         anchor: { x: model.handle.x, z: model.handle.z },
         facts: todaysFacts(model.facts, this.partnerLabel(placements, model.facts)),
+        track: null,
         meetings: model.meetings,
       };
     });
@@ -713,6 +740,53 @@ interface TestPiece {
   readonly ref: string;
   readonly title: string;
   readonly box: WorldBox;
+  readonly outline: TrackOutline | null;
+  run: number;
+}
+
+const OUTLINE_UNIT = OUTLINE_UNITS_PER_LDU;
+const STRAIGHT_STUDS = 16;
+const STRAIGHT_LDU = STRAIGHT_STUDS * STUD_LDU;
+const STRAIGHT_TAB_LDU = 9;
+const STRAIGHT_HALF_WIDTH_LDU = 80;
+const STRAIGHT_HEIGHT_LDU = 8;
+const EAST = 0;
+const WEST = 8;
+const STRAIGHT_EDGES = new OutlineEdges([
+  [
+    [-STRAIGHT_TAB_LDU * OUTLINE_UNIT, -STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [(STRAIGHT_LDU + STRAIGHT_TAB_LDU) * OUTLINE_UNIT, -STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [(STRAIGHT_LDU + STRAIGHT_TAB_LDU) * OUTLINE_UNIT, STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+    [-STRAIGHT_TAB_LDU * OUTLINE_UNIT, STRAIGHT_HALF_WIDTH_LDU * OUTLINE_UNIT],
+  ],
+]);
+
+function planeStuds(xStuds: number, zStuds: number) {
+  return zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]);
+}
+
+const STRAIGHT_ENDS: ReadonlyArray<Pose16> = [
+  pose16(planeStuds(0, 0), WEST),
+  pose16(planeStuds(STRAIGHT_STUDS, 0), EAST),
+];
+
+function straightAt(xStuds: number, zStuds: number): Pick<TestPiece, "outline" | "box"> {
+  const outline = new TrackOutline(
+    STRAIGHT_EDGES,
+    pose16(planeStuds(xStuds, zStuds), EAST),
+    STRAIGHT_ENDS,
+  );
+  return {
+    outline,
+    box: {
+      minX: outline.minX,
+      minY: 0,
+      minZ: outline.minZ,
+      maxX: outline.maxX,
+      maxY: STRAIGHT_HEIGHT_LDU,
+      maxZ: outline.maxZ,
+    },
+  };
 }
 
 class TestTrack implements PlanTrackSource {
@@ -723,8 +797,9 @@ class TestTrack implements PlanTrackSource {
   }
 
   writeFootprint(piece: number, delta: PlanDelta, kind: number): void {
-    const { chunkKey: key, ref, title, box } = this.pieces[piece] ?? this.missing(piece);
+    const { chunkKey: key, ref, title, box, outline } = this.pieces[piece] ?? this.missing(piece);
     const entry = delta.write(kind, TRACK_SEGMENT, piece, piece, ref, LABEL_NUMBERED, title);
+    delta.outline[entry] = outline;
     delta.chunkKey[entry] = key;
     delta.labelA[entry] = piece + 1;
     delta.labelB[entry] = 0;
@@ -735,6 +810,30 @@ class TestTrack implements PlanTrackSource {
 
   writeIssues(delta: PlanDelta): void {
     delta.writeTrackIssues();
+    this.writeRuns(delta);
+  }
+
+  writeRuns(delta: PlanDelta): void {
+    const runs = delta.writeTrackRuns(this.pieces.length);
+    this.pieces.forEach((piece, p) => {
+      runs[p] = this.runOf(p, piece);
+    });
+  }
+
+  geometry(): Array<PieceGeometry | null> {
+    const runs = new Map<number, TrackOutline[]>();
+    this.pieces.forEach((piece, p) => {
+      if (!piece.outline) return;
+      const run = this.runOf(p, piece);
+      runs.set(run, [...(runs.get(run) ?? []), piece.outline]);
+    });
+    return this.pieces.map((piece, p) =>
+      piece.outline ? { outline: piece.outline, run: runs.get(this.runOf(p, piece)) ?? [] } : null,
+    );
+  }
+
+  private runOf(p: number, piece: TestPiece): number {
+    return piece.run < this.pieces.length ? piece.run : p;
   }
 
   todays(): PlacedForPlan[] {
@@ -814,7 +913,7 @@ export class Pair {
   }
 
   syncToday(): void {
-    this.today.setPlacements(this.models, this.track.todays());
+    this.today.setPlacements(this.models, this.track.todays(), this.track.geometry());
   }
 
   randomBox(): WorldBox {
@@ -1012,11 +1111,13 @@ export class Pair {
 
   trackLay(laid = 1 + this.int(3)): void {
     for (let k = 0; k < laid; k++) {
+      const p = this.track.pieces.length;
       this.track.pieces.push({
         chunkKey: -1 - chunkKey(this.int(6) - 3, this.int(6) - 3),
         ref: this.pick(["ldraw:53401", "ldraw:74746", "ldraw:2861"]),
         title: this.pick(["Straight", "Curve", "Switch"]),
-        box: this.randomBox(),
+        ...this.pieceGeometry(),
+        run: this.randomRun(p),
       });
     }
     writeTrackLay(this.delta, this.track, laid);
@@ -1024,10 +1125,48 @@ export class Pair {
     this.syncToday();
   }
 
+  layStraights(xStuds: ReadonlyArray<number>, zStuds: number): number {
+    const first = this.track.pieces.length;
+    for (const x of xStuds) {
+      this.track.pieces.push({
+        chunkKey:
+          -1 -
+          chunkKey(Math.floor((x * STUD_LDU) / CHUNK), Math.floor((zStuds * STUD_LDU) / CHUNK)),
+        ref: "ldraw:74746",
+        title: "Straight",
+        ...straightAt(x, zStuds),
+        run: first,
+      });
+    }
+    writeTrackLay(this.delta, this.track, xStuds.length);
+    this.sut.apply(this.delta);
+    this.syncToday();
+    return first;
+  }
+
+  pieceGeometry(): Pick<TestPiece, "outline" | "box"> {
+    if (this.next() < 0.5) return { outline: null, box: this.randomBox() };
+    return straightAt(this.int(260) - 60, this.int(260) - 60);
+  }
+
+  randomRun(p: number): number {
+    return p > 0 && this.next() < 0.6 ? this.int(p) : p;
+  }
+
+  relabel(runs: (piece: number) => number = (p) => this.randomRun(p)): void {
+    this.track.pieces.forEach((piece, p) => {
+      piece.run = runs(p);
+    });
+    this.delta.reset();
+    this.track.writeRuns(this.delta);
+    this.sut.apply(this.delta);
+    this.syncToday();
+  }
+
   switchThrow(piece = this.int(this.track.pieces.length)): void {
     const old = this.track.pieces[piece];
     if (!old) return this.trackLay();
-    this.track.pieces[piece] = { ...old, ref: `${old.ref}-thrown`, box: this.randomBox() };
+    this.track.pieces[piece] = { ...old, ref: `${old.ref}-thrown`, ...this.pieceGeometry() };
     writeTrackThrow(this.delta, this.track, piece);
     this.sut.apply(this.delta);
     this.syncToday();
@@ -1226,7 +1365,8 @@ export class Pair {
     if (roll < 0.55) return this.undo();
     if (roll < 0.57) return this.models.length > 0 ? this.redo() : this.place();
     if (roll < 0.62 && this.track.pieces.length < MAX_PIECES) return this.trackLay();
-    if (roll < 0.67) return this.switchThrow();
+    if (roll < 0.65) return this.switchThrow();
+    if (roll < 0.67) return this.track.pieces.length > 0 ? this.relabel() : this.trackLay();
     if (roll < 0.85) return this.regionEdit();
     if (roll < 0.87) return this.load();
     if (roll < 0.89) {
@@ -1357,6 +1497,53 @@ function unchecked(pair: Pair, then: (pair: Pair) => void): void {
   then(pair);
 }
 
+const SEAM_ROOM_CHUNK_X = 20;
+const SEAM_TABLE_WIDTH_MM = 1600;
+const SEAM_TABLE_DEPTH_MM = 800;
+const IN_STEP_STUDS = [800, 816, 832, 848];
+const OUT_OF_STEP_STUDS = IN_STEP_STUDS.map((x) => x + 4);
+const IN_STEP_ROW_STUDS = 30;
+const OUT_OF_STEP_ROW_STUDS = 70;
+
+type SeamRows = ReadonlyArray<string>;
+
+export function runsJoinedAndSplitAcrossASeam(pair: Pair): readonly [SeamRows, SeamRows, SeamRows] {
+  pair.both((s) =>
+    s.createPlan({
+      name: "Seam",
+      roomWidthMm: 2 * SEAM_TABLE_WIDTH_MM,
+      roomDepthMm: SEAM_TABLE_DEPTH_MM,
+      originChunkX: SEAM_ROOM_CHUNK_X,
+      originChunkZ: 0,
+    }),
+  );
+  const planId = pair.planIds().at(-1) ?? "";
+  for (const x of [0, SEAM_TABLE_WIDTH_MM]) {
+    pair.both((s) =>
+      s.addTable(planId, {
+        name: `Seam ${x}`,
+        rect: { x, z: 0, width: SEAM_TABLE_WIDTH_MM, depth: SEAM_TABLE_DEPTH_MM },
+        heightMm: DEFAULT_TABLE_HEIGHT_MM,
+      }),
+    );
+  }
+  const seamRows = (): SeamRows =>
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackSeam")
+      .map((issue) => issue.message);
+  const inStep = pair.layStraights(IN_STEP_STUDS, IN_STEP_ROW_STUDS);
+  const outOfStep = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
+  pair.compare();
+  const apart = seamRows();
+  const runs = pair.track.pieces.map((piece) => piece.run);
+  pair.relabel((p) => (p >= outOfStep ? inStep : (runs[p] ?? p)));
+  pair.compare();
+  const joined = seamRows();
+  pair.relabel((p) => runs[p] ?? p);
+  return [apart, joined, seamRows()];
+}
+
 function recover(pair: Pair): void {
   for (let i = pair.models.length - 1; i >= 0; i--) {
     const model = pair.models[i];
@@ -1387,6 +1574,10 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       p.undo();
       p.redo();
     },
+  },
+  {
+    name: "a label-only rewrite joins two runs crossing a seam out of step, then splits them",
+    run: runsJoinedAndSplitAcrossASeam,
   },
   {
     name: "track lay between model edits",
