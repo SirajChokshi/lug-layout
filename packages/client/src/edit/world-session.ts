@@ -11,7 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
@@ -275,13 +275,17 @@ export type ImportRetry = "network" | "cancelled";
 
 function importRetry(error: unknown): { readonly retry?: ImportRetry } {
   if (error instanceof ImportCancelled) return { retry: "cancelled" };
-  return error instanceof PartLibraryUnanswered ? { retry: "network" } : {};
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+    ? { retry: "network" }
+    : {};
 }
 
 export function modelImportFailure(error: unknown): string {
   if (error instanceof ImportCancelled) return "you cancelled the import";
-  if (error instanceof PartLibraryUnanswered) {
-    return `${error.message}. Try again${error.busy ? " in a minute" : ""}`;
+  if (error instanceof PartLibraryUnserved && error.busy)
+    return `${error.message}. Try again in a minute`;
+  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
+    return `${error.message}. Try again`;
   }
   return `model import failed: ${errorText(error)}`;
 }

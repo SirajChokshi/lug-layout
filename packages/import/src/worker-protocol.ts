@@ -3,6 +3,7 @@ import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type { LayoutPart } from "./layout-parts.ts";
+import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
@@ -47,6 +48,7 @@ export interface ImportWorkerRequest {
   readonly libraryBake?: LibraryBakeSource;
   readonly libraryConnectors?: LibraryConnectorsSource;
   readonly shadowLibrary?: ShadowLibrarySource;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: ImportInput;
 }
 
@@ -69,6 +71,7 @@ export interface StudioSourceRequest {
   readonly kind: "studioSource";
   readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: StudioFileInput;
 }
 
@@ -85,9 +88,14 @@ export type ImportWorkerResponse =
   | {
       readonly kind: "failed";
       readonly message: string;
-      readonly unansweredPart?: string;
-      readonly unansweredStatus?: number;
+      readonly libraryFailure?: PartLibraryFailure;
     };
+
+export interface PartLibraryFailure {
+  readonly kind: "unanswered" | "unserved";
+  readonly part: string;
+  readonly status?: number;
+}
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";

@@ -9,7 +9,7 @@ import {
   type StudioSourceRequest,
   type WarmCompilerRequest,
 } from "@brr/import";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
@@ -30,8 +30,15 @@ function failureOf(error: unknown): FailedReply {
     return {
       kind: "failed",
       message: error.message,
-      unansweredPart: error.part,
-      ...(error.status === null ? {} : { unansweredStatus: error.status }),
+      libraryFailure: { kind: "unanswered", part: error.part },
+    };
+  }
+  if (error instanceof PartLibraryUnserved) {
+    const status = error.status === null ? {} : { status: error.status };
+    return {
+      kind: "failed",
+      message: error.message,
+      libraryFailure: { kind: "unserved", part: error.part, ...status },
     };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
