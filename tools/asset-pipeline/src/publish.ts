@@ -14,6 +14,8 @@ import {
   type HashedFileRef,
   LibraryBakePin,
   LibraryConnectorsPin,
+  LibraryFilesFile,
+  type LibraryFilesRef,
   ShadowLibraryPin,
   LibraryPartsFile,
   ModelFile,
@@ -42,6 +44,7 @@ export const LIBRARY_PARTS_FILE = "library-parts.json";
 export const OMR_SETS_FILE = "omr-sets.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
+export const LIBRARY_FILES_FILE = "library-files.json";
 export const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
 const GLB_MAGIC = 0x46546c67;
@@ -160,6 +163,25 @@ export async function attachShadowLibrary(directory: string, pinPath: string): P
     pinPath,
   );
   await attachCompilerPin(directory, "shadowLibrary", pin.index);
+}
+
+export async function attachLibraryFiles(
+  directory: string,
+  listing: LibraryFilesFile,
+): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const { compiler } = compiled;
+  if (compiler === null) return;
+  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+  const bytes = JSON.stringify(listing);
+  await writeFile(join(directory, LIBRARY_FILES_FILE), bytes);
+  const libraryFiles: LibraryFilesRef = { file: LIBRARY_FILES_FILE, sha256: sha256(bytes) };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, compiler: { ...compiler, libraryFiles } }, null, 2)}\n`,
+  );
 }
 
 export async function attachCrosswalk(directory: string, crosswalk: unknown): Promise<void> {
@@ -406,6 +428,31 @@ export async function publishBundle(
     }
   }
   if (manifest.compiler !== null) await publish(manifest.compiler.file);
+  const listingRef = manifest.compiler?.libraryFiles;
+  if (listingRef !== undefined) {
+    const bytes = await readFile(join(directory, listingRef.file));
+    const digest = sha256(bytes);
+    if (digest !== listingRef.sha256) {
+      throw new Error(
+        `${listingRef.file}: its SHA-256 is ${digest}, but the manifest references ${listingRef.sha256}`,
+      );
+    }
+    const listing = decodeDeclared(
+      LibraryFilesFile,
+      JSON.parse(bytes.toString("utf8")),
+      listingRef.file,
+    );
+    const { source } = manifest;
+    const listed = listing.source;
+    if (
+      listed.repo !== source.repo ||
+      listed.commit !== source.commit ||
+      listed.root !== source.root
+    ) {
+      throw new Error(`${listingRef.file} lists another library than the bundle's source`);
+    }
+    await publish(listingRef.file);
+  }
   const publishSectionVocabulary = async (
     ref: SectionVocabularyRef,
     connectivity: v.InferOutput<typeof ConnectorIndexFile>,
