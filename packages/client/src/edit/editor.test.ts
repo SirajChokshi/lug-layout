@@ -7173,7 +7173,7 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
-it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts the bridged pair butted again on undo", async () => {
+it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
   const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
@@ -7215,22 +7215,40 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   const bridgedPlan = await settled();
   editor.undo(0);
   const undone = await settled();
+  editor.undo(0);
+  const unpinned = await settled();
+  editor.redo(0);
+  const repinned = await settled();
+  editor.redo(0);
+  const rebridged = await settled();
+  editor.undo(0);
 
-  expect({ pinlessPair, pinnedPair, bridged, bridgedPlan, undone, poses: posesOf(editor) }).toEqual(
-    {
-      pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
-      pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
-      bridged: { placements: 5, refusedClicks: 0, reason: null },
-      bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
-      undone: { seams: { joined: 1, butted: 1 }, issues: [] },
-      poses: [
-        `${pinless} 320,${butted} y0`,
-        `${pinless} 960,${butted} y0`,
-        `${pinned} 320,${pinnedRow} y0`,
-        `${pinned} 960,${pinnedRow} y0`,
-      ].toSorted(),
-    },
-  );
+  expect({
+    pinlessPair,
+    pinnedPair,
+    bridged,
+    bridgedPlan,
+    undone,
+    unpinned,
+    repinned,
+    rebridged,
+    poses: posesOf(editor),
+  }).toEqual({
+    pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
+    pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
+    bridged: { placements: 5, refusedClicks: 0, reason: null },
+    bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+    undone: { seams: { joined: 1, butted: 1 }, issues: [] },
+    unpinned: { seams: { joined: 0, butted: 1 }, issues: [] },
+    repinned: { seams: { joined: 1, butted: 1 }, issues: [] },
+    rebridged: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+    poses: [
+      `${pinless} 320,${butted} y0`,
+      `${pinless} 960,${butted} y0`,
+      `${pinned} 320,${pinnedRow} y0`,
+      `${pinned} 960,${pinnedRow} y0`,
+    ].toSorted(),
+  });
 }, 120_000);
 
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
