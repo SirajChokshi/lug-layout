@@ -1031,7 +1031,7 @@ function PlanChecks({
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
   const verdict = verdictText(plans, planId, tally);
-  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS);
+  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;

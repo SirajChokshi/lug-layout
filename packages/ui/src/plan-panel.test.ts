@@ -48,6 +48,14 @@ function addTableType(values: Readonly<Record<string, string>>): void {
   fireEvent.submit(screen.getByRole("form", { name: "New table type" }));
 }
 
+function shownAndHeardVerdict(): { shown: string | null; heard: string | null } {
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  return {
+    shown: within(checks).getByRole("heading").textContent,
+    heard: within(checks).getByRole("status").textContent,
+  };
+}
+
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
   render(
     createElement(PlanPanel, {
@@ -287,4 +295,31 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
+  vi.useFakeTimers();
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId: crowded } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.updatePlan(crowded, { roomWidthMm: 100 });
+  const annex = plans.createPlan({
+    name: "Annex",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 40,
+    originChunkZ: 40,
+  });
+  plans.activatePlan(annex);
+  renderPanel(container);
+  const onAnnex = shownAndHeardVerdict();
+  act(() => plans.activatePlan(crowded));
+  const switched = shownAndHeardVerdict();
+  vi.useRealTimers();
+
+  expect({ onAnnex, switched }).toEqual({
+    onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
+    switched: { shown: "Plan rules: 1 error", heard: "Plan rules: 1 error" },
+  });
+  expect(onAnnex.shown).not.toBe(switched.shown);
 });
