@@ -141,7 +141,7 @@ function liftedMarks(ghost: PreviewGhost | null): ReadonlyArray<string> {
   const { instances, glyphs } = ghost;
   const marked: string[] = [];
   for (let i = 0; i < instances.count; i++) {
-    if (glyphs.parts[i] !== GHOST_PART_LIFTED) continue;
+    if (glyphs.parts?.[i] !== GHOST_PART_LIFTED) continue;
     const o = i * INSTANCE_MATRIX_FLOATS;
     marked.push(
       placedText(

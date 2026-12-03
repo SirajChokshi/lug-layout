@@ -506,7 +506,8 @@ class HeadlessBackend implements ISceneBackend {
     this.ghostParts = model
       ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
       : [];
-    this.ghostMarks = model && glyphs ? Array.from(glyphs.parts.subarray(0, model.count)) : [];
+    this.ghostMarks =
+      model && glyphs?.parts ? Array.from(glyphs.parts.subarray(0, model.count)) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -5991,7 +5992,7 @@ function refsChange(
 
 function heldTrackStroke(
   editor: IEditor,
-  backend: AimedBackend,
+  backend: HeadlessBackend,
   catalog: IPlaceableCatalog,
   points: ReadonlyArray<readonly [number, number]>,
 ) {
