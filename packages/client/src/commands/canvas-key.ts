@@ -33,6 +33,7 @@ export interface CanvasKeySource {
     readonly gaps: { readonly length: number };
     readonly held: object | null;
   } | null;
+  readonly hover: { readonly placement: { readonly trackJoins: number } | null } | null;
 }
 
 const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
@@ -45,24 +46,36 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "edge-mismatch": "Doesn't match its neighbour",
 };
 
-function entries(cues: ReadonlyArray<CanvasCue | false>): ReadonlyArray<CanvasKeyEntry> {
+const MODEL_JOIN_LABELS: Readonly<Record<CanvasCue, string>> = {
+  ...CUE_LABELS,
+  "end-target": "The end your model joins",
+};
+
+function entries(
+  cues: ReadonlyArray<CanvasCue | false>,
+  labels: Readonly<Record<CanvasCue, string>> = CUE_LABELS,
+): ReadonlyArray<CanvasKeyEntry> {
   return cues
     .filter((cue): cue is CanvasCue => cue !== false)
-    .map((cue) => ({ cue, label: CUE_LABELS[cue] }));
+    .map((cue) => ({ cue, label: labels[cue] }));
 }
 
 function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
   const { track } = source;
   if (!track || track.openEnds === 0) return null;
   const laying = source.mode === "track" || track.held !== null;
+  const modelJoins = !laying && (source.hover?.placement?.trackJoins ?? 0) > 0;
   return {
     title: "Track ends",
-    entries: entries([
-      "end-open",
-      laying && "end-target",
-      laying && "end-joinable",
-      (laying || track.gaps.length > 0) && "end-gap",
-    ]),
+    entries: entries(
+      [
+        "end-open",
+        (laying || modelJoins) && "end-target",
+        laying && "end-joinable",
+        (laying || track.gaps.length > 0) && "end-gap",
+      ],
+      modelJoins ? MODEL_JOIN_LABELS : CUE_LABELS,
+    ),
   };
 }
 

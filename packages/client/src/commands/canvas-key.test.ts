@@ -6,6 +6,7 @@ const BARE: CanvasKeySource = {
   showJoins: true,
   roads: { joinedCells: 0, openCells: 0, mismatchedCells: 0 },
   track: { openEnds: 0, gaps: [], held: null },
+  hover: null,
 };
 
 function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "build"): string[] {
@@ -14,9 +15,32 @@ function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "b
   );
 }
 
+function labels(source: CanvasKeySource): string[] {
+  return canvasKey(source, "build").flatMap((group) => group.entries.map((entry) => entry.label));
+}
+
 describe("canvas key", () => {
   it("shows nothing on a table with no open track ends and no edge marks", () => {
     expect(canvasKey(BARE, "build")).toEqual([]);
+  });
+
+  it("names the laid end a held model's own track joins, in words for a model, only while it joins", () => {
+    const withEnds = {
+      ...BARE,
+      mode: "place" as const,
+      track: { openEnds: 2, gaps: [], held: null },
+    };
+    const holding = (trackJoins: number) => ({ ...withEnds, hover: { placement: { trackJoins } } });
+
+    expect({
+      joining: cues(holding(1)),
+      joiningLabels: labels(holding(1)),
+      notJoining: cues(holding(0)),
+    }).toEqual({
+      joining: ["Track ends: end-open", "Track ends: end-target"],
+      joiningLabels: ["Open end", "The end your model joins"],
+      notJoining: ["Track ends: end-open"],
+    });
   });
 
   it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {
