@@ -3217,6 +3217,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (placeable) this.takeHeldTurn(placeable.id);
     this.placeRot = this.ghostRot;
     this.placeGhost();
+    const heldSwitched = this.active !== placeable;
+    if (heldSwitched) return;
     const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
     this.update({
       mode: placeable ? "place" : "select",
@@ -3472,6 +3474,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model, mode === "assist") : null;
+    const heldSwitched = this.active !== placeable;
+    if (heldSwitched) return;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
     if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
