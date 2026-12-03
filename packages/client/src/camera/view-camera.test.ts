@@ -206,6 +206,18 @@ describe("after framing a tall model in 3D, so the orbit pivot is off the ground
   });
 });
 
+it("refuses a target that isn't a finite ground point, leaving the view where it was", () => {
+  const camera = settledCamera("orbit");
+  camera.jumpTo(320, 160);
+  const before = { x: camera.targetX(), z: camera.targetZ() };
+
+  expect(() => camera.centreOn(Number.NaN, Number.NaN)).toThrow(RangeError);
+  expect(() => camera.jumpTo(0, Number.POSITIVE_INFINITY)).toThrow(RangeError);
+  camera.step(SETTLED_MS * 2);
+
+  expect({ x: camera.targetX(), z: camera.targetZ() }).toEqual(before);
+});
+
 it("the view footprint stays a finite quad around the target even with the horizon in view", () => {
   const camera = settledCamera("orbit");
   camera.orbit(0, -1_000);
