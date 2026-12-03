@@ -1427,6 +1427,18 @@ interface StartedImport {
   readonly result: Promise<ImportedFileResult | null>;
 }
 
+interface UnreadFile {
+  readonly unread: string;
+}
+
+async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
+  try {
+    return await file.read();
+  } catch (error) {
+    return { unread: `the file couldn't be read: ${errorText(error)}` };
+  }
+}
+
 function checkedSkips(checked: CheckedStuds): ImportSkips {
   const skips = importSkips(checked.report, checked.studio);
   return checked.kind === "failed"
@@ -3103,10 +3115,17 @@ export class Editor implements IEditor, IEditedWorld {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
-    const added = await this.session.addModelFile(
-      { name: file.name, bytes: await file.read() },
-      "announce",
-    );
+    const bytes = await readChosen(file);
+    if (!(bytes instanceof Uint8Array)) {
+      const result = {
+        kind: "refused",
+        file: file.name,
+        reason: bytes.unread,
+        skips: NO_SKIPS,
+      } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
+    const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {
       const skips = added.skips ?? NO_SKIPS;
       const result = { kind: "refused", file: file.name, reason: added.reason, skips } as const;

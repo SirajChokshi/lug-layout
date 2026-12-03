@@ -7262,6 +7262,44 @@ it("imports several files a builder picks at once and reports every one in one o
   expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in your hotbar");
 }, 120_000);
 
+it("reports every file of a batch when one of them can't be read: the file before it added, it refused with why, and the file after it imported", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+
+  const imported = await editor.importModelFiles([
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+    {
+      name: "my-shed.ldr",
+      read: () => Promise.reject(new Error("the file was moved after it was picked")),
+    },
+    pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  ]);
+  await imported.reported;
+  const latest = outcomes.latest();
+
+  expect({
+    offered: imported.offered,
+    status: latest?.outcome.status,
+    headline: latest?.text.headline,
+    reasons: latest?.outcome.reasons.map(({ code, subjects }) => [
+      code,
+      subjects.map((subject) => subject.name ?? subject.id),
+    ]),
+    detail: latest?.text.detail,
+  }).toEqual({
+    offered: 2,
+    status: "partly-applied",
+    headline: "Imported 2 models, skipped 1 file",
+    reasons: [
+      ["lug:import-refused", ["my-shed.ldr"]],
+      ["lug:held-of-imported", ["my-gate.ldr", "my-wall.ldr"]],
+    ],
+    detail: expect.stringContaining(
+      "my-shed.ldr: the file couldn't be read: the file was moved after it was picked",
+    ),
+  });
+}, 120_000);
+
 it("says a file a builder imports again is already in Your models and holds it, instead of saying nothing", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
   const outcomes = container.get(OUTCOMES);
