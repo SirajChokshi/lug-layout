@@ -69,6 +69,8 @@ const LINES_APART_LDU = 640;
 const ACROSS_Z = 32_000;
 const ACROSS_X = 160;
 const ACROSS_REACH_LDU = 1280;
+const BRANCH_Z = 35_200;
+const MERGE_Z = 38_400;
 const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 const NEAR_END_RUNS = 6;
 const SELECTION_Z = 25600;
@@ -518,6 +520,38 @@ async function moves(): Promise<(i: number) => void> {
       dragFrom(ACROSS_X, ACROSS_Z - ACROSS_REACH_LDU);
       return (i) => {
         aimAt(ACROSS_X + (i % 5) * 7.1, ACROSS_Z - ACROSS_REACH_LDU + (i % 31) * 83.3);
+        editor.dragMove(0, 0);
+      };
+    }
+    case "drag-branch": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, BRANCH_Z],
+        [0, BRANCH_Z],
+        [3840, BRANCH_Z],
+      ]);
+      editor.dropTrackEnd();
+      dragFrom(ACROSS_X, BRANCH_Z + 10);
+      return (i) => {
+        aimAt(ACROSS_X + 400 + (i % 23) * 53.1, BRANCH_Z + 400 + (i % 31) * 61.3);
+        editor.dragMove(0, 0);
+      };
+    }
+    case "drag-merge": {
+      editor.chooseItem(TRACK_ITEM);
+      stroke([
+        [-3840, MERGE_Z],
+        [0, MERGE_Z],
+        [3840, MERGE_Z],
+      ]);
+      editor.dropTrackEnd();
+      dragFrom(-1600, MERGE_Z - ACROSS_REACH_LDU);
+      for (let step = 1; step <= 12; step++) {
+        aimAt(-1600 + step * 100, MERGE_Z - ACROSS_REACH_LDU + step * 105);
+        editor.dragMove(0, 0);
+      }
+      return (i) => {
+        aimAt(-400 + (i % 23) * 37.3, MERGE_Z + ((i % 5) - 2) * 3.1);
         editor.dragMove(0, 0);
       };
     }
