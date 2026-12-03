@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::element::Element;
 
-const EDGE_SAMPLES: u32 = 8;
+const LARGEST_BIN_GAP: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Piece {
@@ -174,18 +174,23 @@ impl Centreline {
         z: f64,
         margin: f64,
         buffered: bool,
+        window: (f64, f64),
         out: &mut Vec<(usize, f64, f64)>,
     ) {
         out.clear();
         let last = self.pieces.len().saturating_sub(1);
         for (index, piece) in self.pieces.iter().enumerate() {
-            let (along, across) = piece.project(x, z);
             let after = if index == last && buffered {
                 f64::INFINITY
             } else {
                 piece.length() + margin
             };
             let before = -margin;
+            let start = self.starts[index];
+            if start + after < window.0 || start + before > window.1 {
+                continue;
+            }
+            let (along, across) = piece.project(x, z);
             if along >= before && along <= after {
                 out.push((index, self.starts[index] + along, across));
             }
@@ -238,7 +243,7 @@ impl Sides {
                     continue;
                 };
                 if let Some((before, from)) = previous {
-                    if bin == before + 1 {
+                    if bin - before <= LARGEST_BIN_GAP {
                         out.extend_from_slice(&[from[0], from[1], point[0], point[1]]);
                     }
                 }
@@ -248,11 +253,14 @@ impl Sides {
     }
 }
 
-pub fn quad_points(quad: &[f64; 8]) -> impl Iterator<Item = [f64; 2]> + '_ {
+pub fn quad_points(quad: &[f64; 8], spacing: f64) -> impl Iterator<Item = [f64; 2]> + '_ {
     (0..4).flat_map(move |corner| {
         let next = (corner + 1) % 4;
-        (0..EDGE_SAMPLES).map(move |k| {
-            let t = f64::from(k) / f64::from(EDGE_SAMPLES);
+        let dx = quad[2 * next] - quad[2 * corner];
+        let dz = quad[2 * next + 1] - quad[2 * corner + 1];
+        let samples = (((dx * dx + dz * dz).sqrt() / spacing).ceil() as u32).max(1);
+        (0..samples).map(move |k| {
+            let t = f64::from(k) / f64::from(samples);
             [
                 quad[2 * corner] + t * (quad[2 * next] - quad[2 * corner]),
                 quad[2 * corner + 1] + t * (quad[2 * next + 1] - quad[2 * corner + 1]),

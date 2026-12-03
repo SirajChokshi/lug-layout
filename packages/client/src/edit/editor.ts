@@ -833,6 +833,7 @@ const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const CLOSURE_FRAME_BUDGET_MS = 4;
+const ENVELOPE_FRAME_BUDGET_MS = 4;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
@@ -1674,7 +1675,7 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
   );
 }
 
-const ENVELOPE_STEP_LDU = 2;
+const ENVELOPE_STEP_LDU = 4;
 const ENVELOPE_LIFT_LDU = 4;
 
 interface ClearanceVerdict {
@@ -2599,7 +2600,6 @@ export class Editor implements IEditor, IEditedWorld {
       if (!seen.has(id)) this.clearanceVerdicts.delete(id);
     }
     this.reportedClearance = revision;
-    this.showEnvelope(revision);
     const gap = this.trainClearanceGap();
     this.plans.setTrainClearance(blocks, gap);
     this.update({
@@ -2612,11 +2612,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private showEnvelope(revision: number): void {
+  private envelopeFrame(startMs: number): void {
+    const revision = this.clearance.revision();
     if (this.shownEnvelope === revision) return;
+    const segments = this.clearance.outline(ENVELOPE_STEP_LDU, startMs + ENVELOPE_FRAME_BUDGET_MS);
+    if (!segments) return;
     this.shownEnvelope = revision;
     const rails = this.railYard.rails();
-    const segments = this.clearance.edges(ENVELOPE_STEP_LDU);
     this.backend.setEnvelope(
       rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null,
     );
@@ -3567,6 +3569,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly frameWork = (startMs: number): void => {
     if (this.clearance.revision() !== this.reportedClearance) this.reportTrainClearance();
+    this.envelopeFrame(startMs);
     this.assistFrame(startMs);
     this.closureFrame(startMs);
     this.loopScanFrame(startMs);

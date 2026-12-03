@@ -311,12 +311,20 @@ impl Path {
         }
     }
 
-    pub fn fast_ahead(&self, from_point: [f64; 2], from: f64, chord: f64) -> Option<f64> {
-        let mut estimate = |s: f64| Some(fast_excess(self.fast_point(s), from_point, chord));
+    pub fn fast_solve<E>(&self, from: f64, mut estimate: E) -> Option<f64>
+    where
+        E: FnMut(f64) -> Option<f64>,
+    {
         match self.search(from, &mut estimate) {
             Found::Root(root) => Some(root),
             _ => None,
         }
+    }
+
+    pub fn fast_ahead(&self, from_point: [f64; 2], from: f64, chord: f64) -> Option<f64> {
+        self.fast_solve(from, |s| {
+            Some(fast_excess(self.fast_point(s), from_point, chord))
+        })
     }
 
     pub fn ahead(&self, from_point: Point, from: f64, chord: f64) -> Ahead {

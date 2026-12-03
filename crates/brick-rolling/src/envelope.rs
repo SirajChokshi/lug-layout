@@ -48,6 +48,28 @@ struct Pair {
     tiles: Option<Vec<Tile>>,
 }
 
+pub struct Outline {
+    step: f64,
+    bin: f64,
+    next: usize,
+    sides: BTreeMap<u32, Sides>,
+}
+
+impl Outline {
+    pub fn new(step_ldu: f64, bin_ldu: f64) -> Outline {
+        Outline {
+            step: step_ldu,
+            bin: bin_ldu,
+            next: 0,
+            sides: BTreeMap::new(),
+        }
+    }
+
+    pub fn step(&self) -> f64 {
+        self.step
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     sections: Vec<Section>,
@@ -174,15 +196,16 @@ impl Envelope {
             let sweep = Sweep::new(&run.window, &self.sections[section as usize]);
             let steps = (run.window.rear_end as u32).max(1) * TILES_PER_ELEMENT;
             let end = run.window.rear_end;
-            let tiles = (0..steps)
-                .map(|k| {
-                    let a = end * f64::from(k) / f64::from(steps);
-                    let b = end * f64::from(k + 1) / f64::from(steps);
-                    Tile {
-                        a,
-                        b,
-                        bounds: sweep.bounds(a, b),
-                    }
+            let cuts: Vec<f64> = (0..=steps)
+                .map(|k| end * f64::from(k) / f64::from(steps))
+                .collect();
+            let tiles = cuts
+                .windows(2)
+                .zip(sweep.bounds_along(&cuts))
+                .map(|(cut, bounds)| Tile {
+                    a: cut[0],
+                    b: cut[1],
+                    bounds,
                 })
                 .collect();
             self.pairs[pair].tiles = Some(tiles);
@@ -236,61 +259,84 @@ impl Envelope {
     }
 
     pub fn edges(&self, step_ldu: f64, bin_ldu: f64, out: &mut Vec<f64>) {
-        let mut sides: BTreeMap<u32, Sides> = BTreeMap::new();
+        let mut outline = Outline::new(step_ldu, bin_ldu);
+        self.advance_outline(&mut outline, usize::MAX);
+        self.outline_segments(&outline, out);
+    }
+
+    pub fn advance_outline(&self, outline: &mut Outline, pairs: usize) -> bool {
         let mut near = Vec::new();
-        for pair in &self.pairs {
-            let run = &self.runs[pair.run as usize];
-            let sweep = Sweep::new(&run.window, &self.sections[pair.section as usize]);
-            let elements = run.window.path.elements();
-            let centreline = Centreline::of(elements);
-            let mut edge_start = vec![0.0; elements.len()];
-            for index in 1..elements.len() {
-                edge_start[index] = if run.element_edge[index] == run.element_edge[index - 1] {
-                    edge_start[index - 1]
-                } else {
-                    centreline.piece_start(index)
-                };
+        let last = self.pairs.len().min(outline.next.saturating_add(pairs));
+        for pair in &self.pairs[outline.next.min(last)..last] {
+            self.outline_pair(pair, outline, &mut near);
+        }
+        outline.next = last;
+        outline.next >= self.pairs.len()
+    }
+
+    pub fn outline_segments(&self, outline: &Outline, out: &mut Vec<f64>) {
+        for (route, side) in &outline.sides {
+            if let Some(line) = self.routes.get(route) {
+                side.segments(line, out);
             }
-            let rear = run.window.rear_end as usize;
-            for (index, element) in elements.iter().take(rear).enumerate() {
-                let length = element_length(element);
-                let steps = ((length / step_ldu).ceil() as u32).max(1);
-                for k in 0..steps {
-                    let s = index as f64 + f64::from(k) / f64::from(steps);
-                    for quad in sweep.outline_at(s).unwrap_or_default() {
-                        for [x, z] in quad_points(&quad) {
-                            centreline.near(
-                                x,
-                                z,
-                                bin_ldu * JOIN_OVERLAP_BINS,
-                                !run.window.open_end,
-                                &mut near,
-                            );
-                            for &(piece, along, across) in &near {
-                                let edge = run.element_edge[piece];
-                                let local = along - edge_start[piece];
-                                let route = edge >> 1;
-                                let Some(line) = self.routes.get(&route) else {
-                                    continue;
-                                };
-                                let (along, across) = if edge & 1 == 0 {
-                                    (local, across)
-                                } else {
-                                    (line.length() - local, -across)
-                                };
-                                sides
-                                    .entry(route)
-                                    .or_insert_with(|| Sides::new(bin_ldu))
-                                    .add(along, across);
-                            }
+        }
+    }
+
+    fn outline_pair(&self, pair: &Pair, outline: &mut Outline, near: &mut Vec<(usize, f64, f64)>) {
+        let Outline { step, bin, .. } = *outline;
+        let run = &self.runs[pair.run as usize];
+        let section = &self.sections[pair.section as usize];
+        let sweep = Sweep::new(&run.window, section);
+        let reach = section.reach();
+        let elements = run.window.path.elements();
+        let centreline = Centreline::of(elements);
+        let mut edge_start = vec![0.0; elements.len()];
+        for index in 1..elements.len() {
+            edge_start[index] = if run.element_edge[index] == run.element_edge[index - 1] {
+                edge_start[index - 1]
+            } else {
+                centreline.piece_start(index)
+            };
+        }
+        let rear = run.window.rear_end as usize;
+        for (index, element) in elements.iter().take(rear).enumerate() {
+            let length = element_length(element);
+            let steps = ((length / step).ceil() as u32).max(1);
+            for k in 0..steps {
+                let fraction = f64::from(k) / f64::from(steps);
+                let s = index as f64 + fraction;
+                let along = centreline.piece_start(index) + fraction * length;
+                let window = (along - reach, along + reach);
+                for quad in sweep.outline_at(s).unwrap_or_default() {
+                    for [x, z] in quad_points(&quad, bin) {
+                        centreline.near(
+                            x,
+                            z,
+                            bin * JOIN_OVERLAP_BINS,
+                            !run.window.open_end,
+                            window,
+                            near,
+                        );
+                        for &(piece, along, across) in near.iter() {
+                            let edge = run.element_edge[piece];
+                            let local = along - edge_start[piece];
+                            let route = edge >> 1;
+                            let Some(line) = self.routes.get(&route) else {
+                                continue;
+                            };
+                            let (along, across) = if edge & 1 == 0 {
+                                (local, across)
+                            } else {
+                                (line.length() - local, -across)
+                            };
+                            outline
+                                .sides
+                                .entry(route)
+                                .or_insert_with(|| Sides::new(bin))
+                                .add(along, across);
                         }
                     }
                 }
-            }
-        }
-        for (route, side) in &sides {
-            if let Some(line) = self.routes.get(route) {
-                side.segments(line, out);
             }
         }
     }

@@ -34,6 +34,7 @@ const UNKNOWN_GUIDEWAY = -50;
 const UNKNOWN_ENVELOPE = -51;
 const BAD_ENVELOPE_STAGING = -52;
 const BAD_SECTION = -53;
+const OUTLINE_PENDING = -54;
 const ROUTE_WORDS = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS = 5;
 const SEGMENT_FLOATS = 3;
@@ -789,8 +790,9 @@ export class LayoutKernel {
     }
   }
 
-  envelopeEdges(handle: number, stepLdu: number): Float64Array {
-    const segments = this.exports.brr_layout_envelope_outline(handle, stepLdu);
+  envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null {
+    const segments = this.exports.brr_layout_envelope_outline(handle, stepLdu, pairs);
+    if (segments === OUTLINE_PENDING) return null;
     if (segments < 0) throw this.failure(segments);
     return new Float64Array(
       this.exports.memory.buffer,

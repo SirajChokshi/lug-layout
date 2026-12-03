@@ -1,6 +1,9 @@
 use core::cmp::Ordering;
 
 const TINY: f64 = 1e-280;
+const SPLITTER: f64 = 134_217_729.0;
+const SPLIT_LIMIT: f64 = 1e290;
+const SPLIT_FLOOR: f64 = 1e-270;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Real {
@@ -54,11 +57,35 @@ fn sum_up(a: f64, b: f64) -> f64 {
     }
 }
 
+fn split(value: f64) -> (f64, f64) {
+    let scaled = SPLITTER * value;
+    let high = scaled - (scaled - value);
+    (high, value - high)
+}
+
+fn residual(x: f64, y: f64, z: f64) -> f64 {
+    let p = x * y;
+    let splittable = x.abs() < SPLIT_LIMIT
+        && y.abs() < SPLIT_LIMIT
+        && p.abs() >= SPLIT_FLOOR
+        && p.is_finite()
+        && z.is_finite();
+    let within_double =
+        (p >= 0.0) == (z >= 0.0) && z.abs() / 2.0 <= p.abs() && p.abs() <= 2.0 * z.abs();
+    if !(splittable && within_double) {
+        return libm::fma(x, y, -z);
+    }
+    let (x_high, x_low) = split(x);
+    let (y_high, y_low) = split(y);
+    let error = ((x_high * y_high - p) + x_high * y_low + x_low * y_high) + x_low * y_low;
+    (p - z) + error
+}
+
 fn product_error(a: f64, b: f64, p: f64) -> Option<f64> {
     if rounding_unsure(p) || rounding_unsure(a) || rounding_unsure(b) {
         return None;
     }
-    Some(libm::fma(a, b, -p))
+    Some(residual(a, b, p))
 }
 
 fn product_down(a: f64, b: f64) -> f64 {
@@ -93,7 +120,7 @@ fn quotient_excess(a: f64, b: f64, q: f64) -> Option<f64> {
     if rounding_unsure(q) || rounding_unsure(a) || rounding_unsure(b) {
         return None;
     }
-    let remainder = libm::fma(-q, b, a);
+    let remainder = -residual(q, b, a);
     Some(if b > 0.0 { remainder } else { -remainder })
 }
 
@@ -133,7 +160,7 @@ fn root_down(a: f64) -> f64 {
     if rounding_unsure(r) || rounding_unsure(a) {
         return r.next_down();
     }
-    if libm::fma(r, r, -a) > 0.0 {
+    if residual(r, r, a) > 0.0 {
         r.next_down()
     } else {
         r
@@ -148,7 +175,7 @@ fn root_up(a: f64) -> f64 {
     if rounding_unsure(r) || rounding_unsure(a) {
         return r.next_up();
     }
-    if libm::fma(r, r, -a) < 0.0 {
+    if residual(r, r, a) < 0.0 {
         r.next_up()
     } else {
         r
@@ -440,6 +467,50 @@ mod tests {
         assert_eq!(Real::ZERO.sign(), Some(Ordering::Equal));
         assert_eq!(Real::between(-1.0, 1.0).sign(), None);
         assert_eq!(Real::exact(1.0).over(Real::between(-1.0, 1.0)), ENTIRE);
+    }
+
+    #[test]
+    fn residuals_have_the_sign_and_value_of_the_exact_one_across_the_whole_range() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mantissa = state & 0x000f_ffff_ffff_ffff;
+            let exponent = (state >> 52) % 2046 + 1;
+            let magnitude = f64::from_bits((exponent << 52) | mantissa);
+            if state & 1 == 0 {
+                magnitude
+            } else {
+                -magnitude
+            }
+        };
+        let sign = |value: f64| value.partial_cmp(&0.0);
+        for _ in 0..200_000 {
+            let (a, b) = (next(), next());
+            let p = a * b;
+            assert_eq!(residual(a, b, p), libm::fma(a, b, -p), "{a} * {b}");
+            let q = a / b;
+            assert_eq!(
+                sign(residual(q, b, a)),
+                sign(libm::fma(q, b, -a)),
+                "{a} / {b}"
+            );
+            let r = a.abs().sqrt();
+            assert_eq!(
+                sign(residual(r, r, a.abs())),
+                sign(libm::fma(r, r, -a.abs())),
+                "{a}"
+            );
+        }
+        for (x, y) in [
+            (800.0, 0.0625),
+            (1e-160, 1e-160),
+            (1e300, 1e-300),
+            (3.0, 1.0 / 3.0),
+        ] {
+            assert_eq!(residual(x, y, x * y), libm::fma(x, y, -(x * y)));
+        }
     }
 
     #[test]

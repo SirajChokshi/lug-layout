@@ -364,8 +364,8 @@ pub extern "C" fn brr_layout_envelope_check(handle: u32, boxes: usize, budget: u
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64) -> i32 {
-    STATE.with_borrow_mut(|state| state.envelope_outline(handle, step))
+pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_outline(handle, step, pairs))
 }
 
 #[allow(unsafe_code)]

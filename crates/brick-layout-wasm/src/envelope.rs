@@ -1,6 +1,6 @@
 use brick_rolling::{
-    Bogie, Envelope, Guide, Guideway, LocalBox, RailBand, Real, Rigid, Section, Train, Verdict,
-    WorldBox,
+    Bogie, Envelope, Guide, Guideway, LocalBox, Outline, RailBand, Real, Rigid, Section, Train,
+    Verdict, WorldBox,
 };
 use brick_track::laid::ZETA_COEFFICIENTS;
 use brick_track::{LaidTrack, Route, Segment, TrackPose};
@@ -14,6 +14,8 @@ pub const UNKNOWN_GUIDEWAY: i32 = -50;
 pub const UNKNOWN_ENVELOPE: i32 = -51;
 pub const BAD_ENVELOPE_STAGING: i32 = -52;
 pub const BAD_SECTION: i32 = -53;
+pub const OUTLINE_PENDING: i32 = -54;
+const EDGE_BIN_STEPS: f64 = 2.0;
 
 const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS: usize = 5;
@@ -25,12 +27,12 @@ const BOGIE_FLOATS: usize = 5;
 const BOX_FLOATS: usize = 6;
 const GUIDE_BOGIE: u32 = 1;
 const SEGMENT_OUT_FLOATS: usize = 4;
-const EDGE_BIN_STEPS: f64 = 4.0;
 
 #[derive(Default)]
 pub struct Envelopes {
     guideways: Vec<Option<LaidTrack>>,
     envelopes: Vec<Option<Envelope>>,
+    outlines: Vec<Option<Outline>>,
     pub(crate) out_floats: Vec<f64>,
 }
 
@@ -280,11 +282,20 @@ impl State {
             }
         }
         let envelope = Envelope::new(track, parsed);
-        slot(&mut self.envelopes.envelopes, envelope)
+        let handle = slot(&mut self.envelopes.envelopes, envelope);
+        self.forget_outline(handle as u32);
+        handle
     }
 
     pub fn envelope_drop(&mut self, handle: u32) {
         if let Some(entry) = self.envelopes.envelopes.get_mut(handle as usize) {
+            *entry = None;
+        }
+        self.forget_outline(handle);
+    }
+
+    fn forget_outline(&mut self, handle: u32) {
+        if let Some(entry) = self.envelopes.outlines.get_mut(handle as usize) {
             *entry = None;
         }
     }
@@ -338,21 +349,36 @@ impl State {
         }
     }
 
-    pub fn envelope_outline(&mut self, handle: u32, step: f64) -> i32 {
-        let Some(envelope) = self
-            .envelopes
-            .envelopes
-            .get(handle as usize)
-            .and_then(Option::as_ref)
-        else {
+    pub fn envelope_outline(&mut self, handle: u32, step: f64, pairs: u32) -> i32 {
+        let Envelopes {
+            envelopes,
+            outlines,
+            out_floats,
+            ..
+        } = &mut self.envelopes;
+        let Some(envelope) = envelopes.get(handle as usize).and_then(Option::as_ref) else {
             return UNKNOWN_ENVELOPE;
         };
         if !(step.is_finite() && step > 0.0) {
             return BAD_ENVELOPE_STAGING;
         }
-        self.envelopes.out_floats.clear();
-        envelope.edges(step, step * EDGE_BIN_STEPS, &mut self.envelopes.out_floats);
-        (self.envelopes.out_floats.len() / SEGMENT_OUT_FLOATS) as i32
+        if outlines.len() <= handle as usize {
+            outlines.resize_with(handle as usize + 1, || None);
+        }
+        let entry = &mut outlines[handle as usize];
+        if entry.as_ref().is_none_or(|outline| outline.step() != step) {
+            *entry = Some(Outline::new(step, step * EDGE_BIN_STEPS));
+        }
+        let Some(outline) = entry.as_mut() else {
+            return UNKNOWN_ENVELOPE;
+        };
+        if !envelope.advance_outline(outline, pairs.max(1) as usize) {
+            return OUTLINE_PENDING;
+        }
+        out_floats.clear();
+        envelope.outline_segments(outline, out_floats);
+        *entry = None;
+        (out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
 
     pub fn out_floats(&mut self) -> usize {

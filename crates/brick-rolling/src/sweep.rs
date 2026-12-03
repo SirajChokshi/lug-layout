@@ -662,8 +662,18 @@ impl<'a> Sweep<'a> {
     }
 
     pub fn bounds(&self, a: f64, b: f64) -> Option<WorldBox> {
-        let start = self.configure(a);
-        let finish = self.configure(b);
+        self.bounds_between(a, b, self.configure(a), self.configure(b))
+    }
+
+    pub fn bounds_along(&self, cuts: &[f64]) -> Vec<Option<WorldBox>> {
+        let configs: Vec<Config> = cuts.iter().map(|&s| self.configure(s)).collect();
+        cuts.windows(2)
+            .zip(configs.windows(2))
+            .map(|(s, config)| self.bounds_between(s[0], s[1], config[0], config[1]))
+            .collect()
+    }
+
+    fn bounds_between(&self, a: f64, b: f64, start: Config, finish: Config) -> Option<WorldBox> {
         let rail = &self.window.rail;
         let placed = self.placed(a, b, start, finish)?;
         let mut hull: Option<WorldBox> = None;
@@ -676,31 +686,98 @@ impl<'a> Sweep<'a> {
         hull
     }
 
-    pub fn outline_at(&self, s: f64) -> Option<Vec<[f64; 8]>> {
-        let config = self.configure(s);
-        if !matches!(
-            config,
-            Config::Placed {
-                exists: Exists::Yes,
-                ..
+    fn fast_guide(&self, guide: Guide, from: f64, rear: Option<[f64; 2]>) -> Option<FastGuide> {
+        let path = &self.window.path;
+        let trail_at = match (guide, rear) {
+            (_, None) => from,
+            (Guide::Axle { .. }, Some(rear)) => path.fast_ahead(rear, from, self.section.span())?,
+            (Guide::Bogie(index), Some(rear)) => {
+                let bogie = self.section.bogie(index);
+                let span = self.section.span();
+                path.fast_solve(from, |t| {
+                    let trail = path.fast_point(t);
+                    let lead = path.fast_point(path.fast_ahead(trail, t, bogie.spacing())?);
+                    Some(fast_excess(fast_pivot(bogie, trail, lead), rear, span))
+                })?
             }
-        ) {
-            return None;
+        };
+        let trail = path.fast_point(trail_at);
+        match guide {
+            Guide::Axle { .. } => Some(FastGuide {
+                point: trail,
+                trail,
+                lead: None,
+                lead_at: trail_at,
+            }),
+            Guide::Bogie(index) => {
+                let bogie = self.section.bogie(index);
+                let lead_at = path.fast_ahead(trail, trail_at, bogie.spacing())?;
+                let lead = path.fast_point(lead_at);
+                Some(FastGuide {
+                    point: fast_pivot(bogie, trail, lead),
+                    trail,
+                    lead: Some(lead),
+                    lead_at,
+                })
+            }
         }
-        let placed = self.placed(s, s, config, config)?;
-        Some(
-            placed
-                .iter()
-                .flatten()
-                .map(|rigid| plan_corners(&rigid.frame, rigid.rigid.outline()))
-                .collect(),
-        )
+    }
+
+    pub fn outline_at(&self, s: f64) -> Option<Vec<[f64; 8]>> {
+        let section = self.section;
+        let rear = self.fast_guide(section.rear(), s, None)?;
+        let front = self.fast_guide(section.front(), rear.lead_at, Some(rear.point))?;
+        let mut corners = vec![plan_corners(
+            &FastFrame::between(front.point, rear.point, section.span(), section.mid()),
+            section.body().outline(),
+        )];
+        for (guide, placed) in [(section.front(), &front), (section.rear(), &rear)] {
+            let Guide::Bogie(index) = guide else {
+                continue;
+            };
+            let bogie = section.bogie(index);
+            let (Some(rigid), Some(lead)) = (bogie.rigid.as_ref(), placed.lead) else {
+                continue;
+            };
+            let [u, w] = bogie.pivot_offset();
+            corners.push(plan_corners(
+                &FastFrame::between(lead, placed.trail, bogie.spacing(), [-u, -w]),
+                rigid.outline(),
+            ));
+        }
+        Some(corners)
     }
 }
 
-fn plan_corners(frame: &Frame, outline: &LocalBox) -> [f64; 8] {
-    let [cx, cz] = frame.centre.mid();
-    let [ux, uz] = frame.axis.mid();
+struct FastGuide {
+    point: [f64; 2],
+    trail: [f64; 2],
+    lead: Option<[f64; 2]>,
+    lead_at: f64,
+}
+
+struct FastFrame {
+    centre: [f64; 2],
+    axis: [f64; 2],
+    mid: [f64; 2],
+}
+
+impl FastFrame {
+    fn between(front: [f64; 2], rear: [f64; 2], spacing: f64, mid: [f64; 2]) -> FastFrame {
+        FastFrame {
+            centre: [(front[0] + rear[0]) / 2.0, (front[1] + rear[1]) / 2.0],
+            axis: [
+                (front[0] - rear[0]) / spacing,
+                (front[1] - rear[1]) / spacing,
+            ],
+            mid,
+        }
+    }
+}
+
+fn plan_corners(frame: &FastFrame, outline: &LocalBox) -> [f64; 8] {
+    let [cx, cz] = frame.centre;
+    let [ux, uz] = frame.axis;
     let mut corners = [0.0; 8];
     let local = [
         (outline.min[0], outline.min[2]),

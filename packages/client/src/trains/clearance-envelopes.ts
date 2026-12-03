@@ -24,6 +24,7 @@ import { trainLabel, type RailTrain } from "./rail-yard.ts";
 const MIN_Y = 1;
 const MAX_Y = 4;
 export const CLEARANCE_BUDGET = 20_000;
+const OUTLINE_PAIRS_PER_CALL = 1;
 
 export interface ClearanceSources {
   kernel(): LayoutKernel | null;
@@ -195,10 +196,18 @@ export class ClearanceEnvelopes {
     return this.explain(built, built.kernel.envelopeCheck(built.envelope, boxes, CLEARANCE_BUDGET));
   }
 
-  edges(stepLdu: number): Float64Array {
+  outline(stepLdu: number, deadlineMs: number): Float64Array | null {
     const built = this.current();
     if (!built || built.envelope === null) return new Float64Array(0);
-    return built.kernel.envelopeEdges(built.envelope, stepLdu);
+    for (let calls = 0; calls === 0 || performance.now() < deadlineMs; calls++) {
+      const segments = built.kernel.envelopeOutline(
+        built.envelope,
+        stepLdu,
+        OUTLINE_PAIRS_PER_CALL,
+      );
+      if (segments) return segments;
+    }
+    return null;
   }
 
   dispose(): void {

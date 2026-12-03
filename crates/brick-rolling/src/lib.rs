@@ -10,7 +10,7 @@ pub mod section;
 pub mod sweep;
 
 pub use element::{Element, ElementError};
-pub use envelope::{Envelope, Train, Verdict, Witness};
+pub use envelope::{Envelope, Outline, Train, Verdict, Witness};
 pub use guideway::{reachable, runs_from, GuideEdge, Guideway, Run};
 pub use path::{Ahead, Path};
 pub use real::{Point, Real};
