@@ -219,6 +219,14 @@ function withOverhangs(shown: Omit<HintView, "hints">, overhangs: number): Omit<
   return warned(shown, `${pieces(overhangs)} would overhang the tables`);
 }
 
+function withHangs(shown: Omit<HintView, "hints">, hangs: number): Omit<HintView, "hints"> {
+  if (hangs === 0) return shown;
+  return warned(
+    shown,
+    `${pieces(hangs)} would hang off the edge of what's under ${hangs === 1 ? "it" : "them"}`,
+  );
+}
+
 function withLaidOverhangs(
   shown: Omit<HintView, "hints">,
   overhangs: number,
@@ -458,13 +466,16 @@ function heldPieceView(track: TrackView): HintView | null {
   const blocked = held.onLaid ? null : held.blocked;
   const fit = held.onLaid ? LAID_HERE : heldFitText(held);
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const shown = withOverhangs(
-    {
-      tone: blocked || outOfStep !== null ? "warn" : "place",
-      title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
-      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
-    },
-    track.overhangs,
+  const shown = withHangs(
+    withOverhangs(
+      {
+        tone: blocked || outOfStep !== null ? "warn" : "place",
+        title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
+        detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+      },
+      track.overhangs,
+    ),
+    blocked || held.onLaid ? 0 : held.hangs,
   );
   return {
     ...shown,

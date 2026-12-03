@@ -13216,12 +13216,16 @@ const SIDING_SHORTER_STEPS = 2;
 const FITTING_GHOST_CODE = 10;
 const LIFTED_GHOST_CODE = 26;
 
-function baseplateTable(name: string): Uint8Array {
+function baseplateTable(
+  name: string,
+  wide = TABLE_BASEPLATES_ACROSS,
+  rows = TABLE_BASEPLATES_DEEP,
+): Uint8Array {
   const lines: string[] = [];
-  for (let across = 0; across < TABLE_BASEPLATES_ACROSS; across++) {
-    for (let deep = 0; deep < TABLE_BASEPLATES_DEEP; deep++) {
-      const x = (across - (TABLE_BASEPLATES_ACROSS - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
-      const z = (deep - (TABLE_BASEPLATES_DEEP - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+  for (let across = 0; across < wide; across++) {
+    for (let deep = 0; deep < rows; deep++) {
+      const x = (across - (wide - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+      const z = (deep - (rows - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
       lines.push(`1 2 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3811.dat`);
     }
   }
@@ -13398,6 +13402,86 @@ it("says a crossover held over a short double oval laid on a user's own table ne
   expect(crossover).toBe(
     "would cross the other line: a crossover needs 96 studs of straight along both lines",
   );
+}, 120_000);
+
+const YARD_BASEPLATES_ACROSS = 6;
+const YARD_BASEPLATES_DEEP = 3;
+const OVAL_LONGER_STEPS = 4;
+const OUTER_HALF_LDU = 2 * STUD_LDU;
+const HANGS_OFF = /pieces? would hang off the edge of what's under (it|them)$/u;
+
+it("offers a siding or crossover held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off; over open ground nothing is said", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const yardFile = baseplateTable(
+    "my-baseplate-yard.ldr",
+    YARD_BASEPLATES_ACROSS,
+    YARD_BASEPLATES_DEEP,
+  );
+  const yard = await importUserFile(editor, "my-baseplate-yard.ldr", yardFile);
+  await placer(editor, backend)(yard, 0, 0);
+  await supportChecked(editor);
+  const edgeStuds = (YARD_BASEPLATES_DEEP * TABLE_BASEPLATE_PITCH_LDU) / 2 / STUD_LDU;
+  const onYard = () => laidTrackStuds(editor).every(({ z }) => Math.abs(z) <= edgeStuds);
+  const layOval = (at: PlanPoint) => {
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    for (let step = 0; step < OVAL_LONGER_STEPS; step++) {
+      runEditorAction(editor, camera, "next-track-choice", 0);
+    }
+    heldDetail(editor, backend, at);
+    editor.click(0, 0, 0);
+    editor.dropTrackEnd();
+  };
+  const holdShortSiding = () => {
+    editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+    for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+      runEditorAction(editor, camera, "previous-track-choice", 0);
+    }
+  };
+
+  layOval([0, 0]);
+  const [, top] = straightSides(editor)[0] ?? [];
+  if (!top) throw new Error("the oval has no straight side");
+  const outerHalf: PlanPoint = [top[0], top[1] - OUTER_HALF_LDU];
+  holdShortSiding();
+  const siding = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const sidingOnYard = onYard();
+  editor.undo(0);
+  holdShortSiding();
+  heldDetail(editor, backend, outerHalf);
+  editor.rotate(0);
+  const turned = toolHints(editor.snapshot());
+  editor.click(0, 0, 0);
+  const turnedOnYard = onYard();
+  const turnedUndo = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const crossoverOnYard = onYard();
+  editor.undo(0);
+  editor.undo(0);
+  const away = 2 * YARD_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU;
+  layOval([0, away]);
+  const [, groundTop] = straightSides(editor)[0] ?? [];
+  if (!groundTop) throw new Error("the oval on open ground has no straight side");
+  holdShortSiding();
+  const onGround = heldDetail(editor, backend, [groundTop[0], groundTop[1] - OUTER_HALF_LDU]);
+
+  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 pieces", sidingOnYard: true });
+  expect(turned.detail).toMatch(/^replaces 6 pieces; \d+ /u);
+  expect(turned.detail).toMatch(HANGS_OFF);
+  expect(turned.hints[0]?.text).toBe("lay it");
+  expect({ turnedOnYard, turnedUndo }).toEqual({
+    turnedOnYard: false,
+    turnedUndo: "lay 6 pieces in place of 6",
+  });
+  expect({ crossover, crossoverOnYard }).toEqual({
+    crossover: "replaces 2 pieces · 2 ends open",
+    crossoverOnYard: true,
+  });
+  expect(onGround).toBe("replaces 6 pieces");
 }, 120_000);
 
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {

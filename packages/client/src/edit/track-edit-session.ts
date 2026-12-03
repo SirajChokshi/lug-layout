@@ -101,6 +101,7 @@ export interface TrackPieceView {
   readonly noun: string;
   readonly shorter: boolean;
   readonly onLaid: boolean;
+  readonly hangs: number;
 }
 
 export interface TrackView {
@@ -1632,6 +1633,7 @@ export class TrackEditSession implements ITrackEditSession {
         BLUEPRINT_SIZES[source.blueprint] !== null &&
         source.size > 0,
       onLaid: held.onLaid,
+      hangs: held.snap?.hangs ?? 0,
     };
   }
 

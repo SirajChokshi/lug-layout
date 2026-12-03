@@ -340,6 +340,7 @@ const SMART_SITE_PIECES = 5;
 interface ScoredInsertion {
   readonly insertion: TrackInsertion;
   readonly blocked: boolean;
+  readonly hangs: number;
   readonly centreX: number;
   readonly centreZ: number;
 }
@@ -632,6 +633,7 @@ export interface PieceSnap {
   readonly offJointStuds: number | null;
   readonly newOpenEnds: number;
   readonly shortfall: HeldShortfall | null;
+  readonly hangs: number;
 }
 
 export type HeldShortfall =
@@ -3414,6 +3416,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       offJointStuds: null,
       newOpenEnds: Math.max(connectors.length - joins, 0),
       shortfall,
+      hangs: this.hangingPieces(arrangement, placement, yPlates),
     };
   }
 
@@ -3425,9 +3428,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     preferredEnds: InsertionEnds | null,
   ): PieceSnap | null {
     const ranked = this.insertionsNear(arrangement, xLdu, zLdu)
-      .map(({ insertion, blocked, centreX, centreZ }) => ({
+      .map(({ insertion, blocked, hangs, centreX, centreZ }) => ({
         insertion,
         blocked,
+        hangs,
         unwanted: preferredEnds !== null && !sameEnds(insertion.ends, preferredEnds),
         distance: planeHypot(centreX - xLdu, centreZ - zLdu),
       }))
@@ -3437,6 +3441,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           Number(a.unwanted) - Number(b.unwanted) ||
           Number(b.insertion.otherRuns > 0) - Number(a.insertion.otherRuns > 0) ||
           b.insertion.joins - a.insertion.joins ||
+          Number(a.hangs > 0) - Number(b.hangs > 0) ||
           a.distance - b.distance,
       );
     if (ranked.length === 0) return null;
@@ -3462,6 +3467,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         pick.blocked && offJointStuds === null
           ? this.shortfallNear(arrangement, xLdu, zLdu, chosen)
           : null,
+      hangs: pick.hangs,
     };
   }
 
@@ -3488,6 +3494,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       return { kind: "beside", spanStuds: Math.round(span.whole) };
     }
     return null;
+  }
+
+  private hangingPieces(arrangement: TrackArrangement, placement: Pose16, yPlates: number): number {
+    const { support } = this;
+    if (!support) return 0;
+    const band = this.bands.laying(yPlates, yPlates);
+    if (band.pending) return 0;
+    const { studlessTops } = band.field.support;
+    let resting = 0;
+    let hanging = 0;
+    for (const { piece, placement: local } of arrangement.pieces) {
+      const { catalogIndex, piece: def } = this.pieceByIndex(piece);
+      const bare = support.antiStudsOverBareGround(
+        catalogIndex,
+        def.partFrame,
+        composePose16(placement, local),
+        band.seats,
+        studlessTops,
+      );
+      if (bare > 0) hanging++;
+      if (bare < support.antiStudCount(catalogIndex)) resting++;
+    }
+    return resting > 0 ? hanging : 0;
   }
 
   private spanOf(arrangement: TrackArrangement): ArrangementSpan | null {
@@ -3618,6 +3647,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       return {
         insertion,
         blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
+        hangs: this.hangingPieces(arrangement, placement, yPlates),
         centreX: centre.x,
         centreZ: centre.z,
       };
