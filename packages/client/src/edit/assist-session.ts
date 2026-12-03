@@ -88,7 +88,6 @@ const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
-const NOTHING_KEPT: KeptJoints = { connectorJoints: 0, trackJoins: 0 };
 
 class HoverCell {
   private placeable: Placeable | null = null;
@@ -409,13 +408,10 @@ export class AssistSession {
     const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
     const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
     const offeredTrack = this.host.trackJoins(placeable, offered);
-    const kept =
-      choice.accepted && offeredBlocked === null
-        ? {
-            connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
-            trackJoins: offeredTrack.trackJoins,
-          }
-        : NOTHING_KEPT;
+    const kept = {
+      connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
+      trackJoins: choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0,
+    };
     const joining =
       lifting ||
       stage === "provisional" ||

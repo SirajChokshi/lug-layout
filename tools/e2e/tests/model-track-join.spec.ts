@@ -12,6 +12,7 @@ const STRAIGHT_LDU = 16 * STUD;
 const TWO_STUDS = 2 * STUD;
 const OUT_OF_REACH = 20 * STUD;
 const QUARTER_TURN = 1;
+const ONE_ROW_SHORT_OF_THE_JOIN = 15 * STUD;
 const SITE: LatticePoint = { x: 0, z: 0 };
 
 function userFile(name: string, lines: ReadonlyArray<string>): string {
@@ -59,6 +60,28 @@ async function hoverPose(
   const placement = (await editor.hoverState())?.placement;
   if (!placement?.accepted) return null;
   return { x: placement.pose.x, z: placement.pose.z, joints: placement.joints };
+}
+
+async function placementAt(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{
+  readonly accepted: boolean;
+  readonly x: number;
+  readonly z: number;
+  readonly joints: number;
+}> {
+  await editor.aim(item, at);
+  await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
+  const placement = (await editor.hoverState())?.placement;
+  if (!placement) throw new Error(`${item} has no placement at ${at.x}, ${at.z}`);
+  return {
+    accepted: placement.accepted,
+    x: placement.pose.x,
+    z: placement.pose.z,
+    joints: placement.joints,
+  };
 }
 
 async function openEditor(page: Page): Promise<EditorPage> {
@@ -136,4 +159,29 @@ test("a user's raised halt standing on bricks keeps its stud mates on a baseplat
     [-4 * STRAIGHT_LDU, 0],
     [STRAIGHT_LDU, 0],
   ]);
+});
+
+test("a user's raised halt held two studs off and refused where it would cross the run isn't drawn onto the run's join when that join would sit it on fewer baseplate studs than where it's held", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.placeAt(BASEPLATE, { x: SITE.x, z: SITE.z + ONE_ROW_SHORT_OF_THE_JOIN });
+  await editor.escape();
+  await editor.choose(WIDE_TRACK);
+  for (let plate = 0; plate < BRICK_PLATES; plate++) await editor.press("PageUp");
+  await editor.dragTrack({ x: -3 * STRAIGHT_LDU - STRAIGHT_LDU, z: 0 }, { x: -STRAIGHT_LDU, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  const raised = await imported(editor, "my-raised-halt.ldr", RAISED_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(raised);
+  const join = { x: SITE.x - shiftX, z: SITE.z - shiftZ };
+  const held = { x: join.x, z: join.z + TWO_STUDS };
+
+  const atJoin = await placementAt(editor, raised, join);
+  const heldOff = await placementAt(editor, raised, held);
+
+  expect(heldOff).toEqual({ accepted: false, ...held, joints: heldOff.joints });
+  expect(atJoin).toMatchObject({ accepted: true, ...join });
+  expect(atJoin.joints).toBeLessThan(heldOff.joints);
+  expect(await editor.toolHint()).toContain("my-raised-halt.ldr would cross the track laid there");
 });
