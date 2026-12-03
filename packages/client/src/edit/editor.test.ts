@@ -2046,6 +2046,48 @@ it("names the train that holds another at a switch: the held train's readout and
   });
 }, 240_000);
 
+const TO_THE_END_TICKS = 60 * 30;
+
+it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const driven = () => {
+    play.chooseDriven(0);
+    const [train] = play.snapshot().trains;
+    return [train?.speedLduPerS, train?.endAhead, (train?.derailSpeedLduPerS ?? 0) > 0];
+  };
+
+  await play.start();
+  const atStart = driven();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const atTheEnd = driven();
+  play.setDerailAtOpenEnds(true);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const runOff = driven();
+  play.stop();
+
+  expect({ atStart, atTheEnd, runOff }).toEqual({
+    atStart: [0, false, false],
+    atTheEnd: [0, true, false],
+    runOff: [0, false, true],
+  });
+}, 120_000);
+
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
