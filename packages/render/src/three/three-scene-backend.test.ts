@@ -36,9 +36,11 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import { CAMERA_FOV_DEGREES } from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
+import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -784,6 +786,22 @@ it("tiers a chunk that holds only studs, such as the far corner of a baseplate p
   backend.setView(CHUNK_LDU, DISTANT_EYE_LDU, CHUNK_LDU, CHUNK_LDU, 0, CHUNK_LDU + 1);
 
   expect({ close, distant: drawnStuds() }).toEqual({ close: 1, distant: 0 });
+});
+
+it("draws a chunk's studs while any of them could show detail, and skips them once even its nearest stud has faded flat", () => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  backend.setChunk(1, partsAndStudAt(0, 0));
+  const drawnStuds = () => drawnMeshes(backend).filter((mesh) => mesh instanceof StudMesh).length;
+  const focalPx = 480 / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
+  const eyeHeightAt = (pitchPx: number) => 20 + (20 * focalPx) / pitchPx;
+
+  backend.setView(10, eyeHeightAt(STUD_FLAT_PITCH_PX + 0.5), 0, 10, 0, 1);
+  const fading = drawnStuds();
+  backend.setView(10, eyeHeightAt(STUD_FLAT_PITCH_PX - 0.5), 0, 10, 0, 1);
+  const flat = drawnStuds();
+
+  expect({ fading, flat }).toEqual({ fading: 1, flat: 0 });
 });
 
 it("keeps edge ids when colours are appended, and refuses colours that change which colours share an alpha slot", () => {

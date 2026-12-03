@@ -46,7 +46,7 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
-import { STUD_PITCH_LDU, studDetailAtPitch, studFacing } from "./stud-detail.ts";
+import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
 
 const STUD_SURFACE = 0;
@@ -203,15 +203,13 @@ export class LookPipeline {
     const viewPosition = (uv: Node<"vec2">): Node<"vec3"> =>
       getViewPosition(uv, gbuffer.depth.sample(uv).r, u.projectionInverse);
 
-    const pitchAt = (z: Node<"float">): Node<"float"> =>
-      u.focalPx.mul(STUD_PITCH_LDU).div(max(z, float(1)));
-    const detailAt = (
-      uv: Node<"vec2">,
-      z: Node<"float">,
-      facing: Node<"float">,
-    ): Node<"float"> =>
+    const studPitchPxAtUnitDistance = u.focalPx.mul(STUD_PITCH_LDU);
+    const detailAt = (uv: Node<"vec2">, p: Node<"vec3">, facing: Node<"float">): Node<"float"> =>
       max(
-        max(gbuffer.surfaceAt(uv), studDetailAtPitch(pitchAt(z), facing)),
+        max(
+          gbuffer.surfaceAt(uv),
+          studDetailAtPitch(studPitchPxAt(studPitchPxAtUnitDistance, p), facing),
+        ),
         flag(gbuffer.depth.sample(uv).r.greaterThanEqual(1)),
       );
 
@@ -221,9 +219,9 @@ export class LookPipeline {
     const nC = gbuffer.normalAt(uvC);
     const idC = gbuffer.id.sample(uvC).xy;
     const pC = viewPosition(uvC);
-    const studPitchPx = pitchAt(zC);
+    const studPitchPx = studPitchPxAtUnitDistance.div(max(zC, float(1)));
     const facingC = studFacing(pC, nC);
-    const detailC = detailAt(uvC, zC, facingC);
+    const detailC = detailAt(uvC, pC, facingC);
     const outlineFade = smoothstep(OUTLINE_FADE_START_PX, OUTLINE_FADE_END_PX, studPitchPx);
     const creaseFade = smoothstep(CREASE_FADE_START_PX, CREASE_FADE_END_PX, studPitchPx);
     const viewDir = normalize(pC.negate());
@@ -240,11 +238,12 @@ export class LookPipeline {
       const idDiffers = abs(idN.x.sub(idC.x))
         .add(abs(idN.y.sub(idC.y)))
         .greaterThan(0.5);
-      const planeGap = dot(nC, viewPosition(uvN).sub(pC));
+      const pN = viewPosition(uvN);
+      const planeGap = dot(nC, pN.sub(pC));
       const offPlane = abs(planeGap).greaterThan(zC.mul(SILHOUETTE_PLANE_GAP_RATIO));
       const neighbourBehind = zN.greaterThan(zC).and(offPlane);
       const sameSurface = abs(planeGap).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
-      const detail = min(detailC, detailAt(uvN, zN, facingC));
+      const detail = min(detailC, detailAt(uvN, pN, facingC));
       silhouette = max(silhouette, flag(neighbourBehind).mul(detail));
       if (!neighbour.oneSided) continue;
       const nN = gbuffer.normalAt(uvN);

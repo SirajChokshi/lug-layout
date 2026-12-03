@@ -74,11 +74,7 @@ it.each([
   ).toBe(draws);
 });
 
-it.each([
-  [[9, 2, 7, 2, 5]],
-  [[40, 3, 3, 12, 1]],
-  [[5, 4, 3, 2, 1]],
-])(
+it.each([[[9, 2, 7, 2, 5]], [[40, 3, 3, 12, 1]], [[5, 4, 3, 2, 1]]])(
   "redraws for each part it needs, and only those, whatever order its runs list them in: %j",
   (needed) => {
     const builder = new ChunkNeedsBuilder(3);

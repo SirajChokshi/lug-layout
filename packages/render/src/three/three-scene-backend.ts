@@ -145,7 +145,7 @@ import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import { ShadowFit } from "./shadow-fit.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
-import { STUD_PITCH_LDU } from "./stud-detail.ts";
+import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
 import { isInstanced, StudMesh, studGeometry } from "./stud-mesh.ts";
 import { skyEnvironment } from "./sky-environment.ts";
 import { isSoftwareRasterizer } from "./software-adapter.ts";
@@ -521,9 +521,11 @@ class SwapColumns {
   readonly shellCount: Uint32Array;
   readonly shellAtFar: Uint8Array;
   readonly boundingSpheres: Float64Array;
+  private readonly kind: Uint8Array;
 
   constructor(meshes: MeshPage) {
     const rows = meshes.kind.length;
+    this.kind = meshes.kind;
     this.nearGeometry = Array.from({ length: rows }, (): BufferGeometry | null => null);
     this.nearMaterial = Array.from({ length: rows }, (): Material | null => null);
     this.shellGeometry = Array.from({ length: rows }, (): BufferGeometry | null => null);
@@ -557,7 +559,11 @@ class SwapColumns {
     }
   }
 
-  show(row: number, mesh: Mesh, sphere: Sphere | null, tier: ChunkTier): void {
+  show(row: number, mesh: Mesh, sphere: Sphere | null, tier: ChunkTier, studs: boolean): void {
+    if (!studs && this.kind[row] === MESH_KIND_STUD) {
+      mesh.visible = false;
+      return;
+    }
     const nearCount = this.nearCount[row] ?? 0;
     const shellCount = this.shellCount[row] ?? 0;
     const state = shownStateOf(nearCount > 0, shellCount > 0, this.shellAtFar[row] === 1, tier);
@@ -592,6 +598,7 @@ class ChunkRecord {
   key = 0;
   needsRebuild = false;
   tier = TIER_UNSET;
+  studsShown = true;
   studPitchPx = 0;
   heldNeeds: ChunkNeeds | null = null;
   heldTier = TIER_UNSET;
@@ -613,9 +620,10 @@ class ChunkRecord {
     readonly rowSpheres: RowSpheres,
   ) {}
 
-  applyTier(tier: number): void {
-    if (tier === this.tier) return;
+  applyTier(tier: number, studs: boolean): void {
+    if (tier === this.tier && studs === this.studsShown) return;
     this.tier = tier;
+    this.studsShown = studs;
     const swaps = this.swaps;
     const name = TIER_NAMES[tier];
     if (!swaps || name === undefined) return;
@@ -624,7 +632,7 @@ class ChunkRecord {
     for (let row = 0; row < this.meshCount; row++) {
       const mesh = children[row];
       if (!mesh || !isInstanced(mesh)) continue;
-      swaps.show(row, mesh, mesh.boundingSphere, name);
+      swaps.show(row, mesh, mesh.boundingSphere, name, studs);
       if (mesh.visible) writeEdgeId(mesh, ordinal++, this.edgeSlot);
     }
   }
@@ -738,7 +746,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly studLookups: StudLookups = {
     studBasisTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     linearColorTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
-    studPitchPxAtUnitDepth: uniform(STUD_PITCH_LDU),
+    studPitchPxAtUnitDistance: uniform(STUD_PITCH_LDU),
   };
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
@@ -1351,7 +1359,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     );
     record.key = key;
     record.studPitchPx = this.studPitchPx(record, this.orthoStudPitchPx());
-    record.applyTier(this.tierOf(record.studPitchPx));
+    record.applyTier(this.tierOf(record.studPitchPx), this.studsShownAt(record.studPitchPx));
     this.inheritHolds(record, replaced);
     this.syncNeeds(record);
     this.placeGroup(record.group, page.originX, page.originZ);
@@ -1381,7 +1389,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       vehicleEdgeSlot(vehicle),
       replaced?.rowSpheres,
     );
-    body.applyTier(TIER_NEAR);
+    body.applyTier(TIER_NEAR, true);
     this.inheritHolds(body, replaced);
     this.syncNeeds(body);
     const group = new Group();
@@ -2421,7 +2429,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const bufferWidth = this.renderer?.domElement.width ?? width;
     const bufferHeight = this.renderer?.domElement.height ?? height;
     this.focalLengthPx = bufferHeight / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
-    this.studLookups.studPitchPxAtUnitDepth.value = STUD_PITCH_LDU * this.focalLengthPx;
+    this.studLookups.studPitchPxAtUnitDistance.value = STUD_PITCH_LDU * this.focalLengthPx;
     this.pipeline?.resize(bufferWidth, bufferHeight, this.focalLengthPx);
     this.applyTiers();
     this.positionTrackEnds();
@@ -2495,14 +2503,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       record.studPitchPx = this.studPitchPx(record, orthoStudPitchPx);
       if (flat) continue;
       const tier = this.tierOf(record.studPitchPx);
-      if (tier === record.tier) continue;
+      const studs = this.studsShownAt(record.studPitchPx);
+      if (tier === record.tier && studs === record.studsShown) continue;
       this.changed = true;
-      this.staleShadows();
-      if (record.needsRebuild) {
-        this.rebuildKeys.push(record.key);
-        continue;
+      if (tier !== record.tier) {
+        this.staleShadows();
+        if (record.needsRebuild) {
+          this.rebuildKeys.push(record.key);
+          continue;
+        }
       }
-      record.applyTier(tier);
+      record.applyTier(tier, studs);
       this.syncNeeds(record);
     }
     for (let i = 0; i < this.rebuildKeys.length; i++) {
@@ -2527,12 +2538,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private studPitchPx(record: ChunkRecord, orthoStudPitchPx: number): number {
     if (this.camera === this.orthographic) return orthoStudPitchPx;
     const dx = Math.max(record.minX - this.eyeX, 0, this.eyeX - record.maxX);
+    const dy = Math.max(record.minY - this.eyeY, 0, this.eyeY - record.maxY);
     const dz = Math.max(record.minZ - this.eyeZ, 0, this.eyeZ - record.maxZ);
-    const distance = Math.max(
-      Math.sqrt(dx * dx + this.eyeY * this.eyeY + dz * dz),
-      CAMERA_NEAR_LDU,
-    );
+    const distance = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), CAMERA_NEAR_LDU);
     return (STUD_PITCH_LDU * this.focalLengthPx) / distance;
+  }
+
+  private studsShownAt(studPitchPx: number): boolean {
+    return this.forcedTier !== null || studPitchPx > STUD_FLAT_PITCH_PX;
   }
 
   private tierOf(studPitchPx: number): number {

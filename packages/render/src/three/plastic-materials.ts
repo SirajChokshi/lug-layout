@@ -40,7 +40,7 @@ export const LOOKUP_TEXELS_PER_ROW = 1536;
 export interface StudLookups {
   readonly studBasisTexture: TextureNode;
   readonly linearColorTexture: TextureNode;
-  readonly studPitchPxAtUnitDepth: UniformNode<"float">;
+  readonly studPitchPxAtUnitDistance: UniformNode<"float">;
 }
 
 function lookupTexel(index: Node<"uint">): Node {
@@ -66,7 +66,7 @@ function applyStudBasis(lookups: StudLookups): void {
   const normalMatrix = mat3(matrix).inverse().transpose();
   const axis = normalize(normalMatrix.mul(vec3(0, 1, 0)));
   const detail = studDetailAt(
-    lookups.studPitchPxAtUnitDepth,
+    lookups.studPitchPxAtUnitDistance,
     modelViewMatrix.mul(vec4(translation, 1)).xyz,
     normalize(modelViewMatrix.mul(vec4(axis, 0)).xyz),
   );
