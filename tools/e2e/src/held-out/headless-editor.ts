@@ -123,6 +123,7 @@ export class AimedBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
