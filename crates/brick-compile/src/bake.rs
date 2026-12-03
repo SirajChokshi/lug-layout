@@ -13,7 +13,8 @@ use crate::cover::{
 use crate::flatten::{Library, Lod, StudReference};
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::lattice::{
-    seat_offset, AxisPose, LatticeError, LatticeInstance, LatticeReceptor, ModelLattice, StudPhases,
+    seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError, LatticeInstance,
+    LatticeReceptor, ModelLattice, StudPhases,
 };
 use crate::mesh::Mesh;
 use crate::model::ModelInstance;
@@ -439,9 +440,6 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             instances: Cow::Borrowed(drawn),
             seating,
         };
-        if seating.lattice.is_ok() {
-            return Ok(unmoved(seating));
-        }
         let voting: Vec<Vec<AxisPose>> = shapes
             .iter()
             .map(|shape| {
@@ -464,7 +462,12 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 bounds_max: shape.bounds[1],
             })
             .collect();
-        let Some(offset) = seat_offset(&voters) else {
+        let offset = if seating.lattice.is_ok() {
+            standing_offset_off_whole_ldu(&voters)
+        } else {
+            seat_offset(&voters)
+        };
+        let Some(offset) = offset else {
             return Ok(unmoved(seating));
         };
         let moved = translated(drawn, offset);
