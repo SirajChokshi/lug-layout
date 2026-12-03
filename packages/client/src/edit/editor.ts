@@ -2039,6 +2039,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pinsStarted = false;
   private pinsStarting = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
+  private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
   private readonly framePoses: PlacementHandle[] = [];
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -4751,15 +4752,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private awaitPins(pins: ReadonlyArray<PinPlacement>): void {
+    const unawaited = pins.filter((pin) => !this.awaitedPins.has(pin.key));
+    if (unawaited.length === 0) return;
+    for (const pin of unawaited) this.awaitedPins.add(pin.key);
     this.holePins
-      .prepare(pins, (item) => this.studsLanding.get(item) ?? Promise.resolve())
+      .prepare(unawaited, (item) => this.studsLanding.get(item) ?? Promise.resolve())
       .then(
-        () => {
-          this.pinOffersMemo.clear();
-          this.replayOrRehover();
+        () => this.pinsSettled(unawaited),
+        (error: unknown) => {
+          this.update({ catalogError: errorText(error) });
+          this.pinsSettled(unawaited);
         },
-        (error: unknown) => this.update({ catalogError: errorText(error) }),
       );
+  }
+
+  private pinsSettled(pins: ReadonlyArray<PinPlacement>): void {
+    for (const pin of pins) this.awaitedPins.delete(pin.key);
+    this.pinOffersMemo.clear();
+    this.replayOrRehover();
   }
 
   private pinGroup(label: string): GroupTableChange | null {

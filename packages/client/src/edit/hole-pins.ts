@@ -25,6 +25,7 @@ import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
 import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
+import { errorText } from "./error-text.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
 import { producedColors } from "./produced-colors.ts";
 import { StalePlacements } from "./stale-placements.ts";
@@ -451,7 +452,11 @@ export class HolePins implements IHolePins {
     placements: ReadonlyArray<PinPlacement>,
     studsChecked: StudsChecked,
   ): Promise<void> {
-    await Promise.all(placements.map((placement) => this.prepared(placement, studsChecked)));
+    const outcomes = await Promise.allSettled(
+      placements.map((placement) => this.prepared(placement, studsChecked)),
+    );
+    const failed = outcomes.find((outcome) => outcome.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   private async open(): Promise<boolean> {
@@ -513,15 +518,22 @@ export class HolePins implements IHolePins {
   }
 
   private async importPin(placement: PinPlacement, studsChecked: StudsChecked): Promise<void> {
-    const added = await this.session.addModelFile(placement.file, "quiet");
-    if (added.kind === "refused") {
+    try {
+      const added = await this.session.addModelFile(placement.file, "quiet");
+      if (added.kind === "refused") {
+        this.refused.add(placement.key);
+        return;
+      }
+      await studsChecked(added.item);
+      const refId = this.catalog.itemRefId(added.item);
+      if (refId === null) this.refused.add(placement.key);
+      else this.refs.set(placement.key, refId);
+    } catch (error: unknown) {
       this.refused.add(placement.key);
-      return;
+      throw new Error(`${placement.pin.title} can't be added: ${errorText(error)}`, {
+        cause: error,
+      });
     }
-    await studsChecked(added.item);
-    const refId = this.catalog.itemRefId(added.item);
-    if (refId === null) this.refused.add(placement.key);
-    else this.refs.set(placement.key, refId);
   }
 
   private async measurePool(): Promise<ReadonlyArray<{ table: ConnectorTable; pin: PinPart }>> {
