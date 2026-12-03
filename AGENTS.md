@@ -34,6 +34,7 @@ packages/
   compile-wasm          generated from crates/brick-compile-wasm. Never hand-edit.
 crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
+                        brick-outcome (lib): the typed outcome every command returns (status, changes, reasons), mirrored in @brr/schema/outcome
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.
