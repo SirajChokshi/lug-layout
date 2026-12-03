@@ -1,6 +1,7 @@
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type {
   CompilerVehicles,
+  PieceKind,
   PoseStatus,
   ThirdPartyProvenance,
   TrackPartFrame,
@@ -136,6 +137,7 @@ import {
   subtractZeta16,
 } from "@brr/math";
 import {
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -157,6 +159,9 @@ import {
   type DragTargetView,
   type DragRefusal,
   type JoinWithheld,
+  type NamedPieceCount,
+  type PieceCount,
+  type SmartPieces,
   type SupportedPiece,
   type TrackBlockView,
   type TrackDragView,
@@ -250,6 +255,8 @@ function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): Lay
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
+const LIFTED_PIECE_LDRAW_COLOR = 26;
+const LIFTED_MARK_LIFT_LDU = 0.5;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
@@ -258,6 +265,7 @@ const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
+const NO_LIFTS: ReadonlyArray<number> = [];
 const PIECE_BOX_FLOATS = 6;
 
 interface SkippedIds {
@@ -519,6 +527,7 @@ interface PreviewRun {
   readonly moves: ReadonlyArray<TrackMove>;
   readonly refused: TrackMove | null;
   readonly heights: RunHeights;
+  readonly lifts: ReadonlyArray<number>;
 }
 
 interface DragRun extends PreviewRun {
@@ -654,6 +663,13 @@ export interface PreviewGhost {
   readonly x: number;
   readonly z: number;
   readonly overhangs: number;
+}
+
+interface GhostSlots {
+  readonly partIndex: Uint16Array;
+  readonly colorIndex: Uint16Array;
+  readonly marks: Uint8Array;
+  readonly matrices: Float32Array;
 }
 
 const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
@@ -847,6 +863,26 @@ function partCentre(placed: Placed): { readonly x: number; readonly z: number } 
   return { x, z };
 }
 
+function kindCounts(kinds: ReadonlyArray<PieceKind>): ReadonlyArray<PieceCount> {
+  const counts = new Map<PieceKind, number>();
+  for (const kind of kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  return [...counts].map(([kind, count]) => ({ kind, count }));
+}
+
+function partCounts(
+  parts: ReadonlyArray<Omit<NamedPieceCount, "count">>,
+): ReadonlyArray<NamedPieceCount> {
+  const counts = new Map<string, NamedPieceCount>();
+  for (const { kind, part } of parts) {
+    counts.set(part, { kind, part, count: (counts.get(part)?.count ?? 0) + 1 });
+  }
+  return [...counts.values()];
+}
+
+function liftsOf({ pieces }: Replacements): ReadonlyArray<number> {
+  return pieces.length === 0 ? NO_LIFTS : [...new Set(pieces)].toSorted((a, b) => a - b);
+}
+
 function kitFootprints(piece: TrackPiece, shapes: ReadonlyMap<string, TrackShape>): TrackShape {
   const shape = shapes.get(piece.id);
   if (!shape) throw new Error(`${piece.id}: the bundle has no track shape for it`);
@@ -993,6 +1029,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
   private lastDragRun: DragRun | null = null;
+  private smartViewFrom: TrackDragView | null = null;
+  private smartViewRun: DragRun | null = null;
+  private smartView: TrackDragView | null = null;
   private labelCache: ReadonlyArray<LabelView> | null = null;
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
   private spanBottom = new Float64Array(0);
@@ -1013,6 +1052,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
+  private readonly liftedColor: number;
   private readonly overhang = new TableOverhang((catalogIndex, pose) =>
     this.outlineAt(catalogIndex, pose),
   );
@@ -1168,6 +1208,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
     this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
+    this.liftedColor = colors.indexOfCode(LIFTED_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
       outline: (p) => this.framed[p] ?? null,
@@ -2598,10 +2639,50 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const run = this.dragRun();
     if (!run) return view;
     if (run.refusal) return { ...view, closure: run.refusal, blocked: run.blocked };
+    if (run.lifts.length > 0) return this.smartDragView(view, run);
     if (run.moves.length === view.pieces) return view;
     const straights = run.moves.filter((move) => move.turn === 0).length;
     const curves = run.moves.length - straights;
     return { ...view, pieces: run.moves.length, straights, curves, blocked: run.blocked };
+  }
+
+  private smartDragView(view: TrackDragView, run: DragRun): TrackDragView {
+    if (view === this.smartViewFrom && run === this.smartViewRun && this.smartView) {
+      return this.smartView;
+    }
+    const straights = run.moves.filter((move) => move.turn === 0).length;
+    const shown: TrackDragView = {
+      ...view,
+      pieces: run.moves.length,
+      straights,
+      curves: run.moves.length - straights,
+      blocked: run.blocked,
+      replaces: run.lifts.length,
+      smart: this.smartPieces(run),
+    };
+    this.smartViewFrom = view;
+    this.smartViewRun = run;
+    this.smartView = shown;
+    return shown;
+  }
+
+  private smartPieces({ moves, replaces, lifts }: DragRun): SmartPieces {
+    const insertedAt = new Set(replaces.partAt);
+    const inserted: Array<Omit<NamedPieceCount, "count">> = [];
+    const leads: PieceKind[] = [];
+    moves.forEach((move, at) => {
+      const { catalogIndex, piece } = this.movePart(move);
+      if (insertedAt.has(at)) {
+        inserted.push({ kind: piece.kind, part: this.pieceSet.partNumber(catalogIndex) });
+      } else {
+        leads.push(piece.kind);
+      }
+    });
+    return {
+      inserted: partCounts(inserted),
+      leads: kindCounts(leads),
+      lifted: kindCounts(lifts.map((laid) => this.placedAt(laid).part.piece.kind)),
+    };
   }
 
   private runPlan(
@@ -2692,18 +2773,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       refused: route.blockedMove,
       replaces,
     };
-    if (planned.kind === "too-steep") return { ...whole, refusal: "too-steep", blocked: null };
+    if (planned.kind === "too-steep") {
+      return { ...whole, refusal: "too-steep", blocked: null, lifts: NO_LIFTS };
+    }
     const raised = this.raisedBlock(start, startPlates, route.moves, heights);
-    if (!raised) return { ...whole, refusal: null, blocked: route.blocked };
+    if (!raised)
+      return { ...whole, refusal: null, blocked: route.blocked, lifts: liftsOf(replaces) };
+    const kept = replacementsBefore(replaces, raised.at);
     const cut = {
       ...whole,
       moves: route.moves.slice(0, raised.at),
       refused: route.moves[raised.at] ?? null,
-      replaces: replacementsBefore(replaces, raised.at),
+      replaces: kept,
     };
     return joining
-      ? { ...cut, refusal: "blocked", blocked: raised.block }
-      : { ...cut, refusal: null, blocked: raised.block };
+      ? { ...cut, refusal: "blocked", blocked: raised.block, lifts: NO_LIFTS }
+      : { ...cut, refusal: null, blocked: raised.block, lifts: liftsOf(kept) };
   }
 
   private laidRun(start: Pose16, moves: ReadonlyArray<TrackMove>): LaidRun {
@@ -2821,16 +2906,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const loop = this.closer.previewed();
     if (loop) {
       const { heights } = this.loopHeights(loop);
-      return { start: loop.start, moves: loop.moves, refused: null, heights };
+      return { start: loop.start, moves: loop.moves, refused: null, heights, lifts: NO_LIFTS };
     }
     const run = this.extension.chosen();
     if (!run) return null;
     const { choice } = run;
     const { heights } = this.extensionHeights(run);
     if (choice.blocked === null) {
-      return { start: run.start, moves: choice.moves, refused: null, heights };
+      return { start: run.start, moves: choice.moves, refused: null, heights, lifts: NO_LIFTS };
     }
-    return { start: run.start, moves: [], refused: choice.moves[0] ?? null, heights };
+    const refused = choice.moves[0] ?? null;
+    return { start: run.start, moves: [], refused, heights, lifts: NO_LIFTS };
   }
 
   private extensionHeights({ from, choice }: ExtensionRun): RunHeightsResult {
@@ -2848,9 +2934,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private buildGhost({ run: route, moves, laid }: LaidPreview): PreviewGhost {
-    const { start } = route;
+    const { start, lifts } = route;
     const { placed } = laid;
-    const count = placed.length;
+    const count = placed.length + lifts.length;
     const partIndex = new Uint16Array(count);
     const colorIndex = new Uint16Array(count);
     const marks = new Uint8Array(count);
@@ -2860,7 +2946,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const originZ = origin.z * STUD_LDU;
     const overhanging = this.overhangsAlong(route, moves, placed);
     let overhangs = 0;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < placed.length; i++) {
       const move = moves[i];
       const piece = placed[i];
       if (!move || !piece) continue;
@@ -2879,6 +2965,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const ramp = rampShear(lifted);
       writeMatrix(matrices, i, piece.placement, partFrame, yLdu, originX, originZ, ramp);
     }
+    const slots = { partIndex, colorIndex, marks, matrices };
+    this.writeLiftedMarks(lifts, placed.length, slots, originX, originZ);
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
     return {
       instances: withStuds(base, this.parts, this.colors),
@@ -2887,6 +2975,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       z: originZ,
       overhangs,
     };
+  }
+
+  private writeLiftedMarks(
+    lifted: Iterable<number>,
+    from: number,
+    out: GhostSlots,
+    originX: number,
+    originZ: number,
+  ): void {
+    let slot = from;
+    for (const laid of lifted) {
+      const placed = this.placedAt(laid);
+      const { part, placement, yPlates } = placed;
+      out.partIndex[slot] = part.partIndex;
+      out.colorIndex[slot] = this.liftedColor;
+      out.marks[slot] = GHOST_PART_LIFTED;
+      const yLdu = part.yLdu + yPlates * PLATE_LDU + LIFTED_MARK_LIFT_LDU;
+      const { partFrame } = part.piece;
+      writeMatrix(
+        out.matrices,
+        slot,
+        placement,
+        partFrame,
+        yLdu,
+        originX,
+        originZ,
+        rampShear(placed),
+      );
+      slot++;
+    }
   }
 
   cancelDrag(): void {

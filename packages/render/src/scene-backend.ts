@@ -145,6 +145,7 @@ export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
 export const GHOST_PART_REFUSED = 2;
 export const GHOST_PART_WARNED = 3;
+export const GHOST_PART_LIFTED = 4;
 
 export interface GhostSprite {
   readonly sprite: number;
