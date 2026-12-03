@@ -96,6 +96,7 @@ export type {
   TrainSelectionView,
 } from "./edit/editor.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
+export type { RealElementsView } from "./edit/real-elements-check.ts";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -161,10 +162,12 @@ export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
+  followedPlanId,
   type IPlanService,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
+  type PlanRenames,
   type PlanRowSegment,
   type TableInput,
   type TableTypeInput,
@@ -272,6 +275,7 @@ export type {
   PlanRegion,
   PlanRuleId,
   PlanTable,
+  SeamTally,
   TableTop,
   TableTurn,
   TableType,
