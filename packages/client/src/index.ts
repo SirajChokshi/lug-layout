@@ -446,7 +446,12 @@ export {
   type ToolSpeech,
   type ToolTone,
 } from "./commands/tool-hints.ts";
-export type { CommandResult, ItemResult, PaletteResult } from "./commands/command-search.ts";
+export type {
+  CommandResult,
+  ItemResult,
+  PaletteResult,
+  PlacedResult,
+} from "./commands/command-search.ts";
 export type {
   CommandPaletteSnapshot,
   ICommandPaletteSearch,
@@ -557,7 +562,7 @@ export type {
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
-export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
 export type { CatalogRow } from "./catalog/catalog-results.ts";
 export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type {
