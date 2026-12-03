@@ -5,7 +5,8 @@ import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
 import { WORLD_FILE_REASON } from "@brr/schema/world";
-import { REASON, REMEDY } from "./outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT } from "./outcome-codes.ts";
+import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY } from "@brr/domain";
 import {
   colourSubject,
   heldSubject,
@@ -239,6 +240,49 @@ it("words the moved and unloaded parts of a world it opened from their subject p
       "3 placements couldn't be loaded: 3811 in Yellow ×2, 3811m in Green. They're kept in the world file but not drawn or counted.",
     one: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
   });
+});
+
+it("words the plan's track rows: a reversing loop on a table or through its first piece, and unverified track laid or held in a user's model", () => {
+  const isolate = [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }];
+  const curve = placement("0:43", "Fx Bricks Curve R56 #43");
+  const fx = { kind: "core:part" as const, id: "fx:FxTrackR56", name: "Fx Bricks Curve R56" };
+  expect([
+    reasonLine(
+      reason(
+        PLAN_TRACK_REASON.reversingLoop,
+        [{ kind: SUBJECT.table, id: "t2", name: "Table 2" }],
+        {
+          count: 21,
+          remedies: isolate,
+        },
+      ),
+    ),
+    reasonLine(
+      reason(
+        PLAN_TRACK_REASON.reversingLoop,
+        [placement("0:19", "Train Track 9V Switch Right #19")],
+        {
+          count: 21,
+          remedies: isolate,
+        },
+      ),
+    ),
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [curve], { count: 1 })),
+    reasonLine(
+      reason(
+        PLAN_TRACK_REASON.posesUnverified,
+        [placement("1:0", "My wide run at stud 0, 64"), fx],
+        {
+          count: 2,
+        },
+      ),
+    ),
+  ]).toEqual([
+    "Reversing loop on Table 2 (21 pieces): it turns a train round, which shorts two-rail powered track · mark it isolated if it has an insulated section or auto-reverser",
+    "Reversing loop through Train Track 9V Switch Right #19 (21 pieces): it turns a train round, which shorts two-rail powered track · mark it isolated if it has an insulated section or auto-reverser",
+    "Fx Bricks Curve R56 #43: its connector poses haven't been verified, so its joins can't be checked",
+    "My wide run at stud 0, 64 holds 2 × Fx Bricks Curve R56, whose connector poses haven't been verified, so their joins can't be checked",
+  ]);
 });
 
 it("keeps R6's own phrases, and reads an unknown code by its detail and leaves an unknown remedy out", () => {
