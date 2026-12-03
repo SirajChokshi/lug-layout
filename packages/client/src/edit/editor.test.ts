@@ -905,9 +905,9 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   expect(bom.ldraw.map(({ part, ldrawColor }) => ({ part, ldrawColor }))).toEqual([
     { part: "ldraw:74746", ldrawColor: DARK_GREY },
   ]);
-  expect(
-    bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label)),
-  ).toEqual(["74746 Train Track 9V Straight, Dark Grey"]);
+  expect(bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label))).toEqual([
+    "74746 Train Track 9V Straight, Dark Grey",
+  ]);
   expect(opened).toBe(true);
   expect(reopened.editor.dump().laidTrack).toEqual(laid);
   expect({
