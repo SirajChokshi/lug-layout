@@ -37,6 +37,7 @@ import {
   worldDocument,
   worldHeader,
   worldManifest,
+  issuesReason,
   worldNotes,
   worldShards,
   worldShardsV1,
@@ -100,15 +101,18 @@ import {
 } from "../tokens.ts";
 import {
   PART_SUBJECT,
+  ReasonError,
   reasonFor,
   reasonOfError,
   settleOutcome,
   type Change,
   type Reason,
+  type Subject,
 } from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import { planSubject } from "../outcomes/reason-subjects.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
 import { errorText } from "./error-text.ts";
@@ -310,6 +314,24 @@ interface OpenedReport {
 
 const SAVE: OutcomeAction = { name: "Save", done: "Saved" };
 const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
+
+function issuesError(issues: ReadonlyArray<Issue>): Error {
+  const text = issueText(issues);
+  const reason = issuesReason(issues);
+  return reason === null ? new Error(text) : new ReasonError(reason, text);
+}
+
+function planClosed(planId: string, name: string): ReasonError {
+  const reason: Reason = {
+    code: REASON.planClosed,
+    subjects: [planSubject(planId, name)],
+    remedies: [
+      { code: REMEDY.reopenPlan, subjects: [] },
+      { code: REMEDY.exportAnotherPlan, subjects: [] },
+    ],
+  };
+  return new ReasonError(reason, reasonText(reason));
+}
 
 function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
@@ -1143,15 +1165,30 @@ export class WorldSession implements IWorldSession {
     return listed;
   }
 
-  private unsavedRefusal(action: FileActionName): string | null {
+  private unsavedRefusal(): Reason | null {
     if (
       this.state.storageError !== null ||
       (this.dirty.size === 0 && !this.notesDirty && !this.documentDirty && !this.plansDirty)
     ) {
       return null;
     }
-    const reason = this.lastSaveError === null ? "" : ` (saving failed: ${this.lastSaveError})`;
-    return `${action} refused: "${this.current?.name ?? ""}" has unsaved edits${reason}. Retry the save, or export the world first.`;
+    return {
+      code: REASON.unsavedEdits,
+      subjects: [this.worldSubjectOf()],
+      ...(this.lastSaveError === null ? {} : { detail: this.lastSaveError }),
+      remedies: [
+        { code: REMEDY.retrySave, subjects: [] },
+        { code: REMEDY.exportWorld, subjects: [] },
+      ],
+    };
+  }
+
+  private worldSubjectOf(): Subject {
+    return {
+      kind: SUBJECT.world,
+      id: this.current?.id ?? "unsaved",
+      name: this.current?.name ?? "",
+    };
   }
 
   private fileAction(
@@ -1159,22 +1196,22 @@ export class WorldSession implements IWorldSession {
     task: () => Promise<void>,
     keepsCurrentEdits = false,
     savesFirst = true,
-    failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
+    failureText: (error: unknown) => string = (error) => {
+      const reason = reasonOfError(error);
+      return reason === null
+        ? `${action} failed: ${errorText(error)}`
+        : `${FILE_ACTIONS[action].name}: ${reasonText(reason)}`;
+    },
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
     outcomeDetail: (error: unknown) => string = failureText,
   ): Promise<boolean> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
-      const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
+      const refusal = keepsCurrentEdits ? null : this.unsavedRefusal();
       if (refusal !== null) {
-        this.update({ fileError: refusal });
-        reportRefused(
-          this.outcomes,
-          outcomeAction,
-          { code: REASON.explained, subjects: [], detail: refusal },
-          "document",
-        );
+        this.update({ fileError: `${outcomeAction.name}: ${reasonText(refusal)}` });
+        reportRefused(this.outcomes, outcomeAction, refusal, "document");
         return false;
       }
       try {
@@ -1368,7 +1405,7 @@ export class WorldSession implements IWorldSession {
       await this.fileAction(
         "saving the plan",
         async () => {
-          if (followed === null) throw new Error(`"${name}" is no longer open`);
+          if (followed === null) throw planClosed(planId, name);
           const packed = await this.packPlan(followed);
           exported = packed;
           this.update({ fileError: null });
@@ -1481,7 +1518,7 @@ export class WorldSession implements IWorldSession {
       "opening the plan",
       async () => {
         const archive = await this.repository.readPlanArchive(bytes);
-        if (!archive.ok) throw new Error(issueText(archive.issues));
+        if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
         const shards = archive.value.shards.map(migrateShardV1);
         await this.placeCarried(
@@ -1542,15 +1579,16 @@ export class WorldSession implements IWorldSession {
     try {
       for (const file of imports) await this.repository.putImportedFile(this.libraryImport(file));
     } catch (error) {
-      const fileError = `${opened}, but its model files couldn't be stored on this device (${errorText(error)}), so this world can't reopen with them after a reload. Export the world while this tab holds them.`;
+      const unstored: Reason = {
+        code: REASON.importsNotStored,
+        subjects: [this.worldSubjectOf()],
+        detail: errorText(error),
+        remedies: [{ code: REMEDY.exportWorld, subjects: [] }],
+      };
+      const fileError = `${opened}, but ${reasonText(unstored)}`;
       this.update({ fileError });
       this.warnWhileOpen(fileError);
-      reportRefused(
-        this.outcomes,
-        SAVE,
-        { code: REASON.explained, subjects: [], detail: fileError },
-        "document",
-      );
+      reportRefused(this.outcomes, SAVE, unstored, "document");
     }
   }
 
@@ -1603,7 +1641,7 @@ export class WorldSession implements IWorldSession {
       "placing the kit",
       async () => {
         const archive = await this.repository.readArchive((await this.storedKit(id)).bytes);
-        if (!archive.ok) throw new Error(issueText(archive.issues));
+        if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         await this.placeCarried(manifest.bundleVersion, shards, imports, "the kit is held", () =>
           this.editedWorld().holdKit(manifest.name, shards),
@@ -1619,7 +1657,7 @@ export class WorldSession implements IWorldSession {
       async () => {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const archive = await this.repository.readArchive(bytes);
-        if (!archive.ok) throw new Error(issueText(archive.issues));
+        if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, notes, shards, imports } = archive.value;
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
@@ -1713,10 +1751,10 @@ export class WorldSession implements IWorldSession {
     return this.fileAction("import", async () => {
       const started = performance.now();
       const archive = await read();
-      if (!archive.ok) throw new Error(issueText(archive.issues));
+      if (!archive.ok) throw issuesError(archive.issues);
       const { manifest, shards, notes, imports } = archive.value;
       const decoded = storedContents(manifest, shards, notes);
-      if (!decoded.ok) throw new Error(issueText(decoded.issues));
+      if (!decoded.ok) throw issuesError(decoded.issues);
       const stored = decoded.value;
       const unkept = unkeptTagIssues(shards);
       if (unkept.length > 0) throw new Error(issueText(unkept));

@@ -36,6 +36,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.eventDetails]: ["event details", "event details"],
   [SUBJECT.tableType]: ["table type", "table types"],
   [SUBJECT.table]: ["table", "tables"],
+  [SUBJECT.plan]: ["plan", "plans"],
 };
 
 const CHANGE_PHRASES: Readonly<Record<string, string>> = {

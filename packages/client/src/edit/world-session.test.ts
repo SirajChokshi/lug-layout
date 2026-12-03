@@ -436,7 +436,9 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain("has unsaved edits (saving failed: QuotaExceededError)");
+    expect(view.fileError).toContain(
+      "has edits that aren't saved yet (saving failed: QuotaExceededError) · retry the save or export the world to keep a copy",
+    );
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {

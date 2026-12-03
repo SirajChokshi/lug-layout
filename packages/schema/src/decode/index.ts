@@ -1,8 +1,10 @@
 import * as v from "valibot";
+import type { CodeText } from "../outcome/index.ts";
 
 export type Issue = {
   readonly path: string;
   readonly message: string;
+  readonly code?: CodeText;
 };
 
 export type Decoded<T> =

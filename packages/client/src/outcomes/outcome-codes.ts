@@ -19,6 +19,7 @@ export const SUBJECT = {
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
   table: "lug:table",
+  plan: "lug:plan",
 } as const;
 
 export const CHANGE = {
@@ -104,7 +105,10 @@ export const REASON = {
   libraryUnanswered: "lug:library-unanswered",
   libraryUnserved: "lug:library-unserved",
   libraryBusy: "lug:library-busy",
+  planClosed: "lug:plan-closed",
   layoutOffPlates: "lug:layout-off-plates",
+  unsavedEdits: "lug:unsaved-edits",
+  importsNotStored: "lug:imports-not-stored",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   partsUnloaded: "lug:parts-unloaded",
@@ -113,7 +117,11 @@ export const REASON = {
 export const REMEDY = {
   exportAsLdraw: "lug:export-as-ldraw",
   tryAgain: "lug:try-again",
+  retrySave: "lug:retry-save",
+  exportWorld: "lug:export-world",
   tryInAMinute: "lug:try-in-a-minute",
+  reopenPlan: "lug:reopen-plan",
+  exportAnotherPlan: "lug:export-another-plan",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];
