@@ -18171,6 +18171,61 @@ it("seats a user's own minifig head on the neck peg of the user's own figure sta
   await vi.waitFor(() => expect(headOnNeck(backend)).toEqual(onNeck), { timeout: 60_000 });
 }, 240_000);
 
+const MINIFIG_LEGS_ALONE = MINIFIG_BODY.slice(0, 3);
+const MINIFIG_BARE_TORSO = ["1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat"];
+const HIP_PEGS_OF_A_FIGURE = 2;
+const TORSO_ABOVE_HIPS_ORIGIN = 32;
+
+it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the user's own legs standing on a 3811, though the torso's hip holes frame it on the stud grid and the hips stand off it", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-bare-torso.ldr",
+    userRoadFile("my-bare-torso.ldr", MINIFIG_BARE_TORSO),
+  );
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(FIGURE_X, FIGURE_Z);
+  const seated = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+      if (!hover?.placement?.accepted || !onTheLegs) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  expect(seated?.placement?.joints).toBe(HIP_PEGS_OF_A_FIGURE);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const [drawnTorso] = drawnTranslations(backend, "ldraw:973");
+  const [drawnHips] = drawnTranslations(backend, "ldraw:3815");
+  if (!drawnTorso || !drawnHips) throw new Error("the torso and the hips are drawn");
+  expect(drawnTorso.map((value, k) => value - (drawnHips[k] ?? Number.NaN))).toEqual([
+    0,
+    TORSO_ABOVE_HIPS_ORIGIN,
+    0,
+  ]);
+}, 180_000);
+
 const OVAL_SEAM_LDU = 96 * STUD;
 const BEFORE_OVAL_SEAM: LduRect = {
   minX: -140 * STUD,
