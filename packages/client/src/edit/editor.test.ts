@@ -3560,7 +3560,10 @@ function drawnPartCentres(
   return [...centres.values()];
 }
 
-async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu = 400) {
+async function startTrainEditor(
+  trains: ReadonlyArray<string>,
+  halfStraightLdu: number | null = 400,
+) {
   const started = await startEditor(
     trains.map((item) => item.slice(4)),
     new BundleDirectoryFetcher(),
@@ -3576,7 +3579,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
         ),
   );
   const { editor, backend, catalog } = started;
-  drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
+  if (halfStraightLdu !== null) drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
   const wagons = await importUserFile(
     editor,
@@ -3805,10 +3808,19 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
 }, 120_000);
 
 const LONG_STRAIGHT_HALF_LDU = 2400;
+const SECOND_STRAIGHT_Z = 800;
 
 async function coupledTrainEditor() {
-  const started = await startTrainEditor([LOCOMOTIVE], LONG_STRAIGHT_HALF_LDU);
+  const started = await startTrainEditor([LOCOMOTIVE], null);
   const { editor, backend, wagons } = started;
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const z of [0, SECOND_STRAIGHT_Z]) {
+    const along = Array.from({ length: DRAG_STEPS + 1 }, (_, step) => {
+      const x = -LONG_STRAIGHT_HALF_LDU + (2 * LONG_STRAIGHT_HALF_LDU * step) / DRAG_STEPS;
+      return [x, z] as const;
+    });
+    strokeTrack(editor, backend, along);
+  }
   await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
   const hold = async (item: string, x: number, turned: boolean) => {
@@ -3905,18 +3917,17 @@ it("refuses to take a vehicle out of the middle of a train, and to turn a vehicl
   const coach = editor.snapshot().modelImport?.item ?? "";
   await importUserFile(editor, "my-log-train.ldr", await readFile(MY_LOG_TRAIN));
   const logTrain = editor.snapshot().modelImport?.item ?? "";
-  const farStraight = trackFarStraight(editor);
   for (const [item, x] of [
     [coach, 0],
-    [logTrain, 700],
+    [logTrain, -700],
   ] as const) {
     await chosen(editor, item);
-    backend.aim(x, farStraight);
+    backend.aim(x, SECOND_STRAIGHT_Z);
     editor.pointerMove(0, 0);
     editor.click(0, 0, 0);
   }
   editor.chooseItem(null);
-  selectAt(editor, backend, 0, farStraight);
+  selectAt(editor, backend, 0, SECOND_STRAIGHT_Z);
   editor.click(0, 0, 0);
   const coachPicked = editor.snapshot().selection?.primary;
   editor.rotate(0);
@@ -3935,10 +3946,6 @@ it("refuses to take a vehicle out of the middle of a train, and to turn a vehicl
     "Can't turn it round. my-bare-nosed-coach.mpd would have no coupler facing my-log-train.ldr.",
   );
 }, 240_000);
-
-function trackFarStraight(editor: IEditor): number {
-  return Math.max(...editor.trackRoutes().map((route) => route.from.zLdu));
-}
 
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
