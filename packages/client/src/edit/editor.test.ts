@@ -6654,6 +6654,47 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   });
 }, 180_000);
 
+it.each([
+  { name: "my-suitcase.ldr", line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n" },
+  {
+    name: "my-luggage.ldr",
+    line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n1 4 30 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n",
+  },
+])(
+  "holds $name, which no stud or anti-stud seats, by the copy whose floor is its own underside, and places it there",
+  async ({ name, line }) => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      },
+    );
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const undersideOf = (item: string | null) =>
+      catalog.placeables()[catalog.itemRefId(item ?? "") ?? -1]?.box.min[1] ?? null;
+    const own = await importUserFile(editor, name, new TextEncoder().encode(line));
+    await chosen(editor, own);
+    backend.aim(OPEN_TABLE_X, 0);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(own), {
+      timeout: 60_000,
+    });
+    await settledChoice(editor);
+    const rest = editor.snapshot().activeItem;
+    const placed = placerNow(editor, backend)(rest ?? "", OPEN_TABLE_X, 0);
+
+    expect(undersideOf(own)).toBeGreaterThan(0);
+    expect(undersideOf(rest)).toBe(0);
+    expect(placed).toEqual({ placements: 1, refusedClicks: 0, reason: null });
+  },
+  180_000,
+);
+
 it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
