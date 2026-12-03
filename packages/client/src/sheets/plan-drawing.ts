@@ -424,6 +424,7 @@ const MARKER_SIDES: ReadonlyArray<Point> = [
   [-1, 1],
 ];
 const MARKER_RINGS = 6;
+const APART_MARKER_RINGS = 24;
 const MARKER_DIRECTIONS = MARKER_SIDES.map((side) => {
   const length = Math.hypot(side[0], side[1]);
   return { side, ux: side[0] / length, uy: side[1] / length };
@@ -819,17 +820,30 @@ export class PlanDrawing implements IPlanDrawing {
         return label;
       });
     const unnamed = markers.filter((marker) => !named.has(marker.placement.number));
+    const placed = [
+      ...unnamed.filter((marker) => marker.fits),
+      ...unnamed.filter((marker) => !marker.fits),
+    ].flatMap((marker) => {
+      const centred = {
+        inside: null,
+        items: this.markerAt(frame, marker.placement, marker.centre),
+      };
+      const apart = () =>
+        this.besideSpots(frame, marker, APART_MARKER_RINGS, (circle) => placer.apart(circle));
+      return placer.placeOrForce(
+        this.markerSpots(frame, marker, marker.fits, placer, besides),
+        [
+          { spots: apart(), leaders: "clear" },
+          { spots: [centred], leaders: "clear" },
+          { spots: apart(), leaders: "may pass under" },
+        ],
+        centred,
+      );
+    });
     return [
       ...names,
-      ...[
-        ...unnamed.filter((marker) => marker.fits),
-        ...unnamed.filter((marker) => !marker.fits),
-      ].flatMap((marker) =>
-        placer.placeOrForce(this.markerSpots(frame, marker, marker.fits, placer, besides), {
-          inside: null,
-          items: this.markerAt(frame, marker.placement, marker.centre),
-        }),
-      ),
+      ...placed.filter((item) => item.role === "leader"),
+      ...placed.filter((item) => item.role !== "leader"),
     ];
   }
 
@@ -920,26 +934,40 @@ export class PlanDrawing implements IPlanDrawing {
 
   private *markerSpots(
     frame: DrawingFrame,
-    { placement, box, centre }: NumberedPlacement,
+    numbered: NumberedPlacement,
     fits: boolean,
     placer: LabelPlacer,
     besides: LabelPlacer,
   ): Generator<LabelSpot> {
-    const centred = this.markerAt(frame, placement, centre);
-    if (fits) yield { inside: null, items: centred };
-    const [circle] = centred;
+    if (fits) {
+      yield { inside: null, items: this.markerAt(frame, numbered.placement, numbered.centre) };
+    }
+    yield* this.besideSpots(
+      frame,
+      numbered,
+      MARKER_RINGS,
+      (circle) => placer.free(circle, true) && besides.free(circle, true),
+    );
+  }
+
+  private *besideSpots(
+    frame: DrawingFrame,
+    { placement, box, centre }: NumberedPlacement,
+    rings: number,
+    open: (circle: Box | null) => boolean,
+  ): Generator<LabelSpot> {
+    const [circle] = this.markerAt(frame, placement, centre);
     const marker = circle === undefined ? null : this.bounds.boxOf(circle);
     const markerRadius = frame.type.mm(NUMBER_RADIUS_MM);
     const radius = marker === null ? markerRadius : marker.width / 2;
     const paint = placement.flagged ? PAINTS.leaderFlagged : PAINTS.leader;
     const badge = placement.flagged ? PAINTS.numberFlagged : PAINTS.number;
-    for (let ring = 1; ring <= MARKER_RINGS; ring++) {
+    for (let ring = 1; ring <= rings; ring++) {
       const reach = (ring + 1) * radius;
       for (const { side, ux, uy } of MARKER_DIRECTIONS) {
         const [ax, ay] = sideAnchor(box, side);
         const at: Point = [ax + ux * reach, ay + uy * reach];
-        const spot = this.bounds.circleBox(at, markerRadius, badge);
-        if (!placer.free(spot, true) || !besides.free(spot, true)) continue;
+        if (!open(this.bounds.circleBox(at, markerRadius, badge))) continue;
         const beside = this.markerAt(frame, placement, at);
         yield {
           inside: null,
