@@ -248,10 +248,12 @@ import {
 import type { Placeable } from "./placeable.ts";
 import {
   AssistSession,
+  type AssistFrameOutcome,
   type AssistHost,
   type Connected,
   type LiftOffer,
 } from "./assist-session.ts";
+import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
   CursorPick,
@@ -1850,6 +1852,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pointerNdcY = 0;
   private assistLdu = 0;
   private readonly assist: AssistSession;
+  private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
   private shownVerdict: GhostVerdict | null = null;
   private dropping = false;
   private readonly verdictShownFor: {
@@ -3382,6 +3385,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const startedMs = performance.now();
+    this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
       this.showFrameRefusal(null);
       return;
@@ -3392,6 +3396,7 @@ export class Editor implements IEditor, IEditedWorld {
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
+    if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
   }
 
@@ -3460,6 +3465,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly frameWork = (startMs: number): void => {
+    this.betweenFrames.frame(startMs);
     this.assistFrame(startMs);
     this.loopScanFrame(startMs);
   };
@@ -3471,7 +3477,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistFrame(startMs: number): void {
-    const outcome = this.assist.frame(startMs);
+    this.showAssist(this.assist.frame(startMs));
+    if (this.assist.searching) this.betweenFrames.continueIfSlow();
+  }
+
+  private assistBetweenFrames(): boolean {
+    this.showAssist(this.assist.between(performance.now()));
+    return this.assist.searching;
+  }
+
+  private showAssist(outcome: AssistFrameOutcome): void {
     switch (outcome) {
       case "quiet":
         return;
