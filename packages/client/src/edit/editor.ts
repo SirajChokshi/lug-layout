@@ -82,6 +82,7 @@ import {
   STUD_LDU,
   isLatticePose,
   isRot90,
+  composePose16,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -193,11 +194,13 @@ import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
-import type {
-  HoverRefusalHit,
-  PlacedModelView,
-  PlacementHover,
-  PlacementMode,
+import {
+  NO_CARRIED_TRACK_JOINS,
+  type CarriedTrackJoins,
+  type HoverRefusalHit,
+  type PlacedModelView,
+  type PlacementHover,
+  type PlacementMode,
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import {
@@ -3506,6 +3509,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       neighbourhood: () => ({
@@ -4687,6 +4691,20 @@ export class Editor implements IEditor, IEditedWorld {
       lastRefusal: refusal,
       selectionRefusal,
     });
+  }
+
+  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
+    const drawing = this.trackWorld.drawing();
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
+    let trackJoins = 0;
+    for (const end of ends) {
+      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
+        trackJoins++;
+      }
+    }
+    return { trackEnds: ends.length, trackJoins };
   }
 
   private trackPlacementRefusal(
