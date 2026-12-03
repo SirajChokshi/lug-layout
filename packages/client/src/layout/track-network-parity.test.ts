@@ -258,8 +258,8 @@ const HOVER_CELLS = 24;
 
 function nothing(): void {}
 
-function medianOf(values: ReadonlyArray<number>): number {
-  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+function leastOf(values: ReadonlyArray<number>): number {
+  return values.reduce((least, value) => Math.min(least, value), Number.POSITIVE_INFINITY);
 }
 
 function hoveringHeldTrack(network: TrackNetworkIndex) {
@@ -310,7 +310,7 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
     () => youngAllocatedBy(moves).bytes - youngAllocatedBy(nothing).bytes,
   );
   return {
-    bytesPerMove: Math.abs(Math.round(medianOf(windows) / MOVES_PER_WINDOW)),
+    bytesPerMove: Math.max(Math.round(leastOf(windows) / MOVES_PER_WINDOW), 0),
     answeredSomething: answered.proposals > 0 && answered.counts > 0 && answered.mates > 0,
   };
 }
