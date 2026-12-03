@@ -35,10 +35,14 @@ import {
   type TrackPieceDef,
   type TrackRun,
 } from "@brr/domain";
+import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import {
   HALF_TURN_16,
+  QUARTER_TURN_16,
   ZETA16_ORDER,
   composePose16,
+  rotateZeta16,
+  subtractZeta16,
   normalizeHeading16,
   pose16,
   pose16Equals,
@@ -46,6 +50,9 @@ import {
   type Pose16,
 } from "@brr/math";
 import type { ClosureState, DragField, JoinWithheld } from "./track-drag.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
+
+export const NO_FIT_MISS: ReadonlyArray<Reason> = [];
 
 export interface SmartFit {
   readonly catalogIndex: number;
@@ -59,6 +66,7 @@ export interface SmartFit {
 }
 
 export interface SmartParts {
+  partName(catalogIndex: number): string;
   crossingsNear(placement: number): ReadonlyArray<SmartFit>;
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
@@ -110,6 +118,7 @@ export interface SmartRoute {
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
   readonly goal: Pose16 | null;
 }
 
@@ -143,6 +152,7 @@ interface Window {
 
 interface CrossedAt {
   readonly crossed: Crossed | null;
+  readonly miss: ReadonlyArray<Reason>;
 }
 
 interface StepFrom {
@@ -287,6 +297,7 @@ export class SmartRun {
   private readonly headingWeightLdu: number;
   private solvedIn: DragField | null = null;
   private lastRoute: SmartRoute | null = null;
+  private lastMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
 
   constructor(
     private readonly router: StrokeRouter,
@@ -363,6 +374,7 @@ export class SmartRun {
             withheld: null,
             replaces: replacementsOf(replaced, replacedAt),
             noFit: true,
+            fitMiss: this.lastMiss,
             goal: null,
           };
         }
@@ -383,6 +395,7 @@ export class SmartRun {
             withheld: null,
             replaces: replacementsOf(replaced, replacedAt),
             noFit: false,
+            fitMiss: NO_FIT_MISS,
             goal: crossed.exit,
           };
         }
@@ -453,6 +466,7 @@ export class SmartRun {
       withheld,
       replaces: laid.length === 0 ? NO_REPLACEMENTS : replaces,
       noFit: false,
+      fitMiss: NO_FIT_MISS,
       goal: null,
     });
     if (!goal)
@@ -543,9 +557,12 @@ export class SmartRun {
     const key = `${kind}|${within.signature}|${from.blocked}|${poseKey(from.anchor)}|${from.fixed}|${from.owner}|${movesKey(from.segment.moves)}|${window.toArc}`;
     const { clearance } = within.field;
     const known = settled ? this.crossedAt.get(key) : undefined;
-    if (known) return this.readded(known.crossed, clearance);
+    if (known) {
+      this.lastMiss = known.miss;
+      return this.readded(known.crossed, clearance);
+    }
     const crossed = this.stepFresh(kind, from, window, within);
-    if (settled) bounded(this.crossedAt, key, { crossed });
+    if (settled) bounded(this.crossedAt, key, { crossed, miss: this.lastMiss });
     return crossed;
   }
 
@@ -565,7 +582,9 @@ export class SmartRun {
     { stroke, field, signature }: StepIn,
   ): Crossed | null {
     const { clearance } = field;
-    for (const fit of this.ranked(kind, from.blocked, stroke, window)) {
+    this.lastMiss = NO_FIT_MISS;
+    const fits = this.ranked(kind, from.blocked, stroke, window);
+    for (const fit of fits) {
       if (![...fit.replaces].every((placement) => this.liftableCached(placement))) continue;
       const ends = this.carriedEnds(kind, fit, stroke, window);
       const id = clearance.add(fit.outline);
@@ -588,7 +607,51 @@ export class SmartRun {
         owner: id,
       };
     }
+    if (kind === "cross" && from.fixed) this.lastMiss = this.fitMiss(from.anchor, fits);
     return null;
+  }
+
+  private fitMiss(anchor: Pose16, fits: ReadonlyArray<SmartFit>): ReadonlyArray<Reason> {
+    const straight = this.outlines.kit.straightStuds;
+    let best: ReadonlyArray<Reason> = NO_FIT_MISS;
+    let bestNudge = Number.POSITIVE_INFINITY;
+    for (const fit of fits) {
+      for (const connector of fit.carries) {
+        const entry = this.connectorPose(fit, connector);
+        if (normalizeHeading16(entry.heading - anchor.heading - HALF_TURN_16) !== 0) continue;
+        const offset = rotateZeta16(
+          subtractZeta16(entry.position, anchor.position),
+          -anchor.heading,
+        );
+        const along = offset[0];
+        const aside = offset[QUARTER_TURN_16] ?? 0n;
+        const skew = offset.some(
+          (coefficient, power) => power !== 0 && power !== QUARTER_TURN_16 && coefficient !== 0n,
+        );
+        if (skew || along < 0n) continue;
+        const rest = along % straight;
+        const nearer = rest <= straight - rest;
+        const alongNudge = rest === 0n ? 0n : nearer ? rest : straight - rest;
+        const asideNudge = aside < 0n ? -aside : aside;
+        const nudge = Number(asideNudge + alongNudge);
+        if (nudge === 0 || nudge >= bestNudge) continue;
+        bestNudge = nudge;
+        const subjects: Subject[] = [
+          { kind: PART_SUBJECT, id: fit.piece.id, name: this.parts.partName(fit.catalogIndex) },
+        ];
+        const missed: Reason[] = [];
+        if (asideNudge !== 0n) {
+          const code = aside > 0n ? TRACK_REASON.fitRight : TRACK_REASON.fitLeft;
+          missed.push({ code, subjects, count: Number(asideNudge) });
+        }
+        if (alongNudge !== 0n) {
+          const code = nearer ? TRACK_REASON.fitNearer : TRACK_REASON.fitFurther;
+          missed.push({ code, subjects, count: Number(alongNudge) });
+        }
+        best = missed;
+      }
+    }
+    return best;
   }
 
   private leadOf(

@@ -27,7 +27,9 @@ import {
 import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import type { Reason } from "@brr/schema/outcome";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
+import { NO_FIT_MISS } from "./smart-run.ts";
 
 export type LiftRefusalOf = (placement: number) => TrackBlock | null;
 
@@ -58,6 +60,7 @@ export interface TrackDragView {
   readonly solveMs: number;
   readonly replaces: number;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 export interface DragTargetView {
@@ -104,6 +107,7 @@ export interface DragRoute {
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -511,6 +515,7 @@ export class TrackDrag {
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
       noFit: smart?.noFit ?? false,
+      fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
@@ -552,6 +557,7 @@ export class TrackDrag {
       solveMs,
       replaces: route.replaces.pieces.length,
       noFit: route.noFit,
+      fitMiss: route.fitMiss,
     };
     this.lastView = view;
     this.viewRevision = this.revised;

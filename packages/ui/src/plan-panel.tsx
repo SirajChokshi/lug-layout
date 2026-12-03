@@ -848,7 +848,7 @@ const PLAN_CHECKS = {
   bomMapping: "Parts have catalog ids",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
-  trackUnverified: "Track poses verified",
+  trackUnverified: "Track joins can be checked",
   trackUnidentified: "Model track on exact poses",
   trackReversing: "No reversing loops",
   trackOffTable: "Track on the tables",

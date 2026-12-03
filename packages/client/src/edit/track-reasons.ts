@@ -11,6 +11,10 @@ export const TRACK_REASON = {
   endLower: "brick-track:end-lower",
   endTurned: "brick-track:end-turned",
   endShort: "brick-track:end-short",
+  fitRight: "brick-track:fit-right",
+  fitLeft: "brick-track:fit-left",
+  fitNearer: "brick-track:fit-nearer",
+  fitFurther: "brick-track:fit-further",
 } as const;
 
 export type TrackReasonCode = (typeof TRACK_REASON)[keyof typeof TRACK_REASON];

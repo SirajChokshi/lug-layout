@@ -191,6 +191,7 @@ import {
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
 import {
+  NO_FIT_MISS,
   NO_REPLACEMENTS,
   SmartRun,
   levelThrough,
@@ -486,6 +487,7 @@ export interface DragOutcome {
   readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 const NOTHING_LAID: DragOutcome = {
@@ -496,6 +498,7 @@ const NOTHING_LAID: DragOutcome = {
   blocked: null,
   withheld: null,
   noFit: false,
+  fitMiss: NO_FIT_MISS,
 };
 
 export interface ExtensionPlan {
@@ -1735,6 +1738,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.active.router,
       this.active.outlines,
       {
+        partName: (catalogIndex) => this.pieceByIndex(catalogIndex).piece.title,
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
@@ -2983,12 +2987,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked };
     }
     const blocked = run?.blocked ?? route.blocked;
-    const { noFit } = route;
-    if (!run || run.moves.length === 0) return { ...NOTHING_LAID, blocked, withheld, noFit };
+    const { noFit, fitMiss } = route;
+    if (!run || run.moves.length === 0)
+      return { ...NOTHING_LAID, blocked, withheld, noFit, fitMiss };
     const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
-    return { change, goal, end, refusal: null, blocked, withheld, noFit };
+    return { change, goal, end, refusal: null, blocked, withheld, noFit, fitMiss };
   }
 
   extensionPlan(): ExtensionPlan | null {
@@ -4503,8 +4508,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       const issue = rows.add(TRACK_REVERSING, "", "");
       rows.x[issue] = graph.endXLdu[turning] ?? 0;
       rows.z[issue] = graph.endZLdu[turning] ?? 0;
+      const first = sections.placementStart[s] ?? 0;
       const last = sections.placementStart[s + 1] ?? 0;
-      for (let k = sections.placementStart[s] ?? 0; k < last; k++) {
+      rows.quantity[issue] = last - first;
+      for (let k = first; k < last; k++) {
         this.addEndOwner(rows, issue, sections.placements[k] ?? 0);
       }
     }

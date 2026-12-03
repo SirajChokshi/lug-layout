@@ -1,5 +1,6 @@
 import { mmFromLdu, ZETA16_ORDER } from "@brr/math";
-import { regionOriginX, regionOriginZ, type PlanRegion } from "./plan-region.ts";
+import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
+import { regionOriginX, regionOriginZ, type PlanRegion, type PlanTable } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
 
@@ -11,6 +12,17 @@ export const TRACK_LAID_UNVERIFIED = 4;
 export const TRACK_REVERSING = 5;
 export const TRACK_SIDING_END = 6;
 
+export const PLAN_TRACK_REASON = {
+  reversingLoop: "lug:reversing-loop",
+  posesUnverified: "lug:poses-unverified",
+} as const;
+
+export const PLAN_TRACK_REMEDY = {
+  markIsolated: "lug:mark-isolated",
+} as const;
+
+const TABLE_SUBJECT = "lug:table";
+const PLACEMENT_SUBJECT = "core:placement";
 const NO_HEADING_OFFSET = -1;
 const INITIAL_ISSUES = 8;
 const INITIAL_OWNERS = 8;
@@ -207,6 +219,60 @@ function planPosition(region: PlanRegion, rows: TrackIssueRows, issue: number): 
   return `(${x} mm, ${z} mm)`;
 }
 
+function tableAt(region: PlanRegion, rows: TrackIssueRows, issue: number): PlanTable | null {
+  const x = mmFromLdu((rows.x[issue] ?? 0) - regionOriginX(region));
+  const z = mmFromLdu((rows.z[issue] ?? 0) - regionOriginZ(region));
+  return (
+    region.footprint.tables.find(
+      ({ rect }) =>
+        x >= rect.x && x <= rect.x + rect.width && z >= rect.z && z <= rect.z + rect.depth,
+    ) ?? null
+  );
+}
+
+function ownerSubject(placement: PlacementKey, name: string): Subject {
+  return { kind: PLACEMENT_SUBJECT, id: `${placement.chunkKey}:${placement.slot}`, name };
+}
+
+function reversingReason(
+  region: PlanRegion,
+  rows: TrackIssueRows,
+  issue: number,
+  owners: ReadonlyArray<Subject>,
+): Reason {
+  const table = tableAt(region, rows, issue);
+  const [first] = owners;
+  const subjects: Subject[] = table
+    ? [{ kind: TABLE_SUBJECT, id: table.id, name: table.name }]
+    : first
+      ? [first]
+      : [];
+  return {
+    code: PLAN_TRACK_REASON.reversingLoop,
+    subjects,
+    count: rows.quantity[issue] ?? owners.length,
+    remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }],
+  };
+}
+
+function unverifiedReason(
+  owners: ReadonlyArray<Subject>,
+  rows: TrackIssueRows,
+  issue: number,
+  held: boolean,
+): Reason {
+  const part: Subject = {
+    kind: PART_SUBJECT,
+    id: rows.part[issue] ?? "",
+    name: rows.title[issue] ?? "",
+  };
+  return {
+    code: PLAN_TRACK_REASON.posesUnverified,
+    subjects: held ? [...owners, part] : [...owners],
+    count: rows.quantity[issue] ?? 0,
+  };
+}
+
 function partNumber(part: string): string {
   const colon = part.indexOf(":");
   return colon < 0 ? part : part.slice(colon + 1);
@@ -237,9 +303,16 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
   const last = rows.ownerStart[issue + 1] ?? 0;
   const placements: PlacementKey[] = [];
   const names: string[] = [];
+  const owners: Subject[] = [];
   for (let owner = first; owner < last; owner++) {
-    placements.push({ chunkKey: rows.ownerChunkKey[owner] ?? 0, slot: rows.ownerSlot[owner] ?? 0 });
-    names.push(ownerLabel(rows, owner));
+    const placement = {
+      chunkKey: rows.ownerChunkKey[owner] ?? 0,
+      slot: rows.ownerSlot[owner] ?? 0,
+    };
+    const name = ownerLabel(rows, owner);
+    placements.push(placement);
+    names.push(name);
+    owners.push(ownerSubject(placement, name));
   }
   const at = planPosition(region, rows, issue);
   const kind = rows.kind[issue];
@@ -280,6 +353,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         severity: "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
+        reason: unverifiedReason(owners, rows, issue, true),
         ...fit,
       };
     case TRACK_LAID_UNVERIFIED:
@@ -288,6 +362,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         severity: "error",
         placements,
         message: `${rows.quantity[issue] ?? 0} × ${partNumber(rows.part[issue] ?? "")} ${rows.title[issue] ?? ""} laid as ${listed(names)}, ${UNVERIFIED_POSES}`,
+        reason: unverifiedReason(owners, rows, issue, false),
         ...fit,
       };
     case TRACK_UNIDENTIFIED:
@@ -304,6 +379,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         severity: "error",
         placements,
         message: `Reversing loop through ${listed(names)}, ${at}`,
+        reason: reversingReason(region, rows, issue, owners),
         ...fit,
       };
     default:

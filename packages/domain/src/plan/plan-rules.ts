@@ -1,4 +1,5 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
+import type { Reason } from "@brr/schema/outcome";
 import {
   ExactFrame,
   exactArea,
@@ -135,6 +136,7 @@ export interface PlanIssue {
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly reason?: Reason;
   readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly nearestTableMm: number;

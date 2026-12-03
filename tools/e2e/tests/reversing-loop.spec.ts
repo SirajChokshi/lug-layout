@@ -5,7 +5,6 @@ import {
   ZETA16_STEP_RADIANS,
   attachPose16,
   composePose16,
-  mmFromLdu,
   pose16,
   POSE16_IDENTITY,
   zeta16,
@@ -41,7 +40,6 @@ const ALONG: Step = [STRAIGHT, 0, 1];
 const TURNING_ON: Step = [CURVE, 0, 1];
 const TURNING_BACK: Step = [CURVE, 1, 0];
 const LDRAW_DECIMALS = 6;
-const CHUNK_LDU = 640;
 const PLACED_AT = { x: 0, z: 0 } as const;
 const TABLE_FROM = { x: -2080, z: -1280 } as const;
 const TABLE_TO = { x: 2080, z: 1280 } as const;
@@ -123,18 +121,6 @@ function balloonFile(name: string): string {
   ].join("\n");
 }
 
-function stemEndToSwitchEntry(): { readonly x: number; readonly z: number } {
-  const [stem] = STEM;
-  if (!stem) throw new Error("no stem");
-  const far = zeta16ToStuds(composePose16(stem[1], connector(STRAIGHT, 1)).position);
-  const entry = zeta16ToStuds(SWITCH_ENTRY.position);
-  return { x: (entry.x - far.x) * STUD_LDU, z: (entry.z - far.z) * STUD_LDU };
-}
-
-function planMm(ldu: number, originChunk: number): number {
-  return Math.round(mmFromLdu(ldu - originChunk * CHUNK_LDU));
-}
-
 function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<PlanRow> {
   return rows.filter((row) => row.rule === rule);
 }
@@ -147,7 +133,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
-test("a user's own balloon loop of 9V track is one reversing-loop error naming the model, at its switch's entry, while its stem's far end is the only open end; undo and redo take it away and back", async ({
+test("a user's own balloon loop of 9V track is one reversing-loop error on the table it turns on, with its piece count, why it's an error and what clears it, while its stem's far end is the only open end; undo and redo take it away and back", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -170,14 +156,11 @@ test("a user's own balloon loop of 9V track is one reversing-loop error naming t
   await editor.redo();
   const redone = await editor.planRows();
 
-  const [stemEnd] = openEnds;
-  if (!pose || !plan || !stemEnd) throw new Error("the balloon wasn't placed in a plan");
-  const toEntry = stemEndToSwitchEntry();
-  const entry = `(${planMm(stemEnd.xLdu + toEntry.x, plan.originChunkX)} mm, ${planMm(stemEnd.zLdu + toEntry.z, plan.originChunkZ)} mm)`;
+  if (!pose || !plan) throw new Error("the balloon wasn't placed in a plan");
   const reversing = {
     rule: "trackReversing",
     severity: "error",
-    message: `Reversing loop through my-balloon.ldr at stud ${pose.x / STUD_LDU}, ${pose.z / STUD_LDU}, ${entry}`,
+    message: `Reversing loop on Table 1 (${BALLOON_LOOP.length + 1} pieces): it turns a train round, which shorts two-rail powered track · mark it isolated if it has an insulated section or auto-reverser`,
   };
   expect({ x: pose.x, z: pose.z }).toEqual(PLACED_AT);
   expect(openEnds).toHaveLength(1);

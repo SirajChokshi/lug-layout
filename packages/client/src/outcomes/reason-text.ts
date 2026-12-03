@@ -1,3 +1,4 @@
+import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY } from "@brr/domain";
 import { ZETA16_ORDER } from "@brr/math";
 import {
   CORE_REASON,
@@ -19,6 +20,8 @@ export interface ReasonContext {
   readonly held?: string;
 }
 
+type PlanTrackReasonCode = (typeof PLAN_TRACK_REASON)[keyof typeof PLAN_TRACK_REASON];
+
 type PhrasedCode =
   | ReasonCode
   | CoreReasonCode
@@ -26,7 +29,8 @@ type PhrasedCode =
   | RailReasonCode
   | RoadReasonCode
   | StudioReasonCode
-  | WorldFileReasonCode;
+  | WorldFileReasonCode
+  | PlanTrackReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -36,6 +40,24 @@ const QUARTER_TURN = 4;
 const HALF_TURN = 8;
 const THREE_QUARTER_TURN = 12;
 const FULL_TURN_DEGREES = 360;
+
+function loopPlace(subject: Subject | undefined): string {
+  if (subject === undefined) return "on the plan";
+  const name = subject.name ?? subject.id;
+  return subject.kind === SUBJECT.table ? `on ${name}` : `through ${name}`;
+}
+
+function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string {
+  const last = subjects.at(-1);
+  const part = last?.kind === SUBJECT.part ? last : undefined;
+  const owners = part === undefined ? subjects : subjects.slice(0, -1);
+  if (part !== undefined) {
+    const held = `${namesOf(owners)} ${owners.length === 1 ? "holds" : "hold"} ${count} × ${part.name ?? part.id}`;
+    return `${held}, whose connector poses haven't been verified, so ${count === 1 ? "its" : "their"} joins can't be checked`;
+  }
+  const its = owners.length === 1 ? "its" : "their";
+  return `${namesOf(owners)}: ${its} connector poses haven't been verified, so ${its} joins can't be checked`;
+}
 
 function turnDegrees(sixteenths: number): string {
   return String(Number(((sixteenths * FULL_TURN_DEGREES) / ZETA16_ORDER).toFixed(1)));
@@ -237,6 +259,18 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     subjects[1] === undefined
       ? `${nameOf(subjects[0])} stands on this track`
       : `${nameOf(subjects[0])} stands on the ${nameOf(subjects[1], "track")} it would replace`,
+  [PLAN_TRACK_REASON.reversingLoop]: ({ subjects, count }) =>
+    `reversing loop ${loopPlace(subjects[0])} (${counted(count ?? 0, "piece", "pieces")}): it turns a train round, which shorts two-rail powered track`,
+  [PLAN_TRACK_REASON.posesUnverified]: ({ subjects, count }) =>
+    unverifiedText(subjects, count ?? 0),
+  [TRACK_REASON.fitRight]: ({ subjects, count }) =>
+    `the nearest ${nameOf(subjects[0], "part")} sits ${counted(count ?? 0, "stud", "studs")} to the right of this run's line`,
+  [TRACK_REASON.fitLeft]: ({ subjects, count }) =>
+    `the nearest ${nameOf(subjects[0], "part")} sits ${counted(count ?? 0, "stud", "studs")} to the left of this run's line`,
+  [TRACK_REASON.fitNearer]: ({ count }) =>
+    `this run starts ${counted(count ?? 0, "stud", "studs")} too far from it to meet it with whole straights`,
+  [TRACK_REASON.fitFurther]: ({ count }) =>
+    `this run starts ${counted(count ?? 0, "stud", "studs")} too close to it to meet it with whole straights`,
   [TRACK_REASON.endHigher]: ({ subjects, count }) =>
     `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "plate", "plates")} higher`,
   [TRACK_REASON.endLower]: ({ subjects, count }) =>
@@ -334,6 +368,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.retrySave]: () => "retry the save",
   [REMEDY.exportWorld]: () => "export the world to keep a copy",
   [REMEDY.tryInAMinute]: () => "try again in a minute",
+  [PLAN_TRACK_REMEDY.markIsolated]: () =>
+    "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
 };

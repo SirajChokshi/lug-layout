@@ -41,6 +41,7 @@ import { TrackDrawing } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
+import { PART_SUBJECT } from "@brr/schema/outcome";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -373,7 +374,7 @@ it(
 );
 
 it(
-  "from an open end no exact run reaches a crossing three studs out of line, so the run stops short before the laid track, lifts nothing and says no part fits",
+  "from an open end no exact run reaches a crossing out of line, so the run stops short before the laid track, lifts nothing, and says no part fits with how far the nearest crossing is from the run's line and from whole straights",
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
@@ -390,6 +391,15 @@ it(
     expect(across.outcome.change.lift).toEqual([]);
     expect(across.laid.filter(isCrossing)).toEqual([]);
     expect(across.outcome.noFit).toBe(true);
+    const crossing = { kind: PART_SUBJECT, id: "ldraw:32087", name: "Train Track 9V Crossing" };
+    const missed = [
+      { code: TRACK_REASON.fitLeft, subjects: [crossing], count: 5 },
+      { code: TRACK_REASON.fitNearer, subjects: [crossing], count: 8 },
+    ];
+    expect({ view: across.view?.fitMiss, outcome: across.outcome.fitMiss }).toEqual({
+      view: missed,
+      outcome: missed,
+    });
   },
   TIMEOUT_MS,
 );
