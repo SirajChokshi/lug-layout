@@ -56,6 +56,8 @@ import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 
+const PALETTE_LIST_ID = "palette-list";
+
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const RANKED_ROWS_SHOWN = 40;
 
@@ -1025,7 +1027,7 @@ export const PalettePanel = memo(function PalettePanel({
                 placeholder={searchPlaceholder(scope, tab)}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
-                aria-controls="palette-results"
+                aria-controls={PALETTE_LIST_ID}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
@@ -1052,15 +1054,14 @@ export const PalettePanel = memo(function PalettePanel({
                   data-filter={option}
                   data-filtered={filteredTabs.has(option)}
                   aria-selected={tab === option}
-                  aria-label={
-                    option === "favorites"
-                      ? `Favourites${filteredTabs.has(option) ? ", filtered" : ""}`
-                      : undefined
-                  }
                   onClick={() => showTab(option)}
                 >
                   <Icon name={TAB_ICONS[option]} />
-                  {option === "favorites" ? null : tabName(option)}
+                  {option === "favorites" ? (
+                    <span className="visually-hidden">{tabName(option)}</span>
+                  ) : (
+                    tabName(option)
+                  )}
                   <TabCount count={counts.get(option)} />
                   {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
@@ -1083,7 +1084,7 @@ export const PalettePanel = memo(function PalettePanel({
               onForget={() => memory.forgetRecents()}
             />
           </div>
-          <div className="palette-list" ref={listRef}>
+          <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
             {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
               <p className="palette-hint" data-browse-sets>
                 Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
@@ -1124,7 +1125,6 @@ export const PalettePanel = memo(function PalettePanel({
                   </p>
                 )}
                 <ul
-                  id="palette-results"
                   className="palette-results"
                   role="listbox"
                   aria-label="Search results"
@@ -1229,7 +1229,6 @@ export const PalettePanel = memo(function PalettePanel({
             ) : listing ? (
               <>
                 <ul
-                  id="palette-results"
                   className="palette-results"
                   role="listbox"
                   aria-label="Favourites"
