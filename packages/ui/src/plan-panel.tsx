@@ -38,7 +38,7 @@ import {
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { useIssueTextVersion, usePlanVersion } from "./use-plan-version.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
@@ -890,15 +890,17 @@ function placementsText(count: number): string {
 
 function IssueRow({
   issue,
+  plans,
   onShow,
 }: {
   readonly issue: PlanIssue;
+  readonly plans: IPlanService;
   readonly onShow: ShowPlacements;
 }) {
   return (
     <li data-rule={issue.rule} data-severity={issue.severity}>
       {issue.placements.length === 0 ? (
-        <span className="plan-issue">{issue.message}</span>
+        <span className="plan-issue">{plans.issueText(issue)}</span>
       ) : (
         <button
           type="button"
@@ -906,7 +908,7 @@ function IssueRow({
           title="Select and frame"
           onClick={() => onShow(issue.placements)}
         >
-          {issue.message}
+          {plans.issueText(issue)}
         </button>
       )}
     </li>
@@ -916,10 +918,12 @@ function IssueRow({
 function IssueGroupRow({
   group,
   issues,
+  plans,
   onShow,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly plans: IPlanService;
   readonly onShow: ShowPlacements;
 }) {
   const [open, setOpen] = useState(false);
@@ -946,7 +950,7 @@ function IssueGroupRow({
             </button>
             <ul className="plan-issues">
               {issues.map((issue, i) => (
-                <IssueRow key={i} issue={issue} onShow={onShow} />
+                <IssueRow key={i} issue={issue} plans={plans} onShow={onShow} />
               ))}
             </ul>
           </>
@@ -958,9 +962,11 @@ function IssueGroupRow({
 
 function IssueRows({
   issues,
+  plans,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly plans: IPlanService;
   readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
@@ -968,9 +974,15 @@ function IssueRows({
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
         entry.kind === "single" ? (
-          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+          <IssueRow key={i} issue={entry.issue} plans={plans} onShow={onShow} />
         ) : (
-          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+          <IssueGroupRow
+            key={i}
+            group={entry.group}
+            issues={entry.issues}
+            plans={plans}
+            onShow={onShow}
+          />
         ),
       )}
     </ul>
@@ -1001,6 +1013,7 @@ function PlanChecks({
   readonly plans: IPlanService;
   readonly planId: string;
 }) {
+  useIssueTextVersion(plans);
   const issues = plans.issues(planId);
   const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
@@ -1023,7 +1036,7 @@ function PlanChecks({
           {verdictText(plans, planId, tally)}
         </span>
       </h3>
-      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} onShow={show} />
+      <IssueRows issues={byRule.get("unchecked") ?? NO_ISSUES} plans={plans} onShow={show} />
       <ul className="plan-checks">
         {failingFirst(byRule).map((rule) => {
           const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
@@ -1038,7 +1051,7 @@ function PlanChecks({
               <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
               {PLAN_CHECKS[rule]}
               {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-              <IssueRows issues={ruleIssues} onShow={show} />
+              <IssueRows issues={ruleIssues} plans={plans} onShow={show} />
             </li>
           );
         })}

@@ -1260,6 +1260,46 @@ function sentence(clause: string): string {
   return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 }
 
+interface SeamCrossing {
+  readonly pair: string;
+  readonly seam: number;
+  readonly sides: SeamSides;
+}
+
+function seamCrossings(
+  ctx: PlanRegionContext,
+  outlines: ReadonlyArray<TrackOutline>,
+): ReadonlyArray<SeamCrossing> {
+  const { edges, pairs, sides } = ctx.seams;
+  const crossings: SeamCrossing[] = [];
+  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
+    const index = edges[seam + SEAM_PAIR] ?? -1;
+    const pair = pairs[index];
+    const side = sides[index];
+    if (pair === undefined || side === undefined) continue;
+    if (crossings.some((crossing) => crossing.pair === pair)) continue;
+    crossings.push({ pair, seam, sides: side });
+  }
+  return crossings;
+}
+
+function seamHeadline(subject: string, crossings: ReadonlyArray<SeamCrossing>): string {
+  const pairs = crossings.map((crossing) => crossing.pair).join("; ");
+  return `${subject} stands across the seam between tables ${pairs}; a seam must fall between placements.`;
+}
+
+function seamMovesText(
+  ctx: PlanRegionContext,
+  crossings: ReadonlyArray<SeamCrossing>,
+  body: MovingBody,
+): string {
+  const clauses = crossings.map(({ seam, sides }) => seamMoveClause(ctx, seam, body, sides));
+  return clauses.length === 1
+    ? sentence(clauses[0] ?? "")
+    : clauses.map((clause, i) => `Between ${crossings[i]?.pair ?? ""}, ${clause}.`).join(" ");
+}
+
 function outlineSeamIssue(
   ctx: PlanRegionContext,
   key: PlacementKey,
@@ -1267,28 +1307,46 @@ function outlineSeamIssue(
   outlines: ReadonlyArray<TrackOutline>,
   body: MovingBody,
 ): PlanIssue | null {
-  const { edges, pairs, sides } = ctx.seams;
-  const crossed: string[] = [];
-  const clauses: string[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (!outlines.some((outline) => outlineCrossesSeam(edges, seam, outline))) continue;
-    const index = edges[seam + SEAM_PAIR] ?? -1;
-    const pair = pairs[index];
-    const side = sides[index];
-    if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
-    crossed.push(pair);
-    clauses.push(seamMoveClause(ctx, seam, body, side));
-  }
-  if (crossed.length === 0) return null;
-  const moves =
-    clauses.length === 1
-      ? sentence(clauses[0] ?? "")
-      : clauses.map((clause, i) => `Between ${crossed[i] ?? ""}, ${clause}.`).join(" ");
+  const crossings = seamCrossings(ctx, outlines);
+  if (crossings.length === 0) return null;
   return issue(
     "trackSeam",
     [key],
-    `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves}`,
+    `${seamHeadline(subject, crossings)} ${seamMovesText(ctx, crossings, body)}`,
   );
+}
+
+class DeferredSeamMoves {
+  private text: string | null = null;
+
+  constructor(
+    readonly headline: string,
+    private readonly moves: () => string,
+  ) {}
+
+  get settled(): boolean {
+    return this.text !== null;
+  }
+
+  message(): string {
+    this.text ??= `${this.headline} ${this.moves()}`;
+    return this.text;
+  }
+}
+
+const deferredSeamMoves = new WeakMap<PlanIssue, DeferredSeamMoves>();
+
+export function movesPending(row: PlanIssue): boolean {
+  return deferredSeamMoves.get(row)?.settled === false;
+}
+
+export function settleMessage(row: PlanIssue): void {
+  deferredSeamMoves.get(row)?.message();
+}
+
+export function messageSoFar(row: PlanIssue): string {
+  const deferred = deferredSeamMoves.get(row);
+  return deferred === undefined || deferred.settled ? row.message : deferred.headline;
 }
 
 function outlineOffTableIssue(
@@ -1360,22 +1418,50 @@ function reachSource(region: PlanRegion): string {
     : "every table edge you can stand at";
 }
 
-export function laidTrackSeamIssue(
+export type LaidTrackSeamIssue = (
   ctx: PlanRegionContext,
   placement: PlanPlacement,
   outline: TrackOutline,
-): PlanIssue | null {
-  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
-    outlines: placement.run ?? [outline],
-    footing: null,
-    keepsConnections: null,
-  });
+) => PlanIssue | null;
+
+function laidTrackBody(placement: PlanPlacement, outline: TrackOutline): MovingBody {
+  return { outlines: placement.run ?? [outline], footing: null, keepsConnections: null };
 }
+
+export const laidTrackSeamIssue: LaidTrackSeamIssue = (ctx, placement, outline) =>
+  outlineSeamIssue(
+    ctx,
+    placement.key,
+    placement.label,
+    [outline],
+    laidTrackBody(placement, outline),
+  );
+
+export const deferredLaidTrackSeamIssue: LaidTrackSeamIssue = (ctx, placement, outline) => {
+  const crossings = seamCrossings(ctx, [outline]);
+  if (crossings.length === 0) return null;
+  const body = laidTrackBody(placement, outline);
+  const deferred = new DeferredSeamMoves(seamHeadline(placement.label, crossings), () =>
+    seamMovesText(ctx, crossings, body),
+  );
+  const row: PlanIssue = {
+    rule: "trackSeam",
+    severity: "error",
+    placements: [placement.key],
+    get message(): string {
+      return deferred.message();
+    },
+    ...ON_TABLE,
+  };
+  deferredSeamMoves.set(row, deferred);
+  return row;
+};
 
 export function placementIssues(
   ctx: PlanRegionContext,
   placement: PlanPlacement,
   out: PlanIssue[],
+  laidSeamIssue: LaidTrackSeamIssue = laidTrackSeamIssue,
 ): void {
   const { region, room, obstacles, coverage } = ctx;
   if (!rectsOverlap(room, placement.box)) return;
@@ -1450,7 +1536,7 @@ export function placementIssues(
   const anchor = placement.anchor ?? NO_ANCHOR;
   const scratch = listScratch;
   if (outline !== null) {
-    const crossing = laidTrackSeamIssue(ctx, placement, outline);
+    const crossing = laidSeamIssue(ctx, placement, outline);
     if (crossing) out.push(crossing);
   } else {
     if (shape !== null && ctx.seams.edges.length > 0) {

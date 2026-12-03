@@ -23,11 +23,13 @@ import {
   CoverageScratch,
   bomMappingIssueCount,
   bomMappingIssues,
-  laidTrackSeamIssue,
+  deferredLaidTrackSeamIssue,
+  movesPending,
   placementInside,
   placementIssueCount,
   placementIssues,
   regionContext,
+  settleMessage,
   type ConnectionCheck,
   type PlanIssue,
   type PlanPlacement,
@@ -162,9 +164,7 @@ class RegionState {
     runOf: RunOf,
     connections: ConnectionCheck | null,
   ): ReadonlyArray<PlanIssue> {
-    if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
-      return this.cached;
-    }
+    if (this.cacheCurrent()) return this.cached;
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
@@ -175,7 +175,12 @@ class RegionState {
     this.seamRows.length = 0;
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
+      placementIssues(
+        this.ctx,
+        placementOf(rows, row, runOf(row), connections),
+        issues,
+        deferredLaidTrackSeamIssue,
+      );
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -201,7 +206,7 @@ class RegionState {
       const at = this.seamIssues[k] ?? 0;
       if (outline === null) return false;
       const placement = placementOf(rows, row, runOf(row), connections);
-      const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
+      const crossing = deferredLaidTrackSeamIssue(this.ctx, placement, outline);
       if (crossing === null) return false;
       issues[at] = crossing;
     }
@@ -209,6 +214,28 @@ class RegionState {
     this.seamsAt = this.seamVersion;
     this.staleSeamRows.clear();
     return true;
+  }
+
+  private cacheCurrent(): boolean {
+    return this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion;
+  }
+
+  hasPendingMoves(): boolean {
+    if (!this.cacheCurrent()) return false;
+    return this.seamIssues.some((at) => {
+      const row = this.cached[at];
+      return row !== undefined && movesPending(row);
+    });
+  }
+
+  settleMoves(hasTime: () => boolean): void {
+    if (!this.cacheCurrent()) return;
+    for (const at of this.seamIssues) {
+      const row = this.cached[at];
+      if (row === undefined || !movesPending(row)) continue;
+      if (!hasTime()) return;
+      settleMessage(row);
+    }
   }
 }
 
@@ -385,6 +412,14 @@ export class PlanEvaluation {
 
   issues(region: number): ReadonlyArray<PlanIssue> {
     return this.state(region).issueList(this.rows, this.trackIssues, this.runOf, this.connections);
+  }
+
+  movesPending(): boolean {
+    return this.regions.some((state) => state.hasPendingMoves());
+  }
+
+  settleMoves(hasTime: () => boolean): void {
+    for (const state of this.regions) state.settleMoves(hasTime);
   }
 
   private readonly runOf: RunOf = (row) => {

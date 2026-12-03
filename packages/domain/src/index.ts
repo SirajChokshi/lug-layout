@@ -274,6 +274,8 @@ export {
   checkPlan,
   CoverageScratch,
   coverageContext,
+  messageSoFar,
+  movesPending,
   placementInRegion,
   placementInside,
   placementIssueCount,
