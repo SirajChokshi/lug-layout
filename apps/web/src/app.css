@@ -820,12 +820,6 @@ button.plan-issue:hover {
   color: var(--text-secondary);
 }
 
-.plan-reach-rows summary {
-  padding: var(--space-1) var(--space-2);
-  color: var(--status-danger);
-  cursor: pointer;
-}
-
 .inspector p {
   margin: 0;
 }

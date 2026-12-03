@@ -930,48 +930,139 @@ function endMarkAction(kind: EndMark): string {
 
 type MarkEnd = (issue: PlanIssue, kind: EndMark) => void;
 
+type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+type IssueGroup = NonNullable<PlanIssue["group"]>;
+
+type IssueEntry =
+  | { readonly kind: "single"; readonly issue: PlanIssue }
+  | { readonly kind: "group"; readonly group: IssueGroup; readonly issues: PlanIssue[] };
+
+function issueEntries(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<IssueEntry> {
+  const singles: IssueEntry[] = [];
+  const groups = new Map<string, { readonly group: IssueGroup; readonly issues: PlanIssue[] }>();
+  for (const issue of issues) {
+    const { group } = issue;
+    if (group === undefined) {
+      singles.push({ kind: "single", issue });
+      continue;
+    }
+    const members = groups.get(group.id);
+    if (members) members.issues.push(issue);
+    else groups.set(group.id, { group, issues: [issue] });
+  }
+  const grouped = [...groups.values()]
+    .toSorted((a, b) => a.group.order - b.group.order)
+    .map(({ group, issues: members }): IssueEntry => ({ kind: "group", group, issues: members }));
+  return [...singles, ...grouped];
+}
+
+function placementsText(count: number): string {
+  return `${count} ${count === 1 ? "placement" : "placements"}`;
+}
+
+function IssueRow({
+  issue,
+  onShow,
+  onMarkEnd,
+}: {
+  readonly issue: PlanIssue;
+  readonly onShow: ShowPlacements;
+  readonly onMarkEnd?: MarkEnd | undefined;
+}) {
+  return (
+    <li data-rule={issue.rule} data-severity={issue.severity}>
+      {issue.placements.length === 0 ? (
+        <span className="plan-issue">{issue.message}</span>
+      ) : (
+        <button
+          type="button"
+          className="plan-issue"
+          title="Select and frame"
+          onClick={() => onShow(issue.placements)}
+        >
+          {issue.message}
+        </button>
+      )}
+      {issue.end && onMarkEnd && (
+        <span className="plan-end-actions">
+          {END_MARK_ACTIONS.map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              data-action={`mark-end-${kind}`}
+              onClick={() => onMarkEnd(issue, kind)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function IssueGroupRow({
+  group,
+  issues,
+  onShow,
+}: {
+  readonly group: IssueGroup;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly onShow: ShowPlacements;
+}) {
+  const [open, setOpen] = useState(false);
+  const [first] = issues;
+  return (
+    <li
+      data-rule={first?.rule}
+      data-severity={first?.severity}
+      data-issue-group={group.label}
+      data-issue-group-count={issues.length}
+    >
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          {group.label} · {placementsText(issues.length)}
+        </summary>
+        {open && (
+          <>
+            <button
+              type="button"
+              className="plan-issue"
+              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+            >
+              Select and frame all {issues.length}
+            </button>
+            <ul className="plan-issues">
+              {issues.map((issue, i) => (
+                <IssueRow key={i} issue={issue} onShow={onShow} />
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
+    </li>
+  );
+}
+
 function IssueRows({
   issues,
   onShow,
   onMarkEnd,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly onShow: (issue: PlanIssue) => void;
+  readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
 }) {
   if (issues.length === 0) return null;
   return (
     <ul className="plan-issues">
-      {issues.map((issue, i) => (
-        <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-          {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
-          ) : (
-            <button
-              type="button"
-              className="plan-issue"
-              title="Select and frame"
-              onClick={() => onShow(issue)}
-            >
-              {issue.message}
-            </button>
-          )}
-          {issue.end && onMarkEnd && (
-            <span className="plan-end-actions">
-              {END_MARK_ACTIONS.map(([kind, label]) => (
-                <button
-                  key={kind}
-                  type="button"
-                  data-action={`mark-end-${kind}`}
-                  onClick={() => onMarkEnd(issue, kind)}
-                >
-                  {label}
-                </button>
-              ))}
-            </span>
-          )}
-        </li>
-      ))}
+      {issueEntries(issues).map((entry, i) =>
+        entry.kind === "single" ? (
+          <IssueRow key={i} issue={entry.issue} onShow={onShow} onMarkEnd={onMarkEnd} />
+        ) : (
+          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+        ),
+      )}
     </ul>
   );
 }
@@ -1032,29 +1123,6 @@ function MarkedEndRow({
   );
 }
 
-const REACH_ROWS_SHOWN = 3;
-
-function ReachRows({
-  issues,
-  plan,
-  onShow,
-}: {
-  readonly issues: ReadonlyArray<PlanIssue>;
-  readonly plan: PlanRegion;
-  readonly onShow: (issue: PlanIssue) => void;
-}) {
-  if (issues.length <= REACH_ROWS_SHOWN) return <IssueRows issues={issues} onShow={onShow} />;
-  return (
-    <details className="plan-reach-rows">
-      <summary>
-        {issues.length} placements are out of reach (Reach limit {plan.maxReachMm} mm); the shaded
-        strip on the plan is beyond it
-      </summary>
-      <IssueRows issues={issues} onShow={onShow} />
-    </details>
-  );
-}
-
 function OneTopNote({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
   const oneTop = plans.tableJoints(plan.id).filter((joint) => joint.butted && joint.oneTop).length;
   if (oneTop === 0) return null;
@@ -1096,8 +1164,8 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
-  const show = (issue: PlanIssue): void => {
-    editor.selectPlacements(issue.placements);
+  const show: ShowPlacements = (placements) => {
+    editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
@@ -1133,15 +1201,11 @@ function PlanChecks({
               {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
               {rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
               {rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
-              {rule === "reach" ? (
-                <ReachRows issues={ruleIssues} plan={plan} onShow={show} />
-              ) : (
-                <IssueRows
-                  issues={ruleIssues}
-                  onShow={show}
-                  {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
-                />
-              )}
+              <IssueRows
+                issues={ruleIssues}
+                onShow={show}
+                {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
+              />
             </li>
           );
         })}

@@ -304,6 +304,14 @@ export const LibraryEndFaces = v.strictObject({
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
+
 export const ModelSection = v.object({
   name: v.string(),
   title: v.string(),
@@ -577,6 +585,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
@@ -973,6 +989,18 @@ export type LibraryConnectorsIndexRef = v.InferOutput<typeof LibraryConnectorsIn
 export const ShadowLibraryIndexRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 
+export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
+
+export const LIBRARY_FILES_FORMAT = 1;
+
+export const LibraryFilesFile = v.strictObject({
+  format: v.literal(LIBRARY_FILES_FORMAT),
+  source: v.strictObject(BundleSource.entries),
+  files: v.pipe(v.array(v.string()), v.readonly()),
+});
+export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
+
 export const BundleCompiler = v.object({
   file: v.string(),
   unofficialAllowlist: v.array(v.string()),
@@ -983,6 +1011,7 @@ export const BundleCompiler = v.object({
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
+  libraryFiles: v.optional(LibraryFilesRef),
 });
 export type BundleCompiler = v.InferOutput<typeof BundleCompiler>;
 
