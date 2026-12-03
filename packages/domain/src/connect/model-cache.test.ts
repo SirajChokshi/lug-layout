@@ -80,4 +80,23 @@ describe("ModelCache", () => {
       afterBig: ["b"],
     });
   });
+
+  it("never evicts a pinned model, so a held group larger than its bounds stays whole until the pins are replaced", () => {
+    const [a, b, c, d, e] = [studs(4), studs(4), studs(4), studs(4), studs(4)] as const;
+    const cache = new ModelCache<string>(CONNECTORS, MODELS);
+    cache.pin(new Set([a, b, c]));
+    cache.set(a, "a");
+    cache.set(b, "b");
+    cache.set(c, "c");
+    const group = held(cache, [a, b, c]);
+    cache.set(d, "d");
+    const besideGroup = held(cache, [a, b, c, d]);
+    cache.pin(new Set());
+    cache.set(e, "e");
+    expect({ group, besideGroup, released: held(cache, [a, b, c, d, e]) }).toEqual({
+      group: ["a", "b", "c"],
+      besideGroup: ["a", "b", "c", "d"],
+      released: ["d", "e"],
+    });
+  });
 });

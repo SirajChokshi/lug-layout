@@ -1,4 +1,5 @@
 import { dependencyClosure } from "../ldraw/walk.ts";
+import { byCodePoints } from "../code-point-order.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import {
   isStudPrimitive,
@@ -168,7 +169,7 @@ export function closureLicenses(sources: ReadonlyMap<string, string>): ClosureLi
   }
   return {
     files,
-    licenses: Object.fromEntries([...counts].toSorted(([a], [b]) => a.localeCompare(b))),
+    licenses: Object.fromEntries([...counts].toSorted(([a], [b]) => byCodePoints(a, b))),
     withoutLicense,
     nonCaLicense,
     unofficial,
