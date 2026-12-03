@@ -3976,6 +3976,26 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
   expect(caboose).not.toBe("");
 }, 240_000);
 
+it("lists the parts of a builder's own caboose picked on its own with a second click when the parts list is scoped to the selection", async () => {
+  const { editor, backend, container, caboose } = await coupledTrainEditor();
+  await supportChecked(editor);
+  const picked = pickVehicle(editor, backend, () => 2);
+  const partsOf = (item: string) =>
+    editor.snapshot().catalog.find((offered) => offered.id === item)?.parts;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "selection" });
+
+  expect(picked).toMatchObject({ kind: "vehicle", label: "my-blue-caboose.mpd" });
+  expect({
+    parts: bom.parts,
+    rollingStock: shoppingLines(bom.shopping?.asSets)?.find(
+      ([section]) => section === "rollingStock",
+    ),
+  }).toEqual({
+    parts: partsOf(caboose),
+    rollingStock: ["rollingStock", [["my-blue-caboose.mpd", 1, partsOf(caboose)]]],
+  });
+}, 240_000);
+
 it("refuses to take a vehicle out of the middle of a train, and to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
   const { editor, backend } = await coupledTrainEditor();
   pickVehicle(editor, backend, () => 2);

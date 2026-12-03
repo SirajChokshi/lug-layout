@@ -224,6 +224,10 @@ export class Selection {
     return this.picked.flatMap((member) => (member.kind === "train" ? [member.train] : []));
   }
 
+  get vehicles(): ReadonlyArray<{ readonly train: ConsistHandle; readonly member: number }> {
+    return this.picked.flatMap((member) => (member.kind === "vehicle" ? [member] : []));
+  }
+
   get vehicle(): { readonly train: ConsistHandle; readonly member: number } | null {
     const [only, second] = this.picked;
     return only?.kind === "vehicle" && !second ? only : null;

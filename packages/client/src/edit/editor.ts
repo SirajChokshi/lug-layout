@@ -6049,14 +6049,20 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     const models = this.selection.models.filter((model) => model.handle.live);
     const trains = this.selection.trains.filter((train) => train.live);
+    const vehicles = this.selection.vehicles.flatMap(({ train, member }) => {
+      const refId = train.live ? vehicleRefs(train.pose)[member] : undefined;
+      return refId === undefined ? [] : [refId];
+    });
     const placements = track ? this.selection.pieces : [];
-    let placementCount = models.length + placements.length;
+    let placementCount = models.length + vehicles.length + placements.length;
     for (const model of models) contents.addTo(counter, model.handle.refId, model.handle.colorId);
     for (const train of trains) placementCount += this.countTrain(train, counter, contents);
+    for (const refId of vehicles) contents.addVehicle(counter, refId);
     for (const placement of placements) contents.addPiece(placement);
     const items = [
       ...models.map((model) => model.placeable.id),
       ...trains.map((train) => this.placeableAt(train.pose.refId).id),
+      ...vehicles.map((refId) => this.placeableAt(refId).id),
       ...placements.map((placement) => track?.laidPieceView(placement).piece ?? ""),
     ];
     const [only, second] = items;
