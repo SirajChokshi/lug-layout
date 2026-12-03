@@ -1937,6 +1937,7 @@ export class Editor implements IEditor, IEditedWorld {
     kits: [],
     fileError: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
