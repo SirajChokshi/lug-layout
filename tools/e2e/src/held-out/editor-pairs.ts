@@ -573,7 +573,7 @@ export function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<S
   return [...offsets.values()];
 }
 
-function cursorAt(seam: Seam, at: SweepOffset): Pose {
+export function cursorAt(seam: Seam, at: SweepOffset): Pose {
   return offset(offset(seam.flush, seam.along, at.along), seam.toward, at.across);
 }
 
@@ -780,10 +780,19 @@ async function matedPoses(
   );
 }
 
-interface PredictedMate {
+export interface PredictedMate {
   readonly along: number;
   readonly joints: number;
   readonly pose: Pose;
+}
+
+export function predictedMates(
+  predictions: ReadonlyArray<SeamPrediction>,
+  seam: Seam,
+): ReadonlyArray<PredictedMate> {
+  return predictions
+    .filter(({ fit }) => fit === "mated")
+    .map(({ along, joints }) => ({ along, joints, pose: offset(seam.flush, seam.along, along) }));
 }
 
 interface PredictedSnap {
@@ -792,7 +801,7 @@ interface PredictedSnap {
   readonly target: PredictedMate;
 }
 
-function nearestPredicted(
+export function nearestPredicted(
   at: SweepOffset,
   mates: ReadonlyArray<PredictedMate>,
   neighbourhood: AssistNeighbourhood,
@@ -810,7 +819,7 @@ function nearestPredicted(
   return ranked[0] ?? null;
 }
 
-function snapsToPredicted(step: Step, target: PredictedMate): boolean {
+export function snapsToPredicted(step: Step, target: PredictedMate): boolean {
   const { hover, cursor } = step;
   return (
     hover !== null &&
@@ -956,14 +965,12 @@ export async function pinnedPairChecks(
   const precisely = await seamPoses(log, seamSpan);
   const predictions = seamPredictions(pair, seamSpan);
   const assistPredictions = predictions.filter(({ along }) => Math.abs(along) <= assistSpan);
-  const predictedMates: ReadonlyArray<PredictedMate> = assistPredictions
-    .filter(({ fit }) => fit === "mated")
-    .map(({ along, joints }) => ({ along, joints, pose: offset(poses.flush, poses.along, along) }));
+  const mates = predictedMates(assistPredictions, poses);
   const snapped: PredictedSnap[] = [];
   const beyond: Compared[] = [];
   for (const at of sweepOffsets(neighbourhood.cells, full)) {
     const assist = await log.at("assist", at, false);
-    const target = nearestPredicted(at, predictedMates, neighbourhood);
+    const target = nearestPredicted(at, mates, neighbourhood);
     if (target) snapped.push({ at, step: assist, target });
     else beyond.push({ at, assist, precise: await log.at("precise", at, false) });
   }
