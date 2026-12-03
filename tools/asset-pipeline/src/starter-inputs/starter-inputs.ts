@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import * as v from "valibot";
-import { collate } from "../collation.ts";
+import { byCodePoints } from "../code-point-order.ts";
 import { modelStructure, parseLdraw, subfileReferences } from "../ldraw/parse.ts";
 
 export const STARTER_INPUTS_PIN = "tools/asset-pipeline/starter-inputs.json";
@@ -30,7 +30,7 @@ function sha256(bytes: Uint8Array): string {
 }
 
 function sortedRecord(files: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => collate(a, b)));
+  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
 function libraryPaths(reference: string): ReadonlyArray<string> {
@@ -54,7 +54,7 @@ export async function starterImports(startersRoot: string): Promise<ReadonlyArra
       });
     }
   }
-  return found.toSorted((a, b) => collate(a.path, b.path));
+  return found.toSorted((a, b) => byCodePoints(a.path, b.path));
 }
 
 export function starterReferences(imports: ReadonlyArray<StarterImport>): ReadonlyArray<string> {
@@ -65,7 +65,7 @@ export function starterReferences(imports: ReadonlyArray<StarterImport>): Readon
       references.add(reference);
     }
   }
-  return [...references].toSorted(collate);
+  return [...references].toSorted(byCodePoints);
 }
 
 interface Closure {
@@ -104,7 +104,7 @@ async function closure(
       queue.push(child);
     }
   }
-  return { files: sortedRecord(files), unresolved: unresolved.toSorted(collate) };
+  return { files: sortedRecord(files), unresolved: unresolved.toSorted(byCodePoints) };
 }
 
 export async function pinStarterInputs(
