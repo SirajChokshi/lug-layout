@@ -208,6 +208,7 @@ describe("play commands", () => {
       "next-track-choice",
       "previous-track-choice",
       "close-track-loop",
+      "toggle-smart-track",
       "raise-track",
       "lower-track",
       "raise-track-brick",
