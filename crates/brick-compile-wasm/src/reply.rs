@@ -10,7 +10,7 @@ use brick_compile::flatten::FlattenError;
 use brick_compile::inline::InlineComparison;
 use brick_compile::lattice::{Malformation, MalformedGeometry, ModelLattice};
 use brick_compile::ldraw::Header;
-use brick_compile::model::{AuthoredColumns, RationalText};
+use brick_compile::model::{AuthoredColumns, FileColour, RationalText};
 use brick_compile::seat::{RefusedSeat, StudIntrusion};
 use brick_compile::studio::{StudioArchive, StudioError};
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
@@ -114,6 +114,7 @@ pub enum Reply {
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
+        file_colors: Vec<FileColor>,
         instances: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,
@@ -224,6 +225,33 @@ pub struct LooseGeometry {
     pub triangles: usize,
     pub quads: usize,
     pub occurrences: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileColor {
+    section: String,
+    name: String,
+    code: u32,
+    value: String,
+    alpha: u8,
+    drawn_as: Option<u32>,
+    instances: usize,
+}
+
+impl From<FileColour> for FileColor {
+    fn from(used: FileColour) -> Self {
+        let [red, green, blue] = used.colour.rgb;
+        FileColor {
+            section: used.section,
+            name: used.colour.name,
+            code: used.colour.code,
+            value: format!("#{red:02X}{green:02X}{blue:02X}"),
+            alpha: used.colour.alpha,
+            drawn_as: used.drawn_as,
+            instances: used.instances,
+        }
+    }
 }
 
 #[derive(Serialize)]

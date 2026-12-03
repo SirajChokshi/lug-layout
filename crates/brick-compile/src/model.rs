@@ -2,10 +2,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::affine::Affine;
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
+use crate::colors::Colour;
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{self, Header, Line, PrintedDecimal};
+use crate::ldraw::{self, ColourDefinition, Header, Line, PrintedDecimal};
 
 const MAX_SUBMODEL_DEPTH: usize = 32;
+const EDGE_COLOR: u32 = 24;
+const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
@@ -169,7 +172,16 @@ pub struct BakedModel {
     pub submodels: Vec<SubmodelInstance>,
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
+    pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileColour {
+    pub section: String,
+    pub colour: Colour,
+    pub drawn_as: Option<u32>,
+    pub instances: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +234,7 @@ struct Section {
     name: String,
     header: Header,
     lines: Vec<Line>,
+    colours: Vec<ColourDefinition>,
 }
 
 impl Section {
@@ -325,6 +338,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
                 name: name.clone(),
                 header: file.header,
                 lines: file.lines,
+                colours: ldraw::colour_definitions(body),
             }
         })
         .collect();
@@ -347,7 +361,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         },
         0,
         &Affine::IDENTITY,
-        INHERIT_COLOR,
+        Paint::INHERITED,
         None,
         0,
         &mut out,
@@ -359,6 +373,8 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        colour_uses,
+        scope: _,
     } = out;
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
@@ -391,6 +407,18 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
                 }
             })
             .collect(),
+        file_colours: colour_uses
+            .into_iter()
+            .map(|((section, index), instances)| {
+                let colour = sections[section].colours[index].colour.clone();
+                FileColour {
+                    section: names[section].clone(),
+                    drawn_as: colour.is_opaque().then(|| colour.direct_code()),
+                    colour,
+                    instances,
+                }
+            })
+            .collect(),
         authored_identification: authored,
     })
 }
@@ -401,6 +429,26 @@ fn y_up(matrix: &Affine) -> Affine {
     }
 }
 
+type DefinitionAt = (usize, usize);
+
+#[derive(Clone, Copy)]
+struct Paint {
+    code: u32,
+    defined_at: Option<DefinitionAt>,
+}
+
+impl Paint {
+    const INHERITED: Paint = Paint {
+        code: INHERIT_COLOR,
+        defined_at: None,
+    };
+}
+
+struct ScopedColour {
+    code: u32,
+    at: DefinitionAt,
+}
+
 #[derive(Default)]
 struct WalkOutput {
     instances: Vec<ModelInstance>,
@@ -409,6 +457,47 @@ struct WalkOutput {
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    colour_uses: BTreeMap<DefinitionAt, usize>,
+    scope: Vec<ScopedColour>,
+}
+
+impl WalkOutput {
+    fn define_colour(&mut self, at: DefinitionAt, definition: &ColourDefinition) {
+        if !RESERVED_COLOR_CODES.contains(&definition.colour.code) {
+            self.scope.push(ScopedColour {
+                code: definition.colour.code,
+                at,
+            });
+        }
+    }
+
+    fn paint(&self, model: &Walk, line_color: u32, inherited: Paint) -> Paint {
+        if line_color == INHERIT_COLOR {
+            return inherited;
+        }
+        let Some(scoped) = self.scope.iter().rev().find(|s| s.code == line_color) else {
+            return Paint {
+                code: line_color,
+                defined_at: None,
+            };
+        };
+        let (section, index) = scoped.at;
+        let colour = &model.sections[section].colours[index].colour;
+        Paint {
+            code: if colour.is_opaque() {
+                colour.direct_code()
+            } else {
+                line_color
+            },
+            defined_at: Some(scoped.at),
+        }
+    }
+
+    fn count_paint(&mut self, paint: Paint) {
+        if let Some(at) = paint.defined_at {
+            *self.colour_uses.entry(at).or_default() += 1;
+        }
+    }
 }
 
 impl WalkOutput {
@@ -460,7 +549,7 @@ fn walk(
     model: &Walk,
     section: usize,
     matrix: &Affine,
-    color: u32,
+    inherited: Paint,
     holder: Option<usize>,
     depth: usize,
     out: &mut WalkOutput,
@@ -477,6 +566,9 @@ fn walk(
             name: current.header.name.clone(),
         });
     }
+    let scope_outside = out.scope.len();
+    let mut definitions = current.colours.iter().enumerate().peekable();
+    let mut subfiles = 0;
     for line in &current.lines {
         let Line::Subfile {
             color: line_color,
@@ -487,11 +579,13 @@ fn walk(
         else {
             continue;
         };
-        let child_color = if *line_color == INHERIT_COLOR {
-            color
-        } else {
-            *line_color
-        };
+        while let Some((index, definition)) =
+            definitions.next_if(|(_, definition)| definition.subfiles_before <= subfiles)
+        {
+            out.define_colour((section, index), definition);
+        }
+        subfiles += 1;
+        let paint = out.paint(model, *line_color, inherited);
         let placement = model
             .index
             .get(reference.as_str())
@@ -508,10 +602,11 @@ fn walk(
                 let official = official_reference(&model.names[child]);
                 out.inline_parts
                     .insert(model.names[child].clone(), official.clone());
+                out.count_paint(paint);
                 out.instances.push(ModelInstance {
                     part: official,
                     inline: Some(model.names[child].clone()),
-                    color: child_color,
+                    color: paint.code,
                     matrix: child_matrix,
                     submodel: holder,
                 });
@@ -522,25 +617,21 @@ fn walk(
                     matrix: child_matrix,
                 });
                 let instance = Some(out.submodels.len() - 1);
-                walk(
-                    model,
-                    child,
-                    &child_matrix,
-                    child_color,
-                    instance,
-                    depth + 1,
-                    out,
-                )?;
+                walk(model, child, &child_matrix, paint, instance, depth + 1, out)?;
             }
-            None => out.instances.push(ModelInstance {
-                part: reference.clone(),
-                inline: None,
-                color: child_color,
-                matrix: child_matrix,
-                submodel: holder,
-            }),
+            None => {
+                out.count_paint(paint);
+                out.instances.push(ModelInstance {
+                    part: reference.clone(),
+                    inline: None,
+                    color: paint.code,
+                    matrix: child_matrix,
+                    submodel: holder,
+                });
+            }
         }
     }
+    out.scope.truncate(scope_outside);
     Ok(())
 }
 
@@ -740,6 +831,76 @@ mod tests {
         let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
         assert_eq!(baked.instances[0].matrix.m[3], 10.02);
         assert!(baked.authored_identification.is_none());
+    }
+
+    type ColourUse = (String, u32, Option<u32>, usize);
+
+    fn colours_of(source: &str) -> (Vec<u32>, Vec<ColourUse>) {
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let colours = baked.instances.iter().map(|i| i.color).collect();
+        let used = baked
+            .file_colours
+            .into_iter()
+            .map(|used| {
+                (
+                    format!("{}:{}", used.section, used.colour.name),
+                    used.colour.code,
+                    used.drawn_as,
+                    used.instances,
+                )
+            })
+            .collect();
+        (colours, used)
+    }
+
+    #[test]
+    fn a_files_own_colours_draw_from_their_definition_onwards_and_pass_into_its_submodels() {
+        let source = "0 FILE shed.ldr
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 !COLOUR Shed_Orange CODE 500 VALUE #E8761B EDGE #333333
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 porch.ldr
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE roof.ldr
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE porch.ldr
+0 !COLOUR Porch_Green CODE 600 VALUE #237841 EDGE #333333
+0 !COLOUR Porch_Orange CODE 500 VALUE #F08F1C EDGE #333333
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 600 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+        let (colours, used) = colours_of(source);
+        assert_eq!(
+            colours,
+            vec![500, 0x2E8_761B, 0x2E8_761B, 0x2E8_761B, 600, 0x223_7841, 0x2F0_8F1C, 600]
+        );
+        assert_eq!(
+            used,
+            vec![
+                ("shed.ldr:Shed_Orange".into(), 500, Some(0x2E8_761B), 3),
+                ("porch.ldr:Porch_Green".into(), 600, Some(0x223_7841), 1),
+                ("porch.ldr:Porch_Orange".into(), 500, Some(0x2F0_8F1C), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_translucent_file_colour_keeps_its_code_and_the_reserved_codes_are_never_redefined() {
+        let source = "0 FILE window.ldr
+0 !COLOUR Window_Tint CODE 501 VALUE #9BC7E8 EDGE #333333 ALPHA 128
+0 !COLOUR Not_Main CODE 16 VALUE #FF0000 EDGE #333333
+1 501 0 0 0 1 0 0 0 1 0 0 0 1 3065.dat
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 sash.ldr
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE sash.ldr
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+        let (colours, used) = colours_of(source);
+        assert_eq!(colours, vec![501, 4, INHERIT_COLOR]);
+        assert_eq!(used, vec![("window.ldr:Window_Tint".into(), 501, None, 1)]);
     }
 
     #[test]

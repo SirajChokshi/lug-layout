@@ -9,6 +9,18 @@ pub struct Colour {
 }
 
 const OPAQUE: u8 = 255;
+const DIRECT_COLOUR_TAG: u32 = 0x0200_0000;
+
+impl Colour {
+    pub fn is_opaque(&self) -> bool {
+        self.alpha == OPAQUE
+    }
+
+    pub fn direct_code(&self) -> u32 {
+        let [red, green, blue] = self.rgb.map(u32::from);
+        DIRECT_COLOUR_TAG | red << 16 | green << 8 | blue
+    }
+}
 
 fn parse_hex_rgb(token: &str) -> Option<[u8; 3]> {
     let hex = token.strip_prefix('#')?;
@@ -32,22 +44,21 @@ pub fn translucent_codes(colours: &[Colour]) -> HashSet<u32> {
         .collect()
 }
 
+pub fn parse_colour_definition(line: &str) -> Option<Colour> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    if tokens.get(..2) != Some(&["0", "!COLOUR"]) {
+        return None;
+    }
+    Some(Colour {
+        name: tokens.get(2)?.to_string(),
+        code: value_after(&tokens, "CODE")?.parse().ok()?,
+        rgb: parse_hex_rgb(value_after(&tokens, "VALUE")?)?,
+        alpha: value_after(&tokens, "ALPHA")
+            .and_then(|a| a.parse().ok())
+            .unwrap_or(OPAQUE),
+    })
+}
+
 pub fn parse_ldconfig(source: &str) -> Vec<Colour> {
-    source
-        .lines()
-        .filter_map(|line| {
-            let tokens: Vec<&str> = line.split_whitespace().collect();
-            if tokens.get(..2) != Some(&["0", "!COLOUR"]) {
-                return None;
-            }
-            Some(Colour {
-                name: tokens.get(2)?.to_string(),
-                code: value_after(&tokens, "CODE")?.parse().ok()?,
-                rgb: parse_hex_rgb(value_after(&tokens, "VALUE")?)?,
-                alpha: value_after(&tokens, "ALPHA")
-                    .and_then(|a| a.parse().ok())
-                    .unwrap_or(OPAQUE),
-            })
-        })
-        .collect()
+    source.lines().filter_map(parse_colour_definition).collect()
 }

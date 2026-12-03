@@ -1,14 +1,16 @@
-import type {
-  BillOfMaterials,
-  BomScope,
-  CatalogBom,
-  IBomService,
-  IBomSource,
-  IPaletteThumbnails,
-  IPlanService,
-  IOwnedParts,
-  PlacementRegion,
-  PlanRegion,
+import {
+  ldrawColorText,
+  MAIN_COLOR,
+  type BillOfMaterials,
+  type BomScope,
+  type CatalogBom,
+  type IBomService,
+  type IBomSource,
+  type IPaletteThumbnails,
+  type IPlanService,
+  type IOwnedParts,
+  type PlacementRegion,
+  type PlanRegion,
 } from "@brr/client";
 import { useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
@@ -119,6 +121,13 @@ interface BuiltList {
   readonly bom: BillOfMaterials;
 }
 
+function unmappedColorText(code: number, missing: string): string {
+  const id = `(no ${missing} id)`;
+  return code === MAIN_COLOR
+    ? `in the main colour (${MAIN_COLOR}), which its file never sets ${id}`
+    : `colour ${ldrawColorText(code)} ${id}`;
+}
+
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
   if (catalog.unmapped.length === 0) return null;
   return (
@@ -129,7 +138,7 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`}>
-            {line.quantity}× {line.part} colour {line.ldrawColor} (no {line.missing} id)
+            {line.quantity}× {line.part} {unmappedColorText(line.ldrawColor, line.missing)}
           </li>
         ))}
       </ul>

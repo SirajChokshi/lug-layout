@@ -1650,6 +1650,22 @@ export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 export const CompilerBlobs = v.record(v.string(), ByteRange);
 export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
+export const FileColor = v.pipe(
+  v.object({
+    section: v.string(),
+    name: v.string(),
+    code: Count,
+    value: v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u)),
+    alpha: v.pipe(Count, v.maxValue(255)),
+    drawnAs: v.nullable(Count),
+    instances: Count,
+  }),
+  v.description(
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours. An opaque one is drawn as the direct colour of its VALUE (`drawnAs`); a translucent one keeps its code (`drawnAs` null), which LDConfig doesn't know, so those instances aren't drawn",
+  ),
+);
+export type FileColor = v.InferOutput<typeof FileColor>;
+
 export const CompilerModelRead = v.object({
   status: v.literal("read"),
   sections: v.array(ModelSection),
@@ -1658,6 +1674,7 @@ export const CompilerModelRead = v.object({
   looseGeometry: v.array(
     v.object({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
+  fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
   authoredIdentification: v.optional(AuthoredIdentification),
   blobs: CompilerBlobs,

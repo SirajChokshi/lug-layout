@@ -1,4 +1,12 @@
-import type { ImportReport, PartResolution, StudioPart, StudioReport } from "@brr/client";
+import {
+  ldrawColorText,
+  MAIN_COLOR,
+  type ImportReport,
+  type PartResolution,
+  type StudioPart,
+  type StudioReport,
+} from "@brr/client";
+import type { FileColor } from "@brr/schema/bundle";
 import type { ReactNode } from "react";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -270,6 +278,66 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
   );
 }
 
+function fileColorText(color: FileColor): string {
+  const named = `${color.name} (${ldrawColorText(color.code)}) ×${integer.format(color.instances)}`;
+  return color.drawnAs === null
+    ? `${named}: translucent (alpha ${color.alpha}), and translucent colours a file defines aren't drawn yet`
+    : `${named}: drawn in ${color.value}, as the file defines it`;
+}
+
+function FileColors({ colors }: { readonly colors: ReadonlyArray<FileColor> }) {
+  return (
+    <div data-kind="fileColors">
+      <dt>Colours the file defines</dt>
+      <dd>
+        {colors.map((color) => (
+          <div key={`${color.section}-${color.code}-${color.name}`} data-code={color.code}>
+            {fileColorText(color)}
+          </div>
+        ))}
+      </dd>
+    </div>
+  );
+}
+
+function mainColorText(instances: number): string {
+  const one = instances === 1;
+  return `${one ? "this line uses" : "these lines use"} the main colour (${MAIN_COLOR}), which nothing in the file sets, so ${one ? "it's" : "they're"} drawn in LDraw's default main colour and can't be listed in a real colour. Give ${one ? "it" : "them"} a colour in the file.`;
+}
+
+function MainColorParts({ parts }: { readonly parts: ImportReport["mainColorParts"] }) {
+  const instances = parts.reduce((sum, part) => sum + part.instances, 0);
+  return (
+    <div data-kind="mainColor">
+      <dt>No colour of their own</dt>
+      <dd>
+        {parts.map((part, index) => (
+          <span key={part.part}>
+            {index > 0 ? ", " : ""}
+            <code>{part.part}</code> ×{integer.format(part.instances)}
+          </span>
+        ))}
+        : {mainColorText(instances)}
+      </dd>
+    </div>
+  );
+}
+
+function unknownColorText(
+  code: number,
+  fileColors: ReadonlyArray<FileColor>,
+  studio: StudioReport | null,
+): string {
+  const translucent = fileColors.find((color) => color.code === code && color.drawnAs === null);
+  if (translucent) {
+    return `: ${translucent.name} is a translucent colour the file defines, and translucent colours a file defines aren't drawn yet, so these instances are not drawn.`;
+  }
+  const studioNote = studio
+    ? " It is a Studio colour code and the file carries no RGB for it."
+    : "";
+  return `: not in LDConfig, so these instances are not drawn.${studioNote}`;
+}
+
 function uniqueText(values: ReadonlyArray<string | null>): string {
   return [...new Set(values.filter((v): v is string => v !== null && v !== ""))].join("; ");
 }
@@ -324,6 +392,8 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
+        {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">
             <dt>Train</dt>
@@ -381,9 +451,8 @@ export function ImportReportDetails({
             ))}
             {report.unknownColors.map((color) => (
               <li key={`color-${color.code}`} data-kind="unknownColor">
-                Colour <code>{color.code}</code> ×{color.instances}: not in LDConfig, so these
-                instances are not drawn.
-                {studio ? " It is a Studio colour code and the file carries no RGB for it." : ""}
+                Colour <code>{ldrawColorText(color.code)}</code> ×{color.instances}
+                {unknownColorText(color.code, report.fileColors, studio)}
               </li>
             ))}
           </ul>
