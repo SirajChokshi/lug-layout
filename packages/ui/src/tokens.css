@@ -7,6 +7,7 @@
   --ref-gray-200: #d9d9d9;
   --ref-gray-300: #c6c6c6;
   --ref-gray-400: #a6a6a6;
+  --ref-gray-450: #878787;
   --ref-gray-500: #7d7d7d;
   --ref-gray-600: #5e5e5e;
   --ref-gray-800: #333333;
@@ -50,6 +51,7 @@
   --border-chrome: var(--ref-gray-200);
   --border-control: var(--ref-gray-300);
   --border-strong: var(--ref-gray-400);
+  --border-field: var(--ref-gray-450);
 
   --accent: var(--ref-blue-600);
   --accent-hover: var(--ref-blue-500);
@@ -122,8 +124,8 @@
   --control-height: 22px;
   --control-height-sm: 20px;
   --control-height-lg: 26px;
-  --target-size: 0px;
-  --target-min: auto;
+  --target-size: 24px;
+  --target-min: var(--target-size);
 
   --menubar-height: 28px;
   --toolstrip-height: 32px;
@@ -143,8 +145,6 @@
     --control-height: 28px;
     --control-height-sm: 24px;
     --control-height-lg: 32px;
-    --target-size: 24px;
-    --target-min: var(--target-size);
     --statusbar-height: 28px;
   }
 }

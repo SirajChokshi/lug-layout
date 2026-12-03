@@ -19,6 +19,10 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const MIN_TARGET_PX = 24;
 const TAP_PROBES = [0.25, 0.5, 0.75];
+const POINTERS = [
+  { name: "coarse", touch: true },
+  { name: "fine", touch: false },
+] as const;
 
 const VIEWPORTS = [
   { width: 1024, height: 768 },
@@ -105,48 +109,54 @@ async function smallTargetsAtEveryViewport(page: Page, scope: string): Promise<s
   return found;
 }
 
-test.use({ hasTouch: true });
+for (const pointer of POINTERS) {
+  test.describe(`a ${pointer.name} pointer`, () => {
+    test.use({ hasTouch: pointer.touch });
 
-test("on a coarse pointer every tap target a tap can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-  await editor.serveLdrawLibrary();
-  await editor.zoom(700);
-  await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
-  const ends = await editor.trackEnds();
-  const east = ends.find((end) => end.heading === EAST);
-  const west = ends.find((end) => end.heading === WEST);
-  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
-  expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
-  await editor.escape();
-  const middle = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-  if (!middle) throw new Error("the oval has no straight");
-  await editor.placeAt(RIGHT_SWITCH, middle);
-  await editor.escape();
-  const wagons = await editor.importModel(MY_WAGONS);
-  expect(wagons.status, wagons.text).toBe("placeable");
-  await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
-  await editor.escape();
-  expect(await editor.trainsOnRails()).toBe(1);
-  await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+    test(`on a ${pointer.name} pointer every target a press can reach is at least 24 px across in Build, Plan and Play, with a user's own train and a switch lever on a hand-drawn oval`, async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(
+        pointer.touch,
+      );
+      await editor.serveLdrawLibrary();
+      await editor.zoom(700);
+      await editor.choose(TRACK_ITEM);
+      await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+      const ends = await editor.trackEnds();
+      const east = ends.find((end) => end.heading === EAST);
+      const west = ends.find((end) => end.heading === WEST);
+      if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+      expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+      await editor.escape();
+      const middle = (await editor.trackRoutes())
+        .filter((route) => !isCurve(route))
+        .map(routeMiddle)
+        .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+      if (!middle) throw new Error("the oval has no straight");
+      await editor.placeAt(RIGHT_SWITCH, middle);
+      await editor.escape();
+      const wagons = await editor.importModel(MY_WAGONS);
+      expect(wagons.status, wagons.text).toBe("placeable");
+      await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
+      await editor.escape();
+      expect(await editor.trainsOnRails()).toBe(1);
+      await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
 
-  const small = await smallTargetsAtEveryViewport(page, "Build");
+      const small = await smallTargetsAtEveryViewport(page, "Build");
 
-  await chooseShellMode(page, "plan");
-  await page.locator('[data-action="new-plan"]').click();
-  await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
+      await chooseShellMode(page, "plan");
+      await page.locator('[data-action="new-plan"]').click();
+      await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+      small.push(...(await smallTargetsAtEveryViewport(page, "Plan")));
 
-  await chooseShellMode(page, "play");
-  await editor.startPlay();
-  await expect(page.locator(".switch-lever")).toHaveCount(1);
-  small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
+      await chooseShellMode(page, "play");
+      await editor.startPlay();
+      await expect(page.locator(".switch-lever")).toHaveCount(1);
+      small.push(...(await smallTargetsAtEveryViewport(page, "Play")));
 
-  expect(small).toEqual([]);
-});
+      expect(small).toEqual([]);
+    });
+  });
+}
