@@ -218,6 +218,7 @@ export class PaletteSearch implements IPaletteSearch {
     memory.subscribe(() => this.update());
     library.subscribe(() => this.update());
     omrSets.subscribe(() => this.update());
+    this.openTabSource();
     if (this.filters.current().query !== "") this.searchSources();
   }
 
@@ -235,9 +236,14 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   setTab(tab: PaletteTab): void {
+    this.change(this.filters.withTab(tab));
+    this.openTabSource();
+  }
+
+  private openTabSource(): void {
+    const { tab } = this.filters;
     if (tab === "parts") this.library.open();
     if (tab === "sets") this.omrSets.open();
-    this.change(this.filters.withTab(tab));
   }
 
   setSetFilter(filter: OmrSetFilter): void {

@@ -56,6 +56,7 @@ import {
   PLACEABLE_CATALOG,
 } from "../tokens.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import type { PaletteTab } from "./palette-index.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
@@ -361,6 +362,15 @@ class InMemoryFilterStore implements ILibraryFilterStore {
   save(filters: LibraryFilters): void {
     this.saved = filters;
   }
+}
+
+async function searchRestoredOn(tab: PaletteTab): Promise<IPaletteSearch> {
+  const store = new InMemoryFilterStore();
+  store.save(LibraryFilters.DEFAULT.withTab(tab));
+  const { container } = await startEditor((loading) =>
+    loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store),
+  );
+  return container.get(PALETTE_SEARCH);
 }
 
 function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
@@ -1070,6 +1080,13 @@ describe("parts library", () => {
       otherThemesOnAll: true,
     });
     expect(everySet.withoutModel).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
+    const sets = await searchRestoredOn("sets");
+    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    const parts = await searchRestoredOn("parts");
+    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
