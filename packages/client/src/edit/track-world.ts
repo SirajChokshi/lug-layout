@@ -38,11 +38,13 @@ import {
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   CONNECTOR_TABLES,
   LAYOUT_KERNEL_INSTALLER,
   PLACEABLE_CATALOG,
   RAIL_YARD,
+  TRACK_NETWORK,
 } from "../tokens.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
@@ -222,6 +224,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    @inject(TRACK_NETWORK) private readonly network: Pick<ITrackNetwork, "syncLaid">,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
@@ -247,6 +250,7 @@ export class TrackWorld implements ITrackWorld {
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
+    this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
       if (!lines) return;
@@ -321,6 +325,7 @@ export class TrackWorld implements ITrackWorld {
     let instances = 0;
     let studs = 0;
     const chunks = track.applyTrack(change);
+    this.syncLaidTrack();
     for (const key of chunks) {
       const chunk = track.chunkInstances(key);
       if (!chunk) {
@@ -332,6 +337,10 @@ export class TrackWorld implements ITrackWorld {
       studs += chunk.studs.count;
     }
     return { chunks: chunks.length, instances, studs };
+  }
+
+  private syncLaidTrack(): void {
+    this.network.syncLaid(this.track?.laidMembers() ?? []);
   }
 
   syncModelTrack(): boolean {
@@ -683,6 +692,7 @@ export class TrackWorld implements ITrackWorld {
     this.modelBands.clear();
     for (const key of this.track?.chunkKeys() ?? []) this.backend.deleteChunk(key);
     this.track = track;
+    this.syncLaidTrack();
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
     for (const key of track?.chunkKeys() ?? []) {
       const chunk = track?.chunkInstances(key);

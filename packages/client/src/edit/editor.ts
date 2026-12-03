@@ -3,6 +3,7 @@ import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   PART_BUNDLE_LOADER,
   type IPartBundleLoader,
@@ -145,6 +146,7 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
+  TRACK_NETWORK,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -1986,6 +1988,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -2218,7 +2221,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async installLayoutModule(): Promise<void> {
-    this.update({ engine: { layout: await this.layoutKernel.install() } });
+    const layout = await this.layoutKernel.install();
+    const kernel = this.layoutKernel.kernel;
+    if (kernel) this.trackNetwork.useKernel(kernel);
+    else this.trackNetwork.withoutKernel();
+    this.update({ engine: { layout } });
   }
 
   private async startFarTier(): Promise<void> {

@@ -109,6 +109,9 @@ import {
   type RunHeights,
   SYNCHRONOUS_CLEAR_CLOSURE,
   type ResumableClearClosure,
+  LAID_TRACK_OWNER,
+  NO_TRACK_INSTANCE,
+  type NetworkMember,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -1259,6 +1262,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   get pieceCount(): number {
     return this.layout.count;
+  }
+
+  laidMembers(): ReadonlyArray<NetworkMember> {
+    const layout = this.layout;
+    const members: NetworkMember[] = [];
+    for (let p = 0; p < layout.count; p++) {
+      const yPlates = layout.yPlates(p);
+      const connectors = layout.pieces[layout.piece(p)]?.connectors ?? [];
+      members.push({
+        owner: LAID_TRACK_OWNER,
+        piece: p,
+        instance: NO_TRACK_INSTANCE,
+        frame: layout.frame(p).id,
+        yPlates,
+        ownerFrame: POSE16_IDENTITY,
+        placement: layout.pose(p),
+        ends: connectors.map((pose, c) => ({
+          pose,
+          risePlates: layout.endYPlates(p, c) - yPlates,
+        })),
+      });
+    }
+    return members;
   }
 
   get trackGraph(): TrackGraph {

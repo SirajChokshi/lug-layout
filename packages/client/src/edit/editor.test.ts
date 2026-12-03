@@ -170,6 +170,7 @@ import {
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
 import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { PlaceableConnectorTables } from "../connect/connector-tables.ts";
@@ -12153,6 +12154,72 @@ it("lets a run start from or close onto the open end of a user's track model and
   );
   expect(crossing.lastBlock).toEqual({ kind: "track" });
 }, 120_000);
+
+describe.each([
+  ["without the layout module", NO_ENGINE_MODULES],
+  ["on the layout module's track network", null],
+])("laid track and a held model's own track in one track network, %s", (_, engine) => {
+  it("snaps a user's file of 9V straights beside a brick hut onto a laid run's open end exactly, joins it when placed, and offers no join turned off the end's heading", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const joined = groupOutcome(editor);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    const apart = groupOutcome(editor);
+    await chosen(editor, file);
+    const offered = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const placement = (await settledHover(editor, frame))?.placement;
+      return { pose: placement?.pose, accepted: placement?.accepted, joints: placement?.joints };
+    };
+
+    const nearby = [await offered(2 * STUD, STUD), await offered(-STUD, -2 * STUD)];
+    editor.click(0, 0, 0);
+    const placed = groupOutcome(editor);
+    editor.undo(0);
+    editor.rotate(0);
+    const turned = await offered(2 * STUD, STUD);
+
+    expect(editor.snapshot().engine.layout.state).toBe(engine ? "absent" : "loaded");
+    expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
+    const snapped = { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, accepted: true, joints: 1 };
+    expect(nearby).toEqual([snapped, snapped]);
+    expect({ ...placed, undo: null, undoDepth: 0 }).toEqual({
+      ...joined,
+      undo: null,
+      undoDepth: 0,
+    });
+    expect(turned).toMatchObject({ pose: { x: 2 * STUD, z: STUD }, joints: 0 });
+  }, 120_000);
+});
 
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;

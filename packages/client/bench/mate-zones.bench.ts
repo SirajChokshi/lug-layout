@@ -21,6 +21,7 @@ import {
   SnapShapes,
   SparseConnectorFinder,
   TrackEndFinder,
+  TrackNetwork,
   VolumeIndex,
   modelTechnic,
   type CellVolumes,
@@ -50,7 +51,7 @@ const mating = new SnapMating(shapes);
 const solver = new ConnectionSolver([
   new LatticeStudFinder(mating),
   new SparseConnectorFinder(mating),
-  new TrackEndFinder(),
+  new TrackEndFinder(new TrackNetwork()),
 ]);
 const boreEnd = shapes.intern(
   0,

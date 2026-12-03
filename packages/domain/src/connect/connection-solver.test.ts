@@ -54,6 +54,7 @@ import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { SparseConnectorFinder } from "./sparse-connector-finder.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
+import { TrackNetwork } from "../track/track-network.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -1950,7 +1951,7 @@ describe("ConnectionSolver with track ends", () => {
   });
 
   it("joins track ends exactly where their ℤ[ζ₁₆] poses meet, including off-lattice curve ends", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const curveExit = [0, 0, 0, 40, -40, 0, 0, 0];
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end(curveExit, 2)]),
@@ -1998,7 +1999,7 @@ describe("ConnectionSolver with track ends", () => {
       );
     const randomPose = (): LatticePose =>
       pose((next(7) - 3) * STUD_LDU, (next(7) - 3) * STUD_LDU, next(2), next(4) as QuarterTurn);
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const placed: TrackEnd[] = [];
     for (let m = 0; m < 40; m++) {
       const local = [randomEnd(), randomEnd()];
@@ -2155,7 +2156,7 @@ describe("ConnectionSolver mate partners", () => {
     const solver = new ConnectionSolver([
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
-      new TrackEndFinder(),
+      new TrackEndFinder(new TrackNetwork()),
     ]);
     const holes = single(edgeHoles());
     const elsewhere = 40 * STUD_LDU;
@@ -2239,7 +2240,7 @@ describe("ConnectionSolver mate partners", () => {
   });
 
   it("joins a held track piece to the placed piece whose end it meets, and not to another placed piece", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const laid = trackModel([{ ...end([10, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 }]);
     solver.insert(laid, pose(0, 0, 0), 28);
     solver.insert(laid, pose(0, 40 * STUD_LDU, 0), 29);
@@ -3070,7 +3071,7 @@ function solverOfThreeFamilies(): ConnectionSolver {
   return new ConnectionSolver([
     new LatticeStudFinder(mating),
     new SparseConnectorFinder(mating),
-    new TrackEndFinder(),
+    new TrackEndFinder(new TrackNetwork()),
   ]);
 }
 

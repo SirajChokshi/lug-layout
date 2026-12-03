@@ -1,0 +1,232 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import {
+  CandidatePoses,
+  KernelTrackNetwork,
+  LAID_TRACK_OWNER,
+  MateReport,
+  ModelConnectors,
+  NO_TRACK_INSTANCE,
+  TrackEndFinder,
+  TrackNetwork,
+  WORLD_TRACK_FRAME,
+  type LatticePose,
+  type NetworkMember,
+  type SnapMating,
+  type SnapWindow,
+  type TrackEnd,
+  type TrackNetworkIndex,
+} from "@brr/domain";
+import {
+  POSE16_IDENTITY,
+  STUD_LDU,
+  composePose16,
+  pose16,
+  posesJoin16,
+  zeta16,
+  type Pose16,
+} from "@brr/math";
+import type { TrackCatalog } from "@brr/schema/bundle";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { Container } from "inversify";
+import { readFile } from "node:fs/promises";
+import { beforeAll, describe, expect, it } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import { chainedPoses } from "../connect/track-instances.test-support.ts";
+import { SNAP_MATING } from "../tokens.ts";
+import { layoutKernelOf } from "./layout-kernel-instance.ts";
+
+const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const SEEDS = 40;
+const RUN_PARTS = ["ldraw:74746", "ldraw:74747", "ldraw:75541-f1", "ldraw:75542-f2", "ldraw:53401"];
+const NO_INSTANCES = { count: 0, partIndex: new Int32Array(0), matrices: new Float64Array(0) };
+
+class BundleDirectoryFetcher implements IAssetFetcher {
+  async bytes(path: string): Promise<ArrayBuffer> {
+    const buffer = await readFile(new URL(path, bundleRoot));
+    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  }
+
+  async text(path: string): Promise<string> {
+    return readFile(new URL(path, bundleRoot), "utf8");
+  }
+}
+
+class Seeded {
+  constructor(private state: number) {}
+
+  next(): number {
+    this.state = (Math.imul(this.state, 1664525) + 1013904223) >>> 0;
+    return this.state;
+  }
+
+  below(n: number): number {
+    return this.next() % n;
+  }
+
+  pick<T>(items: ReadonlyArray<T>): T {
+    const item = items[this.below(items.length)];
+    if (item === undefined) throw new Error("picked from an empty list");
+    return item;
+  }
+}
+
+let trackCatalog: TrackCatalog;
+let mating: SnapMating;
+
+beforeAll(async () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  trackCatalog = (await container.get(PART_BUNDLE_LOADER).load("standard", () => false))
+    .trackCatalog;
+  mating = container.get(SNAP_MATING);
+});
+
+function piece(partId: string): TrackCatalog["pieces"][number] {
+  const found = trackCatalog.pieces.find((candidate) => candidate.part === partId);
+  if (!found) throw new Error(`${partId} is not in the track catalog`);
+  return found;
+}
+
+function startPose(random: Seeded): Pose16 {
+  const position = [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
+  position[0] = BigInt(random.below(41) - 20);
+  position[4] = BigInt(random.below(41) - 20);
+  return pose16(zeta16(position), random.below(4) * 4);
+}
+
+function run(random: Seeded, length: number): Array<readonly [string, Pose16]> {
+  const parts = Array.from({ length }, () => random.pick(RUN_PARTS));
+  return chainedPoses({ parts: [], trackCatalog }, startPose(random), parts);
+}
+
+function laidMembers(random: Seeded, firstPiece: number): NetworkMember[] {
+  const yPlates = random.below(3) === 0 ? 1 : 0;
+  return run(random, 1 + random.below(6)).map(([partId, placement], k) => ({
+    owner: LAID_TRACK_OWNER,
+    piece: firstPiece + k,
+    instance: NO_TRACK_INSTANCE,
+    frame: WORLD_TRACK_FRAME.id,
+    yPlates,
+    ownerFrame: POSE16_IDENTITY,
+    placement,
+    ends: piece(partId).connectors.map((connector) => ({ pose: connector.pose, risePlates: 0 })),
+  }));
+}
+
+function modelOf(random: Seeded): ModelConnectors {
+  const ends: TrackEnd[] = [];
+  run(random, 1 + random.below(4)).forEach(([partId, placement], instance) => {
+    for (const connector of piece(partId).connectors) {
+      ends.push({
+        pose: composePose16(placement, connector.pose),
+        yPlates: 0,
+        instance,
+        frame: WORLD_TRACK_FRAME,
+      });
+    }
+  });
+  const open = ends.filter((end) => !ends.some((other) => posesJoin16(end.pose, other.pose)));
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, open);
+}
+
+function latticePose(random: Seeded): LatticePose {
+  const offGrid = random.below(8) === 0 ? 10 : 0;
+  return {
+    x: (random.below(81) - 40) * STUD_LDU + offGrid,
+    z: (random.below(81) - 40) * STUD_LDU,
+    yPlates: random.below(2),
+    rot: random.below(4),
+  };
+}
+
+interface Answers {
+  readonly proposals: ReadonlyArray<string>;
+  readonly counts: ReadonlyArray<number>;
+  readonly mates: ReadonlyArray<string>;
+  readonly joinsPart: ReadonlyArray<boolean>;
+  readonly openEnds: string;
+  readonly joins: number;
+  readonly members: number;
+}
+
+function answers(network: TrackNetworkIndex, seed: number): Answers {
+  const random = new Seeded(seed);
+  const finder = new TrackEndFinder(network);
+  let next = 0;
+  for (let r = 0; r < 4; r++) {
+    for (const member of laidMembers(random, next)) network.insert(member);
+    next += 8;
+  }
+  const placed: Array<readonly [ModelConnectors, LatticePose, number]> = [];
+  for (let owner = 0; owner < 6; owner++) {
+    const model = modelOf(random);
+    const pose = latticePose(random);
+    finder.insert(model, pose, owner);
+    placed.push([model, pose, owner]);
+  }
+  const removed = placed[random.below(placed.length)];
+  if (removed) finder.remove(removed[0], removed[1], removed[2]);
+  const proposals: string[] = [];
+  const counts: number[] = [];
+  const mates: string[] = [];
+  const joinsPart: boolean[] = [];
+  const out = new CandidatePoses();
+  const report = new MateReport();
+  for (let h = 0; h < 6; h++) {
+    const held = modelOf(random);
+    const window: SnapWindow = {
+      ...latticePose(random),
+      cells: 8 + random.below(40),
+      plates: 2,
+      turns: 4,
+    };
+    out.clear();
+    finder.propose(held, window, out);
+    for (let k = 0; k < out.count; k++) {
+      proposals.push(`${out.x[k]},${out.z[k]},${out.yPlates[k]},${out.rot[k]}`);
+      const pose = {
+        x: out.x[k] ?? 0,
+        z: out.z[k] ?? 0,
+        yPlates: out.yPlates[k] ?? 0,
+        rot: out.rot[k] ?? 0,
+      };
+      counts.push(finder.count(held, pose));
+      report.clear();
+      finder.mates(held, pose, report);
+      for (let m = 0; m < report.count; m++) {
+        mates.push(
+          `${report.connector[m]}:${report.partner[m]}:${report.instance[m]}:${report.partnerInstance[m]}`,
+        );
+      }
+      joinsPart.push(
+        finder.joinsPart(held, pose, 0, report.partner[0] ?? -1, report.partnerInstance[0] ?? -1),
+      );
+    }
+    const elsewhere = latticePose(random);
+    counts.push(finder.count(held, elsewhere));
+  }
+  return {
+    proposals,
+    counts,
+    mates,
+    joinsPart,
+    openEnds: JSON.stringify(network.openEnds()),
+    joins: network.joins(),
+    members: network.memberCount,
+  };
+}
+
+describe("the track network in the layout module and its TypeScript twin", () => {
+  it("answer every held query, open end and join alike over seeded runs of real catalog track, laid and carried by models", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    let proposed = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const twin = answers(new TrackNetwork(), seed);
+      const rust = answers(new KernelTrackNetwork(kernel), seed);
+      expect(rust).toEqual(twin);
+      proposed += twin.proposals.length;
+    }
+    expect(proposed).toBeGreaterThan(SEEDS);
+  });
+});

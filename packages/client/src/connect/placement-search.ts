@@ -31,7 +31,8 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
+import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE, TRACK_NETWORK } from "../tokens.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { MateZones, copyBlocker, type OwnerOrder, type PlacedParts } from "./mate-zones.ts";
 import { placementBefore } from "./placement-order.ts";
@@ -506,7 +507,12 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
-  ) {}
+    @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
+  ) {
+    trackNetwork.onLaidChange(() => {
+      this.edits++;
+    });
+  }
 
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
 

@@ -110,12 +110,6 @@ struct Holder {
     next: u32,
 }
 
-#[derive(Debug, Clone)]
-struct MemberRow {
-    instance: u32,
-    slots: Box<[u32]>,
-}
-
 pub struct HeldTrack {
     ends: Box<[HeldEnd]>,
     turned: [Box<[Pose16]>; 4],
@@ -196,7 +190,7 @@ pub struct TrackNetwork {
     by_heading: [Vec<u32>; HEADINGS],
     holders: Vec<Holder>,
     free: u32,
-    members: FxHashMap<Member, MemberRow>,
+    members: FxHashMap<Member, Box<[u32]>>,
     owners: FxHashMap<u32, Vec<u32>>,
 }
 
@@ -230,13 +224,7 @@ impl TrackNetwork {
             self.slot_count[slot as usize] += 1;
             slots.push(slot);
         }
-        self.members.insert(
-            member,
-            MemberRow {
-                instance,
-                slots: slots.into(),
-            },
-        );
+        self.members.insert(member, slots.into());
         self.owners
             .entry(member.owner)
             .or_default()
@@ -245,11 +233,11 @@ impl TrackNetwork {
     }
 
     pub fn remove(&mut self, member: Member) -> Result<(), NetworkError> {
-        let row = self
+        let slots = self
             .members
             .remove(&member)
             .ok_or(NetworkError::UnknownMember(member))?;
-        for (end, &slot) in row.slots.iter().enumerate() {
+        for (end, &slot) in slots.iter().enumerate() {
             self.unlink(slot, member, u32::try_from(end).unwrap_or(NONE));
             self.slot_count[slot as usize] -= 1;
         }
@@ -271,8 +259,13 @@ impl TrackNetwork {
     }
 
     pub fn clear(&mut self) {
-        self.slot_count.fill(0);
-        self.slot_head.fill(NONE);
+        self.index.clear();
+        self.slot_key.clear();
+        self.slot_count.clear();
+        self.slot_head.clear();
+        for bucket in &mut self.by_heading {
+            bucket.clear();
+        }
         self.holders.clear();
         self.free = NONE;
         self.members.clear();
@@ -289,10 +282,10 @@ impl TrackNetwork {
 
     pub fn partners(&self, member: Member, end: u32, out: &mut Vec<EndRef>) {
         out.clear();
-        let Some(row) = self.members.get(&member) else {
+        let Some(slots) = self.members.get(&member) else {
             return;
         };
-        let Some(&slot) = row.slots.get(end as usize) else {
+        let Some(&slot) = slots.get(end as usize) else {
             return;
         };
         let facing = self.slot_key[slot as usize].facing();
@@ -309,10 +302,10 @@ impl TrackNetwork {
 
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
         out.clear();
-        let mut members: Vec<(&Member, &MemberRow)> = self.members.iter().collect();
+        let mut members: Vec<(&Member, &Box<[u32]>)> = self.members.iter().collect();
         members.sort_unstable_by_key(|(member, _)| **member);
-        for (member, row) in members {
-            for (end, &slot) in row.slots.iter().enumerate() {
+        for (member, slots) in members {
+            for (end, &slot) in slots.iter().enumerate() {
                 if self.is_open(slot) {
                     out.push(EndRef {
                         member: *member,
@@ -431,10 +424,6 @@ impl TrackNetwork {
             });
             found
         })
-    }
-
-    pub fn instance_of(&self, member: Member) -> Option<u32> {
-        self.members.get(&member).map(|row| row.instance)
     }
 
     fn joinable(&self, held: &HeldTrack, end: usize, pose: LatticePose) -> Option<u32> {

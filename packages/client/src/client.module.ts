@@ -69,6 +69,7 @@ import {
 } from "./engine/engine-modules.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -112,6 +113,7 @@ import {
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
   TRACK_END_FINDER,
+  TRACK_NETWORK,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
@@ -238,6 +240,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -252,7 +255,7 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(TRACK_END_FINDER)
-    .toDynamicValue(() => new TrackEndFinder())
+    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
     .inSingletonScope();
   bind(CONNECTION_SOLVER)
     .toDynamicValue(
