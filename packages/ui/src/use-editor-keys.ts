@@ -55,6 +55,19 @@ export function controlTakesKey(target: EventTarget | null, key: string): boolea
   return false;
 }
 
+export function focusedByPointer(target: EventTarget | null): EventTarget | null {
+  return target instanceof HTMLElement && !target.matches(":focus-visible") ? target : null;
+}
+
+export function spaceStopsTrain(
+  target: EventTarget | null,
+  key: string,
+  running: boolean,
+  pointerFocus: EventTarget | null,
+): boolean {
+  return running && key === " " && target === pointerFocus && controlTakesKey(target, key);
+}
+
 export function isTyping(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(target.type);
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
@@ -76,9 +89,20 @@ export function useEditorKeys(
 ): void {
   const { play, hotbar, onShellCommand, overlayOpen, closeOverlay } = handlers;
   useEffect(() => {
+    let pointerFocus: EventTarget | null = null;
+    const onFocusIn = (event: FocusEvent): void => {
+      pointerFocus = focusedByPointer(event.target);
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (controlTakesKey(event.target, event.key)) return;
+      const stopWins = spaceStopsTrain(
+        event.target,
+        event.key,
+        play.snapshot().status === "running",
+        pointerFocus,
+      );
+      if (stopWins) event.preventDefault();
+      else if (controlTakesKey(event.target, event.key)) return;
       const match = commandForKey(event, isTyping(event.target), (candidate) =>
         commandEnabled(candidate, editor.snapshot(), play.snapshot()),
       );
@@ -103,8 +127,12 @@ export function useEditorKeys(
       else if (isPlayCommand(match.id)) runPlayAction(editor, play, match.id);
       else runEditorAction(editor, camera, match.id, event.timeStamp);
     };
+    window.addEventListener("focusin", onFocusIn);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [editor, camera, play, hotbar, onShellCommand, overlayOpen, closeOverlay]);
   useAltHold(editor, play);
 }
