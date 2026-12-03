@@ -372,7 +372,7 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
-import type { NumberedName } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
 import {
   FillTool,
@@ -1301,6 +1301,7 @@ const NOTHING_DRAWN = "nothing in the file is drawn";
 
 interface StartedImport {
   readonly chosen: string | null;
+  readonly offered: boolean;
   readonly result: Promise<ImportedFileResult>;
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -2689,27 +2690,22 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const pending: Array<Promise<ImportedFileResult>> = [];
-    let chosen: string | null = null;
-    for (const file of files) {
-      const started = await this.importChosen(file);
-      if (started.chosen !== null) chosen = started.chosen;
-      pending.push(started.result);
-    }
-    const results = await Promise.all(pending);
+    const started: StartedImport[] = [];
+    for (const file of files) started.push(await this.importChosen(file));
+    const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
-    if (results.length > 0) {
+    const reported = Promise.all(started.map((start) => start.result)).then((results) => {
+      if (results.length === 0) return;
       this.outcomes.report(importAction(results), importOutcome(results, held), "document");
-    }
-    const offered = results.filter(({ kind }) => kind === "added" || kind === "already").length;
-    return { held, offered };
+    });
+    return { held, offered: started.filter((start) => start.offered).length, reported };
   }
 
   private async importChosen(file: ChosenFile): Promise<StartedImport> {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
-      return { chosen: null, result: Promise.resolve(result) };
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const added = await this.session.addModelFile(
       { name: file.name, bytes: await file.read() },
@@ -2717,20 +2713,24 @@ export class Editor implements IEditor, IEditedWorld {
     );
     if (added.kind === "refused") {
       const result = { kind: "refused", file: file.name, reason: added.reason } as const;
-      return { chosen: null, result: Promise.resolve(result) };
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
     if (chosen !== null) this.chooseItem(chosen);
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
-      return { chosen, result: Promise.resolve(result) };
+      return { chosen, offered: true, result: Promise.resolve(result) };
     }
+    const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
+    const listed = { kind: "added", file: file.name, item: added.item } as const;
+    const listedName = numbered === undefined ? null : numberedText(numbered);
     const notDrawn = added.notDrawn ?? Promise.resolve(null);
     return {
       chosen,
+      offered: true,
       result: notDrawn.then(
-        (summary) => ({ kind: "added", file: file.name, item: added.item, notDrawn: summary }),
-        () => ({ kind: "added", file: file.name, item: added.item, notDrawn: null }),
+        (summary) => ({ ...listed, listedAs: listedName, notDrawn: summary }),
+        () => ({ ...listed, listedAs: listedName, notDrawn: null }),
       ),
     };
   }

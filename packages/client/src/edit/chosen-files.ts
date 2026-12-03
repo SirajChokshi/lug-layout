@@ -8,6 +8,7 @@ export type ChosenFileKind = "model" | "world" | "other";
 export interface ImportedFiles {
   readonly held: string | null;
   readonly offered: number;
+  readonly reported: Promise<void>;
 }
 
 export const MODEL_FILE_ACCEPT = ".io,.ldr,.mpd";
