@@ -139,6 +139,7 @@ interface BundledModel {
     readonly phase: readonly [number, number];
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
     readonly framed?: true;
+    readonly baseStuds?: readonly [number, number];
   } | null;
   readonly cover: {
     readonly studs: number;
@@ -1760,6 +1761,7 @@ it(
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
+      baseStuds: bundled.lattice?.baseStuds ?? null,
     });
   },
   BAKE_TIMEOUT_MS,
@@ -1793,6 +1795,7 @@ it.each([0, 2])(
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
+      baseStuds: bundled.lattice?.baseStuds ?? null,
     });
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);

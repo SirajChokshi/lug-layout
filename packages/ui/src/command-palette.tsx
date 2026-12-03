@@ -5,6 +5,7 @@ import {
   isShellCommand,
   runEditorAction,
   runPlayAction,
+  sizeText,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
@@ -80,7 +81,9 @@ function ItemRow({ item, recent }: { readonly item: CatalogItemView; readonly re
       <span className="cmdk-result-text">
         <span className="cmdk-result-title">{displayName(item.label)}</span>
         <span className="cmdk-result-meta">
-          {KIND_LABELS[item.kind]} · {item.studsWide}×{item.studsDeep} studs · {parts}
+          {[KIND_LABELS[item.kind], sizeText(item.size, "short"), parts]
+            .filter((text) => text !== "")
+            .join(" · ")}
         </span>
       </span>
       <span className="cmdk-result-side">{recent && <span className="tag">Recent</span>}</span>

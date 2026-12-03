@@ -49,9 +49,12 @@ import {
   modelPlaceable,
   partOfItem,
   partPlaceable,
+  baseStudsOf,
+  placeableSize,
   type Placeable,
   type PlacementModel,
 } from "../edit/placeable.ts";
+import { NO_SIZE, type ItemSize, type StudPair } from "../edit/size-labels.ts";
 import type { ImportPartCredits } from "../credits/credits-view.ts";
 import {
   diagnosedPart,
@@ -97,6 +100,7 @@ export interface CatalogItemView {
   readonly parts: number;
   readonly studsWide: number;
   readonly studsDeep: number;
+  readonly size: ItemSize;
   readonly thumbnail: string | null;
   readonly aliases: ReadonlyArray<string>;
   readonly elements: ReadonlyArray<string>;
@@ -310,8 +314,21 @@ function footprintArea(part: PartShapeAsset): number {
   return (part.boundsMax[0] - part.boundsMin[0]) * (part.boundsMax[2] - part.boundsMin[2]);
 }
 
-function studsAcross(min: number, max: number): number {
-  return Math.round((max - min) / STUD_LDU);
+function entrySize({ lattice, cover }: BundleModelEntry): ItemSize {
+  if (lattice === null) return NO_SIZE;
+  const { min, max } = lattice.aabb;
+  return {
+    kind: "field",
+    studs: baseStudsOf(lattice.baseStuds ?? null, cover.cells?.footingStuds ?? null),
+    reachLdu: [max[0] - min[0], max[2] - min[2]],
+  };
+}
+
+export function baseOrReach(size: ItemSize): StudPair {
+  if (size.kind !== "field") return [0, 0];
+  return (
+    size.studs ?? [Math.round(size.reachLdu[0] / STUD_LDU), Math.round(size.reachLdu[1] / STUD_LDU)]
+  );
 }
 
 function catalogItem(
@@ -323,8 +340,8 @@ function catalogItem(
   const colored = placeable.kind === "baseplate" || placeable.kind === "road-plate";
   const produced = part?.producedColors;
   const ldrawNumber = placeable.group.replace(/^ldraw:/u, "");
-  const studsWide = Math.round((placeable.box.max[0] - placeable.box.min[0]) / STUD_LDU);
-  const studsDeep = Math.round((placeable.box.max[2] - placeable.box.min[2]) / STUD_LDU);
+  const size = placeableSize(placeable);
+  const [studsWide, studsDeep] = baseOrReach(size);
   return {
     id: placeable.id,
     label: placeable.label,
@@ -338,6 +355,7 @@ function catalogItem(
     parts: placeable.parts.count,
     studsWide,
     studsDeep,
+    size,
     thumbnail: thumbnails.get(placeable.id) ?? null,
     aliases: produced && produced.rebrickable !== ldrawNumber ? [produced.rebrickable] : [],
     elements:
@@ -374,7 +392,8 @@ function lazySlot(
 ): CatalogSlot {
   const id = `${entry.origin}:${entry.name}`;
   const label = modelLabel(entry);
-  const aabb = entry.lattice?.aabb;
+  const size = entrySize(entry);
+  const [studsWide, studsDeep] = baseOrReach(size);
   return {
     id,
     group: id,
@@ -388,8 +407,9 @@ function lazySlot(
       color: null,
       kind: "model",
       parts: entry.instances,
-      studsWide: aabb ? studsAcross(aabb.min[0], aabb.max[0]) : 0,
-      studsDeep: aabb ? studsAcross(aabb.min[2], aabb.max[2]) : 0,
+      studsWide,
+      studsDeep,
+      size,
       thumbnail: thumbnails.get(id) ?? null,
       aliases: [],
       elements: [],

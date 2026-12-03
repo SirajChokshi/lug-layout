@@ -1,7 +1,13 @@
+import { STUD_LDU } from "@brr/math";
+import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { EMPTY_HOTBAR, hotbarWith, hotbarWithPinToggled } from "./hotbar.ts";
 import { hotbarView } from "./hotbar-view.ts";
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
 
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 
@@ -23,6 +29,7 @@ function catalogItem(
     parts: 1,
     studsWide,
     studsDeep,
+    size: studField(studsWide, studsDeep),
     thumbnail: null,
     aliases: [],
     elements: [],
@@ -55,7 +62,7 @@ describe("hotbar view", () => {
         label: "Baseplate 32 x 32, Green",
         caption: "Baseplate 32 x 32, Green",
         captionNumber: null,
-        footprint: { studsWide: 32, studsDeep: 32, wideShare: 1, deepShare: 1 },
+        footprint: { studsWide: 32, studsDeep: 32, sizeLabel: "32×32", wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
         pinned: true,
         pinnable: true,
@@ -65,7 +72,13 @@ describe("hotbar view", () => {
         label: "Custom yard",
         caption: "Custom_yard",
         captionNumber: null,
-        footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
+        footprint: {
+          studsWide: 16,
+          studsDeep: 8,
+          sizeLabel: "16×8",
+          wideShare: 0.5,
+          deepShare: 0.25,
+        },
         color: null,
         pinned: false,
         pinnable: true,
@@ -75,7 +88,13 @@ describe("hotbar view", () => {
         label: "Custom yard (2)",
         caption: "Custom_yard",
         captionNumber: 2,
-        footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
+        footprint: {
+          studsWide: 16,
+          studsDeep: 8,
+          sizeLabel: "16×8",
+          wideShare: 0.5,
+          deepShare: 0.25,
+        },
         color: null,
         pinned: false,
         pinnable: true,

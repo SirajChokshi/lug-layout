@@ -1,9 +1,15 @@
+import { STUD_LDU } from "@brr/math";
+import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
 
 function baseplate(
   part: string,
@@ -25,6 +31,7 @@ function baseplate(
     parts: 1,
     studsWide: studs,
     studsDeep: studs,
+    size: studField(studs, studs),
     thumbnail: null,
     aliases: [],
     elements,
@@ -49,6 +56,7 @@ function roadPlate(part: string, title: string, studs: number, alias: string): C
     parts: 1,
     studsWide: studs,
     studsDeep: studs,
+    size: studField(studs, studs),
     thumbnail: null,
     aliases: [alias],
     elements: [],
@@ -77,6 +85,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
     parts: 1,
     studsWide: 32,
     studsDeep: 32,
+    size: studField(32, 32),
     thumbnail: null,
     aliases: ["44336pr0001"],
     elements: [],

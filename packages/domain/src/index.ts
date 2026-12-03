@@ -353,6 +353,8 @@ export {
 } from "./plan/track-issue-rows.ts";
 export {
   drawingKit,
+  pieceStraightStuds,
+  pieceTurnSteps,
   MAX_TURN_CURVES,
   type DrawingKit,
   type DrawingKitResult,

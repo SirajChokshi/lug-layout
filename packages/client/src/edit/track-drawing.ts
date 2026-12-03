@@ -187,6 +187,8 @@ import { pieceRelativePose } from "./group-transform.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { TableOverhang } from "./table-overhang.ts";
 import type { TrackBlock } from "./track-reasons.ts";
+import { trackPieceSize } from "./track-piece-size.ts";
+import type { ItemSize } from "./size-labels.ts";
 
 export type {
   ClosureState,
@@ -573,6 +575,7 @@ export interface LaidPieceView {
   readonly chunkKey: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly size: ItemSize;
 }
 
 const RAY_ORIGIN_X = 0;
@@ -3474,6 +3477,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       chunkKey: this.chunkOfPlaced(placed),
       box: partBox(placed),
       lever: this.pieceSet.lever(this.layout.piece(placement)),
+      size: trackPieceSize(placed.part),
     };
   }
 
