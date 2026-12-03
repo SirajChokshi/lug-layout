@@ -17,7 +17,8 @@ export type SimCommand =
   | { readonly kind: "rerail"; readonly train: number }
   | { readonly kind: "switch"; readonly switchIndex: number; readonly state: number }
   | { readonly kind: "reverse"; readonly train: number }
-  | { readonly kind: "goTo"; readonly train: number; readonly placement: number };
+  | { readonly kind: "goTo"; readonly train: number; readonly placement: number }
+  | { readonly kind: "openEnds"; readonly rule: OpenEndRule };
 
 export interface SimTrainLoad {
   readonly spec: TrainSpec;
@@ -67,6 +68,7 @@ export interface SimFrameLayout {
   readonly trainBlockedStart: number;
   readonly trainHeldStart: number;
   readonly switchHeldStart: number;
+  readonly trainEndAheadStart: number;
   readonly floats: number;
 }
 
@@ -89,6 +91,7 @@ export function simFrameLayout(vehicles: number, trains: number, switches: numbe
   const trainBlockedStart = bogiesOffTrackStart + vehicles;
   const trainHeldStart = trainBlockedStart + trains;
   const switchHeldStart = trainHeldStart + trains;
+  const trainEndAheadStart = switchHeldStart + switches;
   return {
     poseFloatsPerVehicle: POSE_FLOATS_PER_VEHICLE,
     vehicles,
@@ -113,7 +116,8 @@ export function simFrameLayout(vehicles: number, trains: number, switches: numbe
     trainBlockedStart,
     trainHeldStart,
     switchHeldStart,
-    floats: switchHeldStart + switches,
+    trainEndAheadStart,
+    floats: trainEndAheadStart + trains,
   };
 }
 
@@ -155,6 +159,7 @@ export class SimSession {
       out[layout.arrivalsStart + t] = keeper?.arrivals[t] ?? 0;
       out[layout.routeStateStart + t] = keeper ? ROUTE_STATE_CODES[keeper.routeState(t)] : 0;
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
+      out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
     }
     const separation = sim.separationCounters;
     out[layout.sharedPieceTicksIndex] = separation[0] ?? 0;
@@ -178,6 +183,9 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
       return simulation.goTo(command.train, command.placement);
     case "reverse":
       return simulation.reverse(command.train);
+    case "openEnds":
+      simulation.setOpenEnds(command.rule);
+      return true;
     default: {
       const unhandled: never = command;
       throw new Error(`unhandled sim command ${String(unhandled)}`);

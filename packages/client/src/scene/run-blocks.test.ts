@@ -157,8 +157,15 @@ function leadBogieXZ(target: SimSession): readonly [number, number] {
   return [poses[0] ?? 0, poses[1] ?? 0];
 }
 
-it("stops a reserved train short of an open end under the brake rule and runs it off under the derail rule once its leading axle leaves the rail", () => {
+function endAheadInFrame(target: SimSession): number {
+  const frame = new Float64Array(target.layout.floats);
+  target.writeFrame(frame);
+  return frame[target.layout.trainEndAheadStart] ?? Number.NaN;
+}
+
+it("stops a reserved train short of an open end under the brake rule, saying in the frame that the line ends ahead, runs it off once the rule turns to derail, and runs it off under the derail rule once its leading axle leaves the rail", () => {
   const stopped = session(OPEN_LINE, [[4, 100]], null, "brake");
+  const endAheadAtStart = endAheadInFrame(stopped);
   stopped.apply({ kind: "drive", train: 0, signedSpeedLduPerS: OPEN_LINE_SPEED_LDU_PER_S });
   run(stopped, 1);
   const stoppedSim = stopped.simulation;
@@ -169,6 +176,11 @@ it("stops a reserved train short of an open end under the brake rule and runs it
   expect(stoppedSim.trainOffset[0] ?? 0).toBeLessThan(
     stoppedSim.track.edgeLength[stoppedEdge] ?? 0,
   );
+  expect([endAheadAtStart, endAheadInFrame(stopped)]).toEqual([0, 1]);
+  expect(stopped.apply({ kind: "openEnds", rule: "derail" })).toBe(true);
+  run(stopped, 1);
+  expect(stoppedSim.derailed(0)).toBe(true);
+  expect(endAheadInFrame(stopped)).toBe(0);
 
   const derailing = session(OPEN_LINE, [[4, 100]], null, "derail");
   const sim = derailing.simulation;
