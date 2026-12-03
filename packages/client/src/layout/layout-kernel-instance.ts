@@ -75,6 +75,8 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_network_mates: take("brr_layout_network_mates"),
     brr_layout_network_joins_part: take("brr_layout_network_joins_part"),
     brr_layout_network_open_ends: take("brr_layout_network_open_ends"),
+    brr_layout_network_partner: take("brr_layout_network_partner"),
+    brr_layout_network_point: take("brr_layout_network_point"),
     brr_layout_network_joins: take("brr_layout_network_joins"),
     brr_layout_network_members: take("brr_layout_network_members"),
   };

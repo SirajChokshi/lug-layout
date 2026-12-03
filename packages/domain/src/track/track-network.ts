@@ -115,6 +115,8 @@ export interface TrackNetworkIndex {
   ): boolean;
   openEnds(): ReadonlyArray<NetworkEndRef>;
   joins(): number;
+  partner(owner: number, piece: number, end: number): NetworkEndRef | null;
+  pointHolders(owner: number, piece: number, end: number): ReadonlyArray<NetworkEndRef>;
 }
 
 export function headingOfTurn(rot: number): number {
@@ -325,7 +327,9 @@ export class TrackNetwork implements TrackNetworkIndex {
             STUD_LDU;
           const dx = x - window.x;
           const dz = z - window.z;
-          if (dx * dx + dz * dz > reachSquared || !this.slotOpen(slot, except)) continue;
+          if (dx * dx + dz * dz > reachSquared) continue;
+          this.copySlotKey(slot);
+          if (this.pointLive(except) !== 1) continue;
           out.add(x, z, (this.slotY[slot] ?? 0) - (this.heldEnds[e]?.yPlates ?? 0), rot);
         }
       }
@@ -397,14 +401,51 @@ export class TrackNetwork implements TrackNetworkIndex {
   joins(): number {
     let pairs = 0;
     for (let slot = 0; slot < this.slots; slot++) {
-      const here = this.slotCount[slot] ?? 0;
-      if (here === 0 || (this.slotHeading[slot] ?? 0) >= HALF_TURN_16) continue;
-      this.copySlotKey(slot);
-      this.key[HEADING_KEY] = (this.key[HEADING_KEY] ?? 0) + HALF_TURN_16;
-      const across = this.index.get(this.key);
-      if (across !== MISSING) pairs += here * (this.slotCount[across] ?? 0);
+      if ((this.slotHeading[slot] ?? 0) >= HALF_TURN_16) continue;
+      if (this.joined(slot, NO_EXCEPT)) pairs++;
     }
     return pairs;
+  }
+
+  partner(owner: number, piece: number, end: number): NetworkEndRef | null {
+    const slot = this.slotOf(owner, piece, end);
+    if (slot === NONE || !this.joined(slot, NO_EXCEPT)) return null;
+    this.copySlotKey(slot);
+    this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
+    const across = this.index.get(this.key);
+    const h = across === MISSING ? NONE : (this.slotHead[across] ?? NONE);
+    if (h === NONE) return null;
+    return {
+      owner: this.holderOwner[h] ?? 0,
+      piece: this.holderPiece[h] ?? 0,
+      end: this.holderEnd[h] ?? 0,
+    };
+  }
+
+  pointHolders(owner: number, piece: number, end: number): ReadonlyArray<NetworkEndRef> {
+    const slot = this.slotOf(owner, piece, end);
+    if (slot === NONE) return [];
+    const holders: NetworkEndRef[] = [];
+    this.copySlotKey(slot);
+    for (let heading = 0; heading < ZETA16_ORDER; heading++) {
+      this.key[HEADING_KEY] = heading;
+      const at = this.index.get(this.key);
+      if (at === MISSING) continue;
+      for (let h = this.slotHead[at] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
+        holders.push({
+          owner: this.holderOwner[h] ?? 0,
+          piece: this.holderPiece[h] ?? 0,
+          end: this.holderEnd[h] ?? 0,
+        });
+      }
+    }
+    return holders;
+  }
+
+  private slotOf(owner: number, piece: number, end: number): number {
+    const record = this.members.get(owner)?.get(piece);
+    if (record === undefined || end < 0 || end >= (this.memberSlots[record] ?? 0)) return NONE;
+    return this.memberSlots[record + MEMBER_HEADER + end] ?? NONE;
   }
 
   private joinable(e: number, pose: LatticePose, except: number): number {
@@ -412,16 +453,33 @@ export class TrackNetwork implements TrackNetworkIndex {
     const frame = latticeNetworkFrame(pose);
     if (!end || !frame) return NONE;
     this.writeKey(composePose16(frame, end.pose), end.yPlates + pose.yPlates, WORLD_NETWORK_FRAME);
-    if (this.liveAt(except) > 0) return NONE;
+    if (this.pointLive(except) !== 1) return NONE;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
     const across = this.index.get(this.key);
-    return across === MISSING || this.liveExcept(across, except) === 0 ? NONE : across;
+    return across === MISSING || this.liveExcept(across, except) !== 1 ? NONE : across;
+  }
+
+  private joined(slot: number, except: number): boolean {
+    if (this.liveExcept(slot, except) !== 1) return false;
+    this.copySlotKey(slot);
+    if (this.pointLive(except) !== 2) return false;
+    this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
+    return this.liveAt(except) === 1;
   }
 
   private slotOpen(slot: number, except: number): boolean {
-    this.copySlotKey(slot);
-    this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
-    return this.liveAt(except) === 0;
+    return !this.joined(slot, except);
+  }
+
+  private pointLive(except: number): number {
+    const heading = this.key[HEADING_KEY] ?? 0;
+    let live = 0;
+    for (let h = 0; h < ZETA16_ORDER; h++) {
+      this.key[HEADING_KEY] = h;
+      live += this.liveAt(except);
+    }
+    this.key[HEADING_KEY] = heading;
+    return live;
   }
 
   private liveAt(except: number): number {

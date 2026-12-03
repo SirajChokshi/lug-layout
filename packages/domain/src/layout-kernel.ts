@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 8;
+export const LAYOUT_PROTOCOL = 9;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -79,6 +79,8 @@ export interface LayoutExports {
   readonly brr_layout_network_mates: Call;
   readonly brr_layout_network_joins_part: Call;
   readonly brr_layout_network_open_ends: Call;
+  readonly brr_layout_network_partner: Call;
+  readonly brr_layout_network_point: Call;
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
 }
@@ -126,6 +128,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_mates",
   "brr_layout_network_joins_part",
   "brr_layout_network_open_ends",
+  "brr_layout_network_partner",
+  "brr_layout_network_point",
   "brr_layout_network_joins",
   "brr_layout_network_members",
 ];
@@ -683,6 +687,24 @@ export class LayoutKernel {
 
   networkOpenEnds(): Uint32Array {
     const count = this.exports.brr_layout_network_open_ends();
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_END_WORDS,
+    );
+  }
+
+  networkPartner(owner: number, piece: number, end: number): Uint32Array {
+    const count = this.exports.brr_layout_network_partner(owner, piece, end);
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_END_WORDS,
+    );
+  }
+
+  networkPoint(owner: number, piece: number, end: number): Uint32Array {
+    const count = this.exports.brr_layout_network_point(owner, piece, end);
     return new Uint32Array(
       this.exports.memory.buffer,
       this.exports.brr_layout_out() >>> 0,

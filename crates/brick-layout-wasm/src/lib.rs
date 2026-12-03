@@ -457,6 +457,18 @@ pub extern "C" fn brr_layout_network_open_ends() -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_network_partner(owner: u32, piece: u32, end: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_partner(owner, piece, end))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_point(owner: u32, piece: u32, end: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_point(owner, piece, end))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_network_joins() -> i32 {
     STATE.with_borrow(State::network_joins)
 }
