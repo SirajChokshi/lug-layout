@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod edges;
 pub mod element;
 pub mod envelope;
 pub mod guideway;

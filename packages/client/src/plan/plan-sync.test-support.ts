@@ -34,6 +34,7 @@ import {
   type PlanRegion,
   type PlanShape,
   type PlanState,
+  type TrainBlock,
   type PlacementFacts,
 } from "@brr/domain";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, lduFromMm, mmFromLdu } from "@brr/math";
@@ -218,6 +219,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}
@@ -240,6 +242,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
 type Evaluation = Pick<PlanSnapshot, "checks" | "sandboxPlacements">;
 
 interface DomainExtras {
+  readonly trainBlock: TrainBlock | null;
   readonly unsupported: boolean;
   readonly carriedTrackUnsupported: boolean;
   readonly shape: PlanShape | null;
@@ -262,11 +265,12 @@ function todaysEvaluate(
   plans: ReadonlyArray<PlanRegion>,
   placed: ReadonlyArray<PlacedForPlan>,
   extras: ReadonlyArray<DomainExtras>,
+  trainGap: string | null,
 ): Evaluation {
   try {
     const domain = placed.map((placement, i) => todaysToDomain(placement, extras[i]));
     return {
-      checks: plans.map((plan) => checkPlan(plan, domain)),
+      checks: plans.map((plan) => checkPlan(plan, domain, trainGap)),
       sandboxPlacements: domain
         .filter((placement) => regionOf(plans, placement.box) === null)
         .map((placement) => placement.key),
@@ -292,6 +296,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     box: { minX: box.minX, minZ: box.minZ, maxX: box.maxX, maxZ: box.maxZ },
     unsupported: extras?.unsupported ?? false,
     carriedTrackUnsupported: extras?.carriedTrackUnsupported ?? false,
+    ...(extras?.trainBlock ? { trainBlock: extras.trainBlock } : {}),
     shape: extras?.shape ?? null,
     anchor: extras?.anchor ?? { x: 0, z: 0 },
     ...(extras?.facts ? { facts: extras.facts } : {}),
@@ -313,6 +318,8 @@ class TodaysPlanService {
   private unsupportedTrack: ReadonlySet<number> = new Set();
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
+  private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
+  private trainGap: string | null = null;
   private state: PlanSnapshot = {
     plans: [],
     activePlanId: null,
@@ -543,12 +550,19 @@ class TodaysPlanService {
     this.commit({});
   }
 
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: string | null): void {
+    this.trainBlocks = new Map(models);
+    this.trainGap = gap;
+    this.commit({});
+  }
+
   private domainExtras(placements: ReadonlyArray<PlacedForPlan>): DomainExtras[] {
     const models = this.models;
     return placements.map((_, i) => {
       const model = models[i];
       if (model === undefined) {
         return {
+          trainBlock: null,
           unsupported: this.unsupportedTrack.has(i - models.length),
           carriedTrackUnsupported: false,
           shape: null,
@@ -557,6 +571,7 @@ class TodaysPlanService {
         };
       }
       return {
+        trainBlock: this.trainBlocks.get(model.id) ?? null,
         unsupported: this.unsupportedModels.has(model.id),
         carriedTrackUnsupported:
           !this.unsupportedModels.has(model.id) && this.unsupportedCarriers.has(model.id),
@@ -589,7 +604,12 @@ class TodaysPlanService {
     const next = { ...this.state, ...patch };
     this.state = {
       ...next,
-      ...todaysEvaluate(next.plans, next.placements, this.domainExtras(next.placements)),
+      ...todaysEvaluate(
+        next.plans,
+        next.placements,
+        this.domainExtras(next.placements),
+        this.trainGap,
+      ),
     };
     this.draw();
     for (const listener of this.listeners) listener();
@@ -1012,6 +1032,57 @@ export class Pair {
     const carriers = new Set<number>();
     for (const model of this.models) if (this.next() < 0.2) carriers.add(model.id);
     this.both((s) => s.setUnsupported(pieces, models, carriers));
+  }
+
+  private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
+  private trainGap: string | null = null;
+
+  setTrainClearance(blocks: ReadonlyMap<number, TrainBlock>, gap: string | null): void {
+    this.trainBlocks = blocks;
+    this.trainGap = gap;
+    this.both((s) => s.setTrainClearance(blocks, gap));
+  }
+
+  placeInPlan(): void {
+    const region = this.sut.plans()[0];
+    if (!region) return this.place();
+    const room = roomRect(region);
+    const x = Math.ceil(room.minX / STUD_LDU) * STUD_LDU + 2 * STUD_LDU;
+    const z = Math.ceil(room.minZ / STUD_LDU) * STUD_LDU + 2 * STUD_LDU;
+    this.place(
+      this.newModel({
+        minX: x,
+        minY: 0,
+        minZ: z,
+        maxX: x + 2 * STUD_LDU,
+        maxY: 24,
+        maxZ: z + 2 * STUD_LDU,
+      }),
+    );
+  }
+
+  blockUpcoming(): void {
+    const blocks = new Map(this.trainBlocks);
+    blocks.set(this.nextModel, { train: "my-log-train.ldr", piece: "a straight", proved: true });
+    this.setTrainClearance(blocks, this.trainGap);
+  }
+
+  trainClearanceEdit(): void {
+    const blocks = new Map<number, TrainBlock>();
+    for (const model of this.models) {
+      if (this.next() < 0.4) {
+        blocks.set(model.id, {
+          train: this.next() < 0.5 ? "10133-1 Locomotive" : "my-log-train.ldr",
+          piece: this.next() < 0.5 ? "a curve" : null,
+          proved: this.next() < 0.7,
+        });
+      }
+    }
+    if (this.next() < 0.2) {
+      blocks.set(this.nextModel, { train: "10133-1 Locomotive", piece: null, proved: true });
+    }
+    const gap = this.next() < 0.3 ? "the layout engine didn't load in this browser" : null;
+    this.setTrainClearance(blocks, gap);
   }
 
   load(): void {
@@ -1462,6 +1533,26 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       p.switchThrow(0);
       p.remove();
       p.load();
+    },
+  },
+  {
+    name: "put models in a train's way or leave them unproved, say clearance wasn't checked, then move, remove, reload and clear around them",
+    run: (p) => {
+      withPlan(p);
+      for (let k = 0; k < 4; k++) p.place();
+      p.trainClearanceEdit();
+      p.compare();
+      p.blockUpcoming();
+      p.placeInPlan();
+      p.compare();
+      p.rotate();
+      p.remove();
+      p.undo();
+      p.compare();
+      p.trainClearanceEdit();
+      p.load();
+      p.compare();
+      p.setTrainClearance(new Map(), null);
     },
   },
   {

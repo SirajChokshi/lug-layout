@@ -1512,9 +1512,14 @@ export function bomMappingIssues(rebrickable: number, brickLink: number, out: Pl
   });
 }
 
-export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlacement>): PlanCheck {
+export function checkPlan(
+  region: PlanRegion,
+  placements: ReadonlyArray<PlanPlacement>,
+  trainGap: string | null = null,
+): PlanCheck {
   const ctx = regionContext(region);
   const issues = [...ctx.footprintIssues];
+  if (trainGap !== null) issues.push(trainClearanceGapIssue(trainGap));
   const inside: PlanPlacement[] = [];
   let rebrickable = 0;
   let brickLink = 0;

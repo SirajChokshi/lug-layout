@@ -580,7 +580,7 @@ export class PlanEvaluation {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, block);
     }
-    for (const row of [...this.trainBlockRows]) {
+    for (const row of this.trainBlockRows) {
       if (rows.segment[row] === segment && !wanted.has(row)) this.rewriteTrainBlock(row, null);
     }
     for (const [row, block] of wanted) {

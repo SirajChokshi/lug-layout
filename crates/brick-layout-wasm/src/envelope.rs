@@ -24,7 +24,8 @@ const GUIDE_FLOATS: usize = 4;
 const BOGIE_FLOATS: usize = 5;
 const BOX_FLOATS: usize = 6;
 const GUIDE_BOGIE: u32 = 1;
-const QUAD_FLOATS: usize = 8;
+const SEGMENT_OUT_FLOATS: usize = 4;
+const EDGE_BIN_STEPS: f64 = 4.0;
 
 #[derive(Default)]
 pub struct Envelopes {
@@ -350,8 +351,8 @@ impl State {
             return BAD_ENVELOPE_STAGING;
         }
         self.envelopes.out_floats.clear();
-        envelope.outlines(step, &mut self.envelopes.out_floats);
-        (self.envelopes.out_floats.len() / QUAD_FLOATS) as i32
+        envelope.edges(step, step * EDGE_BIN_STEPS, &mut self.envelopes.out_floats);
+        (self.envelopes.out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
 
     pub fn out_floats(&mut self) -> usize {

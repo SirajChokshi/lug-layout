@@ -1674,6 +1674,9 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
   );
 }
 
+const ENVELOPE_STEP_LDU = 2;
+const ENVELOPE_LIFT_LDU = 4;
+
 interface ClearanceVerdict {
   readonly key: string;
   readonly verdict: TrainClearance;
@@ -2011,6 +2014,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly clearanceVerdicts = new Map<number, ClearanceVerdict>();
   private readonly clearancePose = new PosedPlaceable();
   private reportedClearance = -1;
+  private shownEnvelope = -1;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2523,7 +2527,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.refreshCrossings();
   }
 
-  private modelObstacleBoxes(placeable: Placeable, x: number, z: number, yPlates: number, rot: number): Float64Array {
+  private modelObstacleBoxes(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+  ): Float64Array {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
     const carried = this.trackWorld.carriedParts(placeable);
@@ -2585,10 +2595,11 @@ export class Editor implements IEditor, IEditedWorld {
         blocked.push({ model: model.placeable.label, train: block.train, proved: block.proved });
       }
     }
-    for (const id of [...this.clearanceVerdicts.keys()]) {
+    for (const id of this.clearanceVerdicts.keys()) {
       if (!seen.has(id)) this.clearanceVerdicts.delete(id);
     }
     this.reportedClearance = revision;
+    this.showEnvelope(revision);
     const gap = this.trainClearanceGap();
     this.plans.setTrainClearance(blocks, gap);
     this.update({
@@ -2599,6 +2610,16 @@ export class Editor implements IEditor, IEditedWorld {
         gap,
       },
     });
+  }
+
+  private showEnvelope(revision: number): void {
+    if (this.shownEnvelope === revision) return;
+    this.shownEnvelope = revision;
+    const rails = this.railYard.rails();
+    const segments = this.clearance.edges(ENVELOPE_STEP_LDU);
+    this.backend.setEnvelope(
+      rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null,
+    );
   }
 
   private reportClearance(): void {

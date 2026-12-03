@@ -551,7 +551,7 @@ export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export {
   ENVELOPE_BOX_FLOATS,
-  ENVELOPE_QUAD_FLOATS,
+  ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,

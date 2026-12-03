@@ -503,6 +503,7 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   private aimX = 0;
   private aimZ = 0;
@@ -10880,6 +10881,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   setNoteShapes(...args: Parameters<ISceneBackend["setNoteShapes"]>): void {
     this.three.setNoteShapes(...args);
   }
+  setEnvelope(...args: Parameters<ISceneBackend["setEnvelope"]>): void {
+    this.three.setEnvelope(...args);
+  }
   projectToNdc(...args: Parameters<ISceneBackend["projectToNdc"]>): void {
     this.three.projectToNdc(...args);
   }
@@ -14233,6 +14237,111 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
     raised: 1,
   });
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
+}, 180_000);
+
+function gantry(name: string): Uint8Array {
+  const column = [0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`);
+  const arm = "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat";
+  return new TextEncoder().encode(
+    [`0 ${name}`, `0 Name: ${name}`, "0 Author: A Builder", ...column, arm, ""].join("\n"),
+  );
+}
+
+async function clearanceEditor(layout: Uint8Array<ArrayBuffer> | null) {
+  const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    if (layout) {
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { bytes: layout }, compiler: null });
+    }
+  });
+  await vi.waitFor(
+    () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
+    { timeout: 60_000 },
+  );
+  const place = placer(started.editor, started.backend);
+  for (const x of [-32, 0, 32]) {
+    for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
+  }
+  return started;
+}
+
+it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, and leaves one standing well clear unlisted", async () => {
+  const { editor, backend, catalog, container } = await clearanceEditor(
+    await engineModuleBytes("layout"),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  const near = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await place(near, 8 * STUD, 9 * STUD);
+  const far = await importUserFile(editor, "my-far-gantry.ldr", gantry("my-far-gantry.ldr"));
+  await place(far, 8 * STUD, -24 * STUD);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(editor.snapshot().trainClearance.blocked).toHaveLength(1), {
+    timeout: 60_000,
+  });
+  const clearance = editor.snapshot().trainClearance;
+  const listed = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "trainClearance")
+    .map((issue) => [issue.severity, issue.message]);
+
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect(clearance).toMatchObject({ state: "ready", gap: null });
+  expect(clearance.trains).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(clearance.blocked).toEqual([
+    { model: "my-gantry.ldr", train: expect.stringContaining(TALLEST_TRAIN), proved: true },
+  ]);
+  expect(listed).toEqual([
+    [
+      "error",
+      expect.stringMatching(
+        /^my-gantry\.ldr .*is in the way of .*10014-1.*: the train sweeps into it as it runs past on a straight\.$/u,
+      ),
+    ],
+  ]);
+}, 180_000);
+
+it("says under Plan rules that trains weren't checked against the models when the layout engine isn't loaded", async () => {
+  const { editor, backend, catalog, container } = await clearanceEditor(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  const before = plans.issues(planId).filter((issue) => issue.rule === "trainClearance");
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(editor.snapshot().trainClearance.gap).not.toBeNull(), {
+    timeout: 60_000,
+  });
+
+  expect(before).toEqual([]);
+  expect(editor.snapshot().trainClearance.state).toBe("noEngine");
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.placements, issue.message]),
+  ).toEqual([
+    [
+      "warning",
+      [],
+      "Trains weren't checked against the models: the layout engine didn't load in this browser",
+    ],
+  ]);
 }, 180_000);
 
 const MY_PIER = `0 My viaduct pier

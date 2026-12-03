@@ -42,7 +42,7 @@ const SECTION_WORDS = 7;
 const GUIDE_FLOATS = 4;
 const BOGIE_FLOATS = 5;
 export const ENVELOPE_BOX_FLOATS = 6;
-export const ENVELOPE_QUAD_FLOATS = 8;
+export const ENVELOPE_SEGMENT_FLOATS = 4;
 const GUIDE_AXLE = 0;
 const GUIDE_BOGIE = 1;
 const WITNESS_WORDS = 3;
@@ -649,11 +649,16 @@ export class LayoutKernel {
     this.exports.brr_layout_closure_drop(handle);
   }
 
-  guidewayNew(guideway: KernelGuideway): { readonly handle: number; readonly refused: ReadonlyArray<number> } {
+  guidewayNew(guideway: KernelGuideway): {
+    readonly handle: number;
+    readonly refused: ReadonlyArray<number>;
+  } {
     const { routes, successorStart, successors } = guideway;
     let floatCount = 0;
     for (const route of routes) floatCount += ROUTE_FLOATS + route.segments.length * SEGMENT_FLOATS;
-    const words = new Uint32Array(routes.length * ROUTE_WORDS + successorStart.length + successors.length);
+    const words = new Uint32Array(
+      routes.length * ROUTE_WORDS + successorStart.length + successors.length,
+    );
     const floats = this.floatsView(floatCount);
     let w = 0;
     let f = 0;
@@ -689,7 +694,11 @@ export class LayoutKernel {
     const refusedCount = this.exports.brr_layout_guideway_refused(handle);
     if (refusedCount < 0) throw this.failure(refusedCount);
     const refused = Array.from(
-      new Uint32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, refusedCount),
+      new Uint32Array(
+        this.exports.memory.buffer,
+        this.exports.brr_layout_out() >>> 0,
+        refusedCount,
+      ),
     );
     return { handle, refused };
   }
@@ -780,13 +789,13 @@ export class LayoutKernel {
     }
   }
 
-  envelopeOutline(handle: number, stepLdu: number): Float64Array {
-    const quads = this.exports.brr_layout_envelope_outline(handle, stepLdu);
-    if (quads < 0) throw this.failure(quads);
+  envelopeEdges(handle: number, stepLdu: number): Float64Array {
+    const segments = this.exports.brr_layout_envelope_outline(handle, stepLdu);
+    if (segments < 0) throw this.failure(segments);
     return new Float64Array(
       this.exports.memory.buffer,
       this.exports.brr_layout_out_floats() >>> 0,
-      quads * ENVELOPE_QUAD_FLOATS,
+      segments * ENVELOPE_SEGMENT_FLOATS,
     ).slice();
   }
 

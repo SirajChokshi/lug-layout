@@ -42,6 +42,7 @@ class IssueBoxBackend implements ISceneBackend {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   setView(): void {}

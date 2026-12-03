@@ -194,10 +194,10 @@ export class ClearanceEnvelopes {
     return this.explain(built, built.kernel.envelopeCheck(built.envelope, boxes, CLEARANCE_BUDGET));
   }
 
-  outline(stepLdu: number): Float64Array {
+  edges(stepLdu: number): Float64Array {
     const built = this.current();
     if (!built || built.envelope === null) return new Float64Array(0);
-    return built.kernel.envelopeOutline(built.envelope, stepLdu);
+    return built.kernel.envelopeEdges(built.envelope, stepLdu);
   }
 
   dispose(): void {
@@ -250,7 +250,12 @@ export class ClearanceEnvelopes {
       return null;
     }
     const built = this.built;
-    if (built && built.kernel === kernel && built.rails === rails && sameTrains(built.trains, trains)) {
+    if (
+      built &&
+      built.kernel === kernel &&
+      built.rails === rails &&
+      sameTrains(built.trains, trains)
+    ) {
       return built;
     }
     this.release();
@@ -259,11 +264,7 @@ export class ClearanceEnvelopes {
     return this.built;
   }
 
-  private build(
-    kernel: LayoutKernel,
-    rails: RailTrack,
-    trains: ReadonlyArray<RailTrain>,
-  ): Built {
+  private build(kernel: LayoutKernel, rails: RailTrack, trains: ReadonlyArray<RailTrain>): Built {
     const { handle: guideway, refused } = kernel.guidewayNew(guidewayOf(rails));
     const solids = this.sources.solids();
     const sections: KernelTrainSection[] = [];

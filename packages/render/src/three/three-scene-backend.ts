@@ -66,6 +66,7 @@ import {
   type PartMeshUpdate,
   type PartPalette,
   type NoteShapes,
+  type EnvelopeShape,
   type PlanOverlay,
   type RebaseEvent,
   type SceneBackendConfig,
@@ -88,6 +89,7 @@ import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { GroundPlane } from "./ground-plane.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
+import { EnvelopeLines } from "./envelope-lines.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
   MATRIX4_FLOATS,
@@ -763,6 +765,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly projected = new Vector3();
   private readonly guides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
+  private readonly envelope = new EnvelopeLines();
   private detailedLevel: LevelGeometries = emptyLevel();
   private farLevel: LevelGeometries = emptyLevel();
   private paletteCounts: PaletteCounts | undefined;
@@ -860,7 +863,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.scene.add(this.ghostHit);
     this.scene.add(this.edgeMarkers.group);
     this.scene.add(this.trackEndArrows.group);
-    this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
+    this.scene.add(
+      this.guides.lines,
+      this.noteShapes.fills,
+      this.noteShapes.lines,
+      this.envelope.ribbons,
+    );
     this.scene.add(this.plan.root);
     this.resize(config.canvas.clientWidth, config.canvas.clientHeight);
     return {
@@ -1722,6 +1730,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
   }
 
+  setEnvelope(shape: EnvelopeShape | null): void {
+    this.changed = true;
+    this.envelope.set(shape);
+    this.envelope.place(this.renderOriginX, this.renderOriginZ);
+  }
+
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void {
     const point = this.projected
       .set(x - this.renderOriginX, y, z - this.renderOriginZ)
@@ -2292,6 +2306,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
+    this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
     if (this.rebases.length === REBASE_LOG_LIMIT) this.rebases.shift();
     this.rebaseCount++;
@@ -2546,6 +2561,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
+    this.envelope.show(flat);
     this.plan.root.visible = flat;
     if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
     this.showGhostBody(!flat || !this.plan.drawsHeld());

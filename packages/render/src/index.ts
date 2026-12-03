@@ -26,6 +26,7 @@ export type {
   NoteArea,
   NotePath,
   NoteShapes,
+  EnvelopeShape,
   PartMeshUpdate,
   PaletteLevel,
   PartPalette,

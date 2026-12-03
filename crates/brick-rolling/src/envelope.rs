@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::edges::{quad_points, Centreline, Sides};
 use crate::guideway::{reachable, runs_from, Guideway, Run};
 use crate::path::element_length;
 use crate::section::Section;
@@ -9,6 +10,7 @@ const CELL_LDU: f64 = 640.0;
 const TILES_PER_ELEMENT: u32 = 4;
 const REACH_MARGIN_LDU: f64 = 40.0;
 const REACH_FACTOR: f64 = 2.0;
+const JOIN_OVERLAP_BINS: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Witness {
@@ -50,6 +52,7 @@ struct Pair {
 pub struct Envelope {
     sections: Vec<Section>,
     origins: Vec<u32>,
+    routes: BTreeMap<u32, Centreline>,
     runs: Vec<Run>,
     pairs: Vec<Pair>,
     grid: BTreeMap<(i64, i64), Vec<u32>>,
@@ -113,6 +116,13 @@ impl Envelope {
                 }
             }
         }
+        let mut routes = BTreeMap::new();
+        for edge in runs_of_edge.keys() {
+            let route = (*edge as u32) >> 1;
+            routes
+                .entry(route)
+                .or_insert_with(|| Centreline::of(&guideway.edges()[edge & !1].elements));
+        }
         let mut grid: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
         for (index, pair) in pairs.iter().enumerate() {
             for key in cells(&pair.coarse) {
@@ -122,6 +132,7 @@ impl Envelope {
         Envelope {
             sections,
             origins,
+            routes,
             runs,
             pairs,
             grid,
@@ -224,23 +235,62 @@ impl Envelope {
         }
     }
 
-    pub fn outlines(&self, step_ldu: f64, out: &mut Vec<f64>) {
+    pub fn edges(&self, step_ldu: f64, bin_ldu: f64, out: &mut Vec<f64>) {
+        let mut sides: BTreeMap<u32, Sides> = BTreeMap::new();
+        let mut near = Vec::new();
         for pair in &self.pairs {
             let run = &self.runs[pair.run as usize];
             let sweep = Sweep::new(&run.window, &self.sections[pair.section as usize]);
             let elements = run.window.path.elements();
+            let centreline = Centreline::of(elements);
+            let mut edge_start = vec![0.0; elements.len()];
+            for index in 1..elements.len() {
+                edge_start[index] = if run.element_edge[index] == run.element_edge[index - 1] {
+                    edge_start[index - 1]
+                } else {
+                    centreline.piece_start(index)
+                };
+            }
             let rear = run.window.rear_end as usize;
             for (index, element) in elements.iter().take(rear).enumerate() {
                 let length = element_length(element);
                 let steps = ((length / step_ldu).ceil() as u32).max(1);
                 for k in 0..steps {
                     let s = index as f64 + f64::from(k) / f64::from(steps);
-                    if let Some(quads) = sweep.outline_at(s) {
-                        for quad in quads {
-                            out.extend_from_slice(&quad);
+                    for quad in sweep.outline_at(s).unwrap_or_default() {
+                        for [x, z] in quad_points(&quad) {
+                            centreline.near(
+                                x,
+                                z,
+                                bin_ldu * JOIN_OVERLAP_BINS,
+                                !run.window.open_end,
+                                &mut near,
+                            );
+                            for &(piece, along, across) in &near {
+                                let edge = run.element_edge[piece];
+                                let local = along - edge_start[piece];
+                                let route = edge >> 1;
+                                let Some(line) = self.routes.get(&route) else {
+                                    continue;
+                                };
+                                let (along, across) = if edge & 1 == 0 {
+                                    (local, across)
+                                } else {
+                                    (line.length() - local, -across)
+                                };
+                                sides
+                                    .entry(route)
+                                    .or_insert_with(|| Sides::new(bin_ldu))
+                                    .add(along, across);
+                            }
                         }
                     }
                 }
+            }
+        }
+        for (route, side) in &sides {
+            if let Some(line) = self.routes.get(route) {
+                side.segments(line, out);
             }
         }
     }
