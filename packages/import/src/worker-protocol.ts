@@ -4,6 +4,7 @@ import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type { LayoutPart } from "./layout-parts.ts";
+import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
@@ -48,6 +49,7 @@ export interface ImportWorkerRequest {
   readonly libraryBake?: LibraryBakeSource;
   readonly libraryConnectors?: LibraryConnectorsSource;
   readonly shadowLibrary?: ShadowLibrarySource;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: ImportInput;
 }
 
@@ -70,6 +72,7 @@ export interface StudioSourceRequest {
   readonly kind: "studioSource";
   readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly input: StudioFileInput;
 }
 
@@ -90,7 +93,16 @@ export type ImportWorkerResponse =
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "thumbnail"; readonly url: string }
-  | { readonly kind: "failed"; readonly message: string; readonly unansweredPart?: string };
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      readonly libraryFailure?: PartLibraryFailure;
+    };
+
+export interface PartLibraryFailure {
+  readonly kind: "unanswered" | "unserved";
+  readonly part: string;
+}
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";
