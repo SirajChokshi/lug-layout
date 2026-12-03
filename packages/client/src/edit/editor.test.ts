@@ -193,6 +193,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { joinsFeedback, lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -7331,6 +7332,69 @@ it("marks a held model's street side where its own ground-level walkway reaches 
   });
 }, 180_000);
 
+const MY_WALK_THROUGH_SHOP = moduleFile("my-walk-through-shop.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...SHOP_ROWS.flatMap((z) => [-300, 300].map((x) => `1 71 ${x} -8 ${z} ${ALONG_Z} 87079.dat`)),
+  ...[-120, 120].flatMap((x) => [
+    `1 0 ${x} -24 310 1 0 0 0 1 0 0 0 1 3700.dat`,
+    `1 0 ${x} -24 -310 1 0 0 0 1 0 0 0 1 3700.dat`,
+    `1 0 ${x} -14 320 ${ALONG_Z} 2780.dat`,
+  ]),
+]);
+const FACING_WINDOWS = 5;
+const FACING_WINDOW_MOVES = 4000;
+const FACING_WARM_MOVES = 4000;
+const HALF_TURN_ORBIT_PX = 628;
+
+it("keeps a held modular's street facing without allocating on pointer moves that leave its hover unchanged, and turns it when the model or the view turns: a user's shop against its twin with a walkway on both sides, which has no street side", async () => {
+  const { editor, backend, frame, container } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const twin = await importUserFile(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
+  const sides = () => editor.snapshot().hover?.streetFacing?.sides ?? null;
+  const unchangedMoves = () => {
+    for (let m = 0; m < FACING_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
+  };
+  const windowBytes = new Map<string, number[]>([
+    [shop, []],
+    [twin, []],
+  ]);
+  const facings = new Map<string, ReturnType<typeof sides>>();
+  for (let w = 0; w < FACING_WINDOWS; w++) {
+    for (const item of [twin, shop]) {
+      await chosen(editor, item);
+      await settledAt(editor, backend, frame, 4000, 4000);
+      for (let m = 0; m < FACING_WARM_MOVES; m++) editor.pointerMove(0, 0);
+      windowBytes.get(item)?.push(youngAllocatedBy(unchangedMoves).bytes);
+      facings.set(item, sides());
+    }
+  }
+  const median = (item: string) =>
+    (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(FACING_WINDOWS / 2)] ?? 0;
+  const bytesPerMoveApart = Math.abs(
+    Math.round((median(shop) - median(twin)) / FACING_WINDOW_MOVES),
+  );
+  editor.rotate(0, 1);
+  await settledAt(editor, backend, frame, 4000, 4000);
+  const turned = sides();
+  container.get(EDITOR_CAMERA).orbit(HALF_TURN_ORBIT_PX, 0);
+  editor.pointerMove(0, 0);
+  const orbited = sides();
+
+  expect({
+    bytesPerMoveApart,
+    shop: facings.get(shop),
+    twin: facings.get(twin),
+    turned,
+    orbited,
+  }).toEqual({
+    bytesPerMoveApart: 0,
+    shop: ["right"],
+    twin: null,
+    turned: ["far"],
+    orbited: ["near"],
+  });
+}, 240_000);
+
 it("turns a user's held module straight to the turn that takes a placed copy's pins on the first R, then a quarter turn a press through every facing at that spot, and offers the snap again at the next stud", async () => {
   const { editor, backend, frame } = await startConnectingEditor();
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
@@ -8776,6 +8840,54 @@ it("says how many of a held module's track ends join, from the same exact test l
       hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
     },
     ends: [2, 2],
+  });
+}, 120_000);
+
+const MY_MILS_REPEATED_STRAIGHT = "my-mils-repeated-straight.ldr";
+const EAST_STRAIGHT_LINE = /^1 16 160 -40 -160 .*74746\.dat\s*$/u;
+
+async function milsModuleRepeatingItsEastStraight(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const repeated = straight
+    .split("\n")
+    .flatMap((line) => (EAST_STRAIGHT_LINE.test(line) ? [line, line] : [line]))
+    .join("\n");
+  return importUserFile(editor, MY_MILS_REPEATED_STRAIGHT, new TextEncoder().encode(repeated));
+}
+
+it("leaves out of a held module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const repeated = await milsModuleRepeatingItsEastStraight(editor);
+  const place = placer(editor, backend);
+  await place(repeated, 0, 0);
+  const heldAt = async (x: number) => {
+    await chosen(editor, module);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+  const endsAtEastSeam = () =>
+    editor.dump().trackEnds.filter((end) => end.xLdu === MODULE_LDU / 2).length;
+
+  const east = await heldAt(MODULE_LDU);
+  const west = await heldAt(-MODULE_LDU);
+  const beforeLaying = endsAtEastSeam();
+  await place(module, MODULE_LDU, 0);
+
+  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()] }).toEqual({
+    east: {
+      at: [MODULE_LDU, 0],
+      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+    },
+    west: {
+      at: [-MODULE_LDU, 0],
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-repeated-straight\.ldr$/u,
+      ),
+    },
+    endsAtEastSeam: [2, 3],
   });
 }, 120_000);
 

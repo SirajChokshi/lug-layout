@@ -4,7 +4,8 @@ import {
   NO_SHAPE,
   axisDimension,
   axisSign,
-  trackEndsJoin,
+  endsAtPointJoin,
+  trackEndKey,
   type LatticePose,
   type MateReport,
   type SideConnectors,
@@ -188,6 +189,21 @@ function nearestMiss(
   return nearest;
 }
 
+function pointOf(end: TrackEnd): string {
+  return trackEndKey(end.pose, end.yPlates, end.frame.id);
+}
+
+function endsByPoint(ends: ReadonlyArray<OwnedEnd>): Map<string, OwnedEnd[]> {
+  const byPoint = new Map<string, OwnedEnd[]>();
+  for (const owned of ends) {
+    const point = pointOf(owned.end);
+    const there = byPoint.get(point);
+    if (there) there.push(owned);
+    else byPoint.set(point, [owned]);
+  }
+  return byPoint;
+}
+
 interface TrackSide {
   readonly openEnds: ReadonlyArray<OwnedEnd>;
   readonly carrier: (placement: number) => PlacedModelView | null;
@@ -215,6 +231,14 @@ function missOf(
   };
 }
 
+function loneEnds(side: TrackSide): TrackSide {
+  const openAt = endsByPoint(side.openEnds);
+  return {
+    openEnds: side.openEnds.filter((open) => openAt.get(pointOf(open.end))?.length === 1),
+    carrier: side.carrier,
+  };
+}
+
 interface TrackPass extends TrackSide {
   readonly ends: ReadonlyArray<TrackEnd>;
   readonly joinable: ReadonlyArray<OwnedEnd>;
@@ -225,18 +249,29 @@ function trackOf(
   faces: ReadonlyArray<SeamFace>,
 ): Pick<SeamView, "trackJoins" | "trackMisses"> {
   const across = pinnedTo(pass, faces);
+  const lone = loneEnds(pass);
+  const joinableAt = endsByPoint(pass.joinable);
+  const ownAt = new Map<string, number>();
+  for (const end of pass.ends) {
+    const point = pointOf(end);
+    ownAt.set(point, (ownAt.get(point) ?? 0) + 1);
+  }
   const joins = new Map<string, { partner: PlacedModelView | null; ends: number }>();
   const misses: SeamTrackMiss[] = [];
   for (const end of pass.ends) {
-    const joined = pass.joinable.find((other) => trackEndsJoin(end, other.end));
-    if (joined) {
+    const point = pointOf(end);
+    const there = joinableAt.get(point) ?? [];
+    const endsAtPoint = there.length + (ownAt.get(point) ?? 0);
+    const [joined] = there;
+    if (joined && endsAtPointJoin(endsAtPoint, end.pose, joined.end.pose)) {
       const partner = pass.carrier(joined.placement);
       const key = viewKey(partner);
       const known = joins.get(key);
       joins.set(key, { partner, ends: (known?.ends ?? 0) + 1 });
       continue;
     }
-    const miss = missOf(end, pass, across);
+    if (endsAtPoint > 1) continue;
+    const miss = missOf(end, lone, across);
     if (miss) misses.push(miss);
   }
   return { trackJoins: [...joins.values()], trackMisses: misses };
