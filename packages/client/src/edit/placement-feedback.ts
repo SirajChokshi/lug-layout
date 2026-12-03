@@ -261,14 +261,17 @@ interface MateWording {
   readonly female: boolean;
 }
 
+function heldNoun(kind: ConnectorKindView, partner: ConnectorNoun | null): ConnectorNoun {
+  return kind.gender === "female" && partner === STUD ? STUD_HOLDER : connectorNoun(kind);
+}
+
 function mateWording(mate: HoverMateCount): MateWording {
   const partner = sharedNoun(mate.partnerKinds);
-  const female = mate.kind.gender === "female";
   return {
-    held: female && partner === STUD ? STUD_HOLDER : connectorNoun(mate.kind),
+    held: heldNoun(mate.kind, partner),
     partner,
     models: modelNames(mate.partners),
-    female,
+    female: mate.kind.gender === "female",
   };
 }
 
@@ -348,11 +351,29 @@ function joined(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<HoverMateCo
   return mates.filter((mate) => mate.joints > 0);
 }
 
-function heldByText(group: ReadonlyArray<HoverMateCount>, wording: MateWording): string | null {
-  const pegs = wording.female ? wording.partner : wording.held;
-  const holes = wording.female ? wording.held : wording.partner;
-  if (pegs === STUD || wording.held === STUD_HOLDER || pegs === null) return null;
+function countedPegs(
+  held: ConnectorNoun,
+  partner: ConnectorNoun | null,
+  female: boolean,
+): ConnectorNoun | null {
+  const pegs = female ? partner : held;
+  const holes = female ? held : partner;
+  if (pegs === STUD || held === STUD_HOLDER || pegs === null) return null;
   if (holes === PIN_HOLE && pegs === PIN) return null;
+  return pegs;
+}
+
+export function countsSeats(
+  kind: ConnectorKindView,
+  partnerKinds: ReadonlyArray<ConnectorKindView>,
+): boolean {
+  const partner = sharedNoun(partnerKinds);
+  return countedPegs(heldNoun(kind, partner), partner, kind.gender === "female") !== null;
+}
+
+function heldByText(group: ReadonlyArray<HoverMateCount>, wording: MateWording): string | null {
+  const pegs = countedPegs(wording.held, wording.partner, wording.female);
+  if (pegs === null) return null;
   let engaged = 0;
   let seatable = 0;
   for (const mate of group) {

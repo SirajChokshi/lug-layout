@@ -217,9 +217,8 @@ import { effectivePlacementMode } from "./placement-mode.ts";
 import {
   blockRefusalText,
   liftWithheldText,
-  connectorsOfKind,
   mateCounts,
-  type SeatConnectors,
+  type SeatModels,
   refusalText,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
@@ -3743,15 +3742,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistHost(): AssistHost {
+    const placedView = (owner: number) => this.placedViewOf(owner);
+    const seats: SeatModels = { placed: (owner) => this.placedConnectorsOf(owner) };
     return {
       mateCounts: (report, held) =>
-        mateCounts(
-          report,
-          this.shapes,
-          this.studShapes,
-          (owner) => this.placedViewOf(owner),
-          this.seatConnectors(held),
-        ),
+        mateCounts(report, this.shapes, this.studShapes, placedView, held, seats),
       refusalHit: (overlap) => this.refusalHit(overlap),
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
@@ -4344,15 +4339,9 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private seatConnectors(held: ModelConnectors): SeatConnectors {
-    return {
-      held: (instance, shape, gender) => connectorsOfKind(held, instance, shape, gender),
-      placed: (owner, instance, shape, gender) => {
-        const model = this.searchModels.get(owner);
-        if (!model) return 0;
-        return connectorsOfKind(this.connectedOf(model.placeable).model, instance, shape, gender);
-      },
-    };
+  private placedConnectorsOf(owner: number): ModelConnectors | null {
+    const model = this.searchModels.get(owner);
+    return model ? this.connectedOf(model.placeable).model : null;
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {

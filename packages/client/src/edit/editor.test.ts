@@ -195,6 +195,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -18473,3 +18474,78 @@ it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip p
     ],
   });
 }, 180_000);
+
+const MY_SIXTEEN_BY_SIXTEEN_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat"];
+const MY_ONE_BY_ONE_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
+const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
+const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
+const TALLY_WINDOWS = 5;
+const TALLY_WINDOW_MOVES = 200;
+const TALLY_WARM_MOVES = 200;
+const TALLY_CELLS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [STUD, 0],
+];
+
+it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating for them on pointer moves that seat it afresh: each move allocates no more than one holding a user's own 1 x 1 plate on the same studs", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const big = await importUserFile(
+    editor,
+    "my-16x16-plate.ldr",
+    userRoadFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
+  );
+  const small = await importUserFile(
+    editor,
+    "my-1x1-plate.ldr",
+    userRoadFile("my-1x1-plate.ldr", MY_ONE_BY_ONE_PLATE),
+  );
+  expect((await settledPlacer(editor, backend)(BASEPLATE, 0, 0)).reason).toBeNull();
+  const seatAfresh = (moves: number) => {
+    for (let m = 0; m < moves; m++) {
+      const [x, z] = TALLY_CELLS[m % TALLY_CELLS.length] ?? [0, 0];
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+    }
+  };
+  const studsHeld = () => {
+    let studs = 0;
+    for (const mate of editor.snapshot().hover?.placement?.mates ?? []) studs += mate.connectors;
+    return studs;
+  };
+  const windowBytes = new Map<string, number[]>([
+    [small, []],
+    [big, []],
+  ]);
+  const held = new Map<string, number>();
+  for (let w = 0; w < TALLY_WINDOWS; w++) {
+    for (const item of [small, big]) {
+      await chosen(editor, item);
+      await settledAt(editor, backend, frame, 0, 0);
+      seatAfresh(TALLY_WARM_MOVES);
+      windowBytes.get(item)?.push(youngAllocatedBy(() => seatAfresh(TALLY_WINDOW_MOVES)).bytes);
+      held.set(item, studsHeld());
+    }
+  }
+  const median = (item: string) =>
+    (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(TALLY_WINDOWS / 2)] ?? 0;
+  const bytesPerMoveOverTheOneByOne = Math.max(
+    0,
+    Math.round((median(big) - median(small)) / TALLY_WINDOW_MOVES),
+  );
+
+  expect({ bytesPerMoveOverTheOneByOne, big: held.get(big), small: held.get(small) }).toEqual({
+    bytesPerMoveOverTheOneByOne: 0,
+    big: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
+    small: STUDS_UNDER_A_ONE_BY_ONE_PLATE,
+  });
+}, 240_000);
