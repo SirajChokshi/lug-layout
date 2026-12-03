@@ -244,6 +244,18 @@ impl Section {
             .any(|line| matches!(line, Line::Triangle { .. } | Line::Quad { .. }))
     }
 
+    fn draws_anything(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
+    }
+
     fn is_part(&self) -> bool {
         let declared = self
             .header
@@ -265,6 +277,13 @@ impl Section {
                 Line::Quad { .. } => (triangles, quads + 1),
                 _ => (triangles, quads),
             })
+    }
+}
+
+fn main_section(sections: &[Section]) -> usize {
+    match sections {
+        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
+        _ => 0,
     }
 }
 
@@ -359,7 +378,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             index: &index,
             names: &names,
         },
-        0,
+        main_section(&sections),
         &Affine::IDENTITY,
         Paint::INHERITED,
         None,
@@ -901,6 +920,25 @@ mod tests {
         let (colours, used) = colours_of(source);
         assert_eq!(colours, vec![501, 4, INHERIT_COLOR]);
         assert_eq!(used, vec![("window.ldr:Window_Tint".into(), 501, None, 1)]);
+    }
+
+    #[test]
+    fn an_mpd_with_lines_before_its_first_file_walks_that_file_as_the_main_model() {
+        let titled = "0 My signal cabin, with a title line first\n0 // exported by hand\n0 FILE cabin.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr\n0 FILE roof.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
+        let drawn_first = "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n0 FILE cabin.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let parts = |source: &str| -> Vec<(String, u32)> {
+            bake_model(source)
+                .unwrap_or_else(|e| panic!("bakes: {e}"))
+                .instances
+                .into_iter()
+                .map(|instance| (instance.part, instance.color))
+                .collect()
+        };
+        assert_eq!(
+            parts(titled),
+            vec![("3001.dat".into(), 4), ("3003.dat".into(), 4)]
+        );
+        assert_eq!(parts(drawn_first), vec![("3005.dat".into(), 1)]);
     }
 
     #[test]
