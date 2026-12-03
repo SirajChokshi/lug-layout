@@ -220,7 +220,7 @@ export function ldconfigColors(
   });
 }
 
-function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
+export function ldrawArchivePath(lock: CatalogLock, catalogRoot: string, pin: LdrawPin): string {
   const archive = lock[LDRAW_ARCHIVE_SOURCE];
   if (archive?.source.repo !== pin.repo || archive.source.commit !== pin.commit) {
     throw new Error(

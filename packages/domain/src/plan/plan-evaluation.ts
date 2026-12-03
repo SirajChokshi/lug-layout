@@ -23,6 +23,7 @@ import {
   CoverageScratch,
   bomMappingIssueCount,
   bomMappingIssues,
+  laidTrackSeamIssue,
   placementInside,
   placementIssueCount,
   placementIssues,
@@ -99,6 +100,7 @@ class RegionState {
   nextTrackInside = new Uint8Array(0);
   trackCount = 0;
   issueVersion = 0;
+  seamVersion = 0;
   roadJoined = 0;
   roadMismatched = 0;
   unmeasured = 0;
@@ -109,6 +111,10 @@ class RegionState {
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
+  private seamsAt = -1;
+  private readonly seamIssues: number[] = [];
+  private readonly seamRows: number[] = [];
+  readonly staleSeamRows = new Set<number>();
 
   constructor(ctx: PlanRegionContext, capacity: number) {
     this.ctx = ctx;
@@ -156,18 +162,53 @@ class RegionState {
     runOf: RunOf,
     connections: ConnectionCheck | null,
   ): ReadonlyArray<PlanIssue> {
-    if (this.cachedAt === this.issueVersion) return this.cached;
+    if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
+      return this.cached;
+    }
+    if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
+      return this.cached;
+    }
     const issues = [...this.ctx.footprintIssues];
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
+    this.staleSeamRows.clear();
+    this.seamIssues.length = 0;
+    this.seamRows.length = 0;
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
+      const before = issues.length;
       placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
+      if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
+      for (let k = before; k < issues.length; k++) {
+        if (issues[k]?.rule !== "trackSeam") continue;
+        this.seamIssues.push(k);
+        this.seamRows.push(row);
+      }
     }
     for (let i = 0; i < track.count; i++) {
       if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
     }
     this.cached = issues;
     this.cachedAt = this.issueVersion;
+    this.seamsAt = this.seamVersion;
     return issues;
+  }
+
+  private refreshSeams(rows: PlanRows, runOf: RunOf, connections: ConnectionCheck | null): boolean {
+    const issues = [...this.cached];
+    for (let k = 0; k < this.seamIssues.length; k++) {
+      const row = this.seamRows[k] ?? NO_ROW;
+      if (!this.staleSeamRows.has(row)) continue;
+      const outline = rows.outline[row] ?? null;
+      const at = this.seamIssues[k] ?? 0;
+      if (outline === null) return false;
+      const placement = placementOf(rows, row, runOf(row), connections);
+      const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
+      if (crossing === null) return false;
+      issues[at] = crossing;
+    }
+    this.cached = issues;
+    this.seamsAt = this.seamVersion;
+    this.staleSeamRows.clear();
+    return true;
   }
 }
 
@@ -338,7 +379,8 @@ export class PlanEvaluation {
   }
 
   issueVersion(region: number): number {
-    return this.state(region).issueVersion;
+    const state = this.state(region);
+    return state.issueVersion + state.seamVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
@@ -351,24 +393,27 @@ export class PlanEvaluation {
     if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
     const source = rows.source[row] ?? 0;
     if (source >= this.trackRunCount) return [outline];
-    this.runOutlines ??= this.outlinesByRun();
-    return this.runOutlines.get(this.trackRuns[source] ?? source) ?? [outline];
+    const run = this.trackRuns[source] ?? source;
+    const known = (this.runOutlines ??= new Map());
+    if (!known.has(run)) this.fillRunOutlines(known);
+    return known.get(run) ?? [outline];
   };
 
-  private outlinesByRun(): Map<number, TrackOutline[]> {
+  private fillRunOutlines(known: Map<number, TrackOutline[]>): void {
     const rows = this.rows;
-    const runs = new Map<number, TrackOutline[]>();
+    const fresh = new Map<number, TrackOutline[]>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       const outline = rows.outline[row] ?? null;
       const source = rows.source[row] ?? 0;
       if (rows.segment[row] !== TRACK_SEGMENT || outline === null) continue;
       if (source >= this.trackRunCount) continue;
       const run = this.trackRuns[source] ?? source;
-      const members = runs.get(run) ?? [];
+      if (known.has(run)) continue;
+      const members = fresh.get(run) ?? [];
       members.push(outline);
-      runs.set(run, members);
+      fresh.set(run, members);
     }
-    return runs;
+    for (const [run, members] of fresh) known.set(run, members);
   }
 
   trackIssueInRegions(issue: number): boolean {
@@ -419,7 +464,7 @@ export class PlanEvaluation {
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
     else if (delta.cleared) this.replaceTrackIssues(NO_TRACK_ISSUES);
-    this.runOutlines = null;
+    if (delta.cleared || delta.removalCount > 0 || delta.writeCount > 0) this.runOutlines = null;
     if (delta.trackRunsWritten) this.replaceTrackRuns(delta, delta.trackRuns, delta.trackRunCount);
     else if (delta.cleared) this.replaceTrackRuns(delta, NO_RUNS, 0);
     this.version++;
@@ -448,16 +493,20 @@ export class PlanEvaluation {
     if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
     this.trackRuns.set(next.subarray(0, nextCount));
     this.trackRunCount = nextCount;
+    const known = this.runOutlines;
+    if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);
     const rows = this.rows;
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
+      let stale = false;
       for (let row = state.flagged.first(); row !== NO_ROW; row = state.flagged.after(rows, row)) {
         const source = rows.source[row] ?? 0;
         if (rows.segment[row] !== TRACK_SEGMENT || source >= nextCount) continue;
         if (changed[this.trackRuns[source] ?? source] !== 1) continue;
-        state.issueVersion++;
-        break;
+        state.staleSeamRows.add(row);
+        stale = true;
       }
+      if (stale) state.seamVersion++;
     }
   }
 

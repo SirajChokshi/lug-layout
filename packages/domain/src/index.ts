@@ -191,12 +191,15 @@ export {
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
+  crossingOf,
   crossoverBlueprint,
   doubleOvalBlueprint,
   ovalBlueprint,
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
+  type Crossing,
+  type RouteEnds,
   type Turnout,
 } from "./track/track-blueprints.ts";
 export {
@@ -379,9 +382,21 @@ export {
   type ClosureResult,
   type SearchBudget,
 } from "./track/closure.ts";
-export type { ClosureSite, SupportSite } from "./track/clear-closure.ts";
+export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
-export { StrokePath } from "./track/stroke-path.ts";
+export {
+  PROJECTED_ARC,
+  PROJECTED_DISTANCE,
+  PROJECTED_TANGENT,
+  PROJECTION_FLOATS,
+  PROJECTION_QUERY_FLOATS,
+  QUERY_FROM_ARC,
+  QUERY_TANGENT_HALF_SPAN,
+  QUERY_TO_ARC,
+  QUERY_X,
+  QUERY_Z,
+  StrokePath,
+} from "./track/stroke-path.ts";
 export {
   StrokeRouter,
   type FollowedRun,
@@ -402,6 +417,7 @@ export {
   outlinesOverlap,
   placedOutline,
   placedOutlineInto,
+  poseLdu,
   rotateOutline,
   studlessTopBlocker,
   studlessTopOf,
@@ -421,8 +437,10 @@ export {
   DirtyShards,
   addShards,
   shardPoses,
+  withoutUnresolved,
   worldPlacements,
   type PlacementTarget,
+  type ResolvableShards,
   type ShardChange,
 } from "./world-shards.ts";
 export {
@@ -569,6 +587,15 @@ export {
 export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export {
+  LAYOUT_EXPORT_NAMES,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  type LayoutExportName,
+  type LayoutExports,
+  type LayoutPluginInfo,
+  type PluginLoad,
+} from "./layout-kernel.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
