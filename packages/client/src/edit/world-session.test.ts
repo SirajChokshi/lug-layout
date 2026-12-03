@@ -338,7 +338,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (this.failSaves) throw new Error("QuotaExceededError");
+    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -423,6 +423,14 @@ async function sessionWithFailingSaves() {
   return { session, edited, repository };
 }
 
+it("says in plain words when a save fails because the browser's storage for the site is full, which arrives with no message of its own", async () => {
+  const { session } = await sessionWithFailingSaves();
+
+  expect(session.view().fileError).toBe(
+    "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+  );
+});
+
 describe("unsaved edits after a failed save", () => {
   it.each([
     ["New", (session: IWorldSession) => session.newWorld("Other")],
@@ -436,7 +444,9 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain("has unsaved edits (saving failed: QuotaExceededError)");
+    expect(view.fileError).toContain(
+      "has unsaved edits (saving failed: this browser's storage for the site is full)",
+    );
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {
