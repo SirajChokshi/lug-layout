@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { ACCENT_SRGB } from "./design-tokens.ts";
+import { ACCENT_SRGB, CUE_HOVER_SRGB } from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
 const HEX_RADIX = 16;
@@ -19,11 +19,14 @@ function resolved(declarations: ReadonlyMap<string, string>, token: string): num
 }
 
 describe("the render side's design tokens", () => {
-  it("draws the accent in the colour tokens.css gives --accent", async () => {
+  it("draws the accent and the hover outline in the colours tokens.css gives --accent and --cue-hover", async () => {
     const css = await readFile(TOKENS_CSS, "utf8");
     const declarations = new Map(
       [...css.matchAll(DECLARATION)].map(([, name = "", value = ""]) => [name, value.trim()]),
     );
-    expect(ACCENT_SRGB).toBe(resolved(declarations, "--accent"));
+    expect([ACCENT_SRGB, CUE_HOVER_SRGB]).toEqual([
+      resolved(declarations, "--accent"),
+      resolved(declarations, "--cue-hover"),
+    ]);
   });
 });

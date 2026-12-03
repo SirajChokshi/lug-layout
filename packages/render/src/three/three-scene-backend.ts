@@ -83,6 +83,7 @@ import {
   type StudPrimitiveAsset,
 } from "@brr/catalog";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
+import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { startWebGpu } from "./webgpu-start.ts";
@@ -210,7 +211,6 @@ const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
 const SELECTION_COLOR = 0xff8c00;
-const HOVER_COLOR = 0x2f8fe8;
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
@@ -759,8 +759,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private hoverObjects: Anchored[] = [];
+  private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly hoverMaterial = new LineBasicNodeMaterial({
-    color: HOVER_COLOR,
+    color: CUE_HOVER_SRGB,
     depthTest: false,
   });
   private readonly selectionEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
@@ -1557,7 +1558,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       this.hoverGroup,
       this.hoverObjects,
       boxes,
-      this.selectionEdges,
+      this.hoverEdges,
       this.hoverMaterial,
       SELECTION_RENDER_ORDER,
     );
