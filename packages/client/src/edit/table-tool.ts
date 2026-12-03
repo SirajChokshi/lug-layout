@@ -323,23 +323,73 @@ function retracted(rect: LduRect, axis: Axis, side: GrowingSide, blocker: LduRec
   return pulled.maxZ > pulled.minZ ? pulled : null;
 }
 
+function overlapOn(a: LduRect, b: LduRect, axis: Axis): number {
+  const [aFrom, aTo] = spanOn(a, axis);
+  const [bFrom, bTo] = spanOn(b, axis);
+  return Math.max(0, Math.min(aTo, bTo) - Math.max(aFrom, bFrom));
+}
+
+function overlapArea(a: LduRect, b: LduRect): number {
+  return overlapOn(a, b, "x") * overlapOn(a, b, "z");
+}
+
+function heldBack(
+  rect: LduRect,
+  axis: Axis,
+  side: GrowingSide,
+  blocker: LduRect,
+  depth: number,
+): LduRect | null {
+  if (side === null || overlapOn(rect, blocker, axis) <= depth) return null;
+  if (axis === "x") {
+    const held =
+      side === "max"
+        ? { ...rect, maxX: Math.max(rect.minX, blocker.minX) + depth }
+        : { ...rect, minX: Math.min(rect.maxX, blocker.maxX) - depth };
+    return held.maxX > held.minX ? held : null;
+  }
+  const held =
+    side === "max"
+      ? { ...rect, maxZ: Math.max(rect.minZ, blocker.minZ) + depth }
+      : { ...rect, minZ: Math.min(rect.maxZ, blocker.maxZ) - depth };
+  return held.maxZ > held.minZ ? held : null;
+}
+
+function worsens(rect: LduRect, from: LduRect, blocker: LduRect): boolean {
+  return overlaps(from, blocker)
+    ? overlapArea(rect, blocker) > overlapArea(from, blocker)
+    : overlaps(rect, blocker);
+}
+
+function escapes(rect: LduRect, from: LduRect, growth: Growth, blocker: LduRect): LduRect[] {
+  if (!overlaps(from, blocker)) {
+    return [
+      retracted(rect, "x", growth.x, blocker),
+      retracted(rect, "z", growth.z, blocker),
+    ].filter((option): option is LduRect => option !== null);
+  }
+  const depthX = overlapOn(from, blocker, "x");
+  const depthZ = overlapOn(from, blocker, "z");
+  const heldX = heldBack(rect, "x", growth.x, blocker, depthX);
+  const heldZ = heldBack(rect, "z", growth.z, blocker, depthZ);
+  const heldBoth = heldBack(heldX ?? rect, "z", growth.z, blocker, depthZ) ?? heldX;
+  return [heldX, heldZ, heldBoth].filter(
+    (option): option is LduRect => option !== null && !worsens(option, from, blocker),
+  );
+}
+
 function stoppedFlush(
   from: LduRect,
   to: LduRect,
   growth: Growth,
   blockers: ReadonlyArray<Blocker>,
 ): Stopped {
-  const inTheWay = blockers.filter((blocker) => !overlaps(from, blocker.rect));
   let rect = to;
   let at: number | null = null;
   for (;;) {
-    const blocker = inTheWay.find((candidate) => overlaps(rect, candidate.rect));
+    const blocker = blockers.find((candidate) => worsens(rect, from, candidate.rect));
     if (!blocker) return { rect, at };
-    const pulled = [
-      retracted(rect, "x", growth.x, blocker.rect),
-      retracted(rect, "z", growth.z, blocker.rect),
-    ].filter((option): option is LduRect => option !== null);
-    const kept = pulled.reduce<LduRect | null>(
+    const kept = escapes(rect, from, growth, blocker.rect).reduce<LduRect | null>(
       (best, option) => (best === null || area(option) > area(best) ? option : best),
       null,
     );

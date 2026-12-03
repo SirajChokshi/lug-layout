@@ -228,6 +228,50 @@ it("at the corner two tables share, picks the table the pointer is inside and na
   });
 });
 
+it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(WIDE, DEEP));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const overlap = () => {
+    const [first, second] = surfaces();
+    if (!first || !second) throw new Error("two tables expected");
+    const width = Math.min(first.maxX, second.maxX) - Math.max(first.minX, second.minX);
+    const depth = Math.min(first.maxZ, second.maxZ) - Math.max(first.minZ, second.minZ);
+    return Math.max(0, width) * Math.max(0, depth);
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, overlap: overlap(), first: surfaces()[0] };
+  };
+  const STEP = 8 * STUD_LDU;
+
+  drag([1.5 * WIDE, 1.5 * DEEP], [1.5 * WIDE - STEP, 1.5 * DEEP - STEP]);
+  const movedInto = overlap();
+  const rightEdge = drag([WIDE - 1, DEEP / 4], [WIDE + 2 * STEP, DEEP / 4]);
+  const frontEdge = drag([WIDE / 4, DEEP - 1], [WIDE / 4, DEEP + 2 * STEP]);
+  const leftEdge = drag([1, DEEP / 4], [-2 * STEP, DEEP / 4]);
+
+  expect({ movedInto, rightEdge, frontEdge, leftEdge }).toEqual({
+    movedInto: STEP * STEP,
+    rightEdge: { stoppedAt: 2, overlap: STEP * STEP, first: table(0, 0) },
+    frontEdge: { stoppedAt: 2, overlap: STEP * STEP, first: table(0, 0) },
+    leftEdge: {
+      stoppedAt: null,
+      overlap: STEP * STEP,
+      first: { minX: -2 * STEP, minZ: 0, maxX: WIDE, maxZ: DEEP },
+    },
+  });
+});
+
 const PRESSES: ReadonlyArray<TablePress> = [
   "resize-x",
   "resize-z",
