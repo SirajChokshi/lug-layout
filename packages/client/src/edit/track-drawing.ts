@@ -1078,6 +1078,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1139,7 +1140,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     {
       trackCatalog: catalog,
       trackShapes,
-      trackBrushes,
+      trackBrushes = [],
     }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes">,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
@@ -1524,6 +1525,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   openEnds(): ReadonlyArray<TrackEndView> {
     this.openEndViews ??= this.openList.map((end) => endView(end.pose, end.frame, end.yPlates));
     return this.openEndViews;
+  }
+
+  openEndsJoining(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<number> {
+    const joined: number[] = [];
+    for (const end of ends) {
+      for (const index of this.openEndsAt(endKeyOf(end.pose, end.yPlates))) {
+        const open = this.ends[index];
+        if (open && posesJoin16(open, end.pose) && !joined.includes(index)) joined.push(index);
+      }
+    }
+    return joined.toSorted((a, b) => a - b);
+  }
+
+  laidEnds(): ReadonlyArray<TrackEnd> {
+    this.laidEndList ??= this.unjoinedLaidEnds();
+    return this.laidEndList;
+  }
+
+  private unjoinedLaidEnds(): ReadonlyArray<TrackEnd> {
+    const graph = this.graph;
+    const laid = this.layout.count;
+    const ends: TrackEnd[] = [];
+    for (let end = 0; end < graph.endCount; end++) {
+      const placement = graph.endPlacement[end] ?? laid;
+      if (placement >= laid) continue;
+      const partner = graph.endPartner[end] ?? NO_END;
+      if (partner !== NO_END && (graph.endPlacement[partner] ?? laid) < laid) continue;
+      ends.push({
+        pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
+        yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
+        frame: WORLD_TRACK_FRAME,
+      });
+    }
+    return ends;
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -3999,6 +4034,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
+    this.laidEndList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
@@ -4751,6 +4787,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private madeIn(part: KitPart, color: number): boolean {
+    if (this.brushList.length === 0) return this.colors.nameOfCode(color) !== null;
     return this.brushList.some(
       (brush) => brush.color === color && brush.pieces.includes(part.catalogIndex),
     );

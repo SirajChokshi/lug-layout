@@ -13,11 +13,13 @@ import {
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import {
   REBRICKABLE_EXPORT,
   producedColors,
   rebrickablePartNumber,
   verifiedText,
+  type ProducedColorInputs,
   type RebrickableExportFile,
 } from "./produced-colors.ts";
 import { SET_EXPORT, csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
@@ -62,7 +64,7 @@ export interface TrackBrushInputs {
   readonly inventoryPartsCsv: string;
   readonly elementsCsv: string;
   readonly colorsCsv: string;
-  readonly ldconfig: string;
+  readonly ldrawColors: ProducedColorInputs["ldrawColors"];
   readonly pieces: ReadonlyArray<BrushPiece>;
   readonly displayColors: ReadonlyMap<string, number>;
 }
@@ -193,7 +195,7 @@ export function deriveTrackBrushes(
       ...producedColors({
         elementsCsv: inputs.elementsCsv,
         colorsCsv: inputs.colorsCsv,
-        ldconfig: inputs.ldconfig,
+        ldrawColors: inputs.ldrawColors,
         parts: inputs.pieces.map((piece) => ({ id: piece.ldraw, datText: piece.datText })),
       }).parts,
     ].map(([id, entry]) => [id, entry.colors]),
@@ -339,7 +341,7 @@ export async function readTrackBrushInputs(
     inventoryPartsCsv: await verifiedText(rebrickableDirectory, INVENTORY_EXPORT.inventoryParts),
     elementsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.elements),
     colorsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.colors),
-    ldconfig: await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8"),
+    ldrawColors: ldconfigColors(await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8")),
     pieces: await Promise.all(
       pieces.map(async (piece) => ({
         ...piece,
