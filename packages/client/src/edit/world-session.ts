@@ -11,7 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -266,8 +266,8 @@ export type ModelFileOutcome =
   | { readonly kind: "refused"; readonly reason: string; readonly skips?: ImportSkips };
 
 export function modelImportFailure(error: unknown): string {
-  return error instanceof PartLibraryUnanswered
-    ? `the part library didn't answer for ${error.part}. Try again`
+  return error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved
+    ? `${error.message}. Try again`
     : `model import failed: ${errorText(error)}`;
 }
 
