@@ -20,13 +20,14 @@ function useElapsedSeconds(counting: boolean): number {
 }
 
 function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly notices: INotices }) {
-  const { id, tone } = notice;
+  const { id, tone, action } = notice;
   const elapsed = useElapsedSeconds(tone === "progress");
+  const offered = action !== undefined;
   useEffect(() => {
-    if (tone !== "note") return undefined;
+    if (tone !== "note" || offered) return undefined;
     const timer = window.setTimeout(() => notices.dismiss(id), NOTE_SHOWN_MS);
     return () => window.clearTimeout(timer);
-  }, [notices, id, tone]);
+  }, [notices, id, tone, offered]);
   return (
     <div
       className="toast"
@@ -37,9 +38,13 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
         {notice.text}
         {elapsed >= ELAPSED_SHOWN_AFTER_S && <span className="toast-elapsed"> {elapsed} s</span>}
       </p>
-      {notice.action && (
-        <button type="button" className="toast-action" onClick={() => notice.action?.run()}>
-          {notice.action.label}
+      {action && (
+        <button
+          type="button"
+          className="toast-action"
+          onClick={(event) => action.run(event.timeStamp)}
+        >
+          {action.label}
         </button>
       )}
       <button

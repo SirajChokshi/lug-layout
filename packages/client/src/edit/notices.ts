@@ -11,13 +11,15 @@ import type {
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
+import type { WorldOpeningView } from "./world-session.ts";
 import { numberedText } from "./numbered-name.ts";
+import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
 export interface NoticeAction {
   readonly label: string;
-  run(): void;
+  run(eventTimeMs: number): void;
 }
 
 export interface Notice {
@@ -27,7 +29,7 @@ export interface Notice {
   readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "outcome" | "catalog" | "frame";
+type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -68,6 +70,32 @@ function statusText(view: ModelImportView): string {
   }
 }
 
+const TRY_AGAIN = "Try again";
+
+type OutcomeOffer =
+  | { readonly kind: "replace"; readonly item: string; readonly replaces: ReplaceOfferView }
+  | { readonly kind: "retry-import" }
+  | { readonly kind: "retry-world" };
+
+function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
+  const { modelImport, importRetry, worldRetry } = snapshot;
+  if (worldRetry !== null && worldRetry.outcome === serial) return { kind: "retry-world" };
+  if (modelImport?.outcome?.serial !== serial) return null;
+  if (importRetry !== null) return { kind: "retry-import" };
+  const { item, replaces } = modelImport;
+  return replaces && item !== null ? { kind: "replace", item, replaces } : null;
+}
+
+function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind !== b.kind) return false;
+  return a.kind !== "replace" || (b.kind === "replace" && a.replaces === b.replaces);
+}
+
+function openingText({ file, model }: WorldOpeningView): string {
+  return model === null ? `Opening ${file}…` : `Opening ${file}: reading ${model}…`;
+}
+
 function settled(view: ModelImportView): boolean {
   return view.status !== "importing" && view.status !== "checking";
 }
@@ -93,8 +121,9 @@ export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferVie
 export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
   const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
   if (kept.length === 0) return done;
-  const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
-  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
+  const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const them = kept.length === 1 ? "it" : "them";
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. Replace stays offered for ${them}.`;
 }
 
 export function modelImportWarns(view: ModelImportView): boolean {
@@ -132,14 +161,16 @@ export class NoticeService implements INotices {
   private shown: ReadonlyArray<SourcedNotice> = [];
   private serial = 0;
   private modelImport: ModelImportView | null = null;
+  private opening: WorldOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
+  private outcomeOffer: OutcomeOffer | null = null;
 
   private readonly cancelImport: NoticeAction;
 
   constructor(
-    @inject(EDITOR) editor: IEditor,
+    @inject(EDITOR) private readonly editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
@@ -168,12 +199,60 @@ export class NoticeService implements INotices {
       return;
     }
     this.toldOutcome = latest.serial;
-    this.show("outcome", { tone: outcomeTone(latest), text: spokenText(latest.text) });
+    this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
+    this.show("outcome", {
+      tone: outcomeTone(latest),
+      text: spokenText(latest.text),
+      ...this.offeredAction(),
+    });
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
+  private offeredAction(): Pick<Notice, "action"> {
+    const offer = this.outcomeOffer;
+    if (offer === null) return {};
+    const { editor } = this;
+    switch (offer.kind) {
+      case "replace":
+        return {
+          action: {
+            label: replaceOfferText(offer.replaces),
+            run: (eventTimeMs) => editor.replacePlacedCopies(offer.item, eventTimeMs),
+          },
+        };
+      case "retry-import":
+        return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
+      case "retry-world":
+        return { action: { label: TRY_AGAIN, run: () => void editor.retryWorldImport() } };
+      default: {
+        const unhandled: never = offer;
+        throw new Error(`unhandled outcome offer ${JSON.stringify(unhandled)}`);
+      }
+    }
+  }
+
+  private refreshOffer(snapshot: EditorSnapshot): void {
+    const offer = outcomeOffer(snapshot, this.toldOutcome);
+    if (sameOffer(offer, this.outcomeOffer)) return;
+    this.outcomeOffer = offer;
+    const action = this.offeredAction();
+    this.shown = this.shown.map((notice) => {
+      if (notice.source !== "outcome") return notice;
+      const { action: _replaced, ...rest } = notice;
+      return { ...rest, ...action };
+    });
+  }
+
+  private notice(snapshot: EditorSnapshot): void {
+    const { modelImport, opening, catalogError, frameRefusal } = snapshot;
     const before = this.shown;
+    if (opening !== this.opening) {
+      this.opening = opening;
+      this.show(
+        "world-open",
+        opening === null ? null : { tone: "progress", text: openingText(opening) },
+      );
+    }
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
@@ -197,6 +276,7 @@ export class NoticeService implements INotices {
       this.frameRefusal = frameRefusal;
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
+    this.refreshOffer(snapshot);
     if (this.shown !== before) this.changed();
   }
 

@@ -13,6 +13,7 @@ export interface LibraryPlacementTarget {
 
 export interface LibraryPlacementRefusal extends LibraryPlacementTarget {
   readonly reason: string;
+  readonly transient: boolean;
 }
 
 export interface LibraryPlacementView {
@@ -35,6 +36,10 @@ export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: strin
   const { modelImport, fileError } = editor.snapshot();
   if (modelImport?.file === fileName && modelImport.reason !== null) return modelImport.reason;
   return fileError ?? UNREADABLE_REFUSAL;
+}
+
+export function importTransient(editor: Pick<IEditor, "snapshot">, fileName: string): boolean {
+  return editor.snapshot().importRetry?.includes(fileName) ?? false;
 }
 
 export function libraryPartFile(
@@ -84,10 +89,9 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
     const file = libraryPartFile(part, color);
     this.set({ pending: target, refused: null });
     const placed = await this.editor.importModelFile(file);
-    this.set({
-      pending: null,
-      refused: placed ? null : { ...target, reason: importRefusal(this.editor, file.name) },
-    });
+    const reason = importRefusal(this.editor, file.name);
+    const transient = importTransient(this.editor, file.name);
+    this.set({ pending: null, refused: placed ? null : { ...target, reason, transient } });
     return placed;
   }
 

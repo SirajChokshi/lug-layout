@@ -81,6 +81,7 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
+  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
@@ -118,6 +119,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
+export { replaceChoices } from "./edit/replace-choices.ts";
 export type { FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
@@ -125,6 +127,8 @@ export {
   type ModelFileInput,
   type SaveState,
   type WorldFileView,
+  type WorldOpeningView,
+  type WorldRetryView,
 } from "./edit/world-session.ts";
 export {
   chosenFileKind,

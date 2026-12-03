@@ -335,6 +335,13 @@
   overflow-wrap: anywhere;
 }
 
+.tool-replace {
+  max-width: 100%;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
 .tool-outcome:empty {
   position: absolute;
   padding: 0;

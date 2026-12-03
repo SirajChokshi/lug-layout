@@ -351,6 +351,7 @@ export function EditorApp({
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
       <ToolHud
+        editor={editor}
         snapshot={snapshot}
         play={playSnapshot}
         hotbar={hotbar}

@@ -144,7 +144,7 @@ function OmrSetRow({
       {!main && <ImportOwnFile editor={editor} disabled={readOnly} />}
       {refused && (
         <p className="palette-hint library-refused" data-omr-refused={refused.file}>
-          Not placeable: {refused.reason}
+          {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
         </p>
       )}
     </li>
