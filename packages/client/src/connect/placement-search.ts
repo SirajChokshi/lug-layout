@@ -430,6 +430,7 @@ class Flight implements PlacementWindow {
   keyCount = 0;
   nextKey = 0;
   readonly resting = new Candidate();
+  readonly loose = new Candidate();
   restLevels = new Uint8Array(0);
   levels = 0;
   restsAtCursor = false;
@@ -707,6 +708,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.prepareMemo(model, flight.keyCount);
     flight.nextKey = 0;
     flight.resting.reset();
+    flight.loose.reset();
     flight.coverAttempt = 0;
     flight.coverStage = COVER_HELD;
     flight.covering = false;
@@ -817,7 +819,9 @@ export class PlacementSearch implements IPlacementSearch {
         this.movingOrNull(),
         this.levelsFound,
       );
-      for (const y of this.levelsFound) {
+      const found = this.levelsFound;
+      for (let k = 0; k < found.length; k++) {
+        const y = found[k] ?? flight.yPlates;
         flight.restLevels[window.rot * levels + (y - flight.yPlates + flight.plates)] = 1;
       }
     }
@@ -958,28 +962,34 @@ export class PlacementSearch implements IPlacementSearch {
       const votes = dense + this.proposalAt(model, pose, slot);
       if (votes === 0 && !restLevel) continue;
       out.walked++;
-      if (!this.restsAt(model, volumes, pose, votes, flight.tableYPlates)) continue;
-      flight.resting.consider(key, reach, votes > 0 ? this.tieReport.jointCount : 0, votes);
+      if (votes > 0 && this.carriedAt(model, volumes, pose, flight.tableYPlates)) {
+        flight.resting.consider(key, reach, this.tieReport.jointCount, votes);
+      } else if (votes === 0 && !flight.loose.found && this.restsLooseAt(volumes, pose)) {
+        flight.loose.consider(key, reach, 0, 0);
+      }
     }
     return true;
   }
 
-  private restsAt(
+  private carriedAt(
     model: ModelConnectors,
     volumes: RestModel,
     pose: LatticePose,
-    votes: number,
     tableYPlates: number,
   ): boolean {
-    const carried = votes > 0 ? this.support(model, pose, tableYPlates) : HANGS;
+    const carried = this.support(model, pose, tableYPlates);
     if (carried !== HANGS) return carried === RESTS;
+    return this.restsLooseAt(volumes, pose);
+  }
+
+  private restsLooseAt(volumes: RestModel, pose: LatticePose): boolean {
     this.rests.rests(volumes, pose, this.movingOrNull(), this.rest);
     return this.rest.verdict === REST_RESTS;
   }
 
   private finishWalk(flight: Flight): void {
     const out = flight.out;
-    const chosen = flight.resting;
+    const chosen = flight.resting.found ? flight.resting : flight.loose;
     if (!chosen.found || !out) return;
     const pose = this.pose;
     this.decode(flight, chosen.key, pose);
