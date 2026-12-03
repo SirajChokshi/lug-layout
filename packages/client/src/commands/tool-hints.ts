@@ -621,7 +621,9 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const click = gesture("Click", clickText(feedback?.tone));
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
-  const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const turning =
+    (snapshot.hover?.turnOnR ?? false) &&
+    (feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false);
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,

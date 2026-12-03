@@ -3,14 +3,30 @@ import {
   SideConnectors,
   axisDimension,
   axisSign,
+  streetSides,
   type ModelConnectors,
   type SnapMating,
+  type StreetSide,
 } from "@brr/domain";
-import { SIDE_MARK_HOLE, SIDE_MARK_PIN, type GhostSideMarks } from "@brr/render";
+import {
+  SIDE_MARK_HOLE,
+  SIDE_MARK_PIN,
+  type GhostSideMarks,
+  type GhostStreetSide,
+} from "@brr/render";
 import type { Placeable } from "./placeable.ts";
 
 const X = 0;
 const Z = 2;
+
+const NO_CONNECTOR_MARKS = {
+  count: 0,
+  x: new Float64Array(0),
+  z: new Float64Array(0),
+  outwardX: new Int8Array(0),
+  outwardZ: new Int8Array(0),
+  kind: new Uint8Array(0),
+};
 
 function outwardX(axis: number): number {
   return axisDimension(axis) === X ? axisSign(axis) : 0;
@@ -35,7 +51,24 @@ function beyond(sides: SideConnectors, a: number, b: number): boolean {
   return ((along[a] ?? 0) - (along[b] ?? 0)) * out > 0;
 }
 
-function sideMarks(sides: SideConnectors): GhostSideMarks {
+function streetMark(street: StreetSide): GhostStreetSide {
+  const middle = (street.from + street.to) / 2;
+  const acrossX = street.outwardX !== 0;
+  return {
+    x: acrossX ? street.line : middle,
+    yLdu: street.topLdu,
+    z: acrossX ? middle : street.line,
+    outwardX: street.outwardX,
+    outwardZ: street.outwardZ,
+    halfLength: (street.to - street.from) / 2,
+  };
+}
+
+function sideMarks(
+  sides: SideConnectors | null,
+  streets: ReadonlyArray<StreetSide>,
+): GhostSideMarks {
+  if (sides === null) return { ...NO_CONNECTOR_MARKS, streets: streets.map(streetMark) };
   const site = new Int32Array(sides.count);
   const kind = new Uint8Array(sides.count);
   let count = 0;
@@ -58,6 +91,7 @@ function sideMarks(sides: SideConnectors): GhostSideMarks {
     outwardX: new Int8Array(count),
     outwardZ: new Int8Array(count),
     kind: kind.slice(0, count),
+    streets: streets.map(streetMark),
   };
   for (let s = 0; s < count; s++) {
     const k = site[s] ?? 0;
@@ -72,14 +106,18 @@ function sideMarks(sides: SideConnectors): GhostSideMarks {
 
 export class HeldSides {
   private readonly known = new WeakMap<Placeable, GhostSideMarks>();
+  private readonly streetsOnly = new WeakMap<Placeable, GhostSideMarks>();
 
   constructor(private readonly mating: SnapMating) {}
 
-  of(placeable: Placeable, model: ModelConnectors): GhostSideMarks {
-    const known = this.known.get(placeable);
+  of(placeable: Placeable, model: ModelConnectors | null): GhostSideMarks {
+    const cache = model === null ? this.streetsOnly : this.known;
+    const known = cache.get(placeable);
     if (known) return known;
-    const marks = sideMarks(SideConnectors.of(model, this.mating, placeable.cells));
-    this.known.set(placeable, marks);
+    const connectors =
+      model === null ? null : SideConnectors.of(model, this.mating, placeable.cells);
+    const marks = sideMarks(connectors, streetSides(placeable.road));
+    cache.set(placeable, marks);
     return marks;
   }
 }

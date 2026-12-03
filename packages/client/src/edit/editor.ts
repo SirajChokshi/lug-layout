@@ -66,6 +66,7 @@ import {
   type SnapMating,
   type SnapShapes,
   roadwayCells,
+  streetSides,
   PartTally,
   type PartSink,
   outlinesOverlap,
@@ -185,6 +186,7 @@ import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { sameFacing, streetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -550,6 +552,8 @@ export interface HoverView {
   readonly onRails: boolean;
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
+  readonly streetFacing: StreetFacing | null;
+  readonly turnOnR: boolean;
 }
 
 export interface PlaceableCoverView {
@@ -1778,6 +1782,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
+  private snapTurnTaken: { readonly item: string; readonly x: number; readonly z: number } | null =
+    null;
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
   private hoverX = 0;
@@ -4017,9 +4023,10 @@ export class Editor implements IEditor, IEditedWorld {
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
       null,
-      this.connectorTables.loaded(placeable)
-        ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
-        : null,
+      this.heldSides.of(
+        placeable,
+        this.connectorTables.loaded(placeable) ? this.connectedOf(placeable).model : null,
+      ),
     );
   }
 
@@ -4067,6 +4074,8 @@ export class Editor implements IEditor, IEditedWorld {
     const { placement } = this.assist;
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
+    const facing = onRails ? null : this.heldStreetFacing(placement?.pose.rot ?? this.placeRot);
+    const turnOnR = this.snapTurnOnR();
     const shown = this.state.hover;
     if (
       shown !== null &&
@@ -4078,7 +4087,9 @@ export class Editor implements IEditor, IEditedWorld {
       shown.onRails === onRails &&
       shown.couples?.end === couples?.end &&
       shown.couples?.train === couples?.train &&
-      shown.placement === placement
+      shown.placement === placement &&
+      sameFacing(shown.streetFacing, facing) &&
+      shown.turnOnR === turnOnR
     ) {
       return shown;
     }
@@ -4091,7 +4102,35 @@ export class Editor implements IEditor, IEditedWorld {
       onRails,
       couples,
       placement,
+      streetFacing: facing,
+      turnOnR,
     };
+  }
+
+  private heldStreetFacing(rot: number): StreetFacing | null {
+    const held = this.active;
+    if (held === null) return null;
+    const streets = streetSides(held.road);
+    if (streets.length === 0) return null;
+    return streetFacing(streets, rot, {
+      down: this.camera.groundDirection(0, 1),
+      right: this.camera.groundDirection(1, 0),
+      plan: this.camera.snapshot().mode === "plan",
+    });
+  }
+
+  private snapTurnTakenHere(): boolean {
+    const taken = this.snapTurnTaken;
+    return (
+      taken !== null &&
+      taken.item === this.active?.id &&
+      taken.x === nearestStud(this.hitX) &&
+      taken.z === nearestStud(this.hitZ)
+    );
+  }
+
+  private snapTurnOnR(): boolean {
+    return this.hovering && !this.snapTurnTakenHere() && this.assist.snapTurn !== null;
   }
 
   private roadReadout(): RoadSnapView | null {
@@ -5998,7 +6037,17 @@ export class Editor implements IEditor, IEditedWorld {
       const fill = this.fillTool;
       const drafting = fill?.drafting === true && !fill.cancelled;
       const turnedFrom = drafting ? this.ghostRot : this.placeRot;
-      const snapTurn = drafting || direction !== 1 || !this.hovering ? null : this.assist.snapTurn;
+      const snapTurn =
+        drafting || direction !== 1 || !this.snapTurnOnR() ? null : this.assist.snapTurn;
+      if (snapTurn !== null) {
+        this.snapTurnTaken = {
+          item: this.active.id,
+          x: nearestStud(this.hitX),
+          z: nearestStud(this.hitZ),
+        };
+      } else if (!this.snapTurnTakenHere()) {
+        this.snapTurnTaken = null;
+      }
       this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
       if (this.hovering) {
         this.hoverX = nearestStud(this.hitX);

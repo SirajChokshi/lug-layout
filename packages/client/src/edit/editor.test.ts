@@ -6934,6 +6934,96 @@ it("marks the held model's plan outline where its own exposed level connectors r
   });
 }, 120_000);
 
+const ALONG_Z = "0 0 1 0 1 0 -1 0 0";
+const SHOP_ROWS = [-280, -200, -120, -40, 40, 120, 200, 280];
+const MY_MODULAR_SHOP = moduleFile("my-modular-shop.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...SHOP_ROWS.map((z) => `1 71 300 -8 ${z} ${ALONG_Z} 87079.dat`),
+  ...SHOP_ROWS.flatMap((z) => [
+    `1 4 -300 -24 ${z} ${ALONG_Z} 3001.dat`,
+    `1 4 -300 -48 ${z} ${ALONG_Z} 3001.dat`,
+    `1 72 -300 -56 ${z} ${ALONG_Z} 87079.dat`,
+  ]),
+  ...[-120, 120].flatMap((x) => [
+    `1 0 ${x} -24 310 1 0 0 0 1 0 0 0 1 3700.dat`,
+    `1 0 ${x} -24 -310 1 0 0 0 1 0 0 0 1 3700.dat`,
+    `1 0 ${x} -14 320 ${ALONG_Z} 2780.dat`,
+  ]),
+]);
+
+it("marks a held model's street side where its own ground-level walkway reaches its outline, and says which way it faces as the model turns: three official modulars and a user's own shop with a tiled roof over its wall", async () => {
+  const { editor, backend, frame } = await startConnectingEditor(["10185-1", "10190-1", "10218-1"]);
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const held = async (item: string) => {
+    await chosen(editor, item);
+    const streets = backend.ghostSides?.streets ?? [];
+    await settledAt(editor, backend, frame, 4000, 4000);
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      outward: streets.map((street) => [street.outwardX, street.outwardZ]),
+      walkwayTop: streets.map((street) => street.yLdu),
+      facing: facing?.sides ?? [],
+    };
+  };
+  const turnedTo = async (item: string, rot: number) => {
+    await chosen(editor, item);
+    while (editor.snapshot().ghostRot !== rot) editor.rotate(0, 1);
+    await settledAt(editor, backend, frame, 4000, 4000);
+    return editor.snapshot().hover?.streetFacing?.sides ?? [];
+  };
+
+  expect({
+    grocer: await held("omr:10185-1"),
+    market: await held("omr:10190-1"),
+    petShop: await held("omr:10218-1"),
+    shop: await held(shop),
+    grocerAt270: await turnedTo("omr:10185-1", 3),
+    shopAt90: await turnedTo(shop, 1),
+  }).toEqual({
+    grocer: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    market: { outward: [[0, 1]], walkwayTop: [8], facing: ["near"] },
+    petShop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    shop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    grocerAt270: ["near"],
+    shopAt90: ["far"],
+  });
+}, 180_000);
+
+it("turns a user's held module straight to the turn that takes a placed copy's pins on the first R, then a quarter turn a press through every facing at that spot, and offers the snap again at the next stud", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(editor, backend)(pinned, 320, 320);
+  await chosen(editor, pinned);
+  editor.rotate(0, 1);
+  const read = async (x: number) => {
+    const hover = await settledAt(editor, backend, frame, x, 320);
+    const shown = editor.snapshot().hover;
+    return {
+      rot: editor.snapshot().ghostRot,
+      pose: hover.pose,
+      turnOnR: shown?.turnOnR ?? false,
+      turnLine: shown?.turnOnR ? (shown.placement?.turnRot ?? null) : null,
+    };
+  };
+  const pressed = async (x: number) => {
+    editor.rotate(0, 1);
+    return read(x);
+  };
+  const flushAim = 1020;
+  const turnedAway = await read(flushAim);
+  const presses = [];
+  for (let press = 0; press < 5; press++) presses.push(await pressed(flushAim));
+  editor.rotate(0, 1);
+  const nextStud = await read(flushAim - 20);
+
+  expect({ turnedAway, presses: presses.map((step) => step.rot), nextStud }).toEqual({
+    turnedAway: { rot: 1, pose: expect.any(Array), turnOnR: true, turnLine: 0 },
+    presses: [0, 1, 2, 3, 0],
+    nextStud: expect.objectContaining({ rot: 1, turnOnR: true, turnLine: 0 }),
+  });
+  expect(presses[0]?.pose).toEqual([960, 320]);
+}, 180_000);
+
 const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
@@ -8117,14 +8207,16 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    facing: "Street side faces right · ",
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    facing: "",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold }) => {
+  async ({ hold, facing }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -8152,8 +8244,8 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click replaces 2 plates" },
-      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click replaces 1 plate" },
+      beyondReach: { at: [100, 0], hint: `Magnetic · 0° · ${facing}Click replaces 2 plates` },
+      offACell: { at: [0, 0], hint: `Magnetic · 0° · ${facing}Click replaces 1 plate` },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,

@@ -63,7 +63,7 @@ export type AssistPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
 export type AssistSlice = "pointer" | "frame" | "commit";
 export type AssistFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
-type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
+type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints" | "turnRot">;
 
 const ASSIST_SLICE_MS = 6;
 const ASSIST_FRAME_BUDGET_MS = 14;
@@ -73,7 +73,7 @@ const NEXT_TURN = 1;
 const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
-const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0, turnRot: 0 };
 
 class HoverCell {
   private placeable: Placeable | null = null;
@@ -364,7 +364,11 @@ export class AssistSession {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates),
+      turnJoints: this.mates.jointCount,
+      turnRot: turned.rot,
+    };
   }
 
   private publish({ placeable, connected, mode }: AssistTarget, stage: HeldStage): void {

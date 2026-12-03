@@ -11,6 +11,7 @@ export type {
   GhostGlyphs,
   GhostSideMarks,
   GhostSprite,
+  GhostStreetSide,
   GhostTone,
   GhostVerdict,
   GraphicsApi,
