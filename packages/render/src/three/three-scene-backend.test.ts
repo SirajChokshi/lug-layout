@@ -5,6 +5,7 @@ import {
   type StudPrimitiveAsset,
 } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
+import { Session } from "node:inspector/promises";
 import {
   Box3,
   DirectionalLight,
@@ -1598,4 +1599,58 @@ it.each([
   viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
 
   expect(shadowed.backend.needsFrame()).toBe(false);
+});
+
+const ORBIT_STEPS = 400;
+const ORBIT_EYE = { x: -1_200, z: 900 };
+const ORBIT_TARGET = { x: 100.25, y: 0.5, z: -40.75 };
+const ORBITED_CHUNK_KEYS = [1, 2, 3];
+const WARM_UP_VIEWS = 300_000;
+const MEASURED_VIEWS = 100_000;
+const ALLOCATION_SAMPLING_BYTES = 1_024;
+const MOST_BYTES_PER_VIEW = 256;
+
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function bytesIn(node: AllocationNode): number {
+  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
+}
+
+function orbit(backend: ThreeSceneBackend, views: number): void {
+  for (let view = 0; view < views; view++) {
+    const step = view % ORBIT_STEPS;
+    backend.setView(
+      ORBIT_EYE.x + step,
+      VIEW_EYE_HEIGHT_LDU + (step >> 1),
+      ORBIT_EYE.z - 2 * step,
+      ORBIT_TARGET.x,
+      ORBIT_TARGET.y,
+      ORBIT_TARGET.z,
+    );
+  }
+}
+
+it("moves the camera over placed chunks allocating under 256 bytes a view once warm, sampled by V8's heap profiler", async () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend.setPalette(palette(PARTS));
+  for (const key of ORBITED_CHUNK_KEYS) backend.setChunk(key, MIXED);
+  orbit(backend, WARM_UP_VIEWS);
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+
+  orbit(backend, MEASURED_VIEWS);
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+
+  expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
 });
