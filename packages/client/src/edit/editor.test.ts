@@ -3274,7 +3274,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2): its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2) · lug-layout test: its height isn't a whole number of plates from brick-layout.ldr's.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -7218,12 +7218,50 @@ it("lists each different file a builder imports under one name as that name with
     notices: notices.notices().map((notice) => notice.text),
   }).toEqual({
     distinct: 3,
-    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
+    labels: [
+      MY_TRACK_MODULE,
+      `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`,
+      `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`,
+    ],
     notices: [
-      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
+      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}; the library already has a different ${MY_TRACK_MODULE}`,
     ],
   });
 }, 120_000);
+
+function clubModule(author: string | null, color: number): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      "0 module.mpd",
+      "0 Name: module.mpd",
+      ...(author === null ? [] : [`0 Author: ${author}`]),
+      `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${color} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      "",
+    ].join("\n"),
+  );
+}
+
+it("lists a file whose name the library already has with its author beside its number, in the library, the selection and the parts list, and with its number alone when it names no author", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const alice = await importUserFile(editor, "module.mpd", clubModule("Alice Example", 2));
+  const bob = await importUserFile(editor, "module.mpd", clubModule("Bob Example", 4));
+  const unsigned = await importUserFile(editor, "module.mpd", clubModule(null, 1));
+  await placer(editor, backend)(bob, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection?.members.map((member) => member.label);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    library: [alice, bob, unsigned].map((item) => listedLabel(editor, item)),
+    selected,
+    partsList: shoppingLines(bom.shopping?.asSets),
+  }).toEqual({
+    library: ["module.mpd", "module.mpd (2) · Bob Example", "module.mpd (3)"],
+    selected: ["module.mpd (2) · Bob Example"],
+    partsList: [["models", [["module.mpd (2) · Bob Example", 1, 2]]]],
+  });
+}, 240_000);
 
 it("keeps the number each file was listed with when it joined the library, after a reload that opens a world placing only the second file and a re-import of the first", async () => {
   const repository = new MemoryRepository();
@@ -7246,8 +7284,8 @@ it("keeps the number each file was listed with when it joined the library, after
     reloaded,
     reimported: [firstAgain, listedLabel(reopened.editor, firstAgain)],
   }).toEqual({
-    imported: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`],
-    reloaded: `${MY_TRACK_MODULE} (2)`,
+    imported: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`],
+    reloaded: `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`,
     reimported: [first, MY_TRACK_MODULE],
   });
 }, 240_000);
@@ -7716,9 +7754,11 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   });
 }, 120_000);
 
+const TEST_AUTHOR = "lug-layout tests";
+
 function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode(
-    [`0 ${name}`, `0 Name: ${name}`, "0 Author: lug-layout tests", ...lines, ""].join("\n"),
+    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${TEST_AUTHOR}`, ...lines, ""].join("\n"),
   );
 }
 
