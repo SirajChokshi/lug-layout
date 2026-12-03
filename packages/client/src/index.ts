@@ -432,6 +432,12 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
+export {
+  canvasKey,
+  type CanvasCue,
+  type CanvasKeyEntry,
+  type CanvasKeyGroup,
+} from "./commands/canvas-key.ts";
 export { trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
@@ -446,7 +452,12 @@ export {
   type ToolSpeech,
   type ToolTone,
 } from "./commands/tool-hints.ts";
-export type { CommandResult, ItemResult, PaletteResult } from "./commands/command-search.ts";
+export type {
+  CommandResult,
+  ItemResult,
+  PaletteResult,
+  PlacedResult,
+} from "./commands/command-search.ts";
 export type {
   CommandPaletteSnapshot,
   ICommandPaletteSearch,
@@ -463,6 +474,11 @@ export {
 export { FOOTPRINT_FLOATS } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
+export {
+  TwoFingerTouch,
+  type PointerPosition,
+  type TwoFingerCamera,
+} from "./camera/two-finger-touch.ts";
 export {
   PANEL_GAP_PX,
   safeInsets,

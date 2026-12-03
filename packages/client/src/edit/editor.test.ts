@@ -1800,10 +1800,9 @@ async function editorWithNotesLayer(extraNotes: ReadonlyArray<NoteRecordV2> = []
   if (!archive.ok) throw new Error(issueText(archive.issues));
   const { manifest, shards, credits, imports } = archive.value;
   const notes = noteShards(extraNotes);
-  const header = { ...worldHeader(manifest), layers: [...manifest.layers, NOTES_LAYER] };
   const reopened = await editor.importWorld(
     repository.packArchive({
-      manifest: worldManifest(header, manifest.shards, notes.map(noteShardEntry)),
+      manifest: worldManifest(worldHeader(manifest), manifest.shards, notes.map(noteShardEntry)),
       shards,
       notes,
       credits,
@@ -2265,24 +2264,30 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
-  it("refuses to draw a note in a world without a notes layer, saying why and changing nothing", async () => {
+  it("draws a note in a fresh world straight away, on the Notes layer every world has", async () => {
     const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
     const annotations = container.get(ANNOTATION_SERVICE);
     const depth = editor.snapshot().history.undoDepth;
     editor.setNoteTool("zone");
+    const offered = editor.snapshot().noteTool;
 
     noteDrag(editor, backend, [0, 0], [200, 200]);
 
     expect({
-      notes: annotations.notes(),
+      layers: offered?.layers,
+      layer: offered?.layer,
+      refusal: offered?.refusal,
+      notes: annotations.notes().map(({ note }) => [note.kind, note.layer]),
       steps: editor.snapshot().history.undoDepth - depth,
-      refusal: editor.snapshot().noteTool?.refusal,
       tone: toolHints(editor.snapshot()).tone,
     }).toEqual({
-      notes: [],
-      steps: 0,
-      refusal: "No notes layer",
-      tone: "warn",
+      layers: [NOTES_LAYER],
+      layer: NOTES_LAYER.id,
+      refusal: null,
+      notes: [["zone", NOTES_LAYER.id]],
+      steps: 1,
+      tone: "place",
     });
   }, 240_000);
 });
@@ -2329,7 +2334,7 @@ function itemsOnLayers(editor: IEditor): ReadonlyArray<string> {
 }
 
 describe("layers", () => {
-  it("draws a zone with the note tool on a notes layer made after the world opened, refuses once that layer is locked, and still refuses a note on a parts layer", async () => {
+  it("offers a notes layer made after the world opened beside the Notes layer, draws on the one chosen, falls back to an open one when it's locked, refuses once every notes layer is locked, and still refuses a note on a parts layer", async () => {
     const { editor, backend, container } = await startEditor();
     backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
     const layers = container.get(LAYER_SERVICE);
@@ -2337,10 +2342,13 @@ describe("layers", () => {
     const created = layers.create("Labels", "notes");
     if (!created.ok) throw new Error("the layer wasn't created");
     editor.setNoteTool("zone");
-    const offered = editor.snapshot().noteTool?.layer;
+    const offered = editor.snapshot().noteTool?.layers.map((layer) => layer.name);
+    container.get(NOTE_EDIT_SESSION).setLayer(created.value);
     noteDrag(editor, backend, [0, 0], [200, 200]);
     const drawn = annotations.notes().map(({ note }) => [note.kind, note.layer]);
     layers.setLocked(created.value, true);
+    const fallback = editor.snapshot().noteTool?.layer;
+    layers.setLocked(NOTES_LAYER.id, true);
     const lockedRefusal = editor.snapshot().noteTool?.refusal;
     noteDrag(editor, backend, [400, 0], [600, 200]);
     const label = (layer: number) =>
@@ -2358,12 +2366,14 @@ describe("layers", () => {
     expect({
       offered,
       drawn,
+      fallback,
       lockedRefusal,
       afterLocking: annotations.notes().length,
       onParts: label(BASE_LAYER_ID),
     }).toEqual({
-      offered: created.value,
+      offered: ["Notes", "Labels"],
       drawn: [["zone", created.value]],
+      fallback: NOTES_LAYER.id,
       lockedRefusal: "Notes layers hidden or locked",
       afterLocking: 1,
       onParts: false,
@@ -3757,7 +3767,7 @@ it("keeps an opened plan open, and says so, when its carried model files can't b
 
   expect(opened).toBe(true);
   expect(opening.editor.snapshot().fileError).toMatch(
-    /^the plan opened, but its model files couldn't be stored on this device \(QuotaExceededError\)/u,
+    /^the plan opened, but its model files couldn't be stored on this device \(this browser's storage for the site is full\)/u,
   );
   expect(posesOf(opening.editor)).toEqual(posesOf(saving.editor));
   expect(opening.editor.snapshot().history.undo).toBe("open-plan");
@@ -4569,7 +4579,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
 class FileRefusingRepository extends MemoryRepository {
   override async putImportedFile(): Promise<void> {
-    throw new Error("QuotaExceededError");
+    throw new DOMException("", "QuotaExceededError");
   }
 }
 
@@ -6456,6 +6466,169 @@ it("lays each piece added to an open end, and the join that closes the loop, as 
   expect(afterFirstEscape.mode).toBe("track");
   expect(afterFirstEscape.track?.extend).toBeNull();
   expect(editor.snapshot().mode).toBe("select");
+}, 120_000);
+
+function armedEnd(editor: IEditor) {
+  const track = editor.snapshot().track;
+  return track?.extend ? { continuing: track.extend.continuing } : null;
+}
+
+function lastLaidStuds(editor: IEditor) {
+  const record = editor.dump().laidTrack.at(-1);
+  return record ? zeta16ToStuds(zeta16(record.position.map(BigInt))) : null;
+}
+
+function farEnd(editor: IEditor, backend: AimedBackend): void {
+  backend.aim(0, 40 * STUD);
+  editor.pointerMove(0, 0);
+}
+
+it("keeps an armed end when the track tool is picked again or its system changes, and arms the open end nearest the pointer when none is armed, so W, A and D always have an end", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  farEnd(editor, backend);
+  const afterDrag = armedEnd(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const afterT = armedEnd(editor);
+  editor.chooseItem(PLASTIC_TRACK);
+  const afterSystem = armedEnd(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const letGo = armedEnd(editor);
+  const letGoHint = toolHints(editor.snapshot());
+  const laidBefore = editor.dump().laidTrack.length;
+  editor.extendTrack("straight", 0);
+  const armedByW = { end: armedEnd(editor), laid: editor.dump().laidTrack.length - laidBefore };
+  editor.extendTrack("straight", 0);
+  runEditorAction(editor, camera, "select-tool", 0);
+  runEditorAction(editor, camera, "select-tool", 0);
+  backend.aim(-16 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  farEnd(editor, backend);
+  const reentered = armedEnd(editor);
+  editor.extendTrack("left", 0);
+
+  expect([afterDrag, afterT, afterSystem]).toEqual([
+    { continuing: true },
+    { continuing: true },
+    { continuing: true },
+  ]);
+  expect(letGo).toBeNull();
+  expect(letGoHint).toMatchObject({
+    title: "Drawing track",
+    detail: "Click an open end, or press Q or W, to extend it",
+  });
+  expect(armedByW).toEqual({ end: { continuing: true }, laid: 0 });
+  expect(editor.dump().laidTrack).toHaveLength(laidBefore + 2);
+  expect(reentered).toEqual({ continuing: true });
+  expect(editor.dump().laidTrack.at(-1)).toMatchObject({ ref: NINE_VOLT_CURVE });
+  expect(lastLaidStuds(editor)?.x).toBeLessThanOrEqual(-16);
+}, 120_000);
+
+it("re-arms the end an undone piece grew from, and the far end of a redone one, so the next key lays on", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  farEnd(editor, backend);
+  editor.extendTrack("left", 0);
+  editor.extendTrack("left", 0);
+  const twoCurves = editor.dump().laidTrack.length;
+  editor.undo(0);
+  const afterUndo = armedEnd(editor);
+  editor.extendTrack("right", 0);
+  const relaid = editor.dump().laidTrack.at(-1);
+  editor.undo(0);
+  editor.redo(0);
+  const afterRedo = armedEnd(editor);
+  editor.extendTrack("straight", 0);
+
+  expect(afterUndo).toEqual({ continuing: true });
+  expect(relaid).toMatchObject({ ref: NINE_VOLT_CURVE });
+  expect(editor.dump().laidTrack).toHaveLength(twoCurves + 1);
+  expect(afterRedo).toEqual({ continuing: true });
+}, 120_000);
+
+it("steps the armed end through every open end with Q when no library piece is remembered", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  dragTrack(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  backend.aim(0, -40 * STUD);
+  editor.pointerMove(0, 0);
+  const visited = new Set<string>();
+  for (let press = 0; press < 4; press++) {
+    runEditorAction(editor, camera, "next-connector", 0);
+    editor.extendTrack(null, 0);
+    const last = lastLaidStuds(editor);
+    visited.add(`${Math.sign(last?.x ?? 0)},${last?.z ?? 0}`);
+    editor.undo(0);
+  }
+
+  expect(visited.size).toBe(4);
+}, 120_000);
+
+it.each([
+  {
+    gapStuds: 33,
+    detail: "end 33 studs ahead in line: 1 stud more than 2 straights, and a straight is 16 studs",
+  },
+  {
+    gapStuds: 7,
+    detail: "end 7 studs ahead in line: shorter than a straight: a straight is 16 studs",
+  },
+])(
+  "says how far an end in line ahead is off whole straights when it can't be joined, with a gap of $gapStuds studs",
+  async ({ gapStuds, detail }) => {
+    const { editor, backend } = await startEditor([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-16 * STUD, 0], [0, 0]);
+    dragTrack(editor, backend, [(gapStuds + 16) * STUD, 0], [(gapStuds + 1) * STUD, 0]);
+    editor.dropTrackEnd();
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+
+    expect(toolHints(editor.snapshot()).detail).toBe(detail);
+  },
+  120_000,
+);
+
+it("tells a builder whose switches stand side by side on a main that a siding's every next piece would cross the next switch, and to fan the next switch out of the siding instead", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  const first = holdAndClick(editor, backend, RIGHT_SWITCH, [-32 * STUD, 0]);
+  const second = holdAndClick(editor, backend, RIGHT_SWITCH, [0, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const sidings = editor
+    .dump()
+    .trackEnds.filter((open) => open.zLdu !== 0)
+    .toSorted((a, b) => a.xLdu - b.xLdu);
+  const [blocked] = sidings;
+  backend.aim(blocked?.xLdu ?? 0, blocked?.zLdu ?? 0);
+  editor.pointerMove(0, 0);
+  const hint = toolHints(editor.snapshot()).detail;
+
+  expect([first.refusedClicks, second.refusedClicks]).toEqual([0, 0]);
+  expect(sidings).toHaveLength(2);
+  expect(hint).toBe(
+    "every next piece would cross the track laid there: drop the next switch into this siding to fan out a yard ladder",
+  );
+}, 120_000);
+
+it("keeps the plain gap wording for an end that isn't in line ahead", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [0, 0]);
+  dragTrack(editor, backend, [33 * STUD, 3 * STUD], [49 * STUD, 3 * STUD]);
+  editor.dropTrackEnd();
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+
+  expect(toolHints(editor.snapshot()).detail).toMatch(/^end \d+ studs ahead: /u);
 }, 120_000);
 
 it("keeps the end pointed at while a choice is picked off the canvas, and lays the choice picked", async () => {
@@ -11245,6 +11418,7 @@ describe("selection groups", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          trackJoins: 0,
           placement: expect.objectContaining({
             pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
             accepted: true,
@@ -11889,7 +12063,7 @@ describe("selection groups with laid track", () => {
       poses: laid.poses,
     });
     expect({ rejoining, elsewhere }).toEqual({
-      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs`,
+      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs · joins 1 track end`,
       elsewhere: "by 0, 16 studs · opens 1 join",
     });
   }, 120_000);
@@ -11932,6 +12106,7 @@ describe("selection groups with laid track", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          trackJoins: 1,
           placement: null,
           leaves: [],
         },
@@ -13734,6 +13909,87 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
   });
 }, 120_000);
 
+it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+  const held = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    if (editor.snapshot().gesture?.kind === "move") editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    return {
+      ghost: backend.ghost,
+      joins: gesture?.kind === "paste" || gesture?.kind === "move" ? gesture.trackJoins : null,
+      targets: backend.trackEnds
+        .filter((marker) => marker.kind === "target")
+        .map((marker) => [marker.xLdu, marker.zLdu]),
+    };
+  };
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  const pasting = held(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.rotate(0);
+  const turned = held(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.rotate(0, -1);
+  held(pivot.x * STUD + joinedAt - STUD, pivot.z * STUD - 2 * STUD);
+  editor.click(0, 0, 0);
+  const pasted = groupOutcome(editor);
+  selectAt(editor, backend, 0, -6 * STUD);
+  editor.moveSelectionBy(0, 16 * STUD, 0);
+  const nudged = groupOutcome(editor);
+  backend.aim(0, 10 * STUD);
+  editor.selectDragStart(0, 0, false);
+  const dragging = held(2 * STUD, 10 * STUD - 16 * STUD - STUD);
+  editor.selectDragEnd(0, 0, 0);
+  const dropped = groupOutcome(editor);
+
+  const target = [[runEnd.xLdu, runEnd.zLdu]];
+  expect(pasting).toEqual({ ghost: { x: joinedAt, z: 0, rot: 0 }, joins: 1, targets: target });
+  expect(turned).toMatchObject({ joins: 0, targets: [] });
+  expect(pasted.poses).toEqual(
+    [...laid.poses, shiftedLayoutPose(laid.poses[0] ?? "", joinedAt, 0)].toSorted(),
+  );
+  expect({ openEnds: pasted.openEnds, joins: pasted.joins }).toEqual({
+    openEnds: laid.openEnds,
+    joins: (laid.joins ?? 0) + 2,
+  });
+  expect({ openEnds: nudged.openEnds, joins: nudged.joins }).toEqual({
+    openEnds: (pasted.openEnds ?? 0) + 2,
+    joins: (pasted.joins ?? 0) - 1,
+  });
+  expect(dragging).toEqual({
+    ghost: { x: 0, z: 0, rot: 0 },
+    joins: 1,
+    targets: [[haltEnd.xLdu + ONE_STRAIGHT_LDU * 2, haltEnd.zLdu]],
+  });
+  expect({ poses: dropped.poses, openEnds: dropped.openEnds, joins: dropped.joins }).toEqual({
+    poses: pasted.poses,
+    openEnds: pasted.openEnds,
+    joins: pasted.joins,
+  });
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
@@ -14063,7 +14319,9 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   });
   expect(archive.value.manifest.allowThirdParty).toBe(true);
   expect(reopenedWithout).toBe(false);
-  expect(refusedOpen).toContain("is a third-party part from Fx Bricks");
+  expect(refusedOpen).toContain(
+    "doesn't allow third-party parts, but the world lays Fx Bricks Curve R56 #",
+  );
   expect(reopened).toBe(true);
   expect(editor.snapshot().allowThirdParty).toBe(true);
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
@@ -14804,6 +15062,7 @@ it("offers the gap in a user's own track file as a one-click close naming its pi
   const item = await importUserFile(editor, file, await userRunWithAGap(file));
   await placer(editor, backend)(item, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
+  editor.dropTrackEnd();
   const modelEnds = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu);
   const facing = [modelEnds[1], modelEnds[2]].map((end) => [end?.xLdu, end?.zLdu]);
   const offered = await scannedLoops(editor, frame);

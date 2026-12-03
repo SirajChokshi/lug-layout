@@ -124,6 +124,32 @@ it("carries each placed model file under its content hash, and refuses one that 
   ]);
 });
 
+it("stores each model file a world archive carries in bytes of its own, not in the whole archive it was read from", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
+  const modular = await modelFile(
+    "modular.mpd",
+    "0 FILE a.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+  );
+  const read = await worlds.readArchive(
+    worlds.packArchive(archivePlacing([road, modular], [road, modular])),
+  );
+  if (!read.ok) throw new Error(`the archive didn't read: ${JSON.stringify(read.issues)}`);
+
+  for (const file of read.value.imports) await worlds.putImportedFile({ ...file, number: 1 });
+  const stored = await Promise.all(
+    [road, modular].map(async (file) => {
+      const kept = await worlds.importedFile(file.sha256);
+      return [file.name, kept?.bytes.buffer.byteLength] as const;
+    }),
+  );
+
+  expect(stored).toEqual([
+    [road.name, road.bytes.byteLength],
+    [modular.name, modular.bytes.byteLength],
+  ]);
+});
+
 function planPlacing(
   placed: ReadonlyArray<ImportedFile>,
   carried: ReadonlyArray<ImportedFile>,
