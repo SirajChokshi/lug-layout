@@ -10124,6 +10124,35 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   });
 }, 120_000);
 
+it("a drag that brings the pointer 0.2 studs from where it grabbed a user's brick leaves the brick where it was, though the grab and the pointer sit either side of a stud's halfway mark", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+  );
+  await loadCatalogItem(catalog, HELD_BRICK);
+  const place = placer(editor, backend);
+  await place(HELD_BRICK, 0, 0);
+  const placed = posesOf(editor);
+  const grabbedAt = 0.4 * STUD_LDU;
+  const releasedAt = 0.6 * STUD_LDU;
+  selectAt(editor, backend, 0, 0);
+  backend.aim(grabbedAt, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(releasedAt, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "move" ? gesture.placement?.pose : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({ placed, held: held && [held.x, held.z], dropped: posesOf(editor) }).toEqual({
+    placed: [`${HELD_BRICK} 0,0 y0`],
+    held: [0, 0],
+    dropped: placed,
+  });
+}, 120_000);
+
 it("in a 45° camera over a user's own raised module, a set pasted, moved or picked from the library to the same cursor is proposed at one pose, on the module's top face under the cursor rather than where the ray reaches the table", async () => {
   const { editor, backend, catalog, frame } = await startEditor([
     PLAIN_MODULE_MODEL,
