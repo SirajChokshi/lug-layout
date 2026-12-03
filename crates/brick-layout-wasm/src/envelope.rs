@@ -369,8 +369,10 @@ impl State {
             Verdict::Conflict(witness) => {
                 let run = &envelope.runs()[witness.run as usize];
                 let [x, z] = run.window.path.fast_point(witness.s);
+                let reached_by = envelope.reached_by(&witness);
                 self.out
-                    .extend_from_slice(&[witness.section, witness.edge, witness.run]);
+                    .extend_from_slice(&[witness.edge, witness.run, reached_by.len() as u32]);
+                self.out.extend_from_slice(reached_by);
                 out_floats.extend_from_slice(&[witness.s, x, z]);
                 ENVELOPE_CONFLICT
             }

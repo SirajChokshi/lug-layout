@@ -78,7 +78,8 @@ import {
   type ModelConnectors,
   SOLID_BOX_FLOATS,
   type TrainBlock,
-  sameTrainClearanceGap,
+  IdTable,
+  NO_ID,
   type TrainClearanceGap,
 } from "@brr/domain";
 import {
@@ -1682,57 +1683,85 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 const ENVELOPE_STEP_LDU = 4;
 const ENVELOPE_LIFT_LDU = 4;
 
-interface ClearanceVerdict {
-  readonly pose: PlacementPose;
-  readonly verdict: TrainClearance;
-}
+class ClearancePose {
+  x = 0;
+  z = 0;
+  yPlates = 0;
+  rot = 0;
 
-interface ClearanceJob {
-  readonly model: PlacedModel;
-  readonly pose: PlacementPose;
-}
-
-interface PublishedClearance {
-  readonly blocks: ReadonlyMap<number, TrainBlock>;
-  readonly gap: TrainClearanceGap | null;
-  readonly view: TrainClearanceView;
-}
-
-function sameTrainBlocks(
-  a: ReadonlyMap<number, TrainBlock>,
-  b: ReadonlyMap<number, TrainBlock>,
-): boolean {
-  if (a.size !== b.size) return false;
-  for (const [id, block] of a) {
-    const other = b.get(id);
-    if (
-      !other ||
-      other.train !== block.train ||
-      other.piece !== block.piece ||
-      other.proved !== block.proved
-    ) {
-      return false;
-    }
+  takeFrom(handle: PlacementHandle): void {
+    this.x = handle.x;
+    this.z = handle.z;
+    this.yPlates = handle.yPlates;
+    this.rot = handle.rot;
   }
-  return true;
+
+  standsAt(handle: PlacementHandle): boolean {
+    return (
+      this.x === handle.x &&
+      this.z === handle.z &&
+      this.yPlates === handle.yPlates &&
+      this.rot === handle.rot
+    );
+  }
 }
 
-function sameClearanceView(a: TrainClearanceView, b: TrainClearanceView): boolean {
-  return (
-    a.state === b.state &&
-    a.gap === b.gap &&
-    a.checking === b.checking &&
-    a.trains.length === b.trains.length &&
-    a.trains.every((train, i) => train === b.trains[i]) &&
-    a.blocked.length === b.blocked.length &&
-    a.blocked.every(
-      (blocked, i) =>
-        blocked.model === b.blocked[i]?.model &&
-        blocked.train === b.blocked[i]?.train &&
-        blocked.proved === b.blocked[i]?.proved,
-    )
-  );
+class ClearanceRecord extends ClearancePose {
+  model = -1;
+  revision = -1;
+  seen = 0;
+  verdict: TrainClearance | null = null;
+  block: TrainBlock | null = null;
 }
+
+class BlockList {
+  count = 0;
+  readonly ids: number[] = [];
+  readonly owners: Array<PlacedModel | null> = [];
+  readonly blocks: Array<TrainBlock | null> = [];
+
+  push(model: PlacedModel, block: TrainBlock): void {
+    this.ids[this.count] = model.id;
+    this.owners[this.count] = model;
+    this.blocks[this.count] = block;
+    this.count++;
+  }
+
+  sameAs(other: BlockList): boolean {
+    if (this.count !== other.count) return false;
+    for (let k = 0; k < this.count; k++) {
+      if (this.ids[k] !== other.ids[k] || this.blocks[k] !== other.blocks[k]) return false;
+    }
+    return true;
+  }
+
+  copy(from: BlockList): void {
+    for (let k = 0; k < from.count; k++) {
+      this.ids[k] = from.ids[k] ?? -1;
+      this.owners[k] = from.owners[k] ?? null;
+      this.blocks[k] = from.blocks[k] ?? null;
+    }
+    for (let k = from.count; k < this.count; k++) {
+      this.owners[k] = null;
+      this.blocks[k] = null;
+    }
+    this.count = from.count;
+  }
+}
+
+class PublishedClearance {
+  ever = false;
+  kind: TrainClearanceView["state"] = "noTrains";
+  trains: ReadonlyArray<string> = NO_TRAIN_NAMES;
+  reason: string | null = null;
+  checking = false;
+  readonly blocks = new BlockList();
+}
+
+const CLEARANCE_RECORD_SLOTS = 64;
+
+const NO_TRAIN_NAMES: ReadonlyArray<string> = [];
+const CHECKING_GAP: TrainClearanceGap = { kind: "checking" };
 
 function trainBlockOf(verdict: TrainClearance): TrainBlock | null {
   switch (verdict.kind) {
@@ -2061,17 +2090,31 @@ export class Editor implements IEditor, IEditedWorld {
     kernel: () => this.layoutKernel.kernel,
     rails: () => this.railYard.rails(),
     trains: () => this.railYard.trains(),
+    trainsVersion: () => this.railYard.trainsVersion(),
     solids: () => this.catalog.partSolids(),
   });
-  private readonly clearanceVerdicts = new Map<number, ClearanceVerdict>();
+  private readonly clearanceIds = new IdTable(CLEARANCE_RECORD_SLOTS);
+  private readonly clearanceRecords: ClearanceRecord[] = [];
+  private readonly freeClearanceRecords: number[] = [];
+  private freeClearanceCount = 0;
   private readonly clearancePose = new PosedPlaceable();
-  private clearanceQueue: PlacedModel[] = [];
+  private readonly clearanceQueue: Array<PlacedModel | null> = [];
+  private clearanceQueued = 0;
   private clearanceNext = 0;
-  private clearanceJob: ClearanceJob | null = null;
+  private clearanceModel: PlacedModel | null = null;
+  private readonly clearanceJobPose = new ClearancePose();
+  private clearanceScratch = new Float64Array(SOLID_BOX_FLOATS);
+  private obstacleBoxes = this.clearanceScratch;
+  private clearanceGeneration = 0;
   private clearanceDirty = true;
-  private publishedClearance: PublishedClearance | null = null;
+  private readonly publishedClearance = new PublishedClearance();
+  private readonly blockScratch = new BlockList();
+  private gapState: EnvelopeState | null = null;
+  private gapTrains = -1;
+  private gapReason: string | null = null;
   private verdictRevision = -1;
   private shownEnvelope = -1;
+  private envelopeDrawn = false;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2585,24 +2628,33 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.refreshCrossings();
   }
 
-  private modelObstacleBoxes(
+  private writeObstacleBoxes(
     placeable: Placeable,
     x: number,
     z: number,
     yPlates: number,
     rot: number,
-  ): Float64Array {
+  ): number {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
     const carried = this.trackWorld.carriedParts(placeable);
-    const boxes = new Float64Array((posed.count - carried.size) * SOLID_BOX_FLOATS);
+    if (carried.size === 0) {
+      this.obstacleBoxes = posed.boxes;
+      return posed.count;
+    }
+    const needed = (posed.count - carried.size) * SOLID_BOX_FLOATS;
+    if (this.clearanceScratch.length < needed) this.clearanceScratch = new Float64Array(needed * 2);
+    const out = this.clearanceScratch;
+    this.obstacleBoxes = out;
+    const from = posed.boxes;
     let at = 0;
     for (let i = 0; i < posed.count; i++) {
       if (carried.has(i)) continue;
-      boxes.set(posed.boxes.subarray(i * SOLID_BOX_FLOATS, (i + 1) * SOLID_BOX_FLOATS), at);
+      const box = i * SOLID_BOX_FLOATS;
+      for (let k = 0; k < SOLID_BOX_FLOATS; k++) out[at + k] = from[box + k] ?? 0;
       at += SOLID_BOX_FLOATS;
     }
-    return boxes;
+    return at / SOLID_BOX_FLOATS;
   }
 
   private trainClearanceGap(state: EnvelopeState): string | null {
@@ -2621,6 +2673,8 @@ export class Editor implements IEditor, IEditedWorld {
         }
         return null;
       }
+      case "failed":
+        return `the layout module couldn't build the trains' envelope: ${state.reason}`;
       default: {
         const unhandled: never = state;
         throw new Error(`unhandled envelope state ${String(unhandled)}`);
@@ -2632,12 +2686,11 @@ export class Editor implements IEditor, IEditedWorld {
     const revision = this.clearance.revision();
     if (revision !== this.verdictRevision) {
       this.verdictRevision = revision;
-      this.clearanceVerdicts.clear();
-      this.clearanceJob = null;
+      this.clearanceModel = null;
       this.clearanceDirty = true;
     }
-    if (this.clearanceJob !== null && !this.clearance.checkInProgress()) {
-      this.clearanceJob = null;
+    if (this.clearanceModel !== null && !this.clearance.checkInProgress()) {
+      this.clearanceModel = null;
       this.clearanceDirty = true;
     }
     if (this.clearanceDirty) {
@@ -2648,100 +2701,211 @@ export class Editor implements IEditor, IEditedWorld {
     const deadlineMs = startMs + CLEARANCE_FRAME_BUDGET_MS;
     let settled = false;
     for (;;) {
-      let job = this.clearanceJob;
+      let model = this.clearanceModel;
       let verdict: TrainClearance | null;
-      if (job === null) {
-        const model = this.clearanceQueue[this.clearanceNext];
-        if (!model) break;
+      if (model === null) {
+        if (this.clearanceNext >= this.clearanceQueued) break;
+        model = this.clearanceQueue[this.clearanceNext] ?? null;
         this.clearanceNext++;
-        const pose = poseOf(model);
-        job = { model, pose };
-        this.clearanceJob = job;
-        verdict = this.clearance.startCheck(
-          this.modelObstacleBoxes(model.placeable, pose.x, pose.z, pose.yPlates, pose.rot),
-          deadlineMs,
+        if (model === null) continue;
+        this.clearanceModel = model;
+        const pose = this.clearanceJobPose;
+        pose.takeFrom(model.handle);
+        const count = this.writeObstacleBoxes(
+          model.placeable,
+          pose.x,
+          pose.z,
+          pose.yPlates,
+          pose.rot,
         );
+        verdict = this.clearance.startCheck(this.obstacleBoxes, count, deadlineMs);
       } else {
         verdict = this.clearance.continueCheck(deadlineMs);
       }
       if (verdict === null) break;
-      this.clearanceVerdicts.set(job.model.id, { pose: job.pose, verdict });
-      this.clearanceJob = null;
+      this.recordVerdict(model, verdict);
+      this.clearanceModel = null;
       settled = true;
       if (performance.now() >= deadlineMs) break;
     }
     if (settled) this.publishTrainClearance();
   }
 
+  private recordOf(model: PlacedModel): ClearanceRecord | undefined {
+    const index = this.clearanceIds.get(model.id);
+    return index === NO_ID ? undefined : this.clearanceRecords[index];
+  }
+
+  private newRecord(model: PlacedModel): ClearanceRecord {
+    let index: number;
+    if (this.freeClearanceCount > 0) {
+      this.freeClearanceCount--;
+      index = this.freeClearanceRecords[this.freeClearanceCount] ?? 0;
+    } else {
+      index = this.clearanceRecords.length;
+      this.clearanceRecords.push(new ClearanceRecord());
+    }
+    const record = this.clearanceRecords[index] ?? new ClearanceRecord();
+    record.model = model.id;
+    record.verdict = null;
+    record.block = null;
+    this.clearanceIds.set(model.id, index);
+    return record;
+  }
+
+  private forgetUnseenRecords(): void {
+    const records = this.clearanceRecords;
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index];
+      if (!record || record.model === -1 || record.seen === this.clearanceGeneration) continue;
+      this.clearanceIds.delete(record.model);
+      record.model = -1;
+      record.verdict = null;
+      record.block = null;
+      this.freeClearanceRecords[this.freeClearanceCount] = index;
+      this.freeClearanceCount++;
+    }
+  }
+
+  private recordVerdict(model: PlacedModel, verdict: TrainClearance): void {
+    const record = this.recordOf(model) ?? this.newRecord(model);
+    const pose = this.clearanceJobPose;
+    record.x = pose.x;
+    record.z = pose.z;
+    record.yPlates = pose.yPlates;
+    record.rot = pose.rot;
+    record.revision = this.verdictRevision;
+    record.seen = this.clearanceGeneration;
+    if (record.verdict !== verdict) {
+      record.verdict = verdict;
+      record.block = trainBlockOf(verdict);
+    }
+  }
+
+  private settledAt(record: ClearanceRecord, handle: PlacementHandle): boolean {
+    return record.revision === this.verdictRevision && record.standsAt(handle);
+  }
+
   private clearanceBusy(): boolean {
-    return this.clearanceJob !== null || this.clearanceNext < this.clearanceQueue.length;
+    return this.clearanceModel !== null || this.clearanceNext < this.clearanceQueued;
   }
 
   private queueTrainClearance(): void {
-    this.clearanceQueue = [];
+    const queue = this.clearanceQueue;
+    for (let k = 0; k < this.clearanceQueued; k++) queue[k] = null;
+    this.clearanceQueued = 0;
     this.clearanceNext = 0;
+    this.clearanceGeneration++;
     const ready = this.clearance.state().kind === "ready";
-    const live = new Set<number>();
-    const job = this.clearanceJob;
-    for (const model of this.placed.models()) {
-      live.add(model.id);
+    const running = this.clearanceModel;
+    let runningLive = false;
+    const models = this.placed.models();
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (model === undefined) continue;
+      const record = this.recordOf(model);
+      if (record !== undefined) record.seen = this.clearanceGeneration;
       if (!ready) continue;
-      const known = this.clearanceVerdicts.get(model.id);
-      if (known && samePose(known.pose, model.handle)) continue;
-      if (job?.model.id === model.id && samePose(job.pose, model.handle)) continue;
-      this.clearanceQueue.push(model);
+      if (record !== undefined && this.settledAt(record, model.handle)) continue;
+      if (running?.id === model.id && this.clearanceJobPose.standsAt(model.handle)) {
+        runningLive = true;
+        continue;
+      }
+      queue[this.clearanceQueued] = model;
+      this.clearanceQueued++;
     }
-    for (const id of this.clearanceVerdicts.keys()) {
-      if (!live.has(id)) this.clearanceVerdicts.delete(id);
-    }
-    if (job && (!ready || !live.has(job.model.id) || !samePose(job.pose, job.model.handle))) {
-      this.clearanceJob = null;
-    }
+    this.forgetUnseenRecords();
+    if (!runningLive) this.clearanceModel = null;
   }
 
   private publishTrainClearance(): void {
     const state = this.clearance.peek();
-    const blocks = new Map<number, TrainBlock>();
-    const blocked: BlockedModelView[] = [];
+    this.hideStaleEnvelope(state);
+    const scratch = this.blockScratch;
+    for (let k = 0; k < scratch.count; k++) {
+      scratch.owners[k] = null;
+      scratch.blocks[k] = null;
+    }
+    scratch.count = 0;
     let checking = false;
     if (state === null || state.kind === "ready") {
-      for (const model of this.placed.models()) {
-        const known = state === null ? undefined : this.clearanceVerdicts.get(model.id);
-        if (!known || !samePose(known.pose, model.handle)) {
+      const models = this.placed.models();
+      for (let i = 0; i < models.length; i++) {
+        const model = models[i];
+        if (model === undefined) continue;
+        const record = state === null ? undefined : this.recordOf(model);
+        if (record === undefined || !this.settledAt(record, model.handle)) {
           checking = true;
           continue;
         }
-        const block = trainBlockOf(known.verdict);
-        if (!block) continue;
-        blocks.set(model.id, block);
-        blocked.push({ model: model.placeable.label, train: block.train, proved: block.proved });
+        if (record.block !== null) scratch.push(model, record.block);
       }
     }
-    const reason = state === null ? null : this.trainClearanceGap(state);
-    const gap: TrainClearanceGap | null = checking
-      ? { kind: "checking" }
-      : reason === null
-        ? null
-        : { kind: "unchecked", reason };
-    const view: TrainClearanceView = {
-      state: state?.kind ?? "building",
-      trains: state?.kind === "ready" ? state.trains : [],
-      blocked,
-      gap: reason,
-      checking,
-    };
+    const kind = state === null ? "building" : state.kind;
+    const trains =
+      state !== null && (state.kind === "ready" || state.kind === "failed")
+        ? state.trains
+        : NO_TRAIN_NAMES;
+    const reason = this.gapReasonOf(state);
     const published = this.publishedClearance;
     if (
-      published &&
-      sameTrainClearanceGap(published.gap, gap) &&
-      sameClearanceView(published.view, view) &&
-      sameTrainBlocks(published.blocks, blocks)
+      published.ever &&
+      published.kind === kind &&
+      published.trains === trains &&
+      published.reason === reason &&
+      published.checking === checking &&
+      published.blocks.sameAs(scratch)
     ) {
       return;
     }
-    this.publishedClearance = { blocks, gap, view };
-    this.plans.setTrainClearance(blocks, gap);
-    this.update({ trainClearance: view });
+    published.ever = true;
+    published.kind = kind;
+    published.trains = trains;
+    published.reason = reason;
+    published.checking = checking;
+    published.blocks.copy(scratch);
+    this.announceTrainClearance();
+  }
+
+  private announceTrainClearance(): void {
+    const { kind, trains, reason, checking, blocks } = this.publishedClearance;
+    const blockMap = new Map<number, TrainBlock>();
+    const blocked: BlockedModelView[] = [];
+    for (let k = 0; k < blocks.count; k++) {
+      const block = blocks.blocks[k];
+      if (!block) continue;
+      blockMap.set(blocks.ids[k] ?? -1, block);
+      blocked.push({
+        model: blocks.owners[k]?.placeable.label ?? "",
+        train: block.train,
+        proved: block.proved,
+      });
+    }
+    const gap: TrainClearanceGap | null = checking
+      ? CHECKING_GAP
+      : reason === null
+        ? null
+        : { kind: "unchecked", reason };
+    this.plans.setTrainClearance(blockMap, gap);
+    this.update({ trainClearance: { state: kind, trains, blocked, gap: reason, checking } });
+  }
+
+  private gapReasonOf(state: EnvelopeState | null): string | null {
+    if (state === null) return null;
+    const trains = this.railYard.trainsVersion();
+    if (state !== this.gapState || trains !== this.gapTrains) {
+      this.gapState = state;
+      this.gapTrains = trains;
+      this.gapReason = this.trainClearanceGap(state);
+    }
+    return this.gapReason;
+  }
+
+  private hideStaleEnvelope(state: EnvelopeState | null): void {
+    if (!this.envelopeDrawn || (state !== null && state.kind === "ready")) return;
+    this.envelopeDrawn = false;
+    this.shownEnvelope = -1;
+    this.backend.setEnvelope(null);
   }
 
   private envelopeFrame(startMs: number): void {
@@ -2752,9 +2916,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (!segments) return;
     this.shownEnvelope = revision;
     const rails = this.railYard.rails();
-    this.backend.setEnvelope(
-      rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null,
-    );
+    const shape =
+      rails && segments.length > 0 ? { y: rails.railTopY + ENVELOPE_LIFT_LDU, segments } : null;
+    this.envelopeDrawn = shape !== null;
+    this.backend.setEnvelope(shape);
   }
 
   private reportClearance(): void {

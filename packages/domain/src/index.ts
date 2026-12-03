@@ -278,7 +278,6 @@ export {
   placementKeyText,
   regionContext,
   regionOf,
-  sameTrainClearanceGap,
   trackOffTables,
   uncheckedPlan,
   uncoveredPieces,
@@ -298,6 +297,7 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
+export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
   BOX_READ,

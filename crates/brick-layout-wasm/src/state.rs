@@ -5,7 +5,7 @@ use brick_layout::{
     Proposals, QuarterTurn, Region, World, WorldError,
 };
 
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 5;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;

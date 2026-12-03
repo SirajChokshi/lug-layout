@@ -380,6 +380,60 @@ fn a_train_reaches_only_the_track_joined_to_where_it_stands() {
     assert_eq!(envelope.check(&[on_detached], BUDGET), Verdict::Clear);
 }
 
+#[test]
+fn a_model_only_one_train_reaches_names_that_train_even_when_both_trains_share_the_section() {
+    let mut track = oval();
+    let detached = Element::line(Point::exact(0.0, 5000.0), Point::exact(2000.0, 5000.0));
+    track.edges.push(GuideEdge {
+        elements: vec![detached],
+        rail: RailBand::level(0.0),
+        owner: 99,
+    });
+    track.edges.push(GuideEdge {
+        elements: vec![reversed(&detached)],
+        rail: RailBand::level(0.0),
+        owner: 99,
+    });
+    track.next.push(Vec::new());
+    track.next.push(Vec::new());
+    let on_oval = Train {
+        section: coach(),
+        starts: vec![0],
+    };
+    let on_detached = Train {
+        section: coach(),
+        starts: vec![track.edges.len() - 2],
+    };
+    let mut envelope = Envelope::new(&track, vec![on_oval, on_detached]);
+    let beside_detached = plan_box(900.0, 1100.0, 4990.0, 5010.0, 0.0, 100.0);
+    let centre = [1600.0, R40];
+    let half = core::f64::consts::FRAC_1_SQRT_2;
+    let at = [centre[0] + 720.0 * half, centre[1] - 720.0 * half];
+    let inside_curve = plan_box(
+        at[0] - 2.0,
+        at[0] + 2.0,
+        at[1] - 2.0,
+        at[1] + 2.0,
+        0.0,
+        100.0,
+    );
+
+    let Verdict::Conflict(detached_witness) = envelope.check(&[beside_detached], BUDGET) else {
+        panic!("expected the box on the detached straight to be in the envelope");
+    };
+    let Verdict::Conflict(curve_witness) = envelope.check(&[inside_curve], BUDGET) else {
+        panic!("expected the post inside the curve to be in the envelope");
+    };
+    assert_eq!(
+        (
+            envelope.sections().len(),
+            envelope.reached_by(&detached_witness),
+            envelope.reached_by(&curve_witness),
+        ),
+        (1, &[1][..], &[0][..])
+    );
+}
+
 fn buffered_straight(pieces: u32) -> (Window, f64) {
     let elements = (0..pieces)
         .map(|k| {

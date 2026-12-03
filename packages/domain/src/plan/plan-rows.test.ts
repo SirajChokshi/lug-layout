@@ -44,3 +44,18 @@ it("finds every live model row, and no removed one, through long probe clusters 
   }
   expect(wrong.slice(0, 5)).toEqual([]);
 });
+
+it("lets go of every row's train block when cleared, so a row used again starts with none", () => {
+  const rows = new PlanRows();
+  const blocked = rows.add(MODEL_SEGMENT, 7);
+  rows.trainBlock[blocked] = { train: "10133-1 Locomotive", piece: "a curve", proved: true };
+  rows.clear();
+  const afterClear = rows.trainBlock[blocked];
+  const reused = rows.add(MODEL_SEGMENT, 8);
+
+  expect({ afterClear, reused, reusedBlock: rows.trainBlock[reused] }).toEqual({
+    afterClear: null,
+    reused: blocked,
+    reusedBlock: null,
+  });
+});

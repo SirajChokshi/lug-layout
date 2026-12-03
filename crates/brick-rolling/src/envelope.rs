@@ -15,6 +15,7 @@ const JOIN_OVERLAP_BINS: f64 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Witness {
     pub section: u32,
+    pub pair: u32,
     pub run: u32,
     pub edge: u32,
     pub s: f64,
@@ -44,6 +45,8 @@ struct Tile {
 struct Pair {
     run: u32,
     section: u32,
+    reached_from: u32,
+    reached_to: u32,
     coarse: Option<WorldBox>,
     tiles: Option<Vec<Tile>>,
 }
@@ -90,7 +93,7 @@ impl Outline {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     sections: Vec<Section>,
-    origins: Vec<u32>,
+    reached: Vec<u32>,
     routes: BTreeMap<u32, Centreline>,
     runs: Vec<Run>,
     pairs: Vec<Pair>,
@@ -116,15 +119,14 @@ fn hull_of(boxes: &[WorldBox]) -> Option<WorldBox> {
 impl Envelope {
     pub fn new(guideway: &dyn Guideway, trains: Vec<Train>) -> Envelope {
         let mut sections: Vec<Section> = Vec::new();
-        let mut origins: Vec<u32> = Vec::new();
-        let mut starts: Vec<Vec<usize>> = Vec::new();
+        let mut members: Vec<Vec<(u32, Vec<usize>)>> = Vec::new();
         for (index, train) in trains.into_iter().enumerate() {
+            let member = (index as u32, train.starts);
             match sections.iter().position(|known| *known == train.section) {
-                Some(known) => starts[known].extend(train.starts),
+                Some(known) => members[known].push(member),
                 None => {
                     sections.push(train.section);
-                    origins.push(index as u32);
-                    starts.push(train.starts);
+                    members.push(vec![member]);
                 }
             }
         }
@@ -135,8 +137,22 @@ impl Envelope {
         let mut runs = Vec::new();
         let mut runs_of_edge: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         let mut pairs = Vec::new();
-        for (section_index, section_starts) in starts.iter().enumerate() {
-            for edge in reachable(guideway, section_starts) {
+        let mut reached = Vec::new();
+        let edge_count = guideway.edges().len();
+        for (section_index, section_members) in members.iter().enumerate() {
+            let mut reached_by: Vec<Vec<u32>> = vec![Vec::new(); edge_count];
+            for (origin, starts) in section_members {
+                for edge in reachable(guideway, starts) {
+                    reached_by[edge].push(*origin);
+                }
+            }
+            for (edge, origins) in reached_by.iter().enumerate() {
+                if origins.is_empty() {
+                    continue;
+                }
+                let reached_from = reached.len() as u32;
+                reached.extend_from_slice(origins);
+                let reached_to = reached.len() as u32;
                 let range = *runs_of_edge.entry(edge).or_insert_with(|| {
                     let from = runs.len();
                     runs_from(guideway, edge, reach, &mut runs);
@@ -146,6 +162,8 @@ impl Envelope {
                     pairs.push(Pair {
                         run: run_index as u32,
                         section: section_index as u32,
+                        reached_from,
+                        reached_to,
                         coarse: None,
                         tiles: None,
                     });
@@ -161,7 +179,7 @@ impl Envelope {
         }
         Envelope {
             sections,
-            origins,
+            reached,
             routes,
             runs,
             pairs,
@@ -184,6 +202,16 @@ impl Envelope {
 
     pub fn runs(&self) -> &[Run] {
         &self.runs
+    }
+
+    pub fn reached_by(&self, witness: &Witness) -> &[u32] {
+        self.pairs
+            .get(witness.pair as usize)
+            .and_then(|pair| {
+                self.reached
+                    .get(pair.reached_from as usize..pair.reached_to as usize)
+            })
+            .unwrap_or(&[])
     }
 
     fn candidates(&self, bounds: &WorldBox) -> Vec<u32> {
@@ -327,7 +355,8 @@ impl Envelope {
                     Outcome::Unsure => check.unsure = true,
                     Outcome::Conflict { s } => {
                         return Progress::Done(Verdict::Conflict(Witness {
-                            section: self.origins[section as usize],
+                            section,
+                            pair,
                             run,
                             edge: self.runs[run as usize].edge_at(s),
                             s,

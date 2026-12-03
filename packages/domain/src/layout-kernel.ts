@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 7;
+export const LAYOUT_PROTOCOL = 5;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -49,7 +49,7 @@ export const ENVELOPE_SEGMENT_FLOATS = 4;
 const GUIDE_AXLE = 0;
 const GUIDE_BOGIE = 1;
 const WITNESS_WORDS = 3;
-const WITNESS_FLOATS = 3;
+const WITNESS_REACHED_COUNT = 2;
 
 type Call = (...args: number[]) => number;
 
@@ -275,7 +275,7 @@ export type KernelClearance =
   | { readonly kind: "unsure" }
   | {
       readonly kind: "conflict";
-      readonly section: number;
+      readonly sections: ReadonlyArray<number>;
       readonly edge: number;
       readonly run: number;
       readonly s: number;
@@ -327,6 +327,9 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private viewed: ArrayBufferLike | null = null;
+  private memoryFloats = new Float64Array(0);
+  private memoryWords = new Uint32Array(0);
 
   constructor(private readonly exports: LayoutExports) {
     const protocol = exports.brr_layout_protocol();
@@ -763,7 +766,7 @@ export class LayoutKernel {
   }
 
   envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
-    const verdict = this.envelopeCheckStart(handle, boxes, budget, MAX_UNITS);
+    const verdict = this.envelopeCheckStart(handle, boxes, boxCount(boxes), budget, MAX_UNITS);
     if (!verdict) throw this.failure(WORK_PENDING);
     return verdict;
   }
@@ -771,11 +774,17 @@ export class LayoutKernel {
   envelopeCheckStart(
     handle: number,
     boxes: Float64Array,
+    count: number,
     budget: number,
     units: number,
   ): KernelClearance | null {
-    const count = boxCount(boxes);
-    this.floatsView(boxes.length).set(boxes);
+    const floats = count * ENVELOPE_BOX_FLOATS;
+    if (!Number.isSafeInteger(count) || count < 0 || floats > boxes.length) {
+      throw new RangeError(`${count} boxes don't fit in ${boxes.length} floats`);
+    }
+    const at =
+      (this.exports.brr_layout_floats(boxes.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloatsView().set(boxes, at);
     return this.clearanceOf(this.exports.brr_layout_envelope_check(handle, count, budget, units));
   }
 
@@ -792,21 +801,21 @@ export class LayoutKernel {
       case ENVELOPE_UNSURE:
         return UNSURE;
       case ENVELOPE_CONFLICT: {
-        const memory = this.exports.memory.buffer;
-        const words = new Uint32Array(memory, this.exports.brr_layout_out() >>> 0, WITNESS_WORDS);
-        const floats = new Float64Array(
-          memory,
-          this.exports.brr_layout_out_floats() >>> 0,
-          WITNESS_FLOATS,
-        );
+        const floats = this.memoryFloatsView();
+        const words = this.memoryWords;
+        const w = (this.exports.brr_layout_out() >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
+        const f = (this.exports.brr_layout_out_floats() >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+        const reachedBy = words[w + WITNESS_REACHED_COUNT] ?? 0;
+        const sections: number[] = [];
+        for (let k = 0; k < reachedBy; k++) sections.push(words[w + WITNESS_WORDS + k] ?? 0);
         return {
           kind: "conflict",
-          section: words[0] ?? 0,
-          edge: words[1] ?? 0,
-          run: words[2] ?? 0,
-          s: floats[0] ?? 0,
-          xLdu: floats[1] ?? 0,
-          zLdu: floats[2] ?? 0,
+          sections,
+          edge: words[w] ?? 0,
+          run: words[w + 1] ?? 0,
+          s: floats[f] ?? 0,
+          xLdu: floats[f + 1] ?? 0,
+          zLdu: floats[f + 2] ?? 0,
         };
       }
       default:
@@ -827,6 +836,16 @@ export class LayoutKernel {
 
   envelopeDrop(handle: number): void {
     this.exports.brr_layout_envelope_drop(handle);
+  }
+
+  private memoryFloatsView(): Float64Array {
+    const buffer = this.exports.memory.buffer;
+    if (this.viewed !== buffer) {
+      this.viewed = buffer;
+      this.memoryFloats = new Float64Array(buffer);
+      this.memoryWords = new Uint32Array(buffer);
+    }
+    return this.memoryFloats;
   }
 
   private floatsView(count: number): Float64Array {
