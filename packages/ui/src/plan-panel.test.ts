@@ -237,6 +237,10 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
   ]);
 });
 
+function addTableHint(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.textContent;
+}
+
 it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -246,16 +250,15 @@ it("says the room's floor has no free spot when Add table can't place a table in
     rect: { x: 0, z: 0, width: 512, depth: 256 },
   });
   renderPanel(container);
-  const hint = () => document.querySelector("[data-add-table-hint]")?.textContent;
   const tables = () => plans.plans()[0]?.footprint.tables.length;
-  const before = { hint: hint(), tables: tables() };
+  const before = { hint: addTableHint(), tables: tables() };
   fireEvent.click(screen.getByRole("button", { name: "Add table" }));
-  const pressed = { hint: hint(), tables: tables() };
+  const pressed = { hint: addTableHint(), tables: tables() };
   act(() => {
     plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 640 });
   });
 
-  expect({ before, pressed, drawn: { hint: hint(), tables: tables() } }).toEqual({
+  expect({ before, pressed, drawn: { hint: addTableHint(), tables: tables() } }).toEqual({
     before: {
       hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
       tables: 1,
