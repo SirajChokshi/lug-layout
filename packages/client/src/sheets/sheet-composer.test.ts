@@ -177,6 +177,35 @@ function onPage(point: Point, transform: Similarity): Point {
   return [point[0] * transform.scale + transform.dx, point[1] * transform.scale + transform.dy];
 }
 
+interface MarkerRing {
+  readonly centre: Point;
+  readonly outer: number;
+}
+
+function markerRings(items: ReadonlyArray<Drawn>): MarkerRing[] {
+  return items.flatMap(({ item, transform }) =>
+    item.kind === "circle" && item.role.startsWith("number")
+      ? [
+          {
+            centre: onPage(item.center, transform),
+            outer: (item.radius + item.paint.strokeMm / 2) * transform.scale,
+          },
+        ]
+      : [],
+  );
+}
+
+function ringContacts(rings: ReadonlyArray<MarkerRing>): number {
+  let contacts = 0;
+  rings.forEach((a, i) => {
+    for (const b of rings.slice(i + 1)) {
+      const apart = Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1]);
+      if (apart <= a.outer + b.outer) contacts++;
+    }
+  });
+  return contacts;
+}
+
 function frameOf(page: SheetPage): Box {
   const frame = walk(page.items).find(({ item }) => item.kind === "rect" && item.role === "frame");
   if (!frame || frame.item.kind !== "rect") throw new Error(`${page.name} has no frame`);
@@ -819,7 +848,7 @@ describe("placement markers on the plan", () => {
     };
   }
 
-  it("puts a marker with no free spot back at its own footprint's centre, with no leader, on a table tiled with footprints smaller than it", () => {
+  it("never drops a marker on a table tiled with footprints smaller than it, and draws every marker that leaves its own centre on a leader", () => {
     const side = 640;
     const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
       number: i + 1,
@@ -851,16 +880,38 @@ describe("placement markers on the plan", () => {
         ];
       }),
     );
-    const markers = items.flatMap(({ item, transform }) => {
-      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
-      const [x, y] = onPage(item.center, transform);
-      return [`${x},${y}`];
-    });
+    const markers = markerRings(items).map(({ centre: [x, y] }) => `${x},${y}`);
+    const leaders = items.filter(({ item }) => item.kind === "line" && item.role === "leader");
     expect({
       markers: markers.length,
-      offTheirCentres: markers.filter((centre) => !centres.has(centre)),
-      leaders: items.filter(({ item }) => item.kind === "line" && item.role === "leader").length,
-    }).toEqual({ markers: 16, offTheirCentres: [], leaders: 0 });
+      offTheirCentres: markers.filter((centre) => !centres.has(centre)).length,
+    }).toEqual({ markers: 16, offTheirCentres: leaders.length });
+  });
+
+  it("keeps the markers of a dense cluster of footprints smaller than a marker from touching, issue markers among them, by moving a marker whose own centre would touch another onto a leader", () => {
+    const side = 320;
+    const cluster = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+      number: i + 1,
+      name: `module ${i + 1}`,
+      label: `module ${i + 1}`,
+      parts: 1,
+      segment: "model",
+      rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
+      top: 0,
+      colours: [],
+      issue: i % 2 === 0 ? { severity: "error", rules: ["open end"] } : null,
+    }));
+    const sheet = sheetWith(cluster);
+    const items = walk(
+      drawings
+        .draw(sheet, 100, new Set(drawings.layersOf(sheet)))
+        .layers.flatMap((layer) => layer.items),
+    );
+    const rings = markerRings(items);
+    expect({ markers: rings.length, contacts: ringContacts(rings) }).toEqual({
+      markers: 16,
+      contacts: 0,
+    });
   });
 
   it("draws a marker beside a footprint smaller than it, so no marker covers a small footprint or another marker, and never drops one, at 1:50 and 1:100", () => {
