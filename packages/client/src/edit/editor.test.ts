@@ -6855,7 +6855,7 @@ it("stops showing a builder's import as in progress once it fails, as when the p
       [
         "error",
         expect.stringMatching(
-          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat · try again$/u,
         ),
       ],
     ],
@@ -6935,7 +6935,7 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
     whileUnserved: false,
     refused: {
       fileError:
-        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat. Try again.",
+        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat · try again",
       modelImport: null,
       listed: 0,
     },
