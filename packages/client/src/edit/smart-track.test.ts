@@ -569,11 +569,23 @@ const SIDE_CASES: ReadonlyArray<SideCase> = [
   },
 ];
 
-function laidBy(layout: TrackDrawing, drawn: ReturnType<typeof stroke>) {
-  const first = drawn.before - drawn.outcome.change.lift.length;
-  return allPieces(layout)
-    .slice(first)
-    .map((p) => layout.laidPieceView(p));
+function laidViews(layout: TrackDrawing) {
+  return allPieces(layout).map((p) => layout.laidPieceView(p));
+}
+
+function newlyLaid(
+  before: ReturnType<typeof laidViews>,
+  after: ReturnType<typeof laidViews>,
+): ReturnType<typeof laidViews> {
+  const key = (piece: (typeof before)[number]): string =>
+    `${piece.piece}@${piece.xLdu},${piece.zLdu}`;
+  const kept = new Map<string, number>();
+  for (const piece of before) kept.set(key(piece), (kept.get(key(piece)) ?? 0) + 1);
+  return after.filter((piece) => {
+    const left = kept.get(key(piece)) ?? 0;
+    kept.set(key(piece), left - 1);
+    return left <= 0;
+  });
 }
 
 it(
@@ -589,9 +601,10 @@ it(
       if (away) {
         const free = drawing(true);
         await lay(free);
+        const before = laidViews(free);
         const branched = stroke(free, polyline(away));
         const side = Math.sign((away[away.length - 1]?.[1] ?? 0) - lineZStuds);
-        const sides = laidBy(free, branched).map((piece) =>
+        const sides = newlyLaid(before, laidViews(free)).map((piece) =>
           Math.sign(piece.zLdu / STUD_LDU - lineZStuds),
         );
         awaySide = {
