@@ -14,11 +14,24 @@ function fileLabel(name: string): string {
   return bare === "" ? file : `${bare.charAt(0).toUpperCase()}${bare.slice(1)}`;
 }
 
+function carriedLabel(assembly: ModelAssembly, node: number, root: string): string {
+  const pieces = assembly
+    .children(node)
+    .filter((child) => assembly.kindOf(child) !== "loose")
+    .toSorted((a, b) => assembly.instances(b).length - assembly.instances(a).length);
+  const [biggest, second] = pieces;
+  if (biggest === undefined) return VEHICLE;
+  const main = baseLabel(assembly, biggest, root);
+  if (second === undefined) return main;
+  if (pieces.length === 2) return `${main} with ${baseLabel(assembly, second, root)}`;
+  return `${main} with ${pieces.length - 1} more pieces`;
+}
+
 function baseLabel(assembly: ModelAssembly, node: number, root: string): string {
   if (node === ASSEMBLY_ROOT) return root;
   const name = assembly.nameOf(node);
   if (name !== "") return fileLabel(name);
-  return assembly.kindOf(node) === "vehicle" ? VEHICLE : LOOSE_PARTS;
+  return assembly.kindOf(node) === "vehicle" ? carriedLabel(assembly, node, root) : LOOSE_PARTS;
 }
 
 export function assemblyLabel(assembly: ModelAssembly, node: number, root: string): string {

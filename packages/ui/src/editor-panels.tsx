@@ -623,10 +623,10 @@ function AssemblyChildren({
   readonly assembly: AssemblyView;
 }) {
   if (assembly.children.length === 0) return null;
-  const heading = `In ${assembly.path.at(-1)?.label ?? "this model"} (${assembly.children.length})`;
+  const of = assembly.path.at(-1)?.label ?? "";
   return (
-    <section className="assembly-children" aria-label={heading}>
-      <h3>{heading}</h3>
+    <section className="assembly-children" aria-label={`Pieces of ${of}`}>
+      <h3>Pieces ({assembly.children.length})</h3>
       <ul>
         {assembly.children.map((child) => (
           <li key={child.node}>
@@ -782,7 +782,7 @@ export function SelectionPanel({
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
         </>
       )}
-      {movable && pivotStuds && (
+      {movable && pivotStuds && primary.kind !== "child" && (
         <>
           <div className="selection-fields">
             <StudField
@@ -836,7 +836,7 @@ export function SelectionPanel({
         </>
       )}
       <div className="selection-actions">
-        {movable && (
+        {movable && primary.kind !== "child" && (
           <button type="button" {...action("copy")}>
             Copy <kbd>{shortcutText("copy")}</kbd>
           </button>
@@ -855,7 +855,7 @@ export function SelectionPanel({
           </button>
         )}
       </div>
-      {movable && (
+      {movable && primary.kind !== "child" && (
         <div className="selection-actions" role="group" aria-label="Grouping">
           <button type="button" data-action="group" {...action("group")}>
             Group <kbd>{shortcutText("group")}</kbd>
@@ -865,7 +865,7 @@ export function SelectionPanel({
           </button>
         </div>
       )}
-      {movable && (
+      {movable && primary.kind !== "child" && (
         <KitSaver
           editor={editor}
           disabled={snapshot.status !== "ready" || snapshot.storageError !== null}

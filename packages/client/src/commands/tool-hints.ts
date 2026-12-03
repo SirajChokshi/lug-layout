@@ -792,6 +792,8 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail: snapshot.selectionRefusal ?? `in ${primary.of}`,
           hints: [
             gesture("Click it again", `select all of ${primary.of}`),
+            gesture("Drag", `move all of ${primary.of}`),
+            key("rotate", "turn it all"),
             key("focus", "frame"),
             key("select-tool", "deselect"),
           ],

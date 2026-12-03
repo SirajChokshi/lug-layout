@@ -2872,7 +2872,7 @@ function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } 
   return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
 }
 
-it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, and says a piece can't be deleted on its own", async () => {
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, moves the whole set from the piece, and says a piece can't be deleted on its own", async () => {
   const { editor, backend } = await startImportingEditor();
   const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
   await placer(editor, backend)(item, 0, 0);
@@ -2899,9 +2899,14 @@ it("picks a piece of a user's own set with one click and all of the set with a s
   editor.deleteSelection(0);
   const refusal = editor.snapshot().selectionRefusal;
   const kept = editor.snapshot().placements;
-  const wholeAgain = click(figure.x, figure.z);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    x: (editor.dump().placements.x[0] ?? 0) - at.x,
+    still: selectedPiece(editor)?.label,
+  };
+  const wholeAgain = click(figure.x + STUD, figure.z);
 
-  expect({ platform, whole, pieces, clickedFigure, refusal, kept, wholeAgain }).toEqual({
+  expect({ platform, whole, pieces, clickedFigure, refusal, kept, nudged, wholeAgain }).toEqual({
     platform: {
       label: "My platform",
       of: MY_STATION_PLATFORM,
@@ -2921,6 +2926,7 @@ it("picks a piece of a user's own set with one click and all of the set with a s
     },
     refusal: `My figure (2) is part of ${MY_STATION_PLATFORM}. Select all of ${MY_STATION_PLATFORM} to delete it.`,
     kept: 1,
+    nudged: { x: STUD, still: "My figure (2)" },
     wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
   });
 }, 240_000);
@@ -5258,6 +5264,7 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   editor.chooseItem(null);
   backend.aim(x, z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   return editor.snapshot().selection?.primary ?? null;
 }
 

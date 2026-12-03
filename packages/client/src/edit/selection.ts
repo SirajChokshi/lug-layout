@@ -197,10 +197,11 @@ function itemViewsOf(
 }
 
 function isMovable(members: ReadonlyArray<SelectionMember>): boolean {
-  return (
-    members.length > 0 &&
-    members.every((member) => member.kind !== "train" && member.kind !== "child")
-  );
+  return members.length > 0 && members.every((member) => member.kind !== "train");
+}
+
+function actingMember(member: SelectionMember): SelectionMember {
+  return member.kind === "child" ? { kind: "model", model: member.model } : member;
 }
 
 function isLive(member: SelectionMember): boolean {
@@ -227,6 +228,10 @@ export class Selection {
 
   get trains(): ReadonlyArray<ConsistHandle> {
     return this.picked.flatMap((member) => (member.kind === "train" ? [member.train] : []));
+  }
+
+  get acting(): ReadonlyArray<SelectionMember> {
+    return this.picked.map(actingMember);
   }
 
   get child(): Extract<SelectionMember, { readonly kind: "child" }> | null {
@@ -334,7 +339,9 @@ export class Selection {
     const [only, second] = this.picked;
     if (!only || !this.movable) return null;
     if (this.pivot) return this.pivot;
-    if (only.kind === "model" && !second) return { x: only.model.handle.x, z: only.model.handle.z };
+    if ((only.kind === "model" || only.kind === "child") && !second) {
+      return { x: only.model.handle.x, z: only.model.handle.z };
+    }
     return latticeCentre(box());
   }
 }

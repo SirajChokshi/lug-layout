@@ -5999,7 +5999,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private selectionBom(counter: BomCounter, contents: BomContents): ScopedBom {
     const track = this.trackWorld.drawing();
-    const models = this.selection.models.filter((model) => model.handle.live);
+    const models = this.selection.acting.flatMap((member) =>
+      member.kind === "model" && member.model.handle.live ? [member.model] : [],
+    );
     const trains = this.selection.trains.filter((train) => train.live);
     const placements = track ? this.selection.pieces : [];
     let placementCount = models.length + placements.length;
@@ -6111,14 +6113,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.turnHeld(gesture, direction);
       return;
     }
-    if (!this.state.readOnly && this.refusedForChild("turn")) return;
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly) return;
     this.turnSelection(pivot, direction, eventTimeMs);
   }
 
   private turnSelection(pivot: LatticePoint, turns: number, eventTimeMs: number): void {
-    const edit = this.groupEdit(this.selection.members, "turn");
+    const edit = this.groupEdit(this.selection.acting, "turn");
     const placement = this.placeGroup(
       edit,
       {
@@ -6198,10 +6199,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
-    if (!this.state.readOnly && !this.gesture && this.refusedForChild("move")) return;
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly || this.gesture) return;
-    const edit = this.groupEdit(this.selection.members, "move");
+    const edit = this.groupEdit(this.selection.acting, "move");
     const placement = this.placeGroup(
       edit,
       {
@@ -6304,14 +6304,15 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     const grabbed = this.pickAt(ndcX, ndcY);
+    const grabbedSet = grabbed?.kind === "model" && this.selection.child?.model === grabbed.model;
     if (
       grabbed &&
       grabbed.kind !== "train" &&
-      this.selection.has(grabbed) &&
+      (this.selection.has(grabbed) || grabbedSet) &&
       !this.state.readOnly &&
       this.groundHit(ndcX, ndcY)
     ) {
-      const edit = this.groupEdit(this.selection.members, "move");
+      const edit = this.groupEdit(this.selection.acting, "move");
       const grabbedModel = grabbed.kind === "model" ? grabbed.model : null;
       const grabbedIndex = edit.models.findIndex((member) => member.model === grabbedModel);
       const frameModel = grabbedIndex >= 0 ? grabbedIndex : edit.models.length > 0 ? 0 : null;
@@ -7109,6 +7110,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
       return;
     }
+    const child = this.selection.child;
     const grouping = kitName === null ? null : this.newGroup(kitName);
     const group = grouping?.groups[0] ?? null;
     const requests: PlacementRequest[] = edit.models.map((member, index) => {
@@ -7123,6 +7125,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.history.commit(kind, requests, change, null, grouping),
       eventTimeMs,
     );
+    const [moved, other] = view.added;
+    if (child && moved?.placeable === child.model.placeable && !other) {
+      this.select([{ kind: "child", model: moved, node: child.node }], pivot);
+      return;
+    }
     this.select(restoredMembers(view.added, change), pivot);
   }
 
