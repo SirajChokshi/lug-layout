@@ -18,6 +18,7 @@ use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
 };
+use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::rolling::RollingSurface;
@@ -145,8 +146,10 @@ fn derivation(value: &Derivation) -> Value {
             pivot_x,
             pivot_z,
             turn,
+            line,
+            text,
         } => {
-            json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn })
+            json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn, "line": line, "text": text })
         }
     }
 }
@@ -564,6 +567,7 @@ pub fn track_geometry<L: Library, V: Library>(
         }
         "import-pieces" => import_pieces(request, &mut geometry),
         "library-survey" => Ok(library_survey(request, &mut geometry)),
+        "library-moves" => Ok(library_moves(request, library)),
         other => Err(format!("unknown op {other}")),
     }
 }
@@ -679,6 +683,16 @@ fn catalog_files(request: &Value) -> Vec<String> {
         .iter()
         .map(|part| format!("{part}.dat").to_lowercase())
         .collect()
+}
+
+fn library_moves<L: Library>(request: &Value, library: &L) -> Value {
+    let rows: Vec<Value> = strings(request, "parts")
+        .iter()
+        .filter_map(|part| {
+            moved_target(library, part).map(|target| json!({ "part": part, "movedTo": target }))
+        })
+        .collect();
+    json!(rows)
 }
 
 fn library_survey<L: Library>(request: &Value, geometry: &mut Geometry<L>) -> Value {
