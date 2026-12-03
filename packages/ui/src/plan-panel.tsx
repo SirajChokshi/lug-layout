@@ -10,11 +10,9 @@ import {
   issueTally,
   issueTallyText,
   lduFromMm,
-  lowestFreeTableNumber,
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
-  tableName,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -40,7 +38,6 @@ import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
-const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
 
@@ -471,19 +468,12 @@ function TablesEditor({
           </div>
         );
       })}
-      <button
-        type="button"
-        data-action="add-table"
-        onClick={() =>
-          plans.addTable(plan.id, {
-            name: tableName(lowestFreeTableNumber(plan.footprint.tables)),
-            rect: DEFAULT_TABLE,
-            heightMm: plan.footprint.tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
-          })
-        }
-      >
+      <button type="button" data-action="add-table" onClick={() => plans.addNextTable(plan.id)}>
         Add table
       </button>
+      <p className="plan-meta" data-add-table-hint>
+        Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).
+      </p>
     </section>
   );
 }

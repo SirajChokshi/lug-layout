@@ -120,3 +120,71 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   ]);
   expect(backend.issueBoxes).toEqual([]);
 });
+
+function planService() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  return container.get(PLAN_SERVICE);
+}
+
+it("adds each new table the size of the last, beside it in the room and clear of a pillar but not of a power point, and past every table, growing the room, once the room is full", () => {
+  const plans = planService();
+  const hall = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const pillared = plans.createPlan({
+    name: "Pillared",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 40,
+    originChunkZ: 0,
+  });
+  for (const planId of [hall, pillared]) {
+    plans.addTable(planId, {
+      name: "Table 1",
+      rect: { x: 0, z: 0, width: 1920, depth: 768 },
+      heightMm: 800,
+    });
+  }
+  plans.addVenueItem(hall, "obstacles", {
+    name: "Socket",
+    rect: { x: 2000, z: 100, width: 100, depth: 100 },
+    kind: "power",
+  });
+  plans.addVenueItem(pillared, "obstacles", {
+    name: "Pillar",
+    rect: { x: 2000, z: 100, width: 400, depth: 400 },
+    kind: "pillar",
+  });
+  for (let i = 0; i < 4; i++) plans.addNextTable(hall);
+  plans.addNextTable(pillared);
+  const footprint = (planId: string) => plans.plans().find((plan) => plan.id === planId)?.footprint;
+
+  expect({
+    hall: {
+      room: [footprint(hall)?.roomWidthMm, footprint(hall)?.roomDepthMm],
+      tables: footprint(hall)?.tables.map(({ rect, heightMm }) => ({ ...rect, heightMm })),
+    },
+    pillared: footprint(pillared)?.tables.map(({ rect }) => rect),
+  }).toEqual({
+    hall: {
+      room: [5760, 1536],
+      tables: [
+        { x: 0, z: 0, width: 1920, depth: 768, heightMm: 800 },
+        { x: 1920, z: 0, width: 1920, depth: 768, heightMm: 800 },
+        { x: 1920, z: 768, width: 1920, depth: 768, heightMm: 800 },
+        { x: 0, z: 768, width: 1920, depth: 768, heightMm: 800 },
+        { x: 3840, z: 768, width: 1920, depth: 768, heightMm: 800 },
+      ],
+    },
+    pillared: [
+      { x: 0, z: 0, width: 1920, depth: 768 },
+      { x: 0, z: 768, width: 1920, depth: 768 },
+    ],
+  });
+});

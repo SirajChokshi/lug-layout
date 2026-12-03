@@ -49,6 +49,7 @@ import { TABLE_TYPE_ID_MAX, TableTypeRecordV2, type PlanRecordV2 } from "@brr/sc
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import { venueOf } from "./plan-document.ts";
+import { nextTableRect } from "./next-table.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 700;
@@ -158,6 +159,7 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
+  addNextTable(planId: string): string;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
@@ -830,6 +832,20 @@ export class PlanService implements IPlanService {
       true,
     );
     return id;
+  }
+
+  addNextTable(planId: string): string {
+    const tableId = this.newId("table");
+    this.editRegion(
+      planId,
+      (plan) => {
+        const typeId = plan.footprint.tables.at(-1)?.typeId;
+        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
+        return withDrawnTable(plan, tableId, nextTableRect(plan), type);
+      },
+      true,
+    );
+    return tableId;
   }
 
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
