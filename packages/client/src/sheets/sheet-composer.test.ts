@@ -1642,6 +1642,51 @@ describe("table setup sheets", () => {
     });
   });
 
+  it("never name a model in the spot a table's label takes with nothing on the table, at 1:5, and still label the table", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const signalBox: SheetPlacement = {
+      number: 1,
+      name: "my-signal-box.ldr",
+      label: "my-signal-box.ldr at stud 10, 52",
+      parts: 40,
+      segment: "model",
+      rings: rectangle(surface.minX, surface.maxZ - 200, 500, 200),
+      flagged: false,
+    };
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      return walk(
+        drawings
+          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+        return box && item.kind === "text" ? [{ text: item.text, box, roles }] : [];
+      });
+    };
+    const tableNames = (texts: ReturnType<typeof textsAt1to5>) =>
+      texts.filter(
+        ({ text, roles }) =>
+          roles.includes("layer-dimensions") &&
+          (text.startsWith("Front · ") || text.startsWith("from the left wall ")),
+      );
+    const bare = tableNames(textsAt1to5([]));
+    const withModel = textsAt1to5([signalBox]);
+    const modelNames = withModel.filter(({ text }) => text.endsWith(signalBox.name));
+
+    expect({
+      tableLabelled: tableNames(withModel).map(({ text }) => text),
+      modelNameOverTable: clashes(modelNames, bare, false),
+    }).toEqual({
+      tableLabelled: bare.map(({ text }) => text),
+      modelNameOverTable: [],
+    });
+  });
+
   it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
     const a4 = textSizes("a4");
     const a3 = textSizes("a3");
