@@ -19,6 +19,7 @@ export const BUNDLE_DATA_FILES = {
   libraryBakePin: `${PIPELINE_DIRECTORY}/library-bake.json`,
   libraryConnectorsPin: `${PIPELINE_DIRECTORY}/library-connectors.json`,
   libraryEndFaces: `${PIPELINE_DIRECTORY}/library-end-faces.json`,
+  libraryMoves: `${PIPELINE_DIRECTORY}/library-moves.json`,
   shadowLibraryPin: `${PIPELINE_DIRECTORY}/shadow-library.json`,
   thirdPartyTrack: `${PIPELINE_DIRECTORY}/third-party-track.json`,
   geometry: `${VERIFIED_FACTS_DIRECTORY}/geometry.json`,
