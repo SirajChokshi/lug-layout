@@ -189,9 +189,18 @@ export interface TrackEndMarker {
 export const RAY_FLOATS = 6;
 export const CAMERA_FOV_DEGREES = 40;
 
+export interface GroundRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
+  readonly floorYLdu: number;
   readonly grid: boolean;
+  readonly table: GroundRect | null;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";

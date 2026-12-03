@@ -15,6 +15,7 @@ export type {
   GhostTone,
   GhostVerdict,
   GraphicsApi,
+  GroundRect,
   GroundSettings,
   GuideKind,
   GuideSegment,
