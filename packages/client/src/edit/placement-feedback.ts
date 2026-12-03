@@ -433,12 +433,16 @@ function missText(miss: SeamTrackMiss): string {
 function trackLine(seam: SeamView): PlacementLine | null {
   if (seam.trackEnds === 0) return null;
   const joinsAt = trackJoinsText(trackJoinCount(seam), seam.trackEnds);
-  const [only, ...more] = seam.trackJoins;
-  if (!only) return line("track", joinsAt);
+  const byName = new Map<string, number>();
+  for (const join of seam.trackJoins) {
+    const name = partnerName(join.partner);
+    byName.set(name, (byName.get(name) ?? 0) + join.ends);
+  }
+  if (byName.size === 0) return line("track", joinsAt);
   const partners =
-    more.length === 0
-      ? partnerName(only.partner)
-      : seam.trackJoins.map((join) => `${partnerName(join.partner)} (${join.ends})`).join(", ");
+    byName.size === 1
+      ? [...byName.keys()].join("")
+      : [...byName].map(([name, ends]) => `${name} (${ends})`).join(", ");
   return line("track", `${joinsAt} · ${partners}`);
 }
 

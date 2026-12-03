@@ -587,6 +587,23 @@ it.each([
       "Track misses my-mils-corner.ldr's track by 1 stud",
     ],
   },
+  {
+    name: "track ends joining two placed copies of one file, named once",
+    seam: {
+      faces: [],
+      trackEnds: 2,
+      trackJoins: [
+        { partner: PINNED, ends: 1 },
+        { partner: model("custom-modular-pinned", 640), ends: 1 },
+      ],
+      trackMisses: [],
+    },
+    tone: "mates",
+    lines: [
+      "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+      "track joins at 2 of 2 ends · custom-modular-pinned",
+    ],
+  },
 ] as const)("grades a held module's seam: $name", (row) => {
   const { seam, tone, lines } = row;
   const pins = "pins" in row ? row.pins : 2;

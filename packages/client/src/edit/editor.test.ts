@@ -8477,7 +8477,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
-it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, and my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam", async () => {
+it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam, and a copy held between two straights joins both ends, named once", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
   const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
@@ -8496,10 +8496,12 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
     };
   };
 
-  expect({
-    flushCopy: await graded(straight, 960, 320),
-    trackModule: await graded(trackModule, 960, 360),
-  }).toEqual({
+  const flushCopy = await graded(straight, 960, 320);
+  const pinnedTrackModule = await graded(trackModule, 960, 360);
+  await placer(editor, backend)(straight, 1600, 320);
+  const betweenTwo = await graded(straight, 960, 320);
+
+  expect({ flushCopy, trackModule: pinnedTrackModule, betweenTwo }).toEqual({
     flushCopy: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
@@ -8515,6 +8517,12 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
         `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
       ],
+    },
+    betweenTwo: {
+      pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
+      tone: "mates",
+      hud: "place",
+      seamLines: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
   });
 }, 120_000);
