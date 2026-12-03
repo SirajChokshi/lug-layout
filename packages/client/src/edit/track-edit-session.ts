@@ -26,6 +26,7 @@ import {
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
+import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import {
@@ -112,7 +113,7 @@ export interface TrackView {
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlockView | null;
   readonly lastWithheld: JoinWithheld | null;
-  readonly lastNoFit: boolean;
+  readonly lastNoFit: NoFit | null;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
   readonly unsupported: number | null;
@@ -167,7 +168,7 @@ export type LayOrigin =
       readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
-      readonly noFit: boolean;
+      readonly noFit: NoFit | null;
     }
   | {
       readonly kind: "extension";
@@ -490,7 +491,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlockView | null = null;
   private lastWithheld: JoinWithheld | null = null;
-  private lastNoFit = false;
+  private lastNoFit: NoFit | null = null;
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
   private snapTargetsEnd: number | null = null;
@@ -525,7 +526,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackCommit: TrackCommitResult | null = null;
   private trackBlock: TrackBlockView | null = null;
   private trackWithheld: JoinWithheld | null = null;
-  private trackNoFit = false;
+  private trackNoFit: NoFit | null = null;
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
@@ -794,7 +795,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -875,7 +876,7 @@ export class TrackEditSession implements ITrackEditSession {
     const plan = track.extensionPlan();
     if (!plan) return NOTHING;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -959,7 +960,7 @@ export class TrackEditSession implements ITrackEditSession {
     track.closer.preview(null);
     this.lastBlock = null;
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -978,7 +979,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
-    this.lastNoFit = false;
+    this.lastNoFit = null;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
