@@ -84,8 +84,9 @@ impl Pose {
         };
         let plates = i64::from(PLATE_SIXTEENTHS);
         let y_plates = (self.height % plates == 0)
-            .then(|| i32::try_from(self.height / plates).ok())
-            .flatten()?;
+            .then(|| i16::try_from(self.height / plates).ok())
+            .flatten()
+            .map(i32::from)?;
         Some(LatticePose::new(
             whole_ldu(self.position[REAL])?,
             whole_ldu(self.position[IMAGINARY])?,
