@@ -3779,20 +3779,74 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
   }).toEqual({ pieces: 3, unjoined: [2, 3], endRowsAtUnjoinedPoints: 0, endRows: 1 });
 });
 
-it("lays a piece toward ends that crowd one point without joining any of them, as the track network judges that point, and joins, offers a held piece and extends from only the one end that's alone there", async () => {
+const MY_REPEATED_STRAIGHT = [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+const LDRAW_IDENTITY = "1 0 0 0 1 0 0 0 1";
+
+function carriedFile(
+  catalog: ReadonlyArray<{ readonly id: string }>,
+  lines: ReadonlyArray<string>,
+  origin: Pose16,
+): ReadonlyArray<FramedTrackPiece> {
+  const [x = 0n, , , , z = 0n] = origin.position;
+  return lines.map((line, instance) => {
+    const fields = line.trim().split(/\s+/u);
+    if (fields.slice(5, 14).join(" ") !== LDRAW_IDENTITY) {
+      throw new Error(`${line} is turned, and this file is placed unturned`);
+    }
+    const id = `ldraw:${(fields[14] ?? "").replace(/\.dat$/u, "")}`;
+    return {
+      catalogIndex: catalog.findIndex((piece) => piece.id === id),
+      placement: studPose(
+        Number(x) + Number(fields[2]) / STUD_LDU,
+        Number(z) + Number(fields[4]) / STUD_LDU,
+        0,
+      ),
+      yPlates: 0,
+      instance,
+      frame: WORLD_TRACK_FRAME,
+    };
+  });
+}
+
+function offeredAt(layout: TrackDrawing, xLdu: number, zLdu: number): ReadonlyArray<number> {
+  const nearest = new Int32Array(layout.endCount);
+  const count = layout.nearestJoinableEnds(xLdu, zLdu, nearest, new Float64Array(layout.endCount));
+  return Array.from(nearest.subarray(0, count));
+}
+
+function extendsFrom(layout: TrackDrawing, end: Pose16 | undefined): boolean {
+  layout.extension.continueFrom(end ?? null);
+  layout.extension.focusOn(null);
+  const extension = layout.extension.chosen();
+  return extension !== null && extension.choice.blocked === null;
+}
+
+it("lays a piece toward a user's file that repeats one 9V straight, whose coincident ends crowd one point, without joining any of them, as the track network judges that point, and joins, offers a held piece and extends from only an end that's alone there; where the file's ends crowd a laid straight's end, none of the three is offered or extended from", async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const across = (repeats: number) => {
-    const toward = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const straight = toward.pieceParts().find((part) => part.piece.id === "ldraw:74746");
+  const carrying = (lines: ReadonlyArray<string>, gapPieces: number) => {
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const straight = layout.pieceParts().find((part) => part.piece.id === "ldraw:74746");
     if (!straight) throw new Error("the 9V straight is not placeable");
-    layPiece(toward, straight.catalogIndex, latticePose(0, 0));
-    const east = eastEnd(toward);
-    const gap = layMoves(east, [toward.kit.straight]).end;
-    for (let copy = 0; copy < repeats; copy++) {
-      layRun(toward, gap, [{ kind: "straight", count: 1 }]);
-    }
+    layPiece(layout, straight.catalogIndex, latticePose(0, 0));
+    const east = eastEnd(layout);
+    const gap = layMoves(
+      east,
+      Array.from({ length: gapPieces }, () => layout.kit.straight),
+    ).end;
+    const origin = layMoves(gap, [layout.kit.straight]).placed[0]?.placement;
+    if (!origin) throw new Error("no straight starts at the file's west end");
+    layout.syncHeld(carriedFile(bundle.trackCatalog.pieces, lines, origin), [
+      carrierAtOrigin(lines.length),
+    ]);
+    return { layout, east, gap };
+  };
+  const beyondTheGap = (lines: ReadonlyArray<string>) => {
+    const { layout: toward, east, gap } = carrying(lines, 1);
     const from = toward.endPoses().indexOf(east);
     const beyond = toward
       .endPoses()
@@ -3800,32 +3854,36 @@ it("lays a piece toward ends that crowd one point without joining any of them, a
         pose.position.every((coefficient, k) => coefficient === gap.position[k]),
       );
     const far = toward.openEnds()[beyond];
-    const nearest = new Int32Array(toward.endCount);
-    const offered = far
-      ? nearest.subarray(
-          0,
-          toward.nearestJoinableEnds(
-            far.xLdu,
-            far.zLdu,
-            nearest,
-            new Float64Array(toward.endCount),
-          ),
-        )
-      : nearest.subarray(0, 0);
-    toward.extension.continueFrom(toward.endPoses()[beyond] ?? null);
-    toward.extension.focusOn(null);
-    const extension = toward.extension.chosen();
     return {
       joined: toward.joinedEnd(from, toward.kit.straight) !== null,
       fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
       closes: beyond >= 0 && toward.closure(from, beyond).kind === "exact",
       picked: far ? toward.endNear(far.xLdu, far.zLdu, null) !== null : false,
-      offered: offered.includes(beyond),
-      extendsFrom: extension !== null && extension.choice.blocked === null,
+      offered: far ? offeredAt(toward, far.xLdu, far.zLdu).includes(beyond) : false,
+      extendsFrom: extendsFrom(toward, toward.endPoses()[beyond]),
+    };
+  };
+  const againstTheStraight = () => {
+    const { layout: against, east } = carrying(MY_REPEATED_STRAIGHT, 0);
+    const crowd = against
+      .endPoses()
+      .flatMap((pose, index) =>
+        pose.position.every((coefficient, k) => coefficient === east.position[k]) ? [index] : [],
+      );
+    const at = against.openEnds()[crowd[0] ?? -1];
+    const offered = at ? offeredAt(against, at.xLdu, at.zLdu) : [];
+    return {
+      ends: crowd.length,
+      offered: crowd.filter((index) => offered.includes(index)).length,
+      extendedFrom: crowd.filter((index) => extendsFrom(against, against.endPoses()[index])).length,
     };
   };
 
-  expect({ alone: across(1), crowded: across(2) }).toEqual({
+  expect({
+    alone: beyondTheGap(MY_REPEATED_STRAIGHT.slice(0, 1)),
+    crowded: beyondTheGap(MY_REPEATED_STRAIGHT),
+    againstTheStraight: againstTheStraight(),
+  }).toEqual({
     alone: {
       joined: true,
       fits: true,
@@ -3842,5 +3900,6 @@ it("lays a piece toward ends that crowd one point without joining any of them, a
       offered: false,
       extendsFrom: false,
     },
+    againstTheStraight: { ends: 3, offered: 0, extendedFrom: 0 },
   });
 });
