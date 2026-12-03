@@ -61,11 +61,14 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
+  IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WorldNotStored,
   contentSha256,
   type IAssetCache,
+  type IImportCompactor,
+  type ImportCompaction,
   type IWorldLocks,
   type IWorldRepository,
   type LibraryImport,
@@ -100,6 +103,7 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
+import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
@@ -140,6 +144,11 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export type ImportCompactionView =
+  | { readonly status: "waiting" | "running" }
+  | ({ readonly status: "done"; readonly ms: number; readonly workMs: number } & ImportCompaction)
+  | { readonly status: "failed"; readonly reason: string };
+
 export interface WorldSessionView {
   readonly world: WorldFileView | null;
   readonly worlds: ReadonlyArray<WorldIndexEntry>;
@@ -148,6 +157,7 @@ export interface WorldSessionView {
   readonly storageError: string | null;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
+  readonly importCompaction: ImportCompactionView;
 }
 
 export interface WorldContents {
@@ -414,6 +424,7 @@ export class WorldSession implements IWorldSession {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    importCompaction: { status: "waiting" },
   };
   private edited: IEditedWorld | null = null;
   private bundleVersion = "";
@@ -449,6 +460,7 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
+    @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
@@ -470,6 +482,30 @@ export class WorldSession implements IWorldSession {
     this.edited = edited;
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
+    void this.compactStoredImports();
+  }
+
+  private async compactStoredImports(): Promise<void> {
+    if (this.state.storageError !== null) return;
+    await idleTime();
+    const started = performance.now();
+    const slices = idleSlices();
+    let pausedMs = 0;
+    const pause = async (): Promise<void> => {
+      const paused = performance.now();
+      await slices();
+      pausedMs += performance.now() - paused;
+    };
+    this.update({ importCompaction: { status: "running" } });
+    try {
+      const outcome = await this.compactor.compact(pause);
+      const ms = performance.now() - started;
+      this.update({
+        importCompaction: { status: "done", ms, workMs: ms - pausedMs, ...outcome },
+      });
+    } catch (error) {
+      this.update({ importCompaction: { status: "failed", reason: errorText(error) } });
+    }
   }
 
   private editedWorld(): IEditedWorld {
