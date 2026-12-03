@@ -1222,7 +1222,6 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
-    this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
