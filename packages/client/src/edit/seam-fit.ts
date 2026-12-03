@@ -4,7 +4,8 @@ import {
   NO_SHAPE,
   axisDimension,
   axisSign,
-  trackEndsJoin,
+  endsAtPointJoin,
+  trackEndKey,
   type LatticePose,
   type MateReport,
   type SideConnectors,
@@ -184,6 +185,21 @@ function nearestMiss(
   return nearest;
 }
 
+function pointOf(end: TrackEnd): string {
+  return trackEndKey(end.pose, end.yPlates, end.frame.id);
+}
+
+function openEndsByPoint(ends: ReadonlyArray<OwnedEnd>): Map<string, OwnedEnd[]> {
+  const byPoint = new Map<string, OwnedEnd[]>();
+  for (const open of ends) {
+    const point = pointOf(open.end);
+    const there = byPoint.get(point);
+    if (there) there.push(open);
+    else byPoint.set(point, [open]);
+  }
+  return byPoint;
+}
+
 function trackOf(
   input: SeamInput,
   faces: ReadonlyArray<SeamFace>,
@@ -195,16 +211,27 @@ function trackOf(
     const owner = input.carrier(candidate.placement);
     return owner !== null && partners.has(viewKey(owner));
   };
+  const openAt = openEndsByPoint(input.openEnds);
+  const loneOpen = input.openEnds.filter((open) => openAt.get(pointOf(open.end))?.length === 1);
+  const heldAt = new Map<string, number>();
   for (const end of input.heldEnds) {
-    const joined = input.openEnds.find((open) => trackEndsJoin(end, open.end));
-    if (joined) {
+    const point = pointOf(end);
+    heldAt.set(point, (heldAt.get(point) ?? 0) + 1);
+  }
+  for (const end of input.heldEnds) {
+    const point = pointOf(end);
+    const open = openAt.get(point) ?? [];
+    const endsAtPoint = open.length + (heldAt.get(point) ?? 0);
+    const [joined] = open;
+    if (joined && endsAtPointJoin(endsAtPoint, end.pose, joined.end.pose)) {
       const partner = input.carrier(joined.placement);
       const key = viewKey(partner);
       const known = joins.get(key);
       joins.set(key, { partner, ends: (known?.ends ?? 0) + 1 });
       continue;
     }
-    const miss = nearestMiss(end, input.openEnds, pinnedTo);
+    if (endsAtPoint > 1) continue;
+    const miss = nearestMiss(end, loneOpen, pinnedTo);
     if (miss) {
       misses.push({
         partner: input.carrier(miss.placement),

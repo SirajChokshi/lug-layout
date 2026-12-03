@@ -8789,6 +8789,54 @@ it("says how many of a held module's track ends join, from the same exact test l
   });
 }, 120_000);
 
+const MY_MILS_REPEATED_STRAIGHT = "my-mils-repeated-straight.ldr";
+const EAST_STRAIGHT_LINE = /^1 16 160 -40 -160 .*74746\.dat\s*$/u;
+
+async function milsModuleRepeatingItsEastStraight(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const repeated = straight
+    .split("\n")
+    .flatMap((line) => (EAST_STRAIGHT_LINE.test(line) ? [line, line] : [line]))
+    .join("\n");
+  return importUserFile(editor, MY_MILS_REPEATED_STRAIGHT, new TextEncoder().encode(repeated));
+}
+
+it("leaves out of a held module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const repeated = await milsModuleRepeatingItsEastStraight(editor);
+  const place = placer(editor, backend);
+  await place(repeated, 0, 0);
+  const heldAt = async (x: number) => {
+    await chosen(editor, module);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+  const endsAtEastSeam = () =>
+    editor.dump().trackEnds.filter((end) => end.xLdu === MODULE_LDU / 2).length;
+
+  const east = await heldAt(MODULE_LDU);
+  const west = await heldAt(-MODULE_LDU);
+  const beforeLaying = endsAtEastSeam();
+  await place(module, MODULE_LDU, 0);
+
+  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()] }).toEqual({
+    east: {
+      at: [MODULE_LDU, 0],
+      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+    },
+    west: {
+      at: [-MODULE_LDU, 0],
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-repeated-straight\.ldr$/u,
+      ),
+    },
+    endsAtEastSeam: [2, 3],
+  });
+}, 120_000);
+
 const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
 
 async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) {

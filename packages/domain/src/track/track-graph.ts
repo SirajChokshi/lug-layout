@@ -13,6 +13,14 @@ export interface CoincidentEndsIssue {
 
 export type TrackGraphIssue = CoincidentEndsIssue;
 
+export function endsAtPointJoin(
+  endsAtPoint: number,
+  a: Pose16 | undefined,
+  b: Pose16 | undefined,
+): boolean {
+  return endsAtPoint === 2 && a !== undefined && b !== undefined && posesJoin16(a, b);
+}
+
 export class TrackGraph {
   readonly placementCount: number;
   readonly endStart: Int32Array;
@@ -110,14 +118,7 @@ export class TrackGraph {
       const [a, b] = group;
       const poseA = a === undefined ? undefined : poses[a];
       const poseB = b === undefined ? undefined : poses[b];
-      if (
-        group.length === 2 &&
-        a !== undefined &&
-        b !== undefined &&
-        poseA &&
-        poseB &&
-        posesJoin16(poseA, poseB)
-      ) {
+      if (a !== undefined && b !== undefined && endsAtPointJoin(group.length, poseA, poseB)) {
         endPartner[a] = b;
         endPartner[b] = a;
       } else {
