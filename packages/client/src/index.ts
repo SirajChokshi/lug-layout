@@ -97,6 +97,7 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export type { RealElementsView } from "./edit/real-elements-check.ts";
 export type {
   CatalogPartView,
   TrackCommitResult,
@@ -273,6 +274,7 @@ export type {
   PlanRegion,
   PlanRuleId,
   PlanTable,
+  SeamTally,
   TableTop,
   TableTurn,
   TableType,

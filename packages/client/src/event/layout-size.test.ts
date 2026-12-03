@@ -1,4 +1,4 @@
-import { emptyFacts, PlanDelta } from "@brr/domain";
+import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
@@ -16,6 +16,7 @@ function placed(id: number, ref: string, box: WorldBox): PlanModelSource {
     shape: null,
     carried: null,
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
   };
 }
 

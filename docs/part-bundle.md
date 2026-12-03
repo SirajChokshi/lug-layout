@@ -221,6 +221,19 @@ The bucket's `r2.dev` address is rate-limited: Cloudflare documents it as not fo
 4. Optionally, override the committed URL with Vercel's `VITE_BUNDLE_BASE_URL` or the repository variable `PART_BUNDLE_BASE_URL`; neither is needed.
 5. To move to a custom domain later, follow the three steps in the infra README; step 2 is now committing the new URL as `public_base_url`. `ignoreCommand` skips commits that touch only `infra/`, so redeploy Production by hand after that commit. r2.dev stays on until no deployment loads from it.
 
+## The library's file listing
+
+Coordinator decision, Dec 1, pending owner review.
+
+**What it is.** `bundle` reads the pinned LDraw archive once and writes `library-files.<hash>.json`: every `.dat` path under `parts/` and `p/` of its root, sorted, with the source it lists (`LibraryFilesFile` in `@brr/schema/bundle`; 37,151 paths, about 770 KB, 97 KB gzipped). Each LOD's manifest pins it as `compiler.libraryFiles` (`{ file, sha256 }`), and `publishBundle` checks it against that SHA-256 and the manifest's `source` before content-addressing it. It's a bundle input, so changing it rebuilds the bundle.
+
+**How the import uses it.** The editor hands the import worker `libraryFiles: { url, pin }` with the bundle's base URL. The worker reads the listing once per session, at the first mirror read an import needs, through `VerifiedFiles` on the shared asset cache, so later sessions take it from IndexedDB by its hash. `LdrawMirror` then decides each path from the listing before asking the mirror:
+- **Not listed:** absent, with no request. That picks the right one of `parts/`, `parts/s/` and `p/` for each reference instead of trying prefixes and eating routine 404s, and a part the library doesn't have is skipped and reported as before.
+- **Listed:** fetched. If the mirror answers 404 or another error status, that's the library failing, not the user's file: the import is refused as `PartLibraryUnserved`, "Couldn't import <file>: the part library didn't serve 3001.dat. Try again.", before anything is stored, so trying again recovers. With no response at all, it's `PartLibraryUnanswered` (*Stalled reads* above).
+- **The listing can't be read** (or lists another commit): the import is refused as `PartLibraryUnanswered`, naming the file it was deciding.
+
+A manifest without `compiler.libraryFiles`, such as a bundle from before it, reads the mirror as before: a 404 is absent, and any other error status is `PartLibraryUnserved`.
+
 ## Shadow library at import
 
 **Why import needs it.** Inferring a part's connectors at import runs the extractor the library precompute runs, on the same inputs. Tier 1 reads the shadow file of every file in the part's closure: `stud.dat`, for one, gets its snap only from the shadow, and tier 2 leaves out what the shadow covers. Library parts read their precomputed records instead, so only parts with no precomputed record, such as custom parts from the user's own file, need the shadow files.

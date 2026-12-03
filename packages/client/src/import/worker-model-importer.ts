@@ -1,10 +1,16 @@
-import { BUNDLE_BASE_URL, PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
+import {
+  BUNDLE_BASE_URL,
+  PART_BUNDLE_LOADER,
+  type ImportContext,
+  type IPartBundleLoader,
+} from "@brr/catalog";
 import type { BundleLod } from "@brr/schema/bundle";
 import type {
   ImportInput,
   ImportJob,
   ImportResult,
   LayoutPart,
+  LibraryFilesSource,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -98,18 +104,26 @@ export class WorkerModelImporter implements IModelImporter {
     bytes: Uint8Array,
     lod: BundleLod = "standard",
   ): Promise<StudioSource> {
-    const [job, bricklinkParts] = await Promise.all([
+    const [context, job, bricklinkParts] = await Promise.all([
+      this.loader.importContext(lod),
       this.job(fileName, lod),
       this.loader.loadBricklinkParts(lod),
     ]);
     return this.workers.studioSource({
       ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
   }
 
   async warmCompiler(): Promise<void> {
     this.workers.warmCompiler();
+  }
+
+  private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
+    return context.libraryFiles === null
+      ? {}
+      : { libraryFiles: { url: this.bundleBase().href, pin: context.libraryFiles } };
   }
 
   private bundleBase(): URL {
@@ -163,6 +177,7 @@ export class WorkerModelImporter implements IModelImporter {
         ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
           ? {}
           : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
+        ...this.libraryFiles(context),
         input,
       },
       transfer,
