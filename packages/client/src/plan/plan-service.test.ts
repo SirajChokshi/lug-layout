@@ -153,7 +153,7 @@ function rebuiltWithOpenEnd(
   return delta;
 }
 
-it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the end has moved a stud", () => {
+it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, even with the end moved a stud away; keeps it once checked with the end there, and calls it stale once checked with the end moved", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Club room",
@@ -171,15 +171,16 @@ it("never calls my MILS module's end, marked as continuing, stale while the plan
     };
   };
   const mark = { ...MY_MODULE_END, kind: "continues" };
+  const moved = { ...MY_MODULE_END, x: MY_MODULE_END.x + A_STUD };
 
   expect({
-    unchecked: stateAfter(rebuiltWithOpenEnd([baseplateWithBox(unreadableBox())], MY_MODULE_END)),
-    checked: stateAfter(rebuiltWithOpenEnd([], MY_MODULE_END)),
-    moved: stateAfter(rebuiltWithOpenEnd([], { ...MY_MODULE_END, x: MY_MODULE_END.x + A_STUD })),
+    uncheckedEndGone: stateAfter(rebuiltWithOpenEnd([baseplateWithBox(unreadableBox())], moved)),
+    checkedEndThere: stateAfter(rebuiltWithOpenEnd([], MY_MODULE_END)),
+    checkedEndGone: stateAfter(rebuiltWithOpenEnd([], moved)),
   }).toEqual({
-    unchecked: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
-    checked: { marks: [{ ...mark, stale: false }], rows: [] },
-    moved: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+    uncheckedEndGone: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
+    checkedEndThere: { marks: [{ ...mark, stale: false }], rows: [] },
+    checkedEndGone: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
   });
 });
 
