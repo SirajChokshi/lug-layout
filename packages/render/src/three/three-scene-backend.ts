@@ -25,6 +25,7 @@ import {
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
+  RenderTarget,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -119,6 +120,7 @@ import {
   ISSUE_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
 } from "./render-orders.ts";
+import { pngDataUrl } from "./thumbnail-png.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
@@ -655,8 +657,8 @@ class FarModelNode {
 }
 
 interface ThumbnailStage {
-  readonly canvas: HTMLCanvasElement;
   readonly renderer: WebGPURenderer;
+  readonly target: RenderTarget;
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
 }
@@ -733,6 +735,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
+  private thumbnailTurn: Promise<unknown> = Promise.resolve();
   private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
   private look: LookSettings = {
     plastic: false,
@@ -2375,9 +2378,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return this.rebases;
   }
 
-  async renderThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
+  renderThumbnail(request: ThumbnailRequest): Promise<string> {
+    const drawn = this.thumbnailTurn.then(() => this.drawThumbnail(request));
+    this.thumbnailTurn = drawn.catch(() => undefined);
+    return drawn;
+  }
+
+  private async drawThumbnail({ model, box, sizePx }: ThumbnailRequest): Promise<string> {
     const stage = await (this.thumbnailStage ??= this.createThumbnailStage());
-    stage.renderer.setSize(sizePx, sizePx, false);
+    const { renderer, target, scene } = stage;
+    renderer.setSize(sizePx, sizePx, false);
+    target.setSize(sizePx, sizePx);
     const group = new Group();
     const page = this.pageFor(model);
     this.addNearInstances(group, page, this.materials);
@@ -2386,7 +2397,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       -(box.minY + box.maxY) / 2,
       -(box.minZ + box.maxZ) / 2,
     );
-    stage.scene.add(group);
+    scene.add(group);
     const radius = Math.hypot(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ) / 2;
     const distance =
       (radius * THUMBNAIL_MARGIN) / Math.sin((THUMBNAIL_FOV_DEGREES * Math.PI) / 360);
@@ -2396,11 +2407,17 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     camera.far = distance + radius * THUMBNAIL_DEPTH_SLACK;
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
-    stage.renderer.render(stage.scene, camera);
-    const url = stage.canvas.toDataURL("image/png");
-    stage.scene.remove(group);
-    disposeInstancedChildren(group);
-    return url;
+    try {
+      await renderer.compileAsync(scene, camera);
+      renderer.setOutputRenderTarget(target);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.setOutputRenderTarget(null);
+      scene.remove(group);
+      disposeInstancedChildren(group);
+    }
+    const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, sizePx, sizePx);
+    return pngDataUrl(new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength), sizePx);
   }
 
   private async createThumbnailStage(): Promise<ThumbnailStage> {
@@ -2424,7 +2441,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
     const camera = new PerspectiveCamera(THUMBNAIL_FOV_DEGREES, 1, 1, CAMERA_FAR_LDU);
-    return { canvas, renderer, scene, camera };
+    const target = new RenderTarget(1, 1, { depthBuffer: false });
+    return { renderer, target, scene, camera };
   }
 
   resize(width: number, height: number): void {
