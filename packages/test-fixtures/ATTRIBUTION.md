@@ -1009,6 +1009,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3229b.dat` | Train Track Slotted Rail Curved Outside | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3230b.dat` | Train Track Slotted Rail Curved Inside | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240b.dat` | Train Track 12V Straight Insert Type 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240bc01.dat` | Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3241a.dat` | Train Track 12V Curved Insert Type 2 with Plug Sockets | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |

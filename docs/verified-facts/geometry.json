@@ -809,6 +809,75 @@
       "arc": null
     },
     {
+      "part": "3228bc01",
+      "ends": [
+        {
+          "marker": "end face in 3228bc01.dat",
+          "x": -160,
+          "z": 0,
+          "outward": -3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in 3228bc01.dat",
+          "x": 160,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in 3228bc01.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in 3228bc01.dat",
+          "xStuds": 16,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
       "part": "3240bc01",
       "ends": [
         {
@@ -1208,6 +1277,31 @@
       "railHeadWidthLdu": "7",
       "trackWidthLdu": "160",
       "railTopAboveUndersideLdu": "24.05"
+    },
+    {
+      "part": "3228bc01",
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "0.001",
+      "railHeads": [
+        {
+          "from": "-52",
+          "to": "-48"
+        },
+        {
+          "from": "48",
+          "to": "52"
+        }
+      ],
+      "railCentreSpacingLdu": "100",
+      "innerGaugeLdu": "96",
+      "innerGaugeMm": "38.4",
+      "railHeadWidthLdu": "4",
+      "trackWidthLdu": "120",
+      "railTopAboveUndersideLdu": "23.999"
     },
     {
       "part": "3240bc01",

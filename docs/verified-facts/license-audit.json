@@ -12,10 +12,10 @@
     "root": ""
   },
   "bundleClosure": {
-    "files": 2000,
+    "files": 2001,
     "licenses": {
       "Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt": 137,
-      "Licensed under CC BY 4.0 : see CAreadme.txt": 1863
+      "Licensed under CC BY 4.0 : see CAreadme.txt": 1864
     },
     "withoutLicense": [],
     "nonCaLicense": [],
@@ -1233,22 +1233,49 @@
     {
       "id": "4515",
       "group": "slope",
-      "status": "absent",
-      "header": null,
-      "dependencyFiles": null,
+      "status": "officialCA",
+      "header": {
+        "title": "Slope Brick 10 6 x 8",
+        "author": "James Jessiman",
+        "ldrawOrg": "Part UPDATE 2010-02",
+        "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+        "keywords": [],
+        "movedTo": null
+      },
+      "dependencyFiles": 21,
       "missingDependencies": [],
       "unofficialDependencies": [],
-      "ldcad": null
+      "ldcad": {
+        "patchedFiles": [
+          "s/4515s01.dat"
+        ],
+        "trainTrackSnapLines": 0,
+        "studPrimitiveOnly": false
+      }
     },
     {
       "id": "3297",
       "group": "slope",
-      "status": "absent",
-      "header": null,
-      "dependencyFiles": null,
+      "status": "officialCA",
+      "header": {
+        "title": "Slope Brick 33 3 x 4",
+        "author": "James Jessiman",
+        "ldrawOrg": "Part UPDATE 2009-03",
+        "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
+        "keywords": [],
+        "movedTo": null
+      },
+      "dependencyFiles": 16,
       "missingDependencies": [],
       "unofficialDependencies": [],
-      "ldcad": null
+      "ldcad": {
+        "patchedFiles": [
+          "s/3297s01.dat",
+          "stud.dat"
+        ],
+        "trainTrackSnapLines": 0,
+        "studPrimitiveOnly": false
+      }
     },
     {
       "id": "3811",

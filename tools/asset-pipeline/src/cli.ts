@@ -659,10 +659,17 @@ async function shortcutDisplayColors(
   if (unshown.length === 0) return new Map();
   const inputs = await readShortcutColorInputs(rebrickableDirectory, ldrawRoot);
   const names = ldconfigColors(inputs.ldconfig);
+  const shortcuts = (
+    await Promise.all(
+      palette.parts
+        .filter((part) => roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track")
+        .map((part) => readShortcut(ldrawRoot, part.id)),
+    )
+  ).flatMap((shortcut) => (shortcut ? [shortcut] : []));
   const shown = new Map<string, { ldraw: number; source: string }>();
   for (const part of unshown) {
-    const shortcut = await readShortcut(ldrawRoot, part.id);
-    const [first] = shortcut ? shortcutProducedColors(shortcut, inputs) : [];
+    const shortcut = shortcuts.find((candidate) => candidate.ldraw === part.id);
+    const [first] = shortcut ? shortcutProducedColors(shortcut, inputs, shortcuts) : [];
     if (!first) throw new Error(`no produced colour for track part ${part.id}`);
     const name = names.get(first.ldraw)?.name.replaceAll("_", " ") ?? String(first.ldraw);
     shown.set(part.id, {
