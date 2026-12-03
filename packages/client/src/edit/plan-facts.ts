@@ -11,12 +11,28 @@ import {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
+  MEETING_AXIS,
+  MEETING_FLOATS,
+  MEETING_FROM,
+  MEETING_JOINED,
+  MEETING_LINE,
+  MEETING_TO,
   MODEL_SEGMENT,
+  NO_MEETINGS,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   NO_OVERLAP_PARTNER,
   NO_PARTNER,
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
+  meetingStretches,
+  sameMeetings,
   toCatalog,
   type BomLine,
   type CatalogSystem,
@@ -24,14 +40,19 @@ import {
   type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
+import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
+import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
 
 const NOT_PLACED = -1;
-const UNKNOWN_HOLDER = -1;
-const NO_HOLDERS: ReadonlyArray<number> = [];
+const NOT_MATED = 0;
+const PAIR_MATED = 1;
+const PAIR_HELD_BY = 2;
+const PAIR_HOLDS = 4;
 
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
@@ -41,6 +62,30 @@ export interface SearchedModels {
 interface UnmappedParts {
   readonly rebrickable: number;
   readonly bricklink: number;
+}
+
+function boxesTouch(a: WorldBox, b: WorldBox): boolean {
+  return (
+    a.minX <= b.maxX &&
+    b.minX <= a.maxX &&
+    a.minZ <= b.maxZ &&
+    b.minZ <= a.maxZ &&
+    a.minY <= b.maxY &&
+    b.minY <= a.maxY
+  );
+}
+
+function sortedMeetings(met: ReadonlyArray<number>): number[] {
+  const starts = Array.from({ length: met.length / MEETING_FLOATS }, (_, k) => k * MEETING_FLOATS);
+  return starts
+    .toSorted(
+      (a, b) =>
+        (met[a + MEETING_AXIS] ?? 0) - (met[b + MEETING_AXIS] ?? 0) ||
+        (met[a + MEETING_LINE] ?? 0) - (met[b + MEETING_LINE] ?? 0) ||
+        (met[a + MEETING_FROM] ?? 0) - (met[b + MEETING_FROM] ?? 0) ||
+        (met[a + MEETING_TO] ?? 0) - (met[b + MEETING_TO] ?? 0),
+    )
+    .flatMap((at) => met.slice(at, at + MEETING_FLOATS));
 }
 
 function unmappedIn(
@@ -53,6 +98,11 @@ function unmappedIn(
   return parts;
 }
 
+function mark(ids: Set<number>, id: number, member: boolean): void {
+  if (member) ids.add(id);
+  else ids.delete(id);
+}
+
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
@@ -62,12 +112,23 @@ export class PlanFacts {
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
   private readonly heldByUnheldIds = new Set<number>();
-  private readonly holdersOf = new Map<number, ReadonlyArray<number>>();
-  private readonly holdeesOf = new Map<number, Set<number>>();
-  private readonly grounded = new Set<number>();
+  private readonly anchored = new Set<number>();
   private readonly holdsChanged = new Set<number>();
+  private readonly reheld = new Set<PlacedModel>();
+  private readonly holders = new Set<number>();
+  private readonly joinedIds = new Set<number>();
+  private readonly heldIds = new Set<number>();
+  private readonly pendingIds: number[] = [];
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
+  private readonly standing = new Map<number, boolean>();
+  private readonly region = new Float64Array(REGION_FLOATS);
+  private readonly matedPairs = new Map<number, Map<number, number>>();
+  private readonly pairedIds = new Map<number, number>();
+  private readonly meetingsCurrent = new WeakSet<PlacedModel>();
+  private readonly partners = new Set<number>();
+  private readonly met: number[] = [];
+  private readonly stretches: number[] = [];
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
   private readonly customParts = new WeakMap<Placeable, number>();
   private crosswalk: Crosswalk | null = null;
@@ -119,23 +180,25 @@ export class PlanFacts {
     this.rewritten.clear();
     this.unsupportedIds.clear();
     this.heldByUnheldIds.clear();
-    this.holdersOf.clear();
-    this.holdeesOf.clear();
-    this.grounded.clear();
+    this.anchored.clear();
     this.holdsChanged.clear();
+    this.reheld.clear();
+    this.matedPairs.clear();
+    this.pairedIds.clear();
     for (const model of models) {
       this.fresh.add(model);
       this.dirty.add(model);
+      this.meetingsCurrent.delete(model);
     }
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
       this.unsupportedIds.delete(model.id);
-      this.heldByUnheldIds.delete(model.id);
       this.walked.delete(model.id);
-      this.forgetHolds(model.id);
       this.removedIds.add(model.id);
+      this.forgetHolds(model.id);
+      this.forgetPairs(model);
       this.nearbyOf(model);
     }
   }
@@ -144,7 +207,12 @@ export class PlanFacts {
     for (let i = 0; i < added.length; i++) {
       const from = removed[i];
       const to = added[i];
-      if (from && to) to.facts.set(from.facts);
+      if (!from || !to) continue;
+      this.reheld.add(to);
+      this.forEachHoldPartner(from.id, PAIR_HOLDS, (holdee) => this.reheld.add(holdee));
+      this.forgetPairs(from);
+      to.facts.set(from.facts);
+      to.meetings = from.meetings;
     }
   }
 
@@ -167,6 +235,7 @@ export class PlanFacts {
 
   flush(out: PlacedModel[]): number {
     out.length = 0;
+    this.standing.clear();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -178,6 +247,7 @@ export class PlanFacts {
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
     }
+    this.readReheld();
     this.settleHolds();
     this.dirty.clear();
     this.nearby.clear();
@@ -195,7 +265,10 @@ export class PlanFacts {
 
   private nearbyOf(model: PlacedModel): void {
     this.placed.touching(model.box, this.near);
-    for (const other of this.near) this.nearby.add(other);
+    for (const other of this.near) {
+      this.nearby.add(other);
+      this.meetingsCurrent.delete(other);
+    }
   }
 
   private addedMayOverlap(): boolean {
@@ -214,7 +287,8 @@ export class PlanFacts {
       rewalk || this.partnerRemoved(model.facts) ? this.writePartner(model, id) : false;
     this.writeHeld(model, id);
     const reconnected = this.writeConnections(model, id);
-    return changed || reconnected;
+    const met = this.refreshMeetings(model, id);
+    return changed || reconnected || met;
   }
 
   private writeConnections(model: PlacedModel, id: number): boolean {
@@ -223,6 +297,120 @@ export class PlanFacts {
     if (facts[FACT_CONNECTIONS] === connections) return false;
     facts[FACT_CONNECTIONS] = connections;
     return true;
+  }
+
+  private refreshMeetings(model: PlacedModel, id: number): boolean {
+    if (this.meetingsCurrent.has(model)) return false;
+    this.meetingsCurrent.add(model);
+    return this.writeMeetings(model, id);
+  }
+
+  private writeMeetings(model: PlacedModel, id: number): boolean {
+    const meetings = this.meetingsOf(model, id);
+    if (sameMeetings(model.meetings, meetings)) return false;
+    model.meetings = meetings;
+    return true;
+  }
+
+  private meetingsOf(model: PlacedModel, id: number): Float64Array {
+    const footing = model.shape?.footing;
+    if (!footing || footing.length === 0 || !this.stands(id)) return NO_MEETINGS;
+    const met = this.met;
+    const stretches = this.stretches;
+    met.length = 0;
+    this.placed.touching(model.box, this.near);
+    for (const other of this.near) {
+      const theirs = other.shape?.footing;
+      if (other === model || !theirs || theirs.length === 0) continue;
+      stretches.length = 0;
+      meetingStretches(
+        footing,
+        model.handle.x,
+        model.handle.z,
+        theirs,
+        other.handle.x,
+        other.handle.z,
+        stretches,
+      );
+      const otherId = this.placedIdOf(other);
+      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(otherId)) continue;
+      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
+      for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
+        stretches[k + MEETING_JOINED] = joined;
+        for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
+      }
+    }
+    return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
+  }
+
+  private joined(
+    model: PlacedModel,
+    id: number,
+    other: PlacedModel,
+    otherId: number,
+    touchingModel: ReadonlyArray<PlacedModel>,
+  ): boolean {
+    if (this.mated(model, id, other, otherId)) return true;
+    for (const bridge of touchingModel) {
+      if (bridge === model || bridge === other || !boxesTouch(bridge.box, other.box)) continue;
+      const bridgeId = this.placedIdOf(bridge);
+      if (bridgeId === NOT_PLACED) continue;
+      if (this.mated(bridge, bridgeId, model, id) && this.mated(bridge, bridgeId, other, otherId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const cached = this.matedPairs.get(aId)?.get(bId);
+    if (cached !== undefined) return (cached & PAIR_MATED) !== 0;
+    const mated = this.matedWhereBoxesMeet(a, aId, b, bId);
+    const pair = mated ? PAIR_MATED : NOT_MATED;
+    this.pairsOf(a, aId).set(bId, pair);
+    this.pairsOf(b, bId).set(aId, pair);
+    return mated;
+  }
+
+  private pairsOf(model: PlacedModel, id: number): Map<number, number> {
+    const known = this.matedPairs.get(id);
+    if (known) return known;
+    const pairs = new Map<number, number>();
+    this.matedPairs.set(id, pairs);
+    this.pairedIds.set(model.id, id);
+    return pairs;
+  }
+
+  private forgetPairs(model: PlacedModel): void {
+    const id = this.pairedIds.get(model.id);
+    if (id === undefined) return;
+    this.pairedIds.delete(model.id);
+    for (const other of this.matedPairs.get(id)?.keys() ?? []) {
+      this.matedPairs.get(other)?.delete(id);
+    }
+    this.matedPairs.delete(id);
+  }
+
+  private matedWhereBoxesMeet(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const region = this.region;
+    const pad = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
+    region[REGION_MIN_X] = (Math.max(a.box.minX, b.box.minX) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Y] = (Math.max(a.box.minY, b.box.minY) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Z] = (Math.max(a.box.minZ, b.box.minZ) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_X] = (Math.min(a.box.maxX, b.box.maxX) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Y] = (Math.min(a.box.maxY, b.box.maxY) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Z] = (Math.min(a.box.maxZ, b.box.maxZ) + pad) * SIXTEENTHS_PER_LDU;
+    const fromA = this.search.connectorCount(aId) <= this.search.connectorCount(bId);
+    this.search.partnersReaching(fromA ? aId : bId, region, this.partners);
+    return this.partners.has(fromA ? bId : aId);
+  }
+
+  private stands(id: number): boolean {
+    const known = this.standing.get(id);
+    if (known !== undefined) return known;
+    const stands = this.search.standsOnTable(id, this.tableYPlates);
+    this.standing.set(id, stands);
+    return stands;
   }
 
   private partnerRemoved(facts: Int32Array): boolean {
@@ -246,86 +434,132 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    const standing = this.search.standsOnTable(id, this.tableYPlates);
-    if (standing) this.grounded.add(model.id);
-    else this.grounded.delete(model.id);
-    this.setHolders(model.id, standing ? NO_HOLDERS : this.holderModels(id));
+    const anchored = this.stands(id) || this.readHolders(model, id);
+    mark(this.anchored, model.id, anchored);
+    this.holdsChanged.add(model.id);
   }
 
-  private holderModels(id: number): ReadonlyArray<number> {
-    return this.search
-      .holders(id)
-      .map((holder) =>
-        holder === NO_PARTNER
-          ? UNKNOWN_HOLDER
-          : (this.searched.modelAt(holder)?.id ?? UNKNOWN_HOLDER),
-      );
-  }
-
-  private setHolders(node: number, holders: ReadonlyArray<number>): void {
-    for (const holder of this.holdersOf.get(node) ?? NO_HOLDERS) {
-      this.holdeesOf.get(holder)?.delete(node);
+  private readHolders(model: PlacedModel, id: number): boolean {
+    const holders = this.holders;
+    this.search.holdingMates(id, holders);
+    const known = this.matedPairs.get(id);
+    if (known) {
+      for (const [other, pair] of known) {
+        if ((pair & PAIR_HELD_BY) !== 0 && !holders.has(other)) this.forgetPair(id, other);
+      }
     }
-    if (holders.length === 0) this.holdersOf.delete(node);
-    else this.holdersOf.set(node, holders);
+    let unnamed = false;
     for (const holder of holders) {
-      if (holder === UNKNOWN_HOLDER) continue;
-      const holdees = this.holdeesOf.get(holder) ?? new Set<number>();
-      holdees.add(node);
-      this.holdeesOf.set(holder, holdees);
+      const holding = holder === NO_PARTNER ? undefined : this.searched.modelAt(holder);
+      if (holding === undefined) unnamed = true;
+      else this.noteHolds(holding, holder, model, id);
     }
-    this.holdsChanged.add(node);
+    return unnamed;
+  }
+
+  private noteHolds(holding: PlacedModel, holder: number, held: PlacedModel, id: number): void {
+    const mine = this.pairsOf(held, id);
+    mine.set(holder, (mine.get(holder) ?? NOT_MATED) | PAIR_MATED | PAIR_HELD_BY);
+    const theirs = this.pairsOf(holding, holder);
+    theirs.set(id, (theirs.get(id) ?? NOT_MATED) | PAIR_MATED | PAIR_HOLDS);
+  }
+
+  private forgetPair(a: number, b: number): void {
+    this.matedPairs.get(a)?.delete(b);
+    this.matedPairs.get(b)?.delete(a);
   }
 
   private forgetHolds(node: number): void {
-    this.setHolders(node, NO_HOLDERS);
-    this.grounded.delete(node);
-    for (const holdee of this.holdeesOf.get(node) ?? []) this.holdsChanged.add(holdee);
-    this.holdeesOf.delete(node);
+    this.heldByUnheldIds.delete(node);
+    this.anchored.delete(node);
+    this.forEachHoldPartner(node, PAIR_HOLDS, (holdee) => this.holdsChanged.add(holdee.id));
+  }
+
+  private readReheld(): void {
+    for (const model of this.reheld) {
+      if (!this.walked.has(model.id) || !this.placed.contains(model)) continue;
+      const id = this.measurableIdOf(model);
+      if (id !== NOT_PLACED) this.writeHeld(model, id);
+    }
+    this.reheld.clear();
   }
 
   private settleHolds(): void {
     if (this.holdsChanged.size === 0) return;
-    const joined = new Set<number>();
-    const pending = [...this.holdsChanged];
+    const joined = this.joinedIds;
+    const held = this.heldIds;
+    const pending = this.pendingIds;
+    joined.clear();
+    held.clear();
+    pending.length = 0;
+    for (const node of this.holdsChanged) pending.push(node);
     this.holdsChanged.clear();
+    const push = (partner: PlacedModel): void => {
+      pending.push(partner.id);
+    };
     for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
       if (joined.has(node) || !this.walked.has(node)) continue;
       joined.add(node);
-      for (const holder of this.holdersOf.get(node) ?? NO_HOLDERS) pending.push(holder);
-      for (const holdee of this.holdeesOf.get(node) ?? []) pending.push(holdee);
+      this.forEachHoldPartner(node, PAIR_HELD_BY | PAIR_HOLDS, push);
     }
-    const held = new Set<number>();
     for (const node of joined) {
-      if (this.grounded.has(node) || this.heldFromOutside(node)) {
-        held.add(node);
-        pending.push(node);
-      }
+      if (!this.anchored.has(node) && !this.heldFromOutside(node)) continue;
+      held.add(node);
+      pending.push(node);
     }
+    const reach = (holdee: PlacedModel): void => {
+      if (!joined.has(holdee.id) || held.has(holdee.id)) return;
+      held.add(holdee.id);
+      pending.push(holdee.id);
+    };
     for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      for (const holdee of this.holdeesOf.get(node) ?? []) {
-        if (!joined.has(holdee) || held.has(holdee)) continue;
-        held.add(holdee);
-        pending.push(holdee);
-      }
+      this.forEachHoldPartner(node, PAIR_HOLDS, reach);
     }
     for (const node of joined) {
       const unheld = !held.has(node);
-      const holders = this.holdersOf.has(node);
-      this.mark(this.unsupportedIds, node, unheld && !holders);
-      this.mark(this.heldByUnheldIds, node, unheld && holders);
+      const holders = this.hasHolders(node);
+      mark(this.unsupportedIds, node, unheld && !holders);
+      mark(this.heldByUnheldIds, node, unheld && holders);
     }
   }
 
-  private mark(ids: Set<number>, node: number, member: boolean): void {
-    if (member) ids.add(node);
-    else ids.delete(node);
+  private pairsOfModel(node: number): ReadonlyMap<number, number> | undefined {
+    const id = this.pairedIds.get(node);
+    return id === undefined ? undefined : this.matedPairs.get(id);
+  }
+
+  private forEachHoldPartner(
+    node: number,
+    relation: number,
+    visit: (partner: PlacedModel) => void,
+  ): void {
+    const pairs = this.pairsOfModel(node);
+    if (!pairs) return;
+    for (const [other, pair] of pairs) {
+      if ((pair & relation) === 0) continue;
+      const partner = this.searched.modelAt(other);
+      if (partner) visit(partner);
+    }
+  }
+
+  private hasHolders(node: number): boolean {
+    const pairs = this.pairsOfModel(node);
+    if (!pairs) return false;
+    for (const pair of pairs.values()) {
+      if ((pair & PAIR_HELD_BY) !== 0) return true;
+    }
+    return false;
   }
 
   private heldFromOutside(node: number): boolean {
-    return (this.holdersOf.get(node) ?? NO_HOLDERS).some(
-      (holder) => holder === UNKNOWN_HOLDER || !this.walked.has(holder),
-    );
+    const pairs = this.pairsOfModel(node);
+    if (!pairs) return false;
+    for (const [other, pair] of pairs) {
+      if ((pair & PAIR_HELD_BY) === 0) continue;
+      const holder = this.searched.modelAt(other);
+      if (!holder || !this.walked.has(holder.id)) return true;
+    }
+    return false;
   }
 
   private measure(model: PlacedModel): boolean {
@@ -336,19 +570,23 @@ export class PlanFacts {
     const searchable = id !== NOT_PLACED;
     const unmapped = this.unmappedOf(model.placeable);
     facts[FACT_FLAGS] = searchable && unmapped !== null ? 0 : FLAG_UNMEASURED;
+    let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);
       this.writePartner(model, id);
       this.writeHeld(model, id);
       this.writeConnections(model, id);
+      meetingsChanged = this.refreshMeetings(model, id);
     } else {
       this.walked.delete(model.id);
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       facts[FACT_CONNECTIONS] = 0;
       this.unsupportedIds.delete(model.id);
-      this.heldByUnheldIds.delete(model.id);
       this.forgetHolds(model.id);
+      this.meetingsCurrent.delete(model);
+      meetingsChanged = model.meetings !== NO_MEETINGS;
+      model.meetings = NO_MEETINGS;
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
@@ -356,7 +594,7 @@ export class PlanFacts {
     for (let k = 0; k < FACT_STRIDE; k++) {
       if (facts[k] !== before[k]) return true;
     }
-    return false;
+    return meetingsChanged;
   }
 
   private partnerOf(id: number): number {
@@ -411,19 +649,6 @@ export class PlanFacts {
   }
 
   private linesOf(placeable: Placeable): BomLine[] {
-    const assets = this.catalog.parts();
-    const colors = this.catalog.colors();
-    const { parts } = placeable;
-    const lines = new Map<string, BomLine>();
-    for (let i = 0; i < parts.count; i++) {
-      const partIndex = parts.partIndex[i] ?? 0;
-      const part = assets[partIndex]?.id;
-      if (part === undefined)
-        throw new RangeError(`part index ${partIndex} is not in the part table`);
-      const ldrawColor = colors.codeAt(parts.colorIndex[i] ?? 0);
-      const key = `${part}\u0000${ldrawColor}`;
-      lines.set(key, { part, ldrawColor, quantity: (lines.get(key)?.quantity ?? 0) + 1 });
-    }
-    return [...lines.values()];
+    return placeableLines(placeable, this.catalog.parts(), this.catalog.colors());
   }
 }
