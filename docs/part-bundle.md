@@ -276,9 +276,23 @@ The index is two levels, so a reader fetches only what its parts need:
 
 `library-bake --check` recomputes everything and fails when the result differs from the pin.
 
-`pnpm --filter @brr/e2e library-bake-parity` then compiles every part, through `@brr/import`'s `BrickCompiler` on the shipped `brick_compile_wasm.wasm`, using the `compile` op with `records: true` and `glyphs` with the index's clear colours. It compares every record, every standard GLB, every glyph or glyph issue and every failure byte for byte with the native output, decodes every glyph with `decodePlanGlyph`, and fails on any difference. That takes about 50 s on 8 workers.
+`pnpm --filter @brr/e2e library-bake-parity` then compiles every part, through `@brr/import`'s `BrickCompiler` on the shipped `brick_compile_wasm.wasm`, using the `compile` op with `records: true` and `glyphs` with the index's clear colours. It compares every record, every standard GLB, every glyph or glyph issue and every failure byte for byte with the native output, decodes every glyph with `decodePlanGlyph`, and fails on any difference. On CI's 4-core runners it takes about 11 minutes for the library's 24,985 parts.
 
 `pnpm library-bake:check` runs both, as does CI's `library-bake` job; the required `check` status needs it.
+
+**Reusing `main`'s pass on pull requests.**
+- **The key:** a SHA-256 over the path and SHA-256 of every tracked file under the inputs that `tools/asset-pipeline/src/library-bake/parity-key.ts` lists:
+  - every crate and the Cargo and toolchain files;
+  - the workspace packages the parity scripts load;
+  - the pins and the data files they read;
+  - the scripts themselves;
+  - the lockfiles;
+  - `ci.yml`.
+- **On `main`:** every run (each push, the nightly schedule, and a dispatch) runs the three sweeps in full: `library-bake-parity`, `wheelset-rides-parity` and `track-geometry-parity`. When all three pass and no marker exists for the key yet, the run saves one to the Actions cache under it. The nightly has its own concurrency group, so it never cancels a push run or is cancelled by one.
+- **On a pull request:** CI skips the three sweeps, and the WASM, `wheelset-rides` and `track-geometry` builds only they use, only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full.
+- **What always runs:** `library-bake --check`, the editor scenarios and the `glyph-parity` job run every time.
+- **A failed sweep on `main`** shows as a red run there. It deletes no marker: a pull request can still reuse an earlier marker for the same key until the key changes or the marker goes unused for 7 days.
+- **The guard:** `parity-key.test.ts` fails when a file under an input could change without the key changing, when an input no longer matches a tracked file, or when a gated step loads a module or reads a repository file the key doesn't hash.
 
 The `compile` op returns records only at the standard LOD, and refuses `records` at any other.
 
