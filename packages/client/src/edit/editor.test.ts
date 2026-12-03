@@ -2871,6 +2871,51 @@ function storingEditor(factory: IDBFactory) {
   });
 }
 
+function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+it("stores the whole world again from the open tab, with the user's own model it places, when the browser has cleared the stored copy, instead of saving only the changed shard, and says so", async () => {
+  const factory = new IDBFactory();
+  const { editor, backend } = await storingEditor(factory);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 1280);
+  await place(cottage, -200, 1280);
+  await place(BASEPLATE, 10_240, 1280);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+  );
+  const name = editor.snapshot().world?.name;
+  for (const { name: stored } of await factory.databases()) {
+    if (stored !== undefined && stored !== "brr-assets") await deleteDatabase(factory, stored);
+  }
+
+  await place(BASEPLATE, 0, 3200);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 4 }),
+  );
+  const told = editor.snapshot().fileError;
+  const edited = layeredPoses(editor);
+  const reopened = await storingEditor(factory);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().placements).toBe(4), {
+    timeout: 60_000,
+  });
+
+  expect({ told, reopened: layeredPoses(reopened.editor) }).toEqual({
+    told: `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`,
+    reopened: edited,
+  });
+}, 240_000);
+
 function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: number) {
   backend.aim(x, z);
   editor.pointerMove(0, 0);
@@ -4298,6 +4343,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
