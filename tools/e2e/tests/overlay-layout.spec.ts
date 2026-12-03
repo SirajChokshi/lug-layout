@@ -382,6 +382,18 @@ for (const viewport of PHONE_VIEWPORTS) {
       expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
     });
 
+    test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      await expect(page.locator(".canvas-key")).toBeVisible();
+      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
+        await showDrawer(page, toggle);
+        await expectOverlaysApart(page, viewport);
+        await closeDrawers(page);
+      }
+    });
+
     test("the Find palette's Layers command opens the side drawer on the Layers panel", async ({
       page,
     }) => {
