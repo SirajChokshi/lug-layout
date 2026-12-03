@@ -29,7 +29,8 @@ export const noMils = defineRule({
         if (namesMils(node.name)) context.report({ node, messageId: "geometryOnly" });
       },
       Literal(node) {
-        if (typeof node.value === "string" && namesMils(node.value)) {
+        const text = "regex" in node ? node.regex.pattern : node.value;
+        if (typeof text === "string" && namesMils(text)) {
           context.report({ node, messageId: "geometryOnly" });
         }
       },
