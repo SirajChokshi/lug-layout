@@ -1,5 +1,7 @@
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { expect, it } from "vitest";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
+import type { ILibraryListing } from "./library-listing.ts";
 
 const SOURCE = {
   repo: "kulits/ldraw-parts",
@@ -38,4 +40,79 @@ it.each([
 
   expect(requested).toEqual([expected]);
   expect(text).toBe("0 Brick 2 x 4\n");
+});
+
+function listing(files: ReadonlyArray<string>): ILibraryListing {
+  return { read: async () => ({ source: SOURCE, files: new Set(files) }) };
+}
+
+function libraryPathOf(url: string): string {
+  return url.slice(url.indexOf(LIBRARY_PATH) + LIBRARY_PATH.length + 1);
+}
+
+it("with the library's listing, fetches only the listed path of each reference, and finds what the library doesn't have absent without asking", async () => {
+  const requested: string[] = [];
+  const fetchUrl: FetchFunction = async (url) => {
+    requested.push(libraryPathOf(url));
+    return new Response("0 a library file\n");
+  };
+  const mirror = new LdrawMirror(
+    SOURCE,
+    fetchUrl,
+    undefined,
+    listing(["p/stud.dat", "parts/3001.dat", "parts/s/3001s01.dat"]),
+  );
+
+  const probe = await mirror.probe(
+    [
+      "parts/stud.dat",
+      "p/stud.dat",
+      "parts/3001.dat",
+      "p/3001.dat",
+      "parts/s/3001s01.dat",
+      "p/s/3001s01.dat",
+      "parts/my-own-brick.dat",
+      "p/my-own-brick.dat",
+    ],
+    2,
+  );
+
+  expect({
+    requested: requested.toSorted(),
+    found: [...probe.found.keys()].toSorted(),
+    absent: probe.absent.toSorted(),
+  }).toEqual({
+    requested: ["p/stud.dat", "parts/3001.dat", "parts/s/3001s01.dat"],
+    found: ["p/stud.dat", "parts/3001.dat", "parts/s/3001s01.dat"],
+    absent: ["p/my-own-brick.dat", "parts/my-own-brick.dat", "parts/stud.dat"],
+  });
+});
+
+function answering(status: number): FetchFunction {
+  return async () => new Response(status === 200 ? "0 Brick 2 x 4\n" : null, { status });
+}
+
+function outcome(mirror: LdrawMirror): Promise<string> {
+  return mirror.file("parts/3001.dat").then(
+    () => "read",
+    (error: unknown) => {
+      if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
+      if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
+      throw error;
+    },
+  );
+}
+
+it("takes a listed file the mirror doesn't serve as the library failing, and a listing it can't read as no answer", async () => {
+  const unreadable: ILibraryListing = {
+    read: () => Promise.reject(new Error("GET standard/library-files.json failed with 503")),
+  };
+
+  expect(
+    await Promise.all([
+      outcome(new LdrawMirror(SOURCE, answering(404), undefined, listing(["parts/3001.dat"]))),
+      outcome(new LdrawMirror(SOURCE, answering(503), undefined, listing(["parts/3001.dat"]))),
+      outcome(new LdrawMirror(SOURCE, answering(200), undefined, unreadable)),
+    ]),
+  ).toEqual(["unserved 3001.dat", "unserved 3001.dat", "unanswered 3001.dat"]);
 });
