@@ -224,7 +224,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
-  ): Promise<ReadonlyArray<string>>;
+  ): ReadonlyArray<string>;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
 }
 
@@ -799,7 +799,7 @@ export class WorldSession implements IWorldSession {
     this.update({ readOnly: !lease.exclusive });
     if (lease.exclusive) return;
     void lease.whenExclusive.then(() =>
-      this.fileAction("reopen", async () => {
+      this.backgroundFileAction("reopen", async () => {
         if (this.lease !== lease) return;
         try {
           await this.loadWorld(id);
@@ -1003,6 +1003,28 @@ export class WorldSession implements IWorldSession {
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey = action,
   ): Promise<boolean> {
+    const afterTheLastNote = async (): Promise<void> => {
+      this.update({ fileNote: null });
+      await task();
+    };
+    return this.backgroundFileAction(
+      action,
+      afterTheLastNote,
+      keepsCurrentEdits,
+      savesFirst,
+      failureText,
+      failureKey,
+    );
+  }
+
+  private backgroundFileAction(
+    action: string,
+    task: () => Promise<void>,
+    keepsCurrentEdits = false,
+    savesFirst = true,
+    failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
+    failureKey = action,
+  ): Promise<boolean> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
       const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
@@ -1011,7 +1033,6 @@ export class WorldSession implements IWorldSession {
         return false;
       }
       try {
-        this.update({ fileNote: null });
         await task();
         this.clearOwnFailure(failureKey);
         return true;
@@ -1367,7 +1388,7 @@ export class WorldSession implements IWorldSession {
           throw new Error("the file holds no parts or track");
         }
         if (consists.length > 0 || notes.length > 0) {
-          const trains = await this.editedWorld().trainLabels(consists, imports);
+          const trains = this.editedWorld().trainLabels(consists, imports);
           throw new Error(
             `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
           );
@@ -1489,7 +1510,7 @@ export class WorldSession implements IWorldSession {
         if (placed.kind === "added" && !known) {
           this.importedFiles.set(sha256, file);
           if (this.state.storageError === null && stored?.number === undefined) {
-            void this.fileAction(
+            void this.backgroundFileAction(
               "model import",
               () => this.repository.putImportedFile(file),
               true,

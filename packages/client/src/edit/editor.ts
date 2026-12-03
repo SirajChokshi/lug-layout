@@ -7537,26 +7537,15 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async trainLabels(
+  trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
-  ): Promise<ReadonlyArray<string>> {
+  ): ReadonlyArray<string> {
+    const items = new Map(this.catalogItems.map((item) => [item.group, item.label]));
     const files = new Map(imports.map((file) => [importRef(file.sha256), file.name]));
-    const label = async (ref: string, color: number): Promise<string> => {
-      const target = this.catalog.resolveRef(ref, color);
-      if (target) return (await this.catalog.load(target.refId)).label;
-      return files.get(ref) ?? ref;
-    };
-    return Promise.all(
-      consists.map(async (consist) =>
-        consistLabel(
-          await Promise.all(
-            [consist, ...(consist.coupled ?? [])].map((vehicle) =>
-              label(vehicle.ref, vehicle.color),
-            ),
-          ),
-        ),
-      ),
+    const label = (ref: string): string => items.get(ref) ?? files.get(ref) ?? ref;
+    return consists.map((consist) =>
+      consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
     );
   }
 

@@ -1503,6 +1503,85 @@ it("names the trains a kit or a plan file leaves behind where they stand, and th
   });
 }, 480_000);
 
+it("names a train standing on the track a selected model carries when that model is saved as a kit, with no laid track selected, for a user's own file of 9V straights beside a brick hut", async () => {
+  const { editor, backend, catalog } = await startImportingEditor(undefined, [LOCOMOTIVE.slice(4)]);
+  const halt = await importUserFile(
+    editor,
+    "my-9v-halt-siding.ldr",
+    userRoadFile("my-9v-halt-siding.ldr", [
+      "1 16 -800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 -480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(halt, 0, 0);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const trains = editor.snapshot().trains.map((train) => train.label);
+  const selected = selectAt(editor, backend, 44 * STUD, 0)?.item;
+
+  await editor.saveKit("Halt siding", "personal");
+
+  expect({ trains, selected, laid: editor.dump().laidTrack.length }).toEqual({
+    trains: [LOCOMOTIVE_NAME],
+    selected: halt,
+    laid: 0,
+  });
+  expect(editor.snapshot().fileNote).toBe(
+    `Train left behind: ${LOCOMOTIVE_NAME} (a kit carries parts and track only)`,
+  );
+}, 240_000);
+
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const LOCOMOTIVE_RECORD = /\/model-10133-1\.[0-9a-f]{16}\.json$/u;
+
+async function worldFileWithTrains(sets: ReadonlyArray<string>): Promise<Uint8Array> {
+  const { editor, backend, wagons } = await startTrainEditor(sets);
+  const place = placer(editor, backend);
+  for (const set of sets) await place(set, 0, 0);
+  await place(wagons, 0, 1600);
+  editor.chooseItem(null);
+  expect(editor.snapshot().trains).toHaveLength(sets.length + 1);
+  return (await editor.exportWorld()).bytes;
+}
+
+it("names a train of a builder's own wagons by its file's name when a world file holding it is refused as a kit by an editor that hasn't imported that file", async () => {
+  const world = await worldFileWithTrains([]);
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
+  );
+
+  const added = await editor.addKitFile(world);
+
+  expect({ added, refusal: editor.snapshot().fileError }).toEqual({
+    added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the train ${MY_WAGONS_FILE}`,
+  });
+}, 240_000);
+
+it("names the trains a world file holds when it's refused as a kit, though the library can't fetch their models", async () => {
+  const world = await worldFileWithTrains([LOCOMOTIVE]);
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), (path) =>
+    LOCOMOTIVE_RECORD.test(path),
+  );
+  const { editor } = await startEditor([LOCOMOTIVE.slice(4)], fetcher, [], (bound) =>
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
+  );
+
+  const added = await editor.addKitFile(world);
+
+  expect({ added, refusal: editor.snapshot().fileError }).toEqual({
+    added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the trains ${LOCOMOTIVE_NAME}, ${MY_WAGONS_FILE}`,
+  });
+}, 240_000);
+
 function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
   return lines.map((line) => `${line.quantity}× ${line.part}`).toSorted();
 }
