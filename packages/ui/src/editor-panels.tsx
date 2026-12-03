@@ -821,6 +821,26 @@ export function SelectionPanel({
           )}
         </div>
       )}
+      {single && primary.kind === "vehicle" && primary.count > 1 && (
+        <div className="selection-actions" role="group" aria-label="Uncouple">
+          <button
+            type="button"
+            data-action="uncouple-ahead"
+            disabled={snapshot.readOnly || primary.position === 1}
+            onClick={(event) => editor.uncoupleSelectedVehicle("front", event.timeStamp)}
+          >
+            Uncouple ahead
+          </button>
+          <button
+            type="button"
+            data-action="uncouple-behind"
+            disabled={snapshot.readOnly || primary.position === primary.count}
+            onClick={(event) => editor.uncoupleSelectedVehicle("rear", event.timeStamp)}
+          >
+            Uncouple behind
+          </button>
+        </div>
+      )}
       <div className="selection-actions">
         {movable && (
           <button type="button" {...action("copy")}>
