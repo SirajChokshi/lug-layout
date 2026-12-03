@@ -10,6 +10,7 @@ import {
   RoadNetwork,
   placedCells,
   roadwayCells,
+  type RoadEdgeSegment,
   type RoadJoinReport,
   type RoadPlacement,
   type RoadSide,
@@ -129,6 +130,10 @@ function cleanContactOf(network: RoadNetwork, candidate: RoadPlacement, into = n
   return fit && { ...fit };
 }
 
+function edgeAt(placement: number, status: string, from: number, to: number, topLdu: number) {
+  return expect.objectContaining({ placement, status, from, to, topLdu });
+}
+
 function seamAt(report: RoadJoinReport, sides: readonly [RoadSide, RoadSide], line: number) {
   return report.segments.filter((s) => sides.includes(s.side) && s.line === line);
 }
@@ -197,16 +202,21 @@ describe("road joins (layout rule 7)", () => {
     expect(report.joinedCells + report.mismatchedCells).toBe(15);
   });
 
-  it("doesn't join a plate one plate higher than its neighbour; both edges at the step are open", () => {
+  it("doesn't join a plate one plate higher than its neighbour; both edges at the step are flush, not open", () => {
     const report = new RoadNetwork([at(0, plate, 0, 0), at(1, plate, 320, 0, 0, PLATE)]).report();
-    expect(report).toMatchObject({ joinedCells: 0, mismatchedCells: 0, openCells: 2 * 4 * 16 });
+    expect(report).toMatchObject({
+      joinedCells: 0,
+      mismatchedCells: 0,
+      openCells: 2 * 3 * 16,
+      flushCells: 2 * 16,
+    });
     expect(Array.from(report.placementCells)).toEqual([0, 0, 0, 0]);
     expect(seamAt(report, ACROSS_X, 160)).toEqual([
-      expect.objectContaining({ placement: 0, side: "maxX", status: "open", topLdu: plateTop }),
+      expect.objectContaining({ placement: 0, side: "maxX", status: "flush", topLdu: plateTop }),
       expect.objectContaining({
         placement: 1,
         side: "minX",
-        status: "open",
+        status: "flush",
         topLdu: plateTop + PLATE,
       }),
     ]);
@@ -224,7 +234,7 @@ describe("road joins (layout rule 7)", () => {
     expect(sixStudEnd).toEqual(joinedFit(32, 20));
   });
 
-  it("leaves a road end against a baseplate's studded side open instead of mismatching it, and isn't a clean contact", () => {
+  it("marks a road end against a baseplate's studded side flush instead of mismatching it, and it isn't a clean contact", () => {
     const sixStud = roadBaseplate("44336");
     const end = at(0, sixStud, 0, 0);
     const side = at(1, sixStud, 0, 640, 1);
@@ -236,9 +246,14 @@ describe("road joins (layout rule 7)", () => {
       metCells: 32,
       equalCells: 12,
     });
-    expect(report).toMatchObject({ joinedCells: 0, mismatchedCells: 0, openCells: 4 * 20 });
+    expect(report).toMatchObject({
+      joinedCells: 0,
+      mismatchedCells: 0,
+      openCells: 3 * 20,
+      flushCells: 20,
+    });
     expect(seamAt(report, ACROSS_Z, 320)).toEqual([
-      expect.objectContaining({ placement: 0, side: "maxZ", from: -200, to: 200, status: "open" }),
+      expect.objectContaining({ placement: 0, side: "maxZ", from: -200, to: 200, status: "flush" }),
     ]);
   });
 
@@ -257,7 +272,7 @@ describe("road joins (layout rule 7)", () => {
     });
   });
 
-  it("neither joins nor mismatches a model whose tiled edge stands higher than the road beside it", () => {
+  it("neither joins nor mismatches a model whose tiled edge stands higher than the road beside it, and marks both edges flush only where they face each other", () => {
     const fenced = surfaceOf(8, 8, (column, row) => {
       const edge = column === 0 || row === 0 || column === 7 || row === 7;
       return edge ? [plateTop + 40, NO_STUD, 1] : [plateTop, NO_STUD, 1];
@@ -265,13 +280,10 @@ describe("road joins (layout rule 7)", () => {
     const report = new RoadNetwork([at(0, plate, 0, 0), at(1, fenced, 240, 0)]).report();
     expect(report).toMatchObject({ joinedCells: 0, mismatchedCells: 0, overlaps: [] });
     expect(seamAt(report, ACROSS_X, 160)).toEqual([
-      expect.objectContaining({ placement: 0, side: "maxX", status: "open", topLdu: plateTop }),
-      expect.objectContaining({
-        placement: 1,
-        side: "minX",
-        status: "open",
-        topLdu: plateTop + 40,
-      }),
+      edgeAt(0, "open", -160, -80, plateTop),
+      edgeAt(0, "open", 80, 160, plateTop),
+      edgeAt(0, "flush", -80, 80, plateTop),
+      edgeAt(1, "flush", -80, 80, plateTop + 40),
     ]);
   });
 
@@ -682,8 +694,33 @@ function moved(placement: RoadPlacement, dx: number, dz: number, idShift = 0): R
 }
 
 function counts(report: RoadJoinReport) {
-  const { joinedCells, openCells, mismatchedCells } = report;
-  return { joinedCells, openCells, mismatchedCells };
+  const { joinedCells, openCells, flushCells, mismatchedCells } = report;
+  return { joinedCells, openCells, flushCells, mismatchedCells };
+}
+
+function holdsCell(squares: ReadonlyMap<string, string>, x: number, z: number): boolean {
+  return [...squares.keys()].some((square) => square.startsWith(`${x} ${z} `));
+}
+
+function edgeCellsOf(
+  segment: RoadEdgeSegment,
+  alongCentre: number,
+): readonly [number, number, number, number] {
+  const half = STUD / 2;
+  switch (segment.side) {
+    case "minX":
+      return [segment.line + half, alongCentre, segment.line - half, alongCentre];
+    case "maxX":
+      return [segment.line - half, alongCentre, segment.line + half, alongCentre];
+    case "minZ":
+      return [alongCentre, segment.line + half, alongCentre, segment.line - half];
+    case "maxZ":
+      return [alongCentre, segment.line - half, alongCentre, segment.line + half];
+    default: {
+      const unhandled: never = segment.side;
+      throw new Error(`unhandled side ${String(unhandled)}`);
+    }
+  }
 }
 
 function cellsById(placements: ReadonlyArray<RoadPlacement>, report: RoadJoinReport) {
@@ -817,7 +854,7 @@ describe("road joins on seeded layouts", () => {
         }
       }
       for (const s of report.segments) {
-        if (s.status === "open") continue;
+        if (s.status === "open" || s.status === "flush") continue;
         for (let along = s.from; along < s.to; along += STUD) {
           const facing = units.get(
             `${OPPOSITE[s.side]} ${s.line} ${along} ${s.topLdu} ${s.status}`,
@@ -826,6 +863,34 @@ describe("road joins on seeded layouts", () => {
         }
       }
     }
+  });
+
+  it("marks a road edge flush where another placement holds the cell beside it, at the edge's own top or anywhere above or below without standing under it, and open where none does", () => {
+    const random = seeded(37);
+    let flushed = 0;
+    for (let layout = 0; layout < LAYOUTS; layout++) {
+      const placements = randomLayout(random, false);
+      const report = new RoadNetwork(placements).report();
+      if (report.overlaps.length > 0) continue;
+      const squares = new Map(placements.map((p) => [p.id, squaresOf(p)]));
+      for (const s of report.segments) {
+        if (s.status !== "open" && s.status !== "flush") continue;
+        const own = squares.get(s.placement) ?? new Map<string, string>();
+        const others = [...squares].filter(([id]) => id !== s.placement).map(([, held]) => held);
+        for (let along = s.from; along < s.to; along += STUD) {
+          const [ox, oz, bx, bz] = edgeCellsOf(s, along + STUD / 2);
+          const top = s.topLdu * SIXTEENTHS;
+          const sameTop = others.some((held) => held.has(`${bx} ${bz} ${top}`));
+          const beside =
+            sameTop ||
+            (!holdsCell(own, bx, bz) &&
+              others.some((held) => holdsCell(held, bx, bz) && !holdsCell(held, ox, oz)));
+          expect(s.status).toBe(beside ? "flush" : "open");
+          if (beside) flushed++;
+        }
+      }
+    }
+    expect(flushed).toBeGreaterThan(0);
   });
 
   it("reports the same joins, open cells, mismatches, overlaps and per-placement road cells whatever order the pieces are placed in, the per-placement cells summing to the totals", () => {
@@ -886,6 +951,7 @@ describe("road joins on seeded layouts", () => {
       expect(two).toEqual({
         joinedCells: 2 * one.joinedCells,
         openCells: 2 * one.openCells,
+        flushCells: 2 * one.flushCells,
         mismatchedCells: 2 * one.mismatchedCells,
       });
     }
@@ -1305,6 +1371,44 @@ function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlace
 function total(partners: ReadonlyArray<PartnerFacts>, key: keyof Omit<PartnerFacts, "stepLdu">) {
   return partners.reduce((sum, partner) => sum + partner[key], 0);
 }
+
+class SwitchedBlock implements RoadSurroundings {
+  placed = false;
+
+  constructor(private readonly block: BlockBeside) {}
+
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
+    return this.placed
+      ? this.block.besideAt(cellX, cellZ, fromX, fromZ, topSixteenths)
+      : NOTHING_BESIDE;
+  }
+}
+
+describe("road edges beside placements outside the road network", () => {
+  it("marks a road end flush once a placement its surroundings hold stands beside it, and open again once it's gone, each after the cells are touched", () => {
+    const north = new BlockBeside(42, { minX: -16, minZ: -17, maxX: 15, maxZ: -17 }, 0);
+    const surroundings = new SwitchedBlock(north);
+    const network = new RoadNetwork([at(3, roadBaseplate("44336"), 0, 0)], surroundings);
+    const statuses = () => counts(network.report());
+    const before = statuses();
+    surroundings.placed = true;
+    network.touch(-16, -17, 15, -17);
+    const beside = statuses();
+    surroundings.placed = false;
+    network.touch(-16, -17, 15, -17);
+    expect({ before, beside, gone: statuses() }).toEqual({
+      before: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0 },
+      beside: { joinedCells: 0, openCells: 20, flushCells: 20, mismatchedCells: 0 },
+      gone: { joinedCells: 0, openCells: 40, flushCells: 0, mismatchedCells: 0 },
+    });
+  });
+});
 
 describe("what a held road piece meets, on seeded layouts", () => {
   it("splits exactly the cells the fit meets among the placements it names, as continues, level, mismatched or ends, and the cells beside it held only at another height into steps and road dead ends", () => {

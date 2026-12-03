@@ -45,7 +45,7 @@ export interface RoadPlacement {
 }
 
 export type RoadSide = "minX" | "maxX" | "minZ" | "maxZ";
-export type RoadCellStatus = "joined" | "open" | "mismatch";
+export type RoadCellStatus = "joined" | "open" | "flush" | "mismatch";
 
 export interface RoadEdgeSegment {
   readonly placement: number;
@@ -65,6 +65,7 @@ export interface RoadJoinReport {
   readonly placements: number;
   readonly joinedCells: number;
   readonly openCells: number;
+  readonly flushCells: number;
   readonly mismatchedCells: number;
   readonly placementCells: Int32Array;
   readonly overlaps: ReadonlyArray<readonly [number, number]>;
@@ -605,6 +606,7 @@ class EdgeTally {
   readonly edgeCells: EdgeCell[] = [];
   joinedCells = 0;
   openCells = 0;
+  flushCells = 0;
   mismatchedCells = 0;
 
   constructor(readonly placementCells: Int32Array) {}
@@ -662,6 +664,7 @@ class SlotTallies {
   overlapCells = new Int32Array(FIRST_SLOTS);
   joinedCells = new Int32Array(FIRST_SLOTS);
   openCells = new Int32Array(FIRST_SLOTS);
+  flushCells = new Int32Array(FIRST_SLOTS);
   mismatchedCells = new Int32Array(FIRST_SLOTS);
   placementCells = new Int32Array(FIRST_SLOTS * PLACEMENT_CELL_INTS);
   readonly segments: Array<ReadonlyArray<RoadEdgeSegment>> = [];
@@ -670,12 +673,12 @@ class SlotTallies {
     if (slot >= this.stale.length) this.grow(2 * Math.max(slot + 1, this.stale.length));
     this.stale[slot] = 1;
     this.overlapCells[slot] = 0;
-    this.store(slot, 0, 0, 0, 0, 0, NO_SEGMENTS);
+    this.store(slot, 0, 0, 0, 0, 0, 0, NO_SEGMENTS);
   }
 
   close(slot: number): void {
     this.stale[slot] = 0;
-    this.store(slot, 0, 0, 0, 0, 0, NO_SEGMENTS);
+    this.store(slot, 0, 0, 0, 0, 0, 0, NO_SEGMENTS);
   }
 
   forgetSegments(): void {
@@ -686,6 +689,7 @@ class SlotTallies {
     slot: number,
     joined: number,
     open: number,
+    flush: number,
     mismatched: number,
     placementJoined: number,
     placementMismatched: number,
@@ -693,6 +697,7 @@ class SlotTallies {
   ): void {
     this.joinedCells[slot] = joined;
     this.openCells[slot] = open;
+    this.flushCells[slot] = flush;
     this.mismatchedCells[slot] = mismatched;
     this.placementCells[slot * PLACEMENT_CELL_INTS + PLACEMENT_JOINED] = placementJoined;
     this.placementCells[slot * PLACEMENT_CELL_INTS + PLACEMENT_MISMATCHED] = placementMismatched;
@@ -704,6 +709,7 @@ class SlotTallies {
     this.overlapCells = grown(this.overlapCells, new Int32Array(slots));
     this.joinedCells = grown(this.joinedCells, new Int32Array(slots));
     this.openCells = grown(this.openCells, new Int32Array(slots));
+    this.flushCells = grown(this.flushCells, new Int32Array(slots));
     this.mismatchedCells = grown(this.mismatchedCells, new Int32Array(slots));
     this.placementCells = grown(this.placementCells, new Int32Array(slots * PLACEMENT_CELL_INTS));
   }
@@ -725,8 +731,22 @@ export class RoadNetwork implements RoadFitSource {
   private reported = false;
   private memo: RoadFitMemo | null = null;
 
-  constructor(placements: ReadonlyArray<RoadPlacement>) {
+  constructor(
+    placements: ReadonlyArray<RoadPlacement>,
+    private readonly surroundings: RoadSurroundings | null = null,
+  ) {
     for (const placement of placements) this.add(placement);
+  }
+
+  touch(minCellX: number, minCellZ: number, maxCellX: number, maxCellZ: number): void {
+    if (!this.reported) return;
+    this.grid.flagOwnersIn(
+      minCellX - 1,
+      minCellZ - 1,
+      maxCellX + 1,
+      maxCellZ + 1,
+      this.slots.stale,
+    );
   }
 
   add(placement: RoadPlacement): void {
@@ -799,12 +819,14 @@ export class RoadNetwork implements RoadFitSource {
     const segments: RoadEdgeSegment[] = [];
     let joinedCells = 0;
     let openCells = 0;
+    let flushCells = 0;
     let mismatchedCells = 0;
     for (let rank = 0; rank < this.liveCount; rank++) {
       const owner = this.live[rank] ?? 0;
       if (slots.stale[owner] === 1) this.tallySlot(owner);
       joinedCells += slots.joinedCells[owner] ?? 0;
       openCells += slots.openCells[owner] ?? 0;
+      flushCells += slots.flushCells[owner] ?? 0;
       mismatchedCells += slots.mismatchedCells[owner] ?? 0;
       const from = owner * PLACEMENT_CELL_INTS;
       placementCells.set(
@@ -817,6 +839,7 @@ export class RoadNetwork implements RoadFitSource {
       placements: this.liveCount,
       joinedCells,
       openCells,
+      flushCells,
       mismatchedCells,
       placementCells,
       overlaps: this.overlapList(),
@@ -833,6 +856,7 @@ export class RoadNetwork implements RoadFitSource {
       placements: this.liveCount,
       joinedCells: tally.joinedCells,
       openCells: tally.openCells,
+      flushCells: tally.flushCells,
       mismatchedCells: tally.mismatchedCells,
       placementCells: tally.placementCells,
       overlaps: this.overlapList(),
@@ -847,6 +871,7 @@ export class RoadNetwork implements RoadFitSource {
       owner,
       tally.joinedCells,
       tally.openCells,
+      tally.flushCells,
       tally.mismatchedCells,
       tally.placementCells[PLACEMENT_JOINED] ?? 0,
       tally.placementCells[PLACEMENT_MISMATCHED] ?? 0,
@@ -986,6 +1011,24 @@ export class RoadNetwork implements RoadFitSource {
     }
   }
 
+  private besideAnything(pose: PlacedStamp, edge: number): boolean {
+    const { stamp, offsetX, offsetZ } = pose;
+    const cell = stamp.seamCell[edge] ?? 0;
+    const side = stamp.seamSide[edge] ?? 0;
+    const besideColumn = (stamp.column[cell] ?? 0) + (SIDE_DX[side] ?? 0);
+    const besideRow = (stamp.row[cell] ?? 0) + (SIDE_DZ[side] ?? 0);
+    if (this.ownsCell(stamp, besideColumn, besideRow)) return false;
+    const x = besideColumn + offsetX;
+    const z = besideRow + offsetZ;
+    const ownX = (stamp.column[cell] ?? 0) + offsetX;
+    const ownZ = (stamp.row[cell] ?? 0) + offsetZ;
+    if (this.grid.highestBeside(x, z, ownX, ownZ, pose.phase, this.besideTop) !== NO_PARTNER) {
+      return true;
+    }
+    const outside = this.surroundings?.besideAt(x, z, ownX, ownZ, this.besideTop);
+    return outside !== undefined && outside !== NOTHING_BESIDE;
+  }
+
   private meetStep(into: RoadMeeting, row: number, rise: number, endsRoad: boolean): void {
     if (endsRoad) into.ends[row] = (into.ends[row] ?? 0) + 1;
     else into.step(row, rise);
@@ -1098,8 +1141,8 @@ export class RoadNetwork implements RoadFitSource {
         const status = seams.statusOf(i);
         if (status === NO_STATUS) continue;
         if (status === OPEN) {
-          tally.openCells++;
-          tally.edgeCells.push(edgeCellOf(pose, seams.edgeOf(i), "open"));
+          tally.flushCells++;
+          tally.edgeCells.push(edgeCellOf(pose, seams.edgeOf(i), "flush"));
           continue;
         }
         const joined = status === JOINED;
@@ -1115,8 +1158,14 @@ export class RoadNetwork implements RoadFitSource {
         tally.edgeCells.push(edgeCellOf(pose, seams.edgeOf(i), joined ? "joined" : "mismatch"));
       }
       for (let i = 0; i < seams.openCount; i++) {
-        tally.openCells++;
-        tally.edgeCells.push(edgeCellOf(pose, seams.openEdgeOf(i), "open"));
+        const edge = seams.openEdgeOf(i);
+        if (this.besideAnything(pose, edge)) {
+          tally.flushCells++;
+          tally.edgeCells.push(edgeCellOf(pose, edge, "flush"));
+        } else {
+          tally.openCells++;
+          tally.edgeCells.push(edgeCellOf(pose, edge, "open"));
+        }
       }
     }
   }

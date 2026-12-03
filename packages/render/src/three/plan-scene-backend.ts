@@ -13,6 +13,7 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
+  type UniformNode,
 } from "three/webgpu";
 import {
   attribute,
@@ -27,6 +28,7 @@ import {
   sin,
   smoothstep,
   texture,
+  uniform,
   varying,
   vec3,
 } from "three/tsl";
@@ -85,6 +87,7 @@ const NO_DETAIL = 0;
 const OUTLINES = 1;
 const FULL_DETAIL = 2;
 const DOT_RING_INNER = 0.7;
+const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
@@ -204,12 +207,21 @@ function dotMaterial(): MeshBasicNodeMaterial {
   return material;
 }
 
-function markerMaterial(): MeshBasicNodeMaterial {
+function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({ side: DoubleSide });
   const corner = positionGeometry.xz;
   const box = attribute("markerBox", "vec4");
   const color = attribute("markerColor", "vec4");
-  material.positionNode = vec3(mix(box.x, box.z, corner.x), color.w, mix(box.y, box.w, corner.y));
+  const leastHalf = lduPerPx.mul(LEAST_MARKER_PX / 2);
+  const halfX = max(box.z.sub(box.x).mul(0.5), leastHalf);
+  const halfZ = max(box.w.sub(box.y).mul(0.5), leastHalf);
+  const centreX = box.x.add(box.z).mul(0.5);
+  const centreZ = box.y.add(box.w).mul(0.5);
+  material.positionNode = vec3(
+    centreX.add(corner.x.mul(2).sub(1).mul(halfX)),
+    color.w,
+    centreZ.add(corner.y.mul(2).sub(1).mul(halfZ)),
+  );
   material.colorNode = varying(color.rgb);
   return material;
 }
@@ -311,7 +323,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
   private readonly markerGroup = new Group();
-  private readonly markerSurface = markerMaterial();
+  private readonly markerLduPerPx = uniform(1);
+  private readonly markerSurface = markerMaterial(this.markerLduPerPx);
   private markerAnchorX = 0;
   private markerAnchorZ = 0;
   private renderOriginX = 0;
@@ -494,10 +507,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.dirty.length = 0;
     if (this.heldStale) this.showHeld();
     this.held.setScale(lduPerPx);
+    this.markerLduPerPx.value = lduPerPx;
+    this.markerGroup.visible = true;
     const detail = detailAt(studPitchPx);
     if (detail === this.detail) return;
     this.detail = detail;
-    this.markerGroup.visible = detail === FULL_DETAIL;
     for (const batch of this.batches.values()) {
       for (const child of batch.group.children) {
         if (child instanceof Mesh || child instanceof LineSegments) {

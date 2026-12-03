@@ -57,6 +57,7 @@ export class EdgeMarkers {
   private readonly kindColors: Readonly<Record<MarkerKind, Color>> = {
     joined: new Color(MARKER_COLORS.joined),
     open: new Color(MARKER_COLORS.open),
+    flush: new Color(MARKER_COLORS.flush),
     mismatch: new Color(MARKER_COLORS.mismatch),
   };
   private markers: ReadonlyArray<EdgeMarker> = [];

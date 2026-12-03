@@ -26,6 +26,7 @@ import { TrackEndArrows } from "./track-end-arrows.ts";
 const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
   joined: 0x1fbf4a,
   open: 0xffb000,
+  flush: 0x2f7fe0,
   mismatch: 0xe0202a,
 };
 
