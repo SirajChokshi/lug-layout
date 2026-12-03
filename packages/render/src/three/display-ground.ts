@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   BufferGeometry,
   Color,
+  CustomBlending,
   Float32BufferAttribute,
   FrontSide,
   LineBasicNodeMaterial,
@@ -28,13 +29,13 @@ import {
   positionWorld,
   positionWorldDirection,
   saturate,
-  select,
   sin,
   smoothstep,
   step,
   uniform,
   vec2,
   vec3,
+  vec4,
 } from "three/tsl";
 import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
 import {
@@ -66,7 +67,6 @@ const FACE_LIGHT = { x: 0.45, y: 1, z: 0.3 };
 const FLOOR_SHADOW = 0.26;
 const FLOOR_SHADOW_REACH_LDU = 0.75 * CHUNK_LDU;
 const STAGE_EXTENT_LIFT_LDU = 0.5;
-const LEAST_DOWNWARD_RAY = 1e-4;
 const UPWARD_NORMAL_Y = 0.5;
 const DARK_SURFACE_LUMINANCE = 0.12;
 const LINE_SOFTNESS_PX = 0.5;
@@ -210,6 +210,7 @@ export class DisplayGround {
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
     const tableMaterial = backgroundMaterial();
+    tableMaterial.blending = CustomBlending;
     tableMaterial.colorNode = this.tableColor();
     this.table = hidden(
       parent,
@@ -237,19 +238,7 @@ export class DisplayGround {
     return float(1).sub(shadow.mul(FLOOR_SHADOW).mul(this.tableShown));
   }
 
-  private floorBehind(): Node<"vec3"> {
-    const toFragment = positionWorld.sub(cameraPosition);
-    const downward = max(toFragment.y.negate(), LEAST_DOWNWARD_RAY);
-    const reach = cameraPosition.y.sub(this.floorY).div(downward);
-    const onFloor = cameraPosition.add(toFragment.mul(reach));
-    const floor = this.fogged(
-      linearRgb(FLOOR_COLOR).mul(this.floorShade(onFloor.xz)),
-      length(toFragment.mul(reach)),
-    );
-    return select(toFragment.y.lessThan(0), floor, linearRgb(HORIZON_COLOR));
-  }
-
-  private tableColor(): Node<"vec3"> {
+  private tableColor(): Node<"vec4"> {
     const alongEdge = mix(
       positionWorld.x,
       positionWorld.z,
@@ -261,12 +250,14 @@ export class DisplayGround {
     const belowTop = this.topY.sub(positionWorld.y);
     const inLip = float(1).sub(step(TABLE_TOP_THICKNESS_LDU, belowTop));
     const cloth = mix(linearRgb(SKIRT_COLOR).mul(pleat), linearRgb(TABLE_EDGE_COLOR), inLip);
-    const faded = smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop);
-    const side = mix(cloth.mul(faceShade()), this.floorBehind(), faded);
-    const top = gridded(TABLE_TOP_COLOR, this.gridShown);
+    const shown = float(1).sub(
+      smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
+    );
+    const side = vec4(cloth.mul(faceShade()), shown);
+    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
-    return mix(mix(side, top, upward), linearRgb(TABLE_UNDERSIDE_COLOR), downward);
+    return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
   }
 
   beyondStage(): Node<"float"> {

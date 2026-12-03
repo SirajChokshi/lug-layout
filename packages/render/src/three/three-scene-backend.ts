@@ -117,6 +117,7 @@ import {
   GHOST_OUTLINE_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
+  ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
@@ -1707,9 +1708,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const floorMaterial = new MeshStandardNodeMaterial({
       color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
+      depthTest: false,
+      depthWrite: false,
     });
     for (const floor of overlay.floors) {
-      group.add(boxMesh({ ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU }, x, z, floorMaterial));
+      const slab = boxMesh(
+        { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
+        x,
+        z,
+        floorMaterial,
+      );
+      slab.renderOrder = ROOM_FLOOR_RENDER_ORDER;
+      group.add(slab);
     }
     const outlineY = room.maxY + GRID_LIFT_LDU;
     const w = room.maxX - x;
