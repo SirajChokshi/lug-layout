@@ -12,7 +12,13 @@ import {
 } from "./draw-list.ts";
 import { PdfFile, pdfLiteral, pdfNumber, pdfTextString } from "./pdf/pdf-file.ts";
 import { winAnsi } from "./pdf/win-ansi.ts";
-import type { ISheetWriter, SheetDocument, SheetFile, SheetPage } from "./sheet-document.ts";
+import {
+  SHEET_LANGUAGE,
+  type ISheetWriter,
+  type SheetDocument,
+  type SheetFile,
+  type SheetPage,
+} from "./sheet-document.ts";
 import { HALO_MM, PAPER } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
@@ -284,7 +290,10 @@ export class PdfSheetWriter implements ISheetWriter {
       pageTree,
       `<< /Type /Pages /Kids [${pages.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`,
     );
-    file.set(catalog, `<< /Type /Catalog /Pages ${pageTree} 0 R >>`);
+    file.set(
+      catalog,
+      `<< /Type /Catalog /Pages ${pageTree} 0 R /Lang (${SHEET_LANGUAGE}) /ViewerPreferences << /DisplayDocTitle true >> >>`,
+    );
     const info = file.add(
       `<< /Title ${pdfTextString(document.title)} /Producer ${pdfTextString(PRODUCER)} >>`,
     );
