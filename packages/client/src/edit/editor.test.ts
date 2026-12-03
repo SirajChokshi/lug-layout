@@ -239,6 +239,22 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
+  }
+}
+
 class InFlightFetcher implements IAssetFetcher {
   inFlight = 0;
   maxInFlight = 0;
@@ -736,8 +752,11 @@ it("a failure after the editor is ready says it stopped and to reload, not that 
   });
 }, 120_000);
 
-it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
-  const { editor } = await startEditor();
+it("starts with a set the bake found no seat for, leaving it out of the catalog and reporting it as skipped", async () => {
+  const { editor } = await startEditor(
+    [PLACEABLE_SET, STUDLESS_SET],
+    new UnseatedSetFetcher(STUDLESS_SET),
+  );
 
   const snapshot = editor.snapshot();
   expect(snapshot.error).toBeNull();

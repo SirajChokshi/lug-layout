@@ -139,6 +139,7 @@ interface BundledModel {
     readonly phase: readonly [number, number];
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
     readonly framed?: true;
+    readonly seatOffset?: readonly [number, number];
   } | null;
   readonly cover: {
     readonly studs: number;
