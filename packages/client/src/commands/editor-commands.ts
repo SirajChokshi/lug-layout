@@ -87,7 +87,6 @@ export interface CommandSpec {
   readonly whileTyping?: boolean;
   readonly repeats?: boolean;
   readonly claimsKey?: boolean;
-  readonly winsOverButtons?: boolean;
 }
 
 export type CommandMatch =
@@ -571,13 +570,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
   { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
-  {
-    id: "stop-train",
-    title: "Stop the train",
-    group: "Play",
-    keys: [{ key: " " }],
-    winsOverButtons: true,
-  },
+  { id: "stop-train", title: "Stop the train", group: "Play", keys: [{ key: " " }] },
   { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
 

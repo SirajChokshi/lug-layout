@@ -40,7 +40,3 @@ export function controlOwnsKey(role: ControlRole, key: string): boolean {
     }
   }
 }
-
-export function activatesWithEnter(role: ControlRole): boolean {
-  return role === "button" || role === "link" || role === "tab";
-}
