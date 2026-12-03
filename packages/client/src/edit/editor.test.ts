@@ -6441,6 +6441,43 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
 
+it("tells Follow the user took the view for Fit all, Frame selection, Go to and View plan, but not when Follow itself moves the camera or an opened world is framed", async () => {
+  const { editor, container } = await startEditor([]);
+  const camera = container.get(EDITOR_CAMERA);
+  const hall = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  let framings = 0;
+  camera.subscribeFraming(() => framings++);
+  const takesTheView = (move: () => void): boolean => {
+    const before = framings;
+    move();
+    return framings > before;
+  };
+
+  expect({
+    fitAll: takesTheView(() => camera.fitAll()),
+    frameSelection: takesTheView(() =>
+      camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 }),
+    ),
+    goTo: takesTheView(() => editor.goTo(1200, 800)),
+    viewPlan: takesTheView(() => camera.viewPlan(hall)),
+    follow: takesTheView(() => camera.lookAt(400, 400, false)),
+    openedWorld: takesTheView(() => camera.frameLayout()),
+  }).toEqual({
+    fitAll: true,
+    frameSelection: true,
+    goTo: true,
+    viewPlan: true,
+    follow: false,
+    openedWorld: false,
+  });
+});
+
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);

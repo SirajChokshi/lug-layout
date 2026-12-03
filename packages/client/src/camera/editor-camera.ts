@@ -49,8 +49,10 @@ export interface IEditorCamera {
   setScroll(scroll: ScrollGesture): void;
   focus(box: WorldBox): void;
   fitAll(): void;
+  frameLayout(): void;
   setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
+  goTo(x: number, z: number, animate: boolean): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
@@ -249,10 +251,14 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
+    this.frameLayout();
+    this.framed();
+  }
+
+  frameLayout(): void {
     const boxes = this.fitAllBoxes();
     if (boxes.length > 0) this.view.frameBoxes(boxes);
     else this.view.frame(fitAllBox(this.plans, this.fitsPlan));
-    this.framed();
   }
 
   private fitAllBoxes(): Float64Array {
@@ -276,11 +282,17 @@ export class EditorCamera implements IEditorCamera {
     else this.view.jumpTo(x, z);
   }
 
+  goTo(x: number, z: number, animate: boolean): void {
+    this.lookAt(x, z, animate);
+    this.framed();
+  }
+
   viewPlan(planId: string): void {
     const plan = this.plans.plans().find((p) => p.id === planId);
     if (!plan) return;
     this.view.setMode("plan", flatBox(roomRect(plan)));
     if (this.state.mode !== "plan") this.update({ mode: "plan" });
+    this.framed();
   }
 
   viewFootprint(out: Float64Array): boolean {

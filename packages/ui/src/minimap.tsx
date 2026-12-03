@@ -330,13 +330,13 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      camera.lookAt(target[0], target[1], true);
+      camera.goTo(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
       const target = toWorld(event);
       if (!target) return;
-      camera.lookAt(target[0], target[1], false);
+      camera.goTo(target[0], target[1], false);
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;

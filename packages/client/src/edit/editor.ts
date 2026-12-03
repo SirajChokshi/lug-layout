@@ -7412,7 +7412,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   goTo(x: number, z: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    this.camera.lookAt(x, z, false);
+    this.camera.goTo(x, z, false);
   }
 
   planContents(planId: string): Decoded<PlanContents> {

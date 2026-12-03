@@ -58,6 +58,26 @@ function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidat
     .reduce((best, candidate) => (candidate.lostArea < best.lostArea ? candidate : best));
 }
 
+function coversEdgeMiddle(
+  side: Side,
+  widthPx: number,
+  heightPx: number,
+  panel: ScreenRect,
+): boolean {
+  switch (side) {
+    case "left":
+    case "right":
+      return panel.top < heightPx / 2 && panel.bottom > heightPx / 2;
+    case "top":
+    case "bottom":
+      return panel.left < widthPx / 2 && panel.right > widthPx / 2;
+    default: {
+      const unhandled: never = side;
+      throw new Error(`unhandled screen side ${String(unhandled)}`);
+    }
+  }
+}
+
 export function safeInsets(
   widthPx: number,
   heightPx: number,
@@ -67,6 +87,7 @@ export function safeInsets(
   for (const panel of panels) {
     if (panel.right <= panel.left || panel.bottom <= panel.top) continue;
     const { side, inset } = sideFor(widthPx, heightPx, panel);
+    if (!coversEdgeMiddle(side, widthPx, heightPx, panel)) continue;
     insets[side] = Math.max(insets[side], inset);
   }
   return insets;

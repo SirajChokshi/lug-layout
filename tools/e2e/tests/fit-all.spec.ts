@@ -24,9 +24,7 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
   return view;
 }
 
-test("Fit all while a train runs stops following it, so the whole layout stays framed as the train goes round, and ticking Follow follows again", async ({
-  page,
-}) => {
+async function stationStopInPlay(page: Page): Promise<{ cab: Locator; follow: Locator }> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
@@ -34,11 +32,21 @@ test("Fit all while a train runs stops following it, so the whole layout stays f
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await chooseShellMode(page, "play");
   const cab = page.locator("section.play-panel");
+  return { cab, follow: cab.locator(".play-follow input") };
+}
+
+async function run(cab: Locator, page: Page): Promise<void> {
   await cab.locator('[data-action="play"]').click();
   await expect(cab).toHaveAttribute("data-play-status", "running");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
-  const follow = cab.locator(".play-follow input");
+}
+
+test("Fit all while a train runs stops following it, so the whole layout stays framed as the train goes round, and ticking Follow follows again", async ({
+  page,
+}) => {
+  const { cab, follow } = await stationStopInPlay(page);
+  await run(cab, page);
   await expect(follow).toBeChecked();
   const camera = page.locator("#camera-state");
 
@@ -52,4 +60,19 @@ test("Fit all while a train runs stops following it, so the whole layout stays f
 
   expect(later).toBe(framed);
   await expect(cab).toHaveAttribute("data-play-status", "running");
+});
+
+test("Fit all before Run stops following too, so the train leaves the framed view where it is when it starts", async ({
+  page,
+}) => {
+  const { cab, follow } = await stationStopInPlay(page);
+  const camera = page.locator("#camera-state");
+
+  await page.locator('[data-action="fit-all"]').click();
+  const framed = await restingView(page, camera);
+  await run(cab, page);
+  await page.waitForTimeout(TRAIN_RUNS_MS);
+
+  await expect(follow).not.toBeChecked();
+  expect(await restingView(page, camera)).toBe(framed);
 });
