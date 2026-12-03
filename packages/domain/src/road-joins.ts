@@ -198,6 +198,7 @@ class RoadStamp implements RoadCellRect {
   readonly row: Int32Array;
   readonly top: Float64Array;
   readonly present: Uint8Array;
+  readonly covered: Uint8Array;
   readonly stud: Float64Array;
   readonly road: Uint8Array;
   readonly levels: Float64Array;
@@ -249,6 +250,7 @@ class RoadStamp implements RoadCellRect {
     this.row = Int32Array.from(cells, (cell) => cell.row);
     this.top = Float64Array.from(cells, (cell) => cell.top);
     this.present = Uint8Array.from(cells, (cell) => (cell.present ? 1 : 0));
+    this.covered = Uint8Array.from(cells, (cell) => (cell.present || cell.occupied ? 1 : 0));
     this.stud = Float64Array.from(cells, (cell) => cell.stud);
     this.road = Uint8Array.from(cells, (cell) => cell.road);
     this.levels = Float64Array.from(new Set(cells.filter((c) => c.present).map((c) => c.top)));
@@ -1000,7 +1002,7 @@ export class RoadNetwork implements RoadFitSource {
 
   private ownsCell(stamp: RoadStamp, column: number, row: number): boolean {
     const inside = column >= 0 && column < stamp.width && row >= 0 && row < stamp.depth;
-    return inside && stamp.present[row * stamp.width + column] === 1;
+    return inside && stamp.covered[row * stamp.width + column] === 1;
   }
 
   private idOf(owner: number): number {

@@ -8232,14 +8232,16 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    meets: ["Flush with 3811 32×32 along 122 studs, at a step"],
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    meets: [],
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold }) => {
+  async ({ hold, meets }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -8267,8 +8269,14 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click replaces 2 plates" },
-      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click replaces 1 plate" },
+      beyondReach: {
+        at: [100, 0],
+        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets].join(" · "),
+      },
+      offACell: {
+        at: [0, 0],
+        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets].join(" · "),
+      },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,
@@ -8301,7 +8309,15 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
 }
 
 it.each([
-  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "the 44336 road plate",
+    hold: () => Promise.resolve(GREY_ROAD),
+    hint: {
+      tone: "caution",
+      detail:
+        "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+    },
+  },
   {
     name: "my own one-plate file, a white 3811 in an .ldr,",
     hold: (editor: IEditor) =>
@@ -8310,10 +8326,11 @@ it.each([
         MY_ONE_PLATE_FILE,
         new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
       ),
+    hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
   },
 ])(
   "$name held exactly over a filled table's 3811 lifts that plate, its own underside covering all of it, and the click swaps it in with one undo step",
-  async ({ hold }) => {
+  async ({ hold, hint: expectedHint }) => {
     const { editor, held, place, table, hint, lifts } = await heldOverAFilledTable(hold);
     const clicked = await place(held, 0, 0);
     const swapped = posesOf(editor);
@@ -8321,7 +8338,7 @@ it.each([
 
     const neighbours = table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`);
     expect({ hint, lifts, clicked, swapped, undone: posesOf(editor) }).toEqual({
-      hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+      hint: expectedHint,
       lifts: [`${BASEPLATE} 0,0`],
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       swapped: [`${held} 0,0 y0`, ...neighbours].toSorted(),
