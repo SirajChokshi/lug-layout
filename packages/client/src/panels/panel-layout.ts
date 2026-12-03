@@ -3,7 +3,7 @@ import { PANEL_LAYOUT_VERSION, PanelLayout } from "@brr/schema/panels";
 import { inject, injectable } from "inversify";
 import { PANEL_LAYOUT_STORE } from "../tokens.ts";
 
-export type PanelId = "library" | "stats";
+export type PanelId = "library" | "stats" | "side";
 
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   version: PANEL_LAYOUT_VERSION,
