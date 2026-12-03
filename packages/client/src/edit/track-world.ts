@@ -772,7 +772,13 @@ export class TrackWorld implements ITrackWorld {
     const { x, z, yPlates: plates, rot } = model.handle;
     this.posedModel.place(model.placeable, x, z, plates * PLATE_LDU, rot, solids);
     this.clash ??= new PartClash(solids);
-    this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(model.placeable), this.clashed);
+    this.clash.first(
+      piece,
+      NO_SKIP,
+      this.posedModel,
+      this.carriedParts(model.placeable),
+      this.clashed,
+    );
     if (this.clashed.kind === "waiting") {
       this.awaitingSolids = true;
       this.catalog.requestMeshes([part.partIndex]);

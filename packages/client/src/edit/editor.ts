@@ -2027,7 +2027,8 @@ export class Editor implements IEditor, IEditedWorld {
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
-      if (this.trackWorld.solidsAwaited()) void Promise.resolve().then(() => this.trackSolidsArrived());
+      if (this.trackWorld.solidsAwaited())
+        void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
     plans.onEdit((change) => this.planEdited(change));

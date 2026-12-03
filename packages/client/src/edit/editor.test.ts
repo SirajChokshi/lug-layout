@@ -12265,7 +12265,11 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   const dragged = editor.dump().laidTrack.length;
 
   expect(eastStraight?.blocked).toBeNull();
-  expect(westStraight?.blocked).toEqual({ kind: "model", label: "my-gantry-siding.ldr", unseated: false });
+  expect(westStraight?.blocked).toEqual({
+    kind: "model",
+    label: "my-gantry-siding.ldr",
+    unseated: false,
+  });
   expect(clicked).toBe(1);
   expect(dragged).toBe(3);
 }, 120_000);
