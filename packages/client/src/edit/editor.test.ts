@@ -10967,6 +10967,7 @@ describe("selection groups", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          trackJoins: 0,
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -11605,7 +11606,7 @@ describe("selection groups with laid track", () => {
       poses: laid.poses,
     });
     expect({ rejoining, elsewhere }).toEqual({
-      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs`,
+      rejoining: `by ${(-6 * ONE_STRAIGHT_LDU) / STUD}, 0 studs · joins 1 track end`,
       elsewhere: "by 0, 16 studs · opens 1 join",
     });
   }, 120_000);
@@ -11648,6 +11649,7 @@ describe("selection groups with laid track", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          trackJoins: 1,
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -13445,6 +13447,87 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
     pose: { x: 2 * STUD, z: STUD },
     joints: 0,
     targets: [],
+  });
+}, 120_000);
+
+it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+  const held = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    if (editor.snapshot().gesture?.kind === "move") editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    return {
+      ghost: backend.ghost,
+      joins: gesture?.kind === "paste" || gesture?.kind === "move" ? gesture.trackJoins : null,
+      targets: backend.trackEnds
+        .filter((marker) => marker.kind === "target")
+        .map((marker) => [marker.xLdu, marker.zLdu]),
+    };
+  };
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  const pasting = held(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.rotate(0);
+  const turned = held(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.rotate(0, -1);
+  held(pivot.x * STUD + joinedAt - STUD, pivot.z * STUD - 2 * STUD);
+  editor.click(0, 0, 0);
+  const pasted = groupOutcome(editor);
+  selectAt(editor, backend, 0, -6 * STUD);
+  editor.moveSelectionBy(0, 16 * STUD, 0);
+  const nudged = groupOutcome(editor);
+  backend.aim(0, 10 * STUD);
+  editor.selectDragStart(0, 0, false);
+  const dragging = held(2 * STUD, 10 * STUD - 16 * STUD - STUD);
+  editor.selectDragEnd(0, 0, 0);
+  const dropped = groupOutcome(editor);
+
+  const target = [[runEnd.xLdu, runEnd.zLdu]];
+  expect(pasting).toEqual({ ghost: { x: joinedAt, z: 0, rot: 0 }, joins: 1, targets: target });
+  expect(turned).toMatchObject({ joins: 0, targets: [] });
+  expect(pasted.poses).toEqual(
+    [...laid.poses, shiftedLayoutPose(laid.poses[0] ?? "", joinedAt, 0)].toSorted(),
+  );
+  expect({ openEnds: pasted.openEnds, joins: pasted.joins }).toEqual({
+    openEnds: laid.openEnds,
+    joins: (laid.joins ?? 0) + 2,
+  });
+  expect({ openEnds: nudged.openEnds, joins: nudged.joins }).toEqual({
+    openEnds: (pasted.openEnds ?? 0) + 2,
+    joins: (pasted.joins ?? 0) - 1,
+  });
+  expect(dragging).toEqual({
+    ghost: { x: 0, z: 0, rot: 0 },
+    joins: 1,
+    targets: [[haltEnd.xLdu + ONE_STRAIGHT_LDU * 2, haltEnd.zLdu]],
+  });
+  expect({ poses: dropped.poses, openEnds: dropped.openEnds, joins: dropped.joins }).toEqual({
+    poses: pasted.poses,
+    openEnds: pasted.openEnds,
+    joins: pasted.joins,
   });
 }, 120_000);
 
