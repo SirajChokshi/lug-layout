@@ -250,12 +250,25 @@ fn standing_receptor_phases(instances: &[LatticeInstance]) -> Vec<[f64; 2]> {
         .collect()
 }
 
+fn offset_to_whole(phase: [f64; 2]) -> Option<[f64; 2]> {
+    let offset = phase.map(|value| value.round() - value + 0.0);
+    (offset != [0.0, 0.0]).then_some(offset)
+}
+
 pub fn seat_offset(instances: &[LatticeInstance]) -> Option<[f64; 2]> {
     let phase = majority_phase(&standing_receptor_phases(instances)).or_else(|| {
         lowest_upright_stud_phases(instances).and_then(|phases| majority_phase(&phases))
     })?;
-    let offset = phase.map(|value| value.round() - value + 0.0);
-    (offset != [0.0, 0.0]).then_some(offset)
+    offset_to_whole(phase)
+}
+
+pub fn standing_offset_off_whole_ldu(instances: &[LatticeInstance]) -> Option<[f64; 2]> {
+    let phase = majority_phase(&standing_receptor_phases(instances))?;
+    let on_whole_ldu = phase.iter().all(|value| identifies(value - value.round()));
+    if on_whole_ldu {
+        return None;
+    }
+    offset_to_whole(phase)
 }
 
 fn sixteenth_phase(steps: i64) -> Option<u32> {

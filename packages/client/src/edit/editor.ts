@@ -1347,17 +1347,32 @@ interface Copied {
   readonly pivot: LatticePoint;
 }
 
+interface SupportRider {
+  readonly placeable: Placeable;
+  readonly pose: LatticePose;
+  readonly searchId: number;
+}
+
 type ModelStranding =
   | { readonly kind: "none" }
-  | { readonly kind: "stranded"; readonly model: PlacedModel };
+  | { readonly kind: "stranded"; readonly rider: SupportRider };
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
 
-const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
+const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
   turn: "turning",
   move: "moving",
   delete: "deleting",
+  "take-out": "taking out",
   replace: "replacing",
+};
+
+const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
+  turn: "turning it",
+  move: "moving it",
+  delete: "deleting it",
+  "take-out": "taking it out",
+  replace: "replacing it",
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
@@ -1476,10 +1491,19 @@ const GROUPING_REFUSED: Readonly<Record<GroupingAction, string>> = {
   ungroup: "Nothing selected is in a group.",
 };
 const DELETE_REFUSED = "Can't delete.";
+const TAKE_OUT_REFUSED = "Can't take it out.";
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
 const SEATS_PENDING =
   "a model under the track is still checking its studs, so track can't move onto it yet";
+
+function subjectOf(model: PlacedModel, staged: StagedPieces): string {
+  return staged === NOTHING_STAGED ? model.placeable.label : staged.subject;
+}
+
+function latticePoseOf({ x, z, yPlates, rot }: PlacementPose): LatticePose {
+  return { x, z, yPlates, rot };
+}
 
 function poseOf(model: PlacedModel): TaggedPose {
   const { handle } = model;
@@ -1538,6 +1562,14 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
 }
 
 type PieceAction = "take-out" | "delete";
+type BlockAction = GroupAction | PieceAction;
+
+interface StagedPieces {
+  readonly placed: ReadonlyArray<PlacedPiece>;
+  readonly subject: string;
+}
+
+const NOTHING_STAGED: StagedPieces = { placed: [], subject: "" };
 type FileOffset = readonly [number, number, number];
 
 interface PlacedPiece {
@@ -1715,10 +1747,21 @@ function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
 
-function remedy(action: GroupAction, other: string): string {
-  return action === "delete"
-    ? `Delete ${other} first, or select it too.`
-    : `Select ${other} too to take it along.`;
+function remedy(action: BlockAction, other: string): string {
+  switch (action) {
+    case "delete":
+      return `Delete ${other} first, or select it too.`;
+    case "take-out":
+      return `Move or delete ${other} first.`;
+    case "turn":
+    case "move":
+    case "replace":
+      return `Select ${other} too to take it along.`;
+    default: {
+      const unhandled: never = action;
+      throw new Error(`unhandled action ${String(unhandled)}`);
+    }
+  }
 }
 
 function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): string {
@@ -2744,7 +2787,7 @@ export class Editor implements IEditor, IEditedWorld {
         if (stranding.kind === "stranded") {
           this.search.remove(id);
           trial.pop();
-          const rider = stranding.model.placeable.label;
+          const rider = stranding.rider.placeable.label;
           keep(
             `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`,
           );
@@ -5184,6 +5227,15 @@ export class Editor implements IEditor, IEditedWorld {
         await this.connectorTables.load(placeable);
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
+      }
+      const block = this.groupBlock([model], NO_PIECES, action, {
+        placed: added,
+        subject: `${label} (${of})`,
+      });
+      if (block) {
+        const refused = action === "delete" ? DELETE_REFUSED : TAKE_OUT_REFUSED;
+        this.refuse(block, `${refused} ${block.reason}`);
+        return false;
       }
       const requests: PlacementRequest[] = [
         { placement: model.placement, to: null },
@@ -7850,35 +7902,39 @@ export class Editor implements IEditor, IEditedWorld {
   private groupBlock(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<PieceMember>,
-    action: GroupAction,
+    action: BlockAction,
+    staged: StagedPieces = NOTHING_STAGED,
   ): RefusedClick | null {
     return (
-      this.supportBlock(models, action) ??
-      this.trainBlock(models, pieces, action) ??
-      (action === "delete" ? null : this.seatsBlock(pieces, new Set(models)))
+      this.supportBlock(models, action, staged) ??
+      this.trainBlock(models, pieces, action, staged) ??
+      (action === "delete" || action === "take-out"
+        ? null
+        : this.seatsBlock(pieces, new Set(models)))
     );
   }
 
   private supportBlock(
     chosen: ReadonlyArray<PlacedModel>,
-    action: GroupAction,
+    action: BlockAction,
+    staged: StagedPieces = NOTHING_STAGED,
   ): RefusedClick | null {
     const [only, second] = chosen;
     if (!only) return null;
-    const stranding = this.strandedBy(new Set(chosen));
+    const stranding = this.strandedBy(new Set(chosen), staged.placed);
     const verb = ACTION_VERBS[action];
     if (stranding.kind === "none") return null;
-    const stranded = stranding.model;
+    const stranded = stranding.rider;
     const left = stranded.placeable.label;
     const base = this.carrierAmong(stranded, chosen);
     if (base) {
       const ending = action === "turn" ? "floating or cut into it" : "floating";
-      const reason = `${base.placeable.label}: ${left} rests on it, so ${verb} it would leave ${left} ${ending}. ${remedy(action, left)}`;
+      const reason = `${subjectOf(base, staged)}: ${left} rests on it, so ${ACTING_ON_IT[action]} would leave ${left} ${ending}. ${remedy(action, left)}`;
       return refusedAt(base.placeable.id, base.handle, reason);
     }
     const reason = second
       ? `${left} connects only through the selected models, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
-      : `${only.placeable.label}: ${left} connects only through it, so ${verb} it would leave ${left} unconnected. ${remedy(action, left)}`;
+      : `${subjectOf(only, staged)}: ${left} connects only through it, so ${ACTING_ON_IT[action]} would leave ${left} unconnected. ${remedy(action, left)}`;
     const marker = firstByPlacement(chosen) ?? only;
     return refusedAt(marker.placeable.id, marker.handle, reason);
   }
@@ -7886,13 +7942,15 @@ export class Editor implements IEditor, IEditedWorld {
   private trainBlock(
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<PieceMember>,
-    action: GroupAction,
+    action: BlockAction,
+    staged: StagedPieces = NOTHING_STAGED,
   ): RefusedClick | null {
     const verb = ACTION_VERBS[action];
     for (const model of models) {
       const passenger = this.trainOnTrackOf(model);
       if (!passenger) continue;
-      const reason = `${model.placeable.label}: ${passenger} stands on its track, so ${verb} it would leave the train off the rails. Delete ${passenger} first.`;
+      const track = staged === NOTHING_STAGED ? "its" : `${model.placeable.label}'s`;
+      const reason = `${subjectOf(model, staged)}: ${passenger} stands on ${track} track, so ${ACTING_ON_IT[action]} would leave the train off the rails. Delete ${passenger} first.`;
       return refusedAt(model.placeable.id, model.handle, reason);
     }
     for (const { index } of pieces) {
@@ -7922,13 +7980,18 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private carriersOf(model: PlacedModel): ReadonlyArray<number> {
-    const id = this.searchIds.get(model.id);
-    if (id === undefined) return [];
-    return this.search.restingOn(this.connectedOf(model.placeable).volumes, poseOf(model), id);
+  private carriersOf(rider: SupportRider): ReadonlyArray<number> {
+    return this.search.restingOn(
+      this.connectedOf(rider.placeable).volumes,
+      rider.pose,
+      rider.searchId,
+    );
   }
 
-  private carrierAmong(rider: PlacedModel, chosen: ReadonlyArray<PlacedModel>): PlacedModel | null {
+  private carrierAmong(
+    rider: SupportRider,
+    chosen: ReadonlyArray<PlacedModel>,
+  ): PlacedModel | null {
     const carriers = this.carriersOf(rider);
     return firstByPlacement(chosen, (model) => {
       const id = this.searchIds.get(model.id);
@@ -8463,25 +8526,55 @@ export class Editor implements IEditor, IEditedWorld {
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
   }
 
-  private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
+  private strandedBy(
+    removed: ReadonlySet<PlacedModel>,
+    staged: ReadonlyArray<PlacedPiece> = NOTHING_STAGED.placed,
+  ): ModelStranding {
     const ids = this.searchIdsOf(removed);
     if (ids.size === 0) return NOT_STRANDED;
-    const stranding = this.search.strandedByRemoval(
-      ids,
-      (other) =>
-        (this.searchModels.get(other)?.handle.yPlates ?? RESTS_ON_TABLE_Y_PLATES) <=
-        RESTS_ON_TABLE_Y_PLATES,
-    );
-    switch (stranding.kind) {
-      case "none":
-        return NOT_STRANDED;
-      case "stranded":
-        return { kind: "stranded", model: this.searchModel(stranding.placement) };
-      default: {
-        const unhandled: never = stranding;
-        throw new Error(`unhandled stranding ${String(unhandled)}`);
-      }
+    const riders = new Map<number, SupportRider>();
+    for (const { placeable, pose } of staged) {
+      const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
+      const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(placeable);
+      this.search.add(
+        rider.searchId,
+        connectors,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        rider.pose,
+        placeable.id,
+      );
+      riders.set(rider.searchId, rider);
     }
+    try {
+      const stranding = this.search.strandedByRemoval(ids, (other) => {
+        const yPlates =
+          riders.get(other)?.pose.yPlates ?? this.searchModels.get(other)?.handle.yPlates;
+        return (yPlates ?? RESTS_ON_TABLE_Y_PLATES) <= RESTS_ON_TABLE_Y_PLATES;
+      });
+      switch (stranding.kind) {
+        case "none":
+          return NOT_STRANDED;
+        case "stranded":
+          return {
+            kind: "stranded",
+            rider: riders.get(stranding.placement) ?? this.riderOf(stranding.placement),
+          };
+        default: {
+          const unhandled: never = stranding;
+          throw new Error(`unhandled stranding ${String(unhandled)}`);
+        }
+      }
+    } finally {
+      for (const searchId of riders.keys()) this.search.remove(searchId);
+    }
+  }
+
+  private riderOf(searchId: number): SupportRider {
+    const model = this.searchModel(searchId);
+    return { placeable: model.placeable, pose: latticePoseOf(poseOf(model)), searchId };
   }
 
   private searchModel(placement: number): PlacedModel {
