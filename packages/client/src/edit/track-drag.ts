@@ -45,7 +45,9 @@ export type TrackBlockView =
   | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
   | { readonly kind: "locked"; readonly layer: string };
 
-export type SmartSkip = { readonly kind: "off" };
+export type SmartSkip =
+  | { readonly kind: "off" }
+  | { readonly kind: "model"; readonly label: string };
 
 export const SMART_OFF: SmartSkip = { kind: "off" };
 
