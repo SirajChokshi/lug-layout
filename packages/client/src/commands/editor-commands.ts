@@ -788,8 +788,9 @@ export function commandEnabled(
       return snapshot.track?.held?.mirror != null;
     case "next-connector":
       return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot);
-    case "extend-straight":
     case "extend-left":
+      return snapshot.track?.extend != null && !snapshot.readOnly;
+    case "extend-straight":
     case "extend-right":
     case "extend-preview":
       return (snapshot.track?.extend != null || armsAnEnd(snapshot)) && !snapshot.readOnly;
