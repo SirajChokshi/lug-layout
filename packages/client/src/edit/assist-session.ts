@@ -204,14 +204,16 @@ export class AssistSession {
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
   }
 
-  aim(target: AssistTarget, pick: CursorPick, startedMs: number): void {
-    if (
-      this.shown &&
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
       !this.shownShapesWait &&
-      this.cell.holds(target.placeable, pick, target.mode, this.search)
-    ) {
-      return;
-    }
+      this.cell.holds(placeable, pick, mode, this.search)
+    );
+  }
+
+  aim(target: AssistTarget, pick: CursorPick, startedMs: number): void {
+    if (this.holds(target.placeable, pick, target.mode)) return;
     this.drop();
     this.pick.copy(pick);
     this.target = target;
