@@ -36,6 +36,7 @@ import {
   Sphere,
   type TextureNode,
 } from "three/webgpu";
+import type { Matrix4Tuple } from "three";
 import { texture, uniform } from "three/tsl";
 import {
   CAMERA_FOV_DEGREES,
@@ -357,7 +358,7 @@ function frozen<T extends object>(value: T): T {
 
 function matrixWithFrozenElements(): Matrix4 {
   const matrix = new Matrix4();
-  frozen(matrix.elements);
+  matrix.elements = frozen<Matrix4Tuple>([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return matrix;
 }
 
@@ -1745,10 +1746,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       );
       return;
     }
+    const eyeOffsetX = this.eyeX - this.atX;
+    const eyeOffsetY = this.eyeY - this.atY;
+    const eyeOffsetZ = this.eyeZ - this.atZ;
     this.ground.followPerspective(
       centreX,
       centreZ,
-      Math.hypot(this.eyeX - this.atX, this.eyeY - this.atY, this.eyeZ - this.atZ),
+      Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ),
     );
   }
 
