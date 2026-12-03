@@ -95,6 +95,13 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./edit/selection-filter.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
 export type {
   CatalogPartView,
@@ -448,6 +455,7 @@ export {
   TOO_STEEP,
   libraryPieceEndText,
   lowClearanceText,
+  selectionFilterText,
   tallyText,
   toolHints,
   unjoinedText,

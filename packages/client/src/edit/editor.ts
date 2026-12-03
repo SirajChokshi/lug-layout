@@ -288,6 +288,7 @@ import { quarterTurned, type TurnDirection } from "./turn.ts";
 import {
   QUAD_FLOATS,
   footprintInside,
+  footprintTouches,
   latticeCentre,
   nearestStud,
   pieceTranslated,
@@ -310,6 +311,15 @@ import {
   type TrackSelectionView,
   type TrainSelectionView,
 } from "./selection.ts";
+import {
+  ANY_SELECTION,
+  beyondCut,
+  cutSideOf,
+  filterTakes,
+  type BoxRule,
+  type CutSide,
+  type SelectionFilter,
+} from "./selection-filter.ts";
 import {
   ANNOTATION_SERVICE,
   EDITOR_CAMERA,
@@ -387,6 +397,13 @@ import {
 } from "../inspect/rolling-diagnostics.ts";
 
 export type { TurnDirection } from "./turn.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./selection-filter.ts";
 export type {
   ModelSelectionView,
   SelectionItemView,
@@ -419,7 +436,7 @@ export interface LatencySample {
 export type SelectDragKind = "box" | "move";
 
 export type GestureView =
-  | ({ readonly kind: "box" } & SelectionTally)
+  | ({ readonly kind: "box"; readonly rule: BoxRule } & SelectionTally)
   | ({
       readonly kind: "move" | "paste";
       readonly dx: number;
@@ -602,6 +619,7 @@ export interface EditorSnapshot
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
+  readonly selectionFilter: SelectionFilter;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -739,6 +757,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
   selectAll(): void;
+  setSelectionFilter(filter: SelectionFilter): void;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -805,6 +824,8 @@ const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const EVERY_BOX = (): boolean => true;
+const CUT_GUIDE_REACH_LDU = 100_000;
+const CUT_GUIDE_LIFT_LDU = 1;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
@@ -1107,6 +1128,7 @@ const ITEM_USES: ReadonlySet<EditKind> = new Set<EditKind>(["place", "fill", "la
 
 interface BoxDrag {
   readonly kind: "box";
+  readonly cut: boolean;
   readonly startNdcX: number;
   readonly startNdcY: number;
   readonly additive: boolean;
@@ -1666,6 +1688,7 @@ export class Editor implements IEditor, IEditedWorld {
     hover: null,
     selection: null,
     selectionRefusal: null,
+    selectionFilter: ANY_SELECTION,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -1743,6 +1766,7 @@ export class Editor implements IEditor, IEditedWorld {
   private groupTable = GroupTable.empty;
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
   private lockedInBox = 0;
+  private boxRule: BoxRule = "inside";
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
   private activeTrain: PlayModel | null = null;
   private trainAim: RailAim | null = null;
@@ -4601,9 +4625,10 @@ export class Editor implements IEditor, IEditedWorld {
     const shown: SelectionMember[] = [];
     let locked = 0;
     const layers = this.layers.table();
+    const filter = this.state.selectionFilter;
     const take = (member: SelectionMember): void => {
       const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
-      if (layers.isHidden(layer)) return;
+      if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
       if (layers.isLocked(layer)) locked++;
       else shown.push(member);
     };
@@ -4613,6 +4638,18 @@ export class Editor implements IEditor, IEditedWorld {
     for (const placement of placements) take({ kind: "track", placement });
     this.select(shown);
     this.reportLeftOut(locked, shown);
+  }
+
+  setSelectionFilter(filter: SelectionFilter): void {
+    const current = this.state.selectionFilter;
+    if (
+      current.kinds === filter.kinds &&
+      current.layer === filter.layer &&
+      current.shape === filter.shape
+    ) {
+      return;
+    }
+    this.update({ selectionFilter: filter });
   }
 
   private onShownLockedLayer(member: SelectionMember): boolean {
@@ -4640,18 +4677,26 @@ export class Editor implements IEditor, IEditedWorld {
   private pickAt(ndcX: number, ndcY: number): SelectionMember | null {
     this.backend.rayThrough(ndcX, ndcY, this.ray);
     const layers = this.layers.table();
+    const filter = this.state.selectionFilter;
     let best: PlacedModel | null = null;
     let bestT = Number.POSITIVE_INFINITY;
     for (const model of this.placed.models()) {
-      if (layers.isHidden(model.handle.layer)) continue;
+      const { layer } = model.handle;
+      if (layers.isHidden(layer) || !filterTakes(filter, "model", layer)) continue;
       const t = model.rayHit(this.ray);
       if (t < bestT) {
         bestT = t;
         best = model;
       }
     }
-    const train = this.railYard.pick(this.ray);
-    const trackHit = this.trackWorld.drawing()?.pieceOnRay(this.ray, layers) ?? null;
+    const train = filterTakes(filter, "train", null) ? this.railYard.pick(this.ray) : null;
+    const drawing = this.trackWorld.drawing();
+    const pieceHit =
+      filter.kinds === "models" ? null : (drawing?.pieceOnRay(this.ray, layers) ?? null);
+    const trackHit =
+      pieceHit && filterTakes(filter, "track", drawing?.pieceLayer(pieceHit.placement) ?? null)
+        ? pieceHit
+        : null;
     const trainT = train?.t ?? Number.POSITIVE_INFINITY;
     const trackT = trackHit?.distance ?? Number.POSITIVE_INFINITY;
     if (train && trainT < bestT && trainT <= trackT) return { kind: "train", train: train.handle };
@@ -6262,8 +6307,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.holdTrain(grabbed.train, ndcX, ndcY);
       return "move";
     }
-    this.gesture = { kind: "box", startNdcX: ndcX, startNdcY: ndcY, additive };
-    this.update({ gesture: { kind: "box", ...tallyOf([]) }, selectionRefusal: null });
+    const cut = this.state.selectionFilter.shape === "side";
+    this.gesture = { kind: "box", cut, startNdcX: ndcX, startNdcY: ndcY, additive };
+    this.boxRule = cut ? "side" : "inside";
+    this.update({
+      gesture: { kind: "box", rule: this.boxRule, ...tallyOf([]) },
+      selectionRefusal: null,
+    });
     return "box";
   }
 
@@ -6336,7 +6386,7 @@ export class Editor implements IEditor, IEditedWorld {
       const inside = this.membersInBox(gesture, ndcX, ndcY);
       const chosen = this.selectableWhole(this.boxSelection(gesture, inside));
       this.backend.setSelectionBoxes(boxesOf(chosen, this.views));
-      this.update({ gesture: { kind: "box", ...tallyOf(inside) } });
+      this.update({ gesture: { kind: "box", rule: this.boxRule, ...tallyOf(inside) } });
       return;
     }
     if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
@@ -6376,7 +6426,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private endGesture(): void {
     const held = this.gesture?.kind !== "box";
+    const cut = this.gesture?.kind === "box" && this.gesture.cut;
     this.gesture = null;
+    if (cut) this.showGuides();
     this.search.pinModels(NO_PINNED_MODELS);
     this.pinnedHeld = null;
     if (held) this.backend.setGhost(null);
@@ -6569,6 +6621,36 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private membersInBox(drag: BoxDrag, ndcX: number, ndcY: number): ReadonlyArray<SelectionMember> {
+    this.lockedInBox = 0;
+    const contains = drag.cut
+      ? this.beyondCutAt(drag, ndcX, ndcY)
+      : this.withinBox(drag, ndcX, ndcY);
+    if (contains === null) return [];
+    const inside: SelectionMember[] = [];
+    const layers = this.layers.table();
+    const filter = this.state.selectionFilter;
+    let locked = 0;
+    const take = (member: SelectionMember): void => {
+      const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
+      if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
+      if (layers.isLocked(layer)) locked++;
+      else inside.push(member);
+    };
+    for (const model of this.placed.models()) {
+      if (contains(model.box)) take({ kind: "model", model });
+    }
+    const placements = this.boxedPlacements;
+    this.trackWorld.drawing()?.placementsWithin(contains, placements);
+    for (const placement of placements) take({ kind: "track", placement });
+    this.lockedInBox = locked;
+    return inside;
+  }
+
+  private withinBox(
+    drag: BoxDrag,
+    ndcX: number,
+    ndcY: number,
+  ): ((box: WorldBox) => boolean) | null {
     const quad = this.boxQuad;
     const corners = [
       drag.startNdcX,
@@ -6582,26 +6664,48 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     for (let corner = 0; corner < corners.length; corner += 2) {
       if (!this.groundPoint(corners[corner] ?? 0, corners[corner + 1] ?? 0, quad, corner)) {
-        return [];
+        return null;
       }
     }
-    const inside: SelectionMember[] = [];
-    const layers = this.layers.table();
-    let locked = 0;
-    const take = (member: SelectionMember): void => {
-      const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
-      if (layers.isHidden(layer)) return;
-      if (layers.isLocked(layer)) locked++;
-      else inside.push(member);
-    };
-    for (const model of this.placed.models()) {
-      if (footprintInside(quad, model.box)) take({ kind: "model", model });
+    this.boxRule = ndcX < drag.startNdcX ? "touching" : "inside";
+    return this.boxRule === "touching"
+      ? (box) => footprintTouches(quad, box)
+      : (box) => footprintInside(quad, box);
+  }
+
+  private beyondCutAt(
+    drag: BoxDrag,
+    ndcX: number,
+    ndcY: number,
+  ): ((box: WorldBox) => boolean) | null {
+    const ends = this.boxQuad;
+    this.boxRule = "side";
+    const cut =
+      this.groundPoint(drag.startNdcX, drag.startNdcY, ends, 0) &&
+      this.groundPoint(ndcX, ndcY, ends, 2)
+        ? cutSideOf(ends[0] ?? 0, ends[1] ?? 0, ends[2] ?? 0, ends[3] ?? 0, STUD_LDU)
+        : null;
+    this.showCut(cut);
+    return cut === null ? null : (box) => beyondCut(cut, box);
+  }
+
+  private showCut(cut: CutSide | null): void {
+    if (cut === null) {
+      this.backend.setGuides([]);
+      return;
     }
-    const placements = this.boxedPlacements;
-    this.trackWorld.drawing()?.placementsWithin((box) => footprintInside(quad, box), placements);
-    for (const placement of placements) take({ kind: "track", placement });
-    this.lockedInBox = locked;
-    return inside;
+    const along = cut.axis === "x";
+    this.backend.setGuides([
+      {
+        kind: "axis",
+        ax: along ? cut.at : -CUT_GUIDE_REACH_LDU,
+        ay: CUT_GUIDE_LIFT_LDU,
+        az: along ? -CUT_GUIDE_REACH_LDU : cut.at,
+        bx: along ? cut.at : CUT_GUIDE_REACH_LDU,
+        by: CUT_GUIDE_LIFT_LDU,
+        bz: along ? CUT_GUIDE_REACH_LDU : cut.at,
+      },
+    ]);
   }
 
   private boxSelection(

@@ -1,10 +1,13 @@
 import { STUD_LDU } from "@brr/math";
 import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
 import type {
+  BoxRule,
   CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
+  SelectKinds,
+  SelectionFilter,
   SelectionTally,
 } from "../edit/editor.ts";
 import type { TrackView } from "../edit/track-edit-session.ts";
@@ -113,13 +116,35 @@ function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
 
+const BOX_RULE_TEXT: Readonly<Record<BoxRule, string>> = {
+  inside: "fully inside",
+  touching: "touching the box",
+  side: "past the line",
+};
+
+const PICK_TEXT: Readonly<Record<SelectKinds, string>> = {
+  everything: "",
+  track: "Picking only track",
+  models: "Picking only models",
+};
+
+export function selectionFilterText(filter: SelectionFilter): string | null {
+  const parts = [
+    PICK_TEXT[filter.kinds],
+    filter.shape === "side" ? "drag from a line toward the side to take" : "",
+  ].filter((part) => part !== "");
+  if (parts.length === 0) return null;
+  const text = parts.join(" · ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
       return {
         tone: "select",
-        title: "Box select",
-        detail: `${tallyText(drag)} inside`,
+        title: drag.rule === "side" ? "Select one side" : "Box select",
+        detail: `${tallyText(drag)} ${BOX_RULE_TEXT[drag.rule]}`,
         hints: [gesture("Release", "select them"), key("cancel", "cancel")],
       };
     case "move":
@@ -842,7 +867,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: snapshot.selectionRefusal,
+        detail: snapshot.selectionRefusal ?? selectionFilterText(snapshot.selectionFilter),
         hints: [
           gesture("Click", "select"),
           gesture("Drag", "box-select"),

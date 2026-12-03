@@ -17,6 +17,7 @@ import {
   type IEventDetails,
   type IHotbar,
   type IInputController,
+  type ILayerService,
   type InputShell,
   type INotices,
   type ILayoutSize,
@@ -58,6 +59,7 @@ import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
+import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
@@ -101,6 +103,7 @@ interface EditorAppProps {
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
   readonly input: IInputController;
+  readonly layers: ILayerService;
   readonly notices: INotices;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
@@ -202,6 +205,7 @@ export function EditorApp({
   panels,
   hotbar,
   input,
+  layers,
   notices,
   runningGear,
   starters,
@@ -335,6 +339,9 @@ export function EditorApp({
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
           <TrackLoopsPanel editor={editor} snapshot={snapshot} />
+          {snapshot.mode === "select" && (
+            <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
+          )}
           <SelectionPanel
             editor={editor}
             snapshot={snapshot}
