@@ -33,6 +33,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app.tsx";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
+import { scenePixelRatio } from "./scene-pixel-ratio.ts";
 import { readSitePage } from "./site-page.ts";
 import { readViewerParams, type ViewerParams } from "./viewer/viewer-params.ts";
 
@@ -176,7 +177,7 @@ function root(): ReactNode {
         starters={container.get(STARTER_WORLDS)}
         options={{
           api: params.api,
-          pixelRatio: window.devicePixelRatio,
+          pixelRatio: scenePixelRatio(),
           look: params.look,
           tier: params.tier,
         }}
