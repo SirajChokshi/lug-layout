@@ -188,6 +188,7 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
@@ -317,6 +318,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
@@ -817,7 +828,7 @@ describe("schema v2 document data", () => {
 
     expect({
       saved: saved.map(({ plan, sets }) => [plan, sets.map((set) => [set.name, set.format])]),
-      reopened: { first: names("saved-plan-0"), second: names("saved-plan-1") },
+      reopened: { first: names("plan-0"), second: names("plan-1") },
     }).toEqual({
       saved: [
         [

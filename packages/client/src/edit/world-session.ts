@@ -48,6 +48,7 @@ import {
   type KitLibrary,
   type NoteShardV2,
   type PlacementRecordV1,
+  type PlacementRecordV2,
   type PlanSheetsV2,
   type SheetSetRecordV2,
   type SavedViewV1,
@@ -63,6 +64,7 @@ import {
 import {
   WORLD_LOCKS,
   WORLD_REPOSITORY,
+  WorldNotStored,
   contentSha256,
   type IWorldLocks,
   type IWorldRepository,
@@ -83,6 +85,7 @@ import type {
 import type { IBomService } from "../bom/bom-service.ts";
 import { eventDraft, type IEventDetails } from "../event/event-details.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
+import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -95,6 +98,7 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   LAYER_SERVICE,
+  PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
@@ -107,6 +111,10 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
+
+function restoredWorldText(name: string): string {
+  return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+}
 
 function modelImportFailure(file: string, error: unknown): string {
   if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
@@ -155,6 +163,7 @@ export interface WorldContents {
   readonly consists: ReadonlyArray<ConsistRecordV1>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
 }
 
 export interface StoredContents {
@@ -447,6 +456,7 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS)
     private readonly events: Pick<IEventDetails, "event" | "restore" | "edit">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
     @inject(SHEET_SETS)
@@ -633,7 +643,12 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     const contents = this.editedWorld().contents();
-    const change = this.dirty.take(contents.world, contents.refs, contents.track);
+    const change = this.dirty.take(
+      contents.world,
+      contents.refs,
+      contents.track,
+      contents.unresolved,
+    );
     const notesWereDirty = this.notesDirty;
     const noteChange = notesWereDirty
       ? this.savedNotes.change(contents.notes)
@@ -649,13 +664,21 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.setWorldView(current, { save: "saving" });
     try {
-      const summary = await this.repository.save(current.id, {
-        header: this.header(current),
-        put: change.put,
-        drop: change.drop,
-        putNotes: noteChange.put,
-        dropNotes: noteChange.drop,
-      });
+      let restored = false;
+      const { id } = current;
+      const summary = await this.repository
+        .save(id, {
+          header: this.header(current),
+          put: change.put,
+          drop: change.drop,
+          putNotes: noteChange.put,
+          dropNotes: noteChange.drop,
+        })
+        .catch(async (error: unknown) => {
+          if (!(error instanceof WorldNotStored)) throw error;
+          restored = true;
+          return this.restoreClearedWorld(current, id);
+        });
       this.savedNotes.accept(noteChange);
       this.current = { ...current, pinnedBundleVersion: this.bundleVersion };
       const unsaved = this.unsavedContent() || this.cameraDirty;
@@ -668,6 +691,7 @@ export class WorldSession implements IWorldSession {
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
         ...(this.saveFailed ? { fileError: null } : {}),
+        ...(restored ? { fileError: restoredWorldText(current.name) } : {}),
       });
       this.saveFailed = false;
       this.lastSaveError = null;
@@ -965,6 +989,15 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private async restoreClearedWorld(current: OpenWorld, id: string) {
+    const contents = this.editedWorld().contents();
+    const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
+    for (const file of this.loadedImports(shards, contents.consists)) {
+      await this.repository.putImportedFile(this.libraryImport(file));
+    }
+    return this.repository.restore(id, this.header(current), shards, noteShards(contents.notes));
+  }
+
   private libraryImport(file: ImportedFile): LibraryImport {
     const listed = this.importedFiles.get(file.sha256);
     if (!listed) throw new Error(`the imported file ${file.name} wasn't added to the library`);
@@ -1077,7 +1110,10 @@ export class WorldSession implements IWorldSession {
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
       const contents = edited.contents();
-      const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
+      const shards = worldShards(
+        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+        contents.track,
+      );
       const notes = noteShards(contents.notes);
       const manifest = worldManifest(
         this.header(current),
@@ -1138,15 +1174,27 @@ export class WorldSession implements IWorldSession {
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
+    let followed: string | null = planId;
+    let name = this.planService.plans().find((plan) => plan.id === planId)?.name ?? planId;
+    const unfollow = this.planService.onRenamed((renames) => {
+      if (followed === null) return;
+      name = renames.dropped.get(followed)?.name ?? name;
+      followed = followedPlanId(followed, renames);
+    });
     let exported: ExportedWorld | null = null;
-    await this.fileAction(
-      "saving the plan",
-      async () => {
-        exported = await this.packPlan(planId);
-        this.update({ fileError: null });
-      },
-      true,
-    );
+    try {
+      await this.fileAction(
+        "saving the plan",
+        async () => {
+          if (followed === null) throw new Error(`"${name}" is no longer open`);
+          exported = await this.packPlan(followed);
+          this.update({ fileError: null });
+        },
+        true,
+      );
+    } finally {
+      unfollow();
+    }
     return exported;
   }
 
@@ -1165,12 +1213,14 @@ export class WorldSession implements IWorldSession {
   private async packPlan(planId: string): Promise<ExportedWorld> {
     const read = this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
+    const [loadedCredits, outputs] = await Promise.all([
+      this.loadCredits(),
+      this.planOutputs(planId),
+    ]);
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
-    const credits = this.credits.exportText(
-      creditsForExport(await this.loadCredits(), placed, credited),
-    );
+    const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const event = this.events.event();
     const sheets = this.sheetSets.records(planId);
@@ -1184,7 +1234,6 @@ export class WorldSession implements IWorldSession {
       },
       shards.map(shardEntry),
     );
-    const outputs = await this.planOutputs(planId);
     return {
       fileName: exportFileName(this.current?.name ?? "", [region.name], PLAN_ARCHIVE_EXTENSION),
       bytes: this.repository.packPlanArchive({

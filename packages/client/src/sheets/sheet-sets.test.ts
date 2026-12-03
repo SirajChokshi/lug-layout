@@ -1,20 +1,27 @@
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { SHEET_SETS } from "../tokens.ts";
+import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
+import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
 
-function sheetSets() {
-  const container = new Container();
-  container.load(
+function container(): Container {
+  const services = new Container();
+  services.load(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  return container.get(SHEET_SETS);
+  return services;
 }
+
+function sheetSets() {
+  return container().get(SHEET_SETS);
+}
+
+const NEW_PLAN = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 0, originChunkZ: 0 };
 
 const A3_AUTO = {
   paper: "a3",
@@ -96,4 +103,98 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
   expect(() => sets.update("plan-1", "no-such-sheet", { name: "x" })).toThrow(
     "no sheet set no-such-sheet",
   );
+});
+
+it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  const station = sets.add(ids[1] ?? "").id;
+  const harbour = sets.add(ids[2] ?? "").id;
+  const shown = () =>
+    plans.plans().map((plan) => ({
+      name: plan.name,
+      id: plan.id,
+      own: sets
+        .sets(plan.id)
+        .map((set) => set.id)
+        .filter((id) => id === station || id === harbour),
+    }));
+
+  plans.removePlan(ids[1] ?? "");
+  const deleted = changes.at(-1);
+  const afterDelete = shown();
+  if (deleted) plans.restore(deleted.before);
+  const afterUndo = shown();
+  if (deleted) plans.restore(deleted.after);
+  const afterRedo = shown();
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  const yard = { name: "Yard", id: "plan-0", own: [] };
+  expect(ids).toEqual(["plan-0", "plan-1", "plan-2"]);
+  expect({ afterDelete, afterUndo, afterRedo }).toEqual({
+    afterDelete: [yard, { name: "Harbour", id: "plan-1", own: [harbour] }],
+    afterUndo: [
+      yard,
+      { name: "Station", id: "plan-1", own: [station] },
+      { name: "Harbour", id: "plan-2", own: [harbour] },
+    ],
+    afterRedo: [yard, { name: "Harbour", id: "plan-1", own: [harbour] }],
+  });
+  expect(shown().flatMap((plan) => plan.own)).toEqual([]);
+});
+
+it("saves a plan's changed sheets with it when an earlier plan is deleted, when it is deleted itself, and when each delete is undone, and saves none once a world's plans are opened", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  sets.add(ids[2] ?? "");
+  const saved = () =>
+    plans.plans().map((plan) => [plan.name, sets.records(plan.id)?.length ?? 0] as const);
+  const undoLast = () => {
+    const last = changes.at(-1);
+    if (last) plans.restore(last.before);
+  };
+
+  plans.removePlan(ids[1] ?? "");
+  const earlierDeleted = saved();
+  undoLast();
+  const earlierBack = saved();
+  plans.removePlan(ids[2] ?? "");
+  const itselfDeleted = saved();
+  undoLast();
+  const itselfBack = saved();
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  expect({ earlierDeleted, earlierBack, itselfDeleted, itselfBack, opened: saved() }).toEqual({
+    earlierDeleted: [
+      ["Yard", 0],
+      ["Harbour", 3],
+    ],
+    earlierBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 3],
+    ],
+    itselfDeleted: [
+      ["Yard", 0],
+      ["Station", 0],
+    ],
+    itselfBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 3],
+    ],
+    opened: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 0],
+    ],
+  });
 });

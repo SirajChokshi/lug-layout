@@ -1,5 +1,8 @@
+import type { PlanRegion } from "@brr/domain";
 import type { SheetSetRecordV2 } from "@brr/schema/world";
-import { injectable } from "inversify";
+import { inject, injectable } from "inversify";
+import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
+import { PLAN_SERVICE } from "../tokens.ts";
 import type { OrientationChoice, PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
 import {
@@ -147,14 +150,55 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
   return SHEET_LAYER_IDS.filter((id) => chosen.has(id));
 }
 
+interface DroppedSets {
+  readonly sets: ReadonlyArray<SheetSet>;
+  readonly customised: boolean;
+}
+
 @injectable()
 export class SheetSets implements ISheetSets {
-  private readonly byPlan = new Map<string, ReadonlyArray<SheetSet>>();
-  private readonly customised = new Set<string>();
+  private byPlan = new Map<string, ReadonlyArray<SheetSet>>();
+  private customised = new Set<string>();
+  private ofDroppedPlan = new WeakMap<PlanRegion, DroppedSets>();
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<() => void>();
   private serial = 0;
   private revision = 0;
+
+  constructor(@inject(PLAN_SERVICE) plans: IPlanService) {
+    plans.onRenamed((renames) => this.follow(renames));
+  }
+
+  private follow({ renamed, dropped, returned, opened }: PlanRenames): void {
+    if (opened) {
+      this.byPlan.clear();
+      this.customised.clear();
+      this.ofDroppedPlan = new WeakMap();
+    } else {
+      const moved = new Map<string, ReadonlyArray<SheetSet>>();
+      const customised = new Set<string>();
+      for (const [planId, sets] of this.byPlan) {
+        const left = dropped.get(planId);
+        const wasCustomised = this.customised.has(planId);
+        if (left) {
+          this.ofDroppedPlan.set(left, { sets, customised: wasCustomised });
+        } else {
+          const followed = renamed.get(planId) ?? planId;
+          moved.set(followed, sets);
+          if (wasCustomised) customised.add(followed);
+        }
+      }
+      for (const [planId, region] of returned) {
+        const kept = this.ofDroppedPlan.get(region);
+        if (!kept) continue;
+        moved.set(planId, kept.sets);
+        if (kept.customised) customised.add(planId);
+      }
+      this.byPlan = moved;
+      this.customised = customised;
+    }
+    this.changed();
+  }
 
   sets(planId: string): ReadonlyArray<SheetSet> {
     const known = this.byPlan.get(planId);
