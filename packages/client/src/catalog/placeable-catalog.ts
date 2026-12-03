@@ -779,7 +779,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
-    this.importer.warmCompiler(this.lod).catch(() => {
+    this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
   }
