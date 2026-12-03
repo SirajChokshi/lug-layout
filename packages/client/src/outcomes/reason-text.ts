@@ -11,7 +11,7 @@ import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
 import { builderName } from "./builder-name.ts";
-import { REASON, REMEDY, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
 export interface ReasonContext {
   readonly held?: string;
@@ -250,7 +250,36 @@ function remedyTexts(remedies: ReadonlyArray<Remedy>): ReadonlyArray<string> {
   });
 }
 
+const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);
+
+interface Led {
+  readonly lead: string | null;
+  readonly reason: Reason;
+  readonly context: ReasonContext;
+}
+
+function isLead(subject: Subject): boolean {
+  return LEAD_KINDS.has(subject.kind);
+}
+
+function led(reason: Reason, context: ReasonContext): Led {
+  const lead = reason.subjects.find(isLead);
+  if (lead === undefined) return { lead: null, reason, context };
+  const rest = { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
+  if (lead.kind === SUBJECT.member) {
+    const held = builderName(lead.name ?? lead.id);
+    return { lead: held, reason: rest, context: { held } };
+  }
+  return { lead: lead.name ?? lead.id, reason: rest, context };
+}
+
 export function reasonText(reason: Reason, context: ReasonContext = {}): string {
+  const { lead, reason: rest, context: leadContext } = led(reason, context);
+  const text = phrased(rest, leadContext);
+  return lead === null ? text : `${lead}: ${text}`;
+}
+
+function phrased(reason: Reason, context: ReasonContext): string {
   const said = isPhrased(reason.code) ? PHRASES[reason.code] : null;
   const text =
     said === null
@@ -264,10 +293,6 @@ export function reasonText(reason: Reason, context: ReasonContext = {}): string 
 
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
+  if (reason.subjects.some(isLead)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-}
-
-export function subjectLine(subject: string, reason: Reason): string {
-  const held = builderName(subject);
-  return `${held}: ${reasonText(reason, { held })}`;
 }

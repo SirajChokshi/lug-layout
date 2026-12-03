@@ -7,6 +7,8 @@ export const SUBJECT = {
   group: "lug:group",
   selection: "lug:selection-member",
   held: "lug:held",
+  member: "lug:member",
+  layoutPiece: "lug:layout-piece",
   catalogItem: "lug:catalog-item",
   colour: "lug:colour",
   modelSection: "lug:model-section",

@@ -11,8 +11,11 @@ import {
   partSubject,
   trackPieceSubject,
   trainSubject,
+  layoutPieceSubject,
+  ledBy,
+  memberSubject,
 } from "./reason-subjects.ts";
-import { reasonLine, reasonText, subjectLine } from "./reason-text.ts";
+import { reasonLine, reasonText } from "./reason-text.ts";
 
 const placement = (id: string, name: string): Subject => ({ kind: "core:placement", id, name });
 const plate = placement("0:3:1", "3811 Baseplate 32 x 32, Green");
@@ -164,12 +167,26 @@ it("keeps R6's own phrases, and reads an unknown code by its detail and leaves a
   ]);
 });
 
-it("puts a member's name before its reason when a group or fill names which member was refused, and calls a copy of that member another", () => {
+it("leads with the member or layout piece a reason names as its own subject, calls a copy of the member another, and phrases the rest of the reason without it", () => {
+  const brick = memberSubject("brick-2x4.ldr");
+  const myCottage = memberSubject("my_cottage.ldr");
+  const grid = layoutPieceSubject("Grid.ldr");
+  const anchor = { kind: "lug:catalog-item" as const, id: "4", name: "brick-layout.ldr" };
   expect({
-    other: subjectLine("brick-2x4.ldr", reason(CORE_REASON.collides, [garage])),
-    copy: subjectLine("my_cottage.ldr", reason(CORE_REASON.collides, [cottage])),
+    other: reasonLine(ledBy(reason(CORE_REASON.collides, [garage]), brick)),
+    copy: reasonLine(ledBy(reason(CORE_REASON.collides, [cottage]), myCottage)),
+    piece: reasonText(ledBy(reason(CORE_REASON.noParts), grid)),
+    offPlates: reasonText(
+      reason(REASON.layoutOffPlates, [layoutPieceSubject("tower.ldr"), anchor]),
+    ),
+    loop: reasonText(
+      ledBy(reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]), grid),
+    ),
   }).toEqual({
     other: "brick-2x4: overlaps 10264-1 Corner Garage",
     copy: "my cottage: overlaps another my cottage",
+    piece: "Grid.ldr: it has only comments, no parts",
+    offPlates: "tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's",
+    loop: "Grid.ldr: its submodels a.ldr and b.ldr include each other",
   });
 });

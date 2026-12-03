@@ -209,9 +209,12 @@ import { effectivePlacementMode } from "./placement-mode.ts";
 import { hitReason, liftStrandsReason, mateCounts } from "./placement-hover-view.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { ROAD_REASON } from "./road-reasons.ts";
-import { reasonLine, reasonText, subjectLine } from "../outcomes/reason-text.ts";
+import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import {
+  layoutPieceSubject,
+  ledBy,
+  memberSubject,
   modelSubject,
   partSubject,
   trackPieceSubject,
@@ -1401,14 +1404,9 @@ interface LayoutPiece {
   readonly placeable: Placeable;
 }
 
-interface LeftOut {
-  readonly name: string;
-  readonly reason: Reason;
-}
-
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
-  readonly leftOut: ReadonlyArray<LeftOut>;
+  readonly leftOut: ReadonlyArray<Reason>;
 }
 
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
@@ -1416,18 +1414,18 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
   if (!anchor) return { members: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const members: ModelMember[] = [];
-  const leftOut: LeftOut[] = [];
+  const leftOut: Reason[] = [];
   for (const { refId, placeable } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
-      leftOut.push({
-        name: placeable.label,
-        reason: reasonFor(REASON.layoutOffPlates, [
+      leftOut.push(
+        reasonFor(REASON.layoutOffPlates, [
+          layoutPieceSubject(placeable.label),
           { kind: SUBJECT.catalogItem, id: String(anchor.refId), name: anchor.placeable.label },
         ]),
-      });
+      );
       continue;
     }
     const x = anchorX - shiftX + 0;
@@ -1613,7 +1611,7 @@ function layoutAction(file: string): OutcomeAction {
 
 function heldLayoutOutcome(
   placeables: ReadonlyArray<Placeable>,
-  omitted: ReadonlyArray<string>,
+  omitted: ReadonlyArray<Reason>,
 ): Outcome {
   const subjects = placeables.map((placeable, index) => ({
     kind: SUBJECT.catalogItem,
@@ -1621,12 +1619,13 @@ function heldLayoutOutcome(
     name: placeable.label,
   }));
   const held: Change = { kind: "extension", code: CHANGE.held, subjects };
-  const skipped: Change[] = omitted.map((_, index) => ({
+  const skipped: Change[] = omitted.map(({ subjects: [piece] }, index) => ({
     kind: "skipped",
+    ...(piece ? { subject: piece } : {}),
     count: 1,
     reason: index,
   }));
-  return settleOutcome([held, ...skipped], omitted.map(explained), "refused");
+  return settleOutcome([held, ...skipped], omitted, "refused");
 }
 
 function explained(detail: string): Reason {
@@ -2914,16 +2913,15 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     const pieces: LayoutPiece[] = [];
-    const unplaced: LeftOut[] = [];
+    const unplaced: Reason[] = [];
     for (const part of read.parts) {
       const piece = await this.layoutPiece(part);
-      if ("code" in piece) unplaced.push({ name: part.name, reason: piece });
+      if ("code" in piece) unplaced.push(ledBy(piece, layoutPieceSubject(part.name)));
       else pieces.push(piece);
     }
     const { members, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const omittedList = [...unplaced, ...leftOut].map(
-      ({ name, reason }) => `${name}: ${reasonText(reason)}`,
-    );
+    const omittedReasons = [...unplaced, ...leftOut];
+    const omittedList = omittedReasons.map((reason) => reasonText(reason));
     const omitted = omittedList.join("; ");
     const [frame] = members;
     if (!frame) {
@@ -2937,7 +2935,7 @@ export class Editor implements IEditor, IEditedWorld {
       action,
       heldLayoutOutcome(
         members.map(({ placeable }) => placeable),
-        omittedList,
+        omittedReasons,
       ),
       "document",
     );
@@ -5011,9 +5009,8 @@ export class Editor implements IEditor, IEditedWorld {
     fit: RoadCellCounts = NO_ROAD_CELLS,
     subject: string | null = null,
   ): RefusedClick {
-    const text =
-      subject === null ? reasonLine(cause, this.heldContext()) : subjectLine(subject, cause);
-    return refusedAt(item, at, text, fit, cause);
+    const told = subject === null ? cause : ledBy(cause, memberSubject(subject));
+    return refusedAt(item, at, reasonLine(told, this.heldContext()), fit, told);
   }
 
   private shownCause(): Reason | null {
@@ -5960,8 +5957,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (refused && !there && reason === null) {
         const refusal = placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
-          cause = refusal;
-          reason = subjectLine(placeable.label, refusal);
+          cause = ledBy(refusal, memberSubject(placeable.label));
+          reason = reasonText(cause);
         } else {
           reason = refusal;
         }
