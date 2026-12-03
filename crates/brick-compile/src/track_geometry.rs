@@ -144,8 +144,10 @@ fn derivation(value: &Derivation) -> Value {
             pivot_x,
             pivot_z,
             turn,
+            line,
+            text,
         } => {
-            json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn })
+            json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn, "line": line, "text": text })
         }
     }
 }
