@@ -1,11 +1,12 @@
-import type {
-  BillOfMaterials,
-  IBomService,
-  IOwnedParts,
-  OwnedParts,
-  OwnVsBuyReport,
-  TableNeeds,
-  UnknownOwnedPart,
+import {
+  ldrawColorText,
+  type BillOfMaterials,
+  type IBomService,
+  type IOwnedParts,
+  type OwnedParts,
+  type OwnVsBuyReport,
+  type TableNeeds,
+  type UnknownOwnedPart,
 } from "@brr/client";
 import { useEffect, useState } from "react";
 import { tablesToGetText } from "./bom-tables.tsx";
@@ -137,7 +138,7 @@ function Report({
             {report.lines.map((line, i) => (
               <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
                 <td>{line.part.replace("ldraw:", "")}</td>
-                <td>{line.ldrawColor}</td>
+                <td>{ldrawColorText(line.ldrawColor)}</td>
                 <td>
                   {line.rebrickable
                     ? `${line.rebrickable.part} / ${line.rebrickable.color}`

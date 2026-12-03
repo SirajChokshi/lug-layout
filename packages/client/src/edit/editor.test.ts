@@ -1748,6 +1748,25 @@ it("draws translucent colours a user's own file defines in their own value, alph
   ]);
 }, 120_000);
 
+it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const brick = await importUserFile(
+    editor,
+    "my-tinted-brick.ldr",
+    usersBricks("my-tinted-brick.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(shoppingLines(bom.shopping?.asParts)).toEqual([
+    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+  ]);
+}, 120_000);
+
 async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
   const item = await importUserFile(editor, name, bytes);
   await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());

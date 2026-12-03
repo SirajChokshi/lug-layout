@@ -314,7 +314,7 @@ export function BomPanel({
                     <span className="part-badge" data-badge="custom">
                       custom
                     </span>{" "}
-                    {line.quantity}× {line.part} colour {line.ldrawColor}
+                    {line.quantity}× {line.part} colour {ldrawColorText(line.ldrawColor)}
                   </li>
                 ))}
               </ul>
@@ -347,8 +347,8 @@ export function BomPanel({
                   <li key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}>
                     {item.quantity === null ? "" : `${item.quantity}× `}
                     {item.item}
-                    {item.ldrawColor === null ? "" : ` colour ${item.ldrawColor}`} ({item.source}:{" "}
-                    {item.reason})
+                    {item.ldrawColor === null ? "" : ` colour ${ldrawColorText(item.ldrawColor)}`} (
+                    {item.source}: {item.reason})
                   </li>
                 ))}
               </ul>
