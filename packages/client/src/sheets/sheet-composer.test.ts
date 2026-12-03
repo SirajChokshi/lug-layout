@@ -1541,6 +1541,40 @@ describe("table setup sheets", () => {
     }).toEqual({ larger: true, tableWalls: [], roomWalls: 2 });
   });
 
+  it("tile a table's own sheet over fewer pages than the room, labelling that table's part of each tile it reaches, never the other table, at A4's type size", () => {
+    const sheet = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const tiles = (area: SheetSelection["area"]) =>
+      composer
+        .compose(
+          sheet,
+          { kind: "tiled", paper: "a4", orientation: "portrait", denominator: 1, overlapMm: 10 },
+          selection(area),
+        )
+        .pages.filter((page) => /^[A-Z]+\d+$/u.test(page.name));
+    const front = tiles({ kind: "table", tableId: "t1" });
+    const labels = front.map((page) =>
+      walk(tileGroup(page).items).flatMap(({ item, roles }) =>
+        item.kind === "text" && roles.includes("layer-dimensions") ? [item] : [],
+      ),
+    );
+
+    const tilesNamingFront = labels.filter((tile) =>
+      tile.some(({ text }) => text.startsWith("Front")),
+    ).length;
+
+    expect({
+      fewerPages: front.length < tiles(ROOM_AREA).length,
+      namedOnSeveralTiles: tilesNamingFront > 1,
+      namingBack: labels.flat().some(({ text }) => text.startsWith("Back")),
+      sizes: [...new Set(labels.flat().map(({ style }) => style.sizeMm.toFixed(6)))],
+    }).toEqual({
+      fewerPages: true,
+      namedOnSeveralTiles: true,
+      namingBack: false,
+      sizes: [(3.5).toFixed(6)],
+    });
+  });
+
   it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
     const a4 = textSizes("a4");
     const a3 = textSizes("a3");
