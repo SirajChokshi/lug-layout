@@ -26,13 +26,23 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { openTrackEnds } from "../connect/model-track-ends.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
+import { youngAllocatedBy } from "../edit/young-allocation.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SEEDS = 40;
+const REINSERT_SEED = 1328;
+const PLACED_MODELS = 6;
+const REINSERT_WARM_WINDOWS = 5;
+const REINSERT_WINDOWS = 5;
+const REINSERTS_PER_WINDOW = 500;
 const RUN_PARTS = ["ldraw:74746", "ldraw:74747", "ldraw:75541-f1", "ldraw:75542-f2", "ldraw:53401"];
 const NO_INSTANCES = { count: 0, partIndex: new Int32Array(0), matrices: new Float64Array(0) };
+
+function medianOf(values: ReadonlyArray<number>): number {
+  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+}
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -285,6 +295,48 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
   };
 }
 
+function reinsertedThroughFinder(network: TrackNetworkIndex) {
+  const random = new Seeded(REINSERT_SEED);
+  const finder = new TrackEndFinder(network);
+  const placed = Array.from({ length: PLACED_MODELS }, (_, k) => ({
+    model: modelOf(random),
+    pose: {
+      x: (random.below(81) - 40) * STUD_LDU,
+      z: (random.below(81) - 40) * STUD_LDU,
+      yPlates: random.below(2),
+      rot: random.below(4),
+    },
+    owner: k + 1,
+  }));
+  for (const { model, pose, owner } of placed) finder.insert(model, pose, owner);
+  const networkAnswers = () =>
+    JSON.stringify([network.openEnds(), network.joins(), network.memberCount]);
+  const placedAnswers = networkAnswers();
+  const withdrawAndReinsert = () => {
+    for (let reinsert = 0; reinsert < REINSERTS_PER_WINDOW; reinsert++) {
+      for (let k = 0; k < placed.length; k++) {
+        const placing = placed[k];
+        if (!placing) continue;
+        finder.remove(placing.model, placing.pose, placing.owner);
+        finder.insert(placing.model, placing.pose, placing.owner);
+      }
+    }
+  };
+  for (let warm = 0; warm < REINSERT_WARM_WINDOWS; warm++) withdrawAndReinsert();
+  const windows = Array.from({ length: REINSERT_WINDOWS }, () => ({
+    bytes: youngAllocatedBy(withdrawAndReinsert).bytes,
+    probe: youngAllocatedBy(() => undefined).bytes,
+    answers: networkAnswers(),
+  }));
+  const reinsertBytes =
+    medianOf(windows.map(({ bytes }) => bytes)) - medianOf(windows.map(({ probe }) => probe));
+  return {
+    bytesPerReinsert: Math.abs(Math.round(reinsertBytes / (REINSERTS_PER_WINDOW * PLACED_MODELS))),
+    unlikePlaced: windows.filter((window) => window.answers !== placedAnswers).length,
+    members: network.memberCount > PLACED_MODELS,
+  };
+}
+
 describe("the track network in the layout module and its TypeScript twin", () => {
   it("answer every held query, placed models asked about in place, open ends, joins, partners and the ends at each point alike over seeded runs of real catalog track, laid, duplicated where ends crowd one point, and carried by models", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
@@ -299,5 +351,16 @@ describe("the track network in the layout module and its TypeScript twin", () =>
     }
     expect(proposed).toBeGreaterThan(SEEDS);
     expect(crowded).toBeGreaterThan(0);
+  });
+
+  it("withdraw and reinsert placed models' track pieces through the finder without allocating once warm, each reinsert answering as the placed models did, on seeded models of real catalog track", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    expect({
+      twin: reinsertedThroughFinder(new TrackNetwork()),
+      module: reinsertedThroughFinder(new KernelTrackNetwork(kernel)),
+    }).toEqual({
+      twin: { bytesPerReinsert: 0, unlikePlaced: 0, members: true },
+      module: { bytesPerReinsert: 0, unlikePlaced: 0, members: true },
+    });
   });
 });

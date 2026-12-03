@@ -240,6 +240,7 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private stagedMemory = new Uint32Array(0);
 
   constructor(private readonly exports: LayoutExports) {
     const protocol = exports.brr_layout_protocol();
@@ -578,15 +579,16 @@ export class LayoutKernel {
     frame: number,
     yPlates: number,
     words: Uint32Array,
+    length = words.length,
   ): void {
-    this.stageWords(words);
+    this.stageWords(words, length);
     const status = this.exports.brr_layout_network_insert(
       owner,
       piece,
       instance,
       frame,
       yPlates,
-      words.length,
+      length,
     );
     if (status !== 0) throw this.failure(status);
   }
@@ -725,9 +727,17 @@ export class LayoutKernel {
     return new Float64Array(this.exports.memory.buffer, at, count);
   }
 
-  private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> 0;
-    new Uint32Array(this.exports.memory.buffer, at, words.length).set(words);
+  private stageWords(words: Uint32Array, length = words.length): void {
+    const first = (this.exports.brr_layout_words(length) >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
+    const memory = this.memoryWords();
+    if (length === words.length) memory.set(words, first);
+    else for (let k = 0; k < length; k++) memory[first + k] = words[k] ?? 0;
+  }
+
+  private memoryWords(): Uint32Array {
+    const { buffer } = this.exports.memory;
+    if (this.stagedMemory.buffer !== buffer) this.stagedMemory = new Uint32Array(buffer);
+    return this.stagedMemory;
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {

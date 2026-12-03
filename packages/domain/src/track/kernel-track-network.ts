@@ -35,6 +35,8 @@ function exceptWords(except: number): readonly [owner: number, has: number] {
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
+  private insertWords = new Uint32Array(2 * POSE_WORDS + 1 + 2 * PIECE_END_WORDS);
+
   constructor(private readonly kernel: LayoutKernel) {
     kernel.networkClear();
   }
@@ -52,15 +54,22 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const words = new Uint32Array(2 * POSE_WORDS + 1 + member.ends.length * PIECE_END_WORDS);
+    const { ends } = member;
+    const length = 2 * POSE_WORDS + 1 + ends.length * PIECE_END_WORDS;
+    if (this.insertWords.length < length) {
+      this.insertWords = new Uint32Array(Math.max(length, 2 * this.insertWords.length));
+    }
+    const words = this.insertWords;
     writePose(words, 0, member.ownerFrame);
     writePose(words, POSE_WORDS, member.placement);
-    words[2 * POSE_WORDS] = member.ends.length;
-    member.ends.forEach((end, e) => {
+    words[2 * POSE_WORDS] = ends.length;
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e];
+      if (!end) continue;
       const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
       writePose(words, at, end.pose);
       words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
-    });
+    }
     this.kernel.networkInsert(
       checkNetworkId(member.owner, "owner"),
       checkNetworkId(member.piece, "piece"),
@@ -68,6 +77,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       checkNetworkId(member.frame, "frame"),
       checkNetworkWord(member.yPlates, "height"),
       words,
+      length,
     );
   }
 
