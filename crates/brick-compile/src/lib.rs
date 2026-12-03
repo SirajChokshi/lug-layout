@@ -38,6 +38,7 @@ pub mod road_cells;
 pub mod rolling;
 pub mod round;
 pub mod seat;
+pub mod shortcut;
 pub mod stud_fit;
 pub mod studio;
 pub mod surface;

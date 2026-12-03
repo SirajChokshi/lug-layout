@@ -94,6 +94,9 @@ export const REASON = {
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
   studioLineNotRead: "lug:studio-line-not-read",
+  partsMoved: "lug:parts-moved",
+  otherTabLetGo: "lug:other-tab-let-go",
+  partsUnloaded: "lug:parts-unloaded",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

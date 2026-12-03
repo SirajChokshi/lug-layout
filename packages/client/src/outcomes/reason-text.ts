@@ -140,6 +140,11 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in your hotbar and Your models`;
   },
+  [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.partsMoved]: ({ detail }) =>
+    detail ?? "some of its parts have moved in the LDraw library",
+  [REASON.partsUnloaded]: ({ detail }) =>
+    detail ?? "some placements couldn't be loaded; they're kept in the world file",
 };
 
 function isReasonCode(code: string): code is ReasonCode {

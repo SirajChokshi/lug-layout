@@ -59,6 +59,10 @@ const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
+const engine = {
+  layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
+  compiler: null,
+};
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
 const DEVICE_GIB_PER_BAKE_HELPER = 2;
@@ -96,6 +100,7 @@ container.load(
       ? { catalogApiBaseUrl: import.meta.env.VITE_CATALOG_API_BASE_URL }
       : {}),
     starterFileUrls,
+    engine,
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
