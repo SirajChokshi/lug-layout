@@ -1,4 +1,11 @@
-import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
+import {
+  TwoFingerTouch,
+  type EditorOptions,
+  type IEditor,
+  type IEditorCamera,
+  type IPaletteDrag,
+  type ITrainPlay,
+} from "@brr/client";
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
@@ -35,26 +42,6 @@ interface Pointer {
   spaceHeld: boolean;
 }
 
-interface Finger {
-  readonly pointerId: number;
-  x: number;
-  y: number;
-}
-
-interface TwoFingers {
-  readonly first: Finger;
-  readonly second: Finger;
-}
-
-function fingerOf(fingers: TwoFingers, pointerId: number): Finger | null {
-  if (fingers.first.pointerId === pointerId) return fingers.first;
-  return fingers.second.pointerId === pointerId ? fingers.second : null;
-}
-
-function spreadOf({ first, second }: TwoFingers): number {
-  return Math.hypot(second.x - first.x, second.y - first.y);
-}
-
 function dragKind(event: PointerEvent, camera: IEditorCamera, spaceHeld: boolean): DragKind {
   const plan = camera.snapshot().mode === "plan";
   if (event.button === RIGHT_BUTTON) return event.shiftKey || plan ? "pan" : "orbit";
@@ -72,24 +59,12 @@ function showMarquee(marquee: HTMLDivElement | null, drag: Drag, event: PointerE
   marquee.style.height = `${Math.abs(event.clientY - drag.startY)}px`;
 }
 
-function ndcAt(
-  canvas: HTMLCanvasElement,
-  clientX: number,
-  clientY: number,
-): readonly [number, number] {
+function ndc(canvas: HTMLCanvasElement, event: MouseEvent): readonly [number, number] {
   const rect = canvas.getBoundingClientRect();
   return [
-    ((clientX - rect.left) / rect.width) * 2 - 1,
-    1 - ((clientY - rect.top) / rect.height) * 2,
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    1 - ((event.clientY - rect.top) / rect.height) * 2,
   ];
-}
-
-function ndc(canvas: HTMLCanvasElement, event: MouseEvent): readonly [number, number] {
-  return ndcAt(canvas, event.clientX, event.clientY);
-}
-
-function midpointNdc(canvas: HTMLCanvasElement, { first, second }: TwoFingers) {
-  return ndcAt(canvas, (first.x + second.x) / 2, (first.y + second.y) / 2);
 }
 
 function gestureScale(event: Event): number | null {
@@ -121,7 +96,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     const canvas = canvasRef.current;
     if (!canvas) return;
     let drag: Drag | null = null;
-    let twoFingers: TwoFingers | null = null;
+    const twoFingers = new TwoFingerTouch(camera);
     const ignoredTouches = new Set<number>();
     let gestureLastScale = 1;
     const hideMarquee = (): void => {
@@ -137,7 +112,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       if (editor.dragStart(active.startNdcX, active.startNdcY)) setKind(active, "tool");
     };
     const touchDown = (event: PointerEvent): boolean => {
-      if (twoFingers || ignoredTouches.has(event.pointerId)) {
+      if (twoFingers.active || ignoredTouches.has(event.pointerId)) {
         ignoredTouches.add(event.pointerId);
         return true;
       }
@@ -147,30 +122,24 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
         return true;
       }
       canvas.setPointerCapture(event.pointerId);
-      twoFingers = {
-        first: { pointerId: drag.pointerId, x: drag.lastX, y: drag.lastY },
-        second: { pointerId: event.pointerId, x: event.clientX, y: event.clientY },
-      };
+      twoFingers.begin(
+        canvas.getBoundingClientRect(),
+        drag.pointerId,
+        drag.lastX,
+        drag.lastY,
+        event.pointerId,
+        event.clientX,
+        event.clientY,
+      );
       drag = null;
       canvas.dataset["drag"] = "pinch";
       return true;
     };
-    const moveTwoFingers = (fingers: TwoFingers, finger: Finger, event: PointerEvent): void => {
-      const [fromX, fromY] = midpointNdc(canvas, fingers);
-      const spreadBefore = spreadOf(fingers);
-      finger.x = event.clientX;
-      finger.y = event.clientY;
-      const [toX, toY] = midpointNdc(canvas, fingers);
-      const spreadAfter = spreadOf(fingers);
-      camera.pan(fromX, fromY, toX, toY);
-      if (spreadBefore > 0 && spreadAfter > 0) camera.pinch(spreadAfter / spreadBefore, toX, toY);
-    };
-    const liftTwoFingers = (fingers: TwoFingers, event: PointerEvent): void => {
-      twoFingers = null;
+    const liftTwoFingers = (event: PointerEvent): void => {
+      ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
+      twoFingers.end();
       delete canvas.dataset["drag"];
       canvas.releasePointerCapture(event.pointerId);
-      const other = fingers.first.pointerId === event.pointerId ? fingers.second : fingers.first;
-      ignoredTouches.add(other.pointerId);
     };
     const startDragging = (active: Drag, event: PointerEvent, x: number, y: number): void => {
       if (active.kind === "extend") {
@@ -217,9 +186,8 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       canvas.dataset["drag"] = drag.kind;
     };
     const onPointerMove = (event: PointerEvent): void => {
-      const finger = twoFingers && fingerOf(twoFingers, event.pointerId);
-      if (twoFingers && finger) {
-        moveTwoFingers(twoFingers, finger, event);
+      if (twoFingers.holds(event.pointerId)) {
+        twoFingers.move(event);
         return;
       }
       if (ignoredTouches.has(event.pointerId)) return;
@@ -251,8 +219,8 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       if (active?.kind === "box") showMarquee(marqueeRef.current, active, event);
     };
     const onPointerUp = (event: PointerEvent): void => {
-      if (twoFingers && fingerOf(twoFingers, event.pointerId)) {
-        liftTwoFingers(twoFingers, event);
+      if (twoFingers.holds(event.pointerId)) {
+        liftTwoFingers(event);
         return;
       }
       if (ignoredTouches.delete(event.pointerId)) return;
