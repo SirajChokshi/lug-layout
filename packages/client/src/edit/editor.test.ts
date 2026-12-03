@@ -18752,9 +18752,10 @@ const MY_CANOPY = [
 const CANOPY_OVER_A_HIP_PEG_X = FIGURE_X + STUD;
 const CANOPY_OVER_A_HIP_PEG_Z = FIGURE_Z - STUD;
 const BESIDE_THE_OPEN_HIP_PEG_Z = FIGURE_Z + STUD / 2;
-const ONE_HIP_PEG = 1;
+const MINIFIG_BARE_TORSO_FRAMED_BY_ITS_ORIGIN = ["0 !BRR FRAME ORIGIN", ...MINIFIG_BARE_TORSO];
+const BARE_TORSO_SEAT_PLATES = 5;
 
-it("seats the user's own torso only where every connector it engages is in sight: under the user's own canopy over one hip peg of the user's own legs, a ray down past the open peg never takes the seat on both pegs", async () => {
+it("seats the user's own bare torso, framed by its origin, on both hip pegs of the user's own legs on a 3811 though the user's own canopy hides one of them: a ray down past the open peg takes the seat on both pegs, never the weaker seat on the open peg alone", async () => {
   const { editor, backend, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -18777,8 +18778,8 @@ it("seats the user's own torso only where every connector it engages is in sight
   );
   const torso = await importUserFile(
     editor,
-    "my-torso-from-a-seat.ldr",
-    userRoadFile("my-torso-from-a-seat.ldr", MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN),
+    "my-bare-torso-from-a-seat.ldr",
+    userRoadFile("my-bare-torso-from-a-seat.ldr", MINIFIG_BARE_TORSO_FRAMED_BY_ITS_ORIGIN),
   );
   const place = settledPlacer(editor, backend);
   expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
@@ -18790,9 +18791,16 @@ it("seats the user's own torso only where every connector it engages is in sight
   const taken = (await steadyHover(editor, frame))?.placement;
 
   expect({
+    accepted: taken?.accepted,
+    yPlates: taken?.pose.yPlates,
     joints: taken?.joints,
     partners: [...new Set(taken?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
-  }).toEqual({ joints: ONE_HIP_PEG, partners: [legs] });
+  }).toEqual({
+    accepted: true,
+    yPlates: BARE_TORSO_SEAT_PLATES,
+    joints: HIP_PEGS_OF_A_FIGURE,
+    partners: [legs],
+  });
 }, 120_000);
 
 const OVAL_SEAM_LDU = 96 * STUD;
@@ -18909,6 +18917,7 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+const ONE_HIP_PEG = 1;
 const QUARTER_TURN = 1;
 
 it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip pegs, from the two parts' own connectors", async () => {
