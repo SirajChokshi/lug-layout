@@ -13,7 +13,6 @@ export interface RecordDelta {
 }
 
 export interface BakeHelperRequest {
-  readonly compilerUrl: string;
   readonly request: BakeRequest;
   readonly library: LibraryDelta;
   readonly records: RecordDelta | null;
