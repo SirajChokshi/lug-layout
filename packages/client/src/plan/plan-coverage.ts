@@ -102,6 +102,7 @@ const CHECKED_RULES = {
   overlap: { label: "No overlaps", scope: modelScope, gap: notMeasuredYet },
   roadJoin: { label: "Roads join", scope: roadScope },
   bomMapping: { label: "Parts have catalog ids", scope: placementScope, gap: notMeasuredYet },
+  unloaded: { label: "Every placement loaded", scope: placementScope },
   trackOpenEnd: { label: "No open track ends", scope: trackScope },
   trackJoin: { label: "Track joins exactly", scope: trackScope },
   trackUnverified: { label: "Track poses verified", scope: trackScope },
