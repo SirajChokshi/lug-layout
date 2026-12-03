@@ -69,6 +69,9 @@
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
     },
+    "@brr/asset-pipeline#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+    },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
