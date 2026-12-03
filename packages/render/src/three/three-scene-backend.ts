@@ -12,7 +12,7 @@ import {
   Group,
   HemisphereLight,
   InstancedBufferAttribute,
-  InstancedMesh,
+  type InstancedMesh,
   LineBasicNodeMaterial,
   LineSegments,
   Matrix4,
@@ -85,7 +85,9 @@ import {
 import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
-import { GroundPlane } from "./ground-plane.ts";
+import { webGlCommandsDone } from "./gpu-fence.ts";
+import { startWebGpu } from "./webgpu-start.ts";
+import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
@@ -94,6 +96,7 @@ import {
   groupRunEnd,
   isNotUpright,
   isVoxelized,
+  colorIndicesOf,
   linearColorsOf,
   matricesOf,
   pageOf,
@@ -134,6 +137,7 @@ import {
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
+  ColorIndexedMesh,
   LOOKUP_TEXELS_PER_ROW,
   OPAQUE_ALPHA,
   PlasticMaterials,
@@ -425,6 +429,32 @@ function refreshLookup(node: TextureNode, data: Float32Array): void {
   node.value = lookupTexture(data);
 }
 
+function linearFromSrgb(srgb: Uint8Array, scratch: Color): Float32Array<ArrayBuffer> {
+  const linear = new Float32Array(srgb.length);
+  for (let o = 0; o < srgb.length; o += COLOR_CHANNELS) {
+    scratch.setRGB(
+      (srgb[o] ?? 0) / 255,
+      (srgb[o + 1] ?? 0) / 255,
+      (srgb[o + 2] ?? 0) / 255,
+      SRGBColorSpace,
+    );
+    linear[o] = scratch.r;
+    linear[o + 1] = scratch.g;
+    linear[o + 2] = scratch.b;
+  }
+  return linear;
+}
+
+function opaqueLookup(linear: Float32Array, colorCount: number): Float32Array {
+  const lookup = new Float32Array(lookupLength(colorCount));
+  for (let c = 0; c < colorCount; c++) {
+    const o = c * COLOR_CHANNELS;
+    lookup.set(linear.subarray(o, o + COLOR_CHANNELS), c * LOOKUP_TEXEL_FLOATS);
+    lookup[c * LOOKUP_TEXEL_FLOATS + COLOR_CHANNELS] = 1;
+  }
+  return lookup;
+}
+
 function lookupLength(texels: number): number {
   const used = Math.max(texels, 1);
   const width = Math.min(used, LOOKUP_TEXELS_PER_ROW);
@@ -434,6 +464,7 @@ function lookupLength(texels: number): number {
 interface InstanceAttributes {
   readonly matrices: InstancedBufferAttribute;
   readonly colors: InstancedBufferAttribute;
+  readonly colorIndices: InstancedBufferAttribute;
 }
 
 interface PaletteCounts {
@@ -674,11 +705,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly ghostGroup = addContainerGroup(this.scene);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.scene);
-  private readonly ground = new GroundPlane(
-    addContainerGroup(this.scene),
-    SKY_COLOR,
-    CAMERA_FAR_LDU,
-  );
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
   private readonly selectionGroup = addContainerGroup(this.scene);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
@@ -689,6 +716,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly studLookups: StudLookups = {
     studBasisTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
     linearColorTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
+    linearEdgeTexture: texture(lookupTexture(new Float32Array(LOOKUP_TEXEL_FLOATS))),
   };
   private studBases = new StudBasisTable();
   private readonly mirroredGeometries = new MirroredGeometries();
@@ -806,7 +834,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private rebaseCount = 0;
   private eyeMovedAt = 0;
   private readonly scratchColor = new Color();
-  private readonly readbackPixel = new Uint8Array(4);
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
     ldrawColor: (code) => this.ldrawColor(code),
@@ -818,10 +845,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   });
 
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
+    const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
+    const webGpuFailure = webGpu?.kind === "failed" ? webGpu.reason : null;
     const renderer = new WebGPURenderer({
       canvas: config.canvas,
       antialias: config.antialias,
-      forceWebGL: config.api === "webgl2",
+      forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+      ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
     });
     await renderer.init();
     this.watchForFailure(renderer, config.canvas);
@@ -869,6 +899,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       activeApi: this.isWebGpu(renderer) ? "webgpu" : "webgl2",
       adapter: this.describeAdapter(renderer),
       look: config.look,
+      ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
   }
 
@@ -1028,34 +1059,27 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.tiered = palette.far !== undefined;
     this.partBounds = new Float32Array(palette.detailed.parts.length * BOUNDS_FLOATS);
     palette.detailed.parts.forEach((part, p) => this.setPartBounds(p, part));
-    this.installColors(palette.colorsSrgb, palette.colorsAlpha);
+    this.installColors(palette.colorsSrgb, palette.colorsAlpha, palette.colorsEdgeSrgb);
   }
 
-  private installColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void {
+  private installColors(
+    colorsSrgb: Uint8Array,
+    colorsAlpha: Uint8Array,
+    colorsEdgeSrgb: Uint8Array,
+  ): void {
     const colorCount = colorsSrgb.length / COLOR_CHANNELS;
-    this.linearColors = new Float32Array(colorCount * COLOR_CHANNELS);
+    this.linearColors = linearFromSrgb(colorsSrgb, this.scratchColor);
     const slots = alphaSlotsOf(colorsSrgb, colorsAlpha);
     this.alphaSlots = slots.alphaSlots;
     this.colorAlphaSlot = slots.colorAlphaSlot;
-    const lookup = new Float32Array(lookupLength(colorCount));
-    for (let c = 0; c < colorCount; c++) {
-      const o = c * COLOR_CHANNELS;
-      this.scratchColor.setRGB(
-        (colorsSrgb[o] ?? 0) / 255,
-        (colorsSrgb[o + 1] ?? 0) / 255,
-        (colorsSrgb[o + 2] ?? 0) / 255,
-        SRGBColorSpace,
-      );
-      this.linearColors[o] = this.scratchColor.r;
-      this.linearColors[o + 1] = this.scratchColor.g;
-      this.linearColors[o + 2] = this.scratchColor.b;
-      lookup.set(this.linearColors.subarray(o, o + COLOR_CHANNELS), c * LOOKUP_TEXEL_FLOATS);
-      lookup[c * LOOKUP_TEXEL_FLOATS + COLOR_CHANNELS] = 1;
-    }
-    refreshLookup(this.studLookups.linearColorTexture, lookup);
+    refreshLookup(this.studLookups.linearColorTexture, opaqueLookup(this.linearColors, colorCount));
+    refreshLookup(
+      this.studLookups.linearEdgeTexture,
+      opaqueLookup(linearFromSrgb(colorsEdgeSrgb, this.scratchColor), colorCount),
+    );
   }
 
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void {
+  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
     const { colorAlphaSlot } = alphaSlotsOf(colorsSrgb, colorsAlpha);
     if (!this.everyPage((page) => preservesAlphaSlotSharing(page, colorAlphaSlot))) {
       throw new Error(
@@ -1063,7 +1087,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       );
     }
     this.changed = true;
-    this.installColors(colorsSrgb, colorsAlpha);
+    this.installColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
     this.rebuildPages(
       () => true,
       (page) => regroupedPage(page, this.linearColors, this.colorAlphaSlot),
@@ -1549,10 +1573,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   setGround(ground: GroundSettings | null): void {
     this.changed = true;
     this.ground.configure(ground);
+    this.scene.backgroundNode = ground ? this.ground.backdrop : null;
     this.aimGround();
   }
 
   private aimGround(): void {
+    this.ground.anchor(this.renderOriginX, this.renderOriginZ);
     const centreX = this.atX - this.renderOriginX;
     const centreZ = this.atZ - this.renderOriginZ;
     if (this.camera === this.orthographic) {
@@ -1828,6 +1854,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return {
       matrices: new InstancedBufferAttribute(matricesOf(page, start, end), MATRIX4_FLOATS),
       colors: new InstancedBufferAttribute(linearColorsOf(page, start, end), COLOR_CHANNELS),
+      colorIndices: new InstancedBufferAttribute(colorIndicesOf(page, start, end), 1),
     };
   }
 
@@ -1936,6 +1963,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       Math.max(nearCount, shellCount),
       views.matrices,
       meshes.kind[row] === MESH_KIND_BODY ? views.colors : undefined,
+      views.colorIndices,
     );
     if (!swaps) {
       this.fillSphere(
@@ -2021,6 +2049,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       meshes.nearCount[row] ?? 0,
       views.matrices,
       undefined,
+      views.colorIndices,
     );
     mesh.computeBoundingSphere();
     mesh.layers.set(SHADOW_LAYER);
@@ -2112,6 +2141,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       count,
       new InstancedBufferAttribute(matrices, MATRIX4_FLOATS),
       undefined,
+      new InstancedBufferAttribute(new Uint32Array(count), 1),
     );
     mesh.computeBoundingSphere();
     mesh.layers.set(SHADOW_LAYER);
@@ -2127,8 +2157,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     count: number,
     matrices: InstancedBufferAttribute,
     colors: InstancedBufferAttribute | undefined,
+    colorIndices: InstancedBufferAttribute,
   ): InstancedMesh {
-    const mesh = new InstancedMesh(geometry, material, count);
+    const mesh = new ColorIndexedMesh(geometry, material, count, colorIndices);
     mesh.instanceMatrix = matrices;
     if (colors) mesh.instanceColor = colors;
     mesh.matrixAutoUpdate = false;
@@ -2575,7 +2606,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       await device.queue.onSubmittedWorkDone();
     } else {
       const gl = webGl2Context(renderer.backend);
-      gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.readbackPixel);
+      if (gl) await webGlCommandsDone(gl);
     }
     this.throwIfFailed();
   }

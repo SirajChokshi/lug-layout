@@ -101,6 +101,7 @@ function palette(parts: ReadonlyArray<PartAsset>): PartPalette {
     detailed: { parts, studPrimitives: [] },
     colorsSrgb: Uint8Array.of(200, 0, 0),
     colorsAlpha: Uint8Array.of(255),
+    colorsEdgeSrgb: new Uint8Array(3),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: 255 }]]),
   };
 }
@@ -539,6 +540,38 @@ it("draws the guides from the render origin, moving them when the eye rebases it
   });
 });
 
+function tableAt(x: number, z: number) {
+  return { minX: x, minZ: z, maxX: x + 240, maxZ: z + 160 };
+}
+
+function drawnTable(backend: ThreeSceneBackend): string {
+  const table: Mesh = backend["ground"]["table"];
+  if (!table.visible) return "none";
+  const world = table.matrixWorld.elements;
+  return `at x ${world[12]}, z ${world[14]}, ${world[0]} by ${world[10]}, down to y ${world[13] - world[5] / 2}`;
+}
+
+it("draws the display table from the render origin, moving it when the eye rebases it, placing a new one from it, and none without one", () => {
+  const { backend } = tieredBackend();
+  const originX = 20 * CHUNK_LDU;
+  const originZ = -13 * CHUNK_LDU;
+  const ground = { topYLdu: -4, floorYLdu: -1879, grid: true };
+  backend.setView(0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1);
+  backend.setGround({ ...ground, table: tableAt(originX - 100, originZ - 60) });
+
+  backend.setView(originX + 10, VIEW_EYE_HEIGHT_LDU, originZ + 30, originX + 10, 0, originZ + 31);
+  const rebased = drawnTable(backend);
+  backend.setGround({ ...ground, table: tableAt(originX + 200, originZ + 40) });
+  const placedAfter = drawnTable(backend);
+  backend.setGround({ ...ground, table: null });
+
+  expect({ rebased, placedAfter, without: drawnTable(backend) }).toEqual({
+    rebased: "at x 20, z 20, 240 by 160, down to y -1831",
+    placedAfter: "at x 320, z 120, 240 by 160, down to y -1831",
+    without: "none",
+  });
+});
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -575,6 +608,7 @@ function edgeBackend(): ThreeSceneBackend {
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
     colorsSrgb: TWO_COLOURS_SRGB,
     colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
+    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   backend.setFarStuds([stud()]);
@@ -766,13 +800,18 @@ it("keeps edge ids when colours are appended, and refuses colours that change wh
   backend.setColors(
     Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
     Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
+    new Uint8Array(TWO_COLOURS_SRGB.length + 3),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
-  expect(() => backend.setColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))).toThrow(
-    "setColors may only append colours",
-  );
+  expect(() =>
+    backend.setColors(
+      TWO_COLOURS_SRGB,
+      Uint8Array.of(OPAQUE, TRANSLUCENT),
+      new Uint8Array(TWO_COLOURS_SRGB.length),
+    ),
+  ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
 
@@ -846,8 +885,12 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   const farModels: Map<number, { readonly group: Object3D }> = backend["farModelNodes"];
   const vehicles: Map<number, { readonly group: Object3D }> = backend["vehicles"];
   const ghost: Object3D | undefined = backend["ghost"];
-  const ground: Object3D = backend["ground"]["mesh"];
-  const labels = new Map<Object3D, number | string>([[ground, "ground"]]);
+  const floor: Object3D = backend["ground"]["floor"];
+  const table: Object3D = backend["ground"]["table"];
+  const labels = new Map<Object3D, number | string>([
+    [floor, "floor"],
+    [table, "table"],
+  ]);
   for (const [key, record] of chunks) labels.set(record.group, key);
   for (const [id, node] of farModels) labels.set(node.group, `far model ${id}`);
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
@@ -886,7 +929,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["ground"],
+      ["floor", "table"],
       ["at x 410", "at x 510"],
     ],
     [
@@ -896,7 +939,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 1280", "at x 0"],
       ["at x 210", "at x 10"],
-      ["ground"],
+      ["floor", "table"],
       ["at x 410", "at x 510"],
     ],
   ]);
@@ -1180,6 +1223,7 @@ function untieredBackend(): ThreeSceneBackend {
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
     colorsSrgb: TWO_COLOURS_SRGB,
     colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
+    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   return backend;

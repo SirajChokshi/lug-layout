@@ -177,6 +177,7 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
@@ -230,6 +231,10 @@ class BaseplateWorld implements IEditedWorld {
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
   bomInput(): BomInput {
@@ -298,6 +303,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
