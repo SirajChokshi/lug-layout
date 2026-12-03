@@ -69,7 +69,7 @@ async function worldMenu(page: Page) {
   return menu;
 }
 
-test("Table under layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, and the plan stays with its world", async ({
+test("Check this layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, the run's open ends move from warnings outside any plan into the plan's verdict, and the plan stays with its world", async ({
   page,
 }) => {
   const cottageFile = test.info().outputPath(COTTAGE_FILE);
@@ -81,7 +81,7 @@ test("Table under layout plans what's laid, a user's own model over a baseplate 
   await editor.escape();
   await editor.zoom(400);
   const panel = page.locator(".plan-panel");
-  const check = panel.getByRole("button", { name: "Table under layout" });
+  const check = panel.getByRole("button", { name: "Check this layout" });
   await editor.chooseMode("plan");
   await expect(check).toBeDisabled();
 
@@ -97,8 +97,18 @@ test("Table under layout plans what's laid, a user's own model over a baseplate 
     true,
   );
   await page.screenshot({ path: test.info().outputPath("laid-without-a-plan.png") });
+  const checks = page.locator("details.layout-checks");
+  await expect(checks.locator("[data-sandbox-warnings]")).toHaveAttribute(
+    "data-sandbox-warnings",
+    "2",
+  );
 
   await check.click();
+  await expect(checks.locator("[data-plan-check]")).toHaveAttribute("data-plan-verdict", "toFix");
+  await expect(checks.locator("[data-sandbox-warnings]")).toHaveAttribute(
+    "data-sandbox-warnings",
+    "0",
+  );
   await expect(panel.locator("[data-unmeasured]")).toHaveCount(0);
   await editor.saved();
   const checked = await planOf(editor);

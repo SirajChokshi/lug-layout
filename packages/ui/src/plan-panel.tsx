@@ -817,7 +817,9 @@ function VenueEditors({
   );
 }
 
-type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+export const PLAN_RULES_ID = "plan-rules";
+
+export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -915,7 +917,7 @@ function IssueGroupRow({
   );
 }
 
-function IssueRows({
+export function IssueRows({
   issues,
   onShow,
 }: {
@@ -1108,7 +1110,7 @@ function PlanChecks({
     if (selection) camera.focus(selection.box);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues">
+    <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1399,8 +1401,11 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Table under layout
+              Check this layout
             </button>
+            <p className="plan-note">
+              Draws a table under everything you've laid and checks it against the plan rules.
+            </p>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>
