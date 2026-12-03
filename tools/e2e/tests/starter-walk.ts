@@ -108,12 +108,11 @@ async function framedAsFitAll(page: Page): Promise<boolean> {
 
 async function runATrain(page: Page): Promise<PlayOffer> {
   const panel = page.locator("section.play-panel");
-  const run = panel.locator('[data-action="play"]');
-  if (!(await run.isEnabled())) {
-    return { ran: false, reason: (await panel.locator("[data-play-refusal]").textContent()) ?? "" };
+  await expect(panel).toHaveAttribute("data-play-status", /^(?:running|empty)$/u);
+  if ((await panel.getAttribute("data-play-status")) === "empty") {
+    return { ran: false, reason: (await panel.locator(".play-empty").textContent()) ?? "" };
   }
-  await run.click();
-  await expect(panel).toHaveAttribute("data-play-status", "running");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await panel.locator('[data-action="stop-play"]').click();

@@ -19,7 +19,7 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const THROTTLE_PRESSES = 3;
 
-test("Play's HUD shows only Play until the trains run, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping a user's own train", async ({
+test("Play starts with a user's own train standing and its HUD offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -50,12 +50,12 @@ test("Play's HUD shows only Play until the trains run, and the Play cab throws a
   await chooseShellMode(page, "play");
   const hud = page.locator(".tool-hud");
   const hints = hud.locator(".tool-hints li");
-  await expect(hud.locator(".tool-title")).toHaveText("Play");
-  await expect(hints).toHaveCount(0);
-  await page.locator(":focus").blur();
-  await editor.startPlay();
-  await expect(hints.and(page.locator('[data-hint="play"]'))).toHaveCount(1);
   const panel = page.locator("section.play-panel");
+  await expect(panel).toHaveAttribute("data-play-status", "running");
+  await expect(hints.and(page.locator('[data-hint="play"]'))).toHaveCount(1);
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await page.locator(":focus").blur();
+  await page.keyboard.press("]");
   await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");

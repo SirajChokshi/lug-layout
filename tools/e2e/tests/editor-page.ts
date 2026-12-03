@@ -768,6 +768,11 @@ export class EditorPage {
     return (await this.page.locator("#camera-state").textContent()) ?? "";
   }
 
+  async restingCameraView(): Promise<string> {
+    await this.viewAtRest();
+    return this.cameraView();
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }

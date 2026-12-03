@@ -125,6 +125,7 @@ const MAX_LDU_PER_S = 400;
 function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
   return {
     status: "running",
+    missing: null,
     error: null,
     notice: null,
     trains: [],
@@ -180,16 +181,10 @@ describe("play commands", () => {
     expect(PLAY_COMMANDS.filter((id) => playCommandEnabled(id, snapshot))).toEqual(enabled);
   });
 
-  it("leaves only camera, play and shell commands live while a train runs", () => {
+  it("leaves only camera, play, shell and tool commands live while a train runs", () => {
     expect(COMMANDS.map((spec) => spec.id).filter((id) => !runsDuringPlay(id))).toEqual([
       "cancel",
       "pick-slot",
-      "draw-track",
-      "measure",
-      "draw-tables",
-      "zone-tool",
-      "label-tool",
-      "ruler-tool",
       "cycle-fill-grid",
       "rotate",
       "rotate-back",

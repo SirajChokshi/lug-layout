@@ -71,6 +71,13 @@ export interface GroundDirection {
   readonly z: number;
 }
 
+export interface CapturedView {
+  readonly mode: ViewMode;
+  readonly pose: SavedViewV1;
+  readonly orbitYaw: number;
+  readonly orbitPitch: number;
+}
+
 export class ViewCamera {
   private readonly tanHalfFov: number;
   private readonly pose = new Pose();
@@ -264,6 +271,34 @@ export class ViewCamera {
     out.distance = pose.distance;
     out.yaw = pose.yaw;
     out.pitch = pose.pitch;
+  }
+
+  capture(): CapturedView {
+    const settled = this.tweening ? this.to : this.pose;
+    const { targetX, targetY, targetZ, distance, yaw, pitch } = settled;
+    const orbit = this.mode === "plan" ? this.orbitAngles : settled;
+    return {
+      mode: this.mode,
+      pose: { targetX, targetY, targetZ, distance, yaw, pitch },
+      orbitYaw: orbit.yaw,
+      orbitPitch: orbit.pitch,
+    };
+  }
+
+  resume(view: CapturedView): void {
+    this.settle();
+    const { pose } = view;
+    this.to.targetX = pose.targetX;
+    this.to.targetY = pose.targetY;
+    this.to.targetZ = pose.targetZ;
+    this.to.distance = pose.distance;
+    this.to.yaw = pose.yaw;
+    this.to.pitch = pose.pitch;
+    this.orbitAngles.yaw = view.orbitYaw;
+    this.orbitAngles.pitch = view.orbitPitch;
+    if (view.mode === "orbit") this.orthographic = false;
+    this.mode = view.mode;
+    this.startTween();
   }
 
   restore(view: SavedViewV1 | null): void {
