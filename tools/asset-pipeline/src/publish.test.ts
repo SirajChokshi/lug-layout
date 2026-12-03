@@ -1,4 +1,4 @@
-import { CONNECTIVITY_LICENSE, CONNECTOR_SOURCE } from "@brr/schema/bundle";
+import { CONNECTIVITY_LICENSE, CONNECTOR_SOURCE, LIBRARY_PARTS_FORMAT } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -395,10 +395,18 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
       category: [0],
       keywords: [[]],
       rebrickable: ["3001"],
+      group: [0],
+      uses: [12],
       colorCount: [2],
       colors,
     };
-    const file = { format: 1, sources: {}, categories: ["Brick"], parts };
+    const file = {
+      format: LIBRARY_PARTS_FORMAT,
+      sources: {},
+      categories: ["Brick"],
+      groups: ["Bricks"],
+      parts,
+    };
     files.set(LIBRARY_PARTS, Buffer.from(JSON.stringify(file)));
   };
 }

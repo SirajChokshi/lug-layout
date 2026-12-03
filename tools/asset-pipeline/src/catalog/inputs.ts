@@ -218,9 +218,7 @@ export async function readCrosswalkInputs(
       ),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   return {
     apiParts,
     apiColors,

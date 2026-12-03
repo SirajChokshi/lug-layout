@@ -154,7 +154,15 @@ export function deriveLibraryParts(
       continue;
     }
     const group = inputs.partGroups.get(rebrickable) ?? null;
-    listed.push({ id, facts, category, rebrickable, group, uses: inventoryUses(inventory), colors });
+    listed.push({
+      id,
+      facts,
+      category,
+      rebrickable,
+      group,
+      uses: inventoryUses(inventory),
+      colors,
+    });
   }
   listed.sort(byId);
   const categories = [...new Set(listed.map((part) => part.category))].toSorted();
@@ -173,7 +181,9 @@ export function deriveLibraryParts(
         category: listed.map((part) => categoryIndex.get(part.category) ?? 0),
         keywords: listed.map((part) => [...part.facts.keywords]),
         rebrickable: listed.map((part) => part.rebrickable),
-        group: listed.map((part) => (part.group === null ? null : (groupIndex.get(part.group) ?? null))),
+        group: listed.map((part) =>
+          part.group === null ? null : (groupIndex.get(part.group) ?? null),
+        ),
         uses: listed.map((part) => part.uses),
         colorCount: listed.map((part) => part.colors.length),
         colors: listed.flatMap((part) => part.colors),
