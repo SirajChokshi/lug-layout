@@ -5,7 +5,6 @@ import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
 import { numberedText } from "./numbered-name.ts";
