@@ -97,12 +97,9 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   private cancellable<T>(work: Promise<T>): Promise<T> {
-    let cancel: (reason: ImportCancelled) => void = () => undefined;
-    const cancelled = new Promise<never>((_, reject) => {
-      cancel = reject;
-    });
-    this.cancels.add(cancel);
-    return Promise.race([work, cancelled]).finally(() => this.cancels.delete(cancel));
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.cancels.add(reject);
+    return Promise.race([work, cancelled]).finally(() => this.cancels.delete(reject));
   }
 
   constructor(
