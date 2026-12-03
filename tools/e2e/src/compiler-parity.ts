@@ -90,8 +90,21 @@ function referenceOf(file: string): string {
   return prefix ? file.slice(prefix.length) : file;
 }
 
+function isLod(name: string): name is CompileLod {
+  return ALL_LODS.some((lod) => lod === name);
+}
+
+function lodsToCompare(argument: string): ReadonlyArray<CompileLod> {
+  const named = argument.split(",");
+  const unknown = named.filter((name) => !isLod(name));
+  if (unknown.length > 0) {
+    throw new Error(`--lods takes tiers from ${ALL_LODS.join(", ")}, not "${unknown.join(",")}"`);
+  }
+  return ALL_LODS.filter((lod) => named.includes(lod));
+}
+
 const workers = workerCount(values.workers);
-const lods = ALL_LODS.filter((lod) => values.lods.split(",").includes(lod));
+const lods = lodsToCompare(values.lods);
 const files = await libraryFiles(values.ldraw);
 await withThirdPartyFiles(files, values["third-party"], values["third-party-root"]);
 const partsStarted = performance.now();
@@ -165,6 +178,11 @@ for (const lod of lods) {
 process.stdout.write(
   `total: ${identical} of ${total} byte-identical, parts compiled in ${((performance.now() - partsStarted) / 1000).toFixed(0)} s\n`,
 );
+if (total === 0) {
+  throw new Error(
+    `compiler-parity compared no part GLBs in ${lods.join(", ")}, so it checked nothing`,
+  );
+}
 if (identical !== total) process.exitCode = 1;
 
 interface ModelFile {
