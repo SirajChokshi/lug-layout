@@ -1,7 +1,6 @@
 import {
   TrackClearance,
   WORLD_TRACK_FRAME,
-  type PlacementHandle,
   type PlanDelta,
   type PlateHeights,
   type PlacedOutline,
@@ -43,6 +42,7 @@ import type {
   CarriedTrackParts,
   PlacedModels,
   PlacedModel,
+  PlanPose,
   RebuildReport,
 } from "./placed-chunks.ts";
 import {
@@ -133,7 +133,7 @@ export interface ITrackWorld extends PlanTrackSource {
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
+  carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
   carrierOf(piece: number): PlacedModel | null;
@@ -395,10 +395,10 @@ export class TrackWorld implements ITrackWorld {
     return parts;
   }
 
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null {
+  carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null {
     const drawing = this.track;
     const carried = this.modelTrack(placeable);
-    const frame = latticeFrame(handle.x, handle.z, handle.rot);
+    const frame = latticeFrame(at.x, at.z, at.rot);
     if (!drawing || !carried || !frame) return null;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const outlined = heldPieces(carried, frame, 0).filter(

@@ -14497,6 +14497,69 @@ it("warns while a user's own cottage is held over a table edge just as the plan 
   });
 }, 120_000);
 
+const HELD_HINT_RULES: ReadonlySet<string> = new Set(["fit", "seam", "reach", "crossesRegion"]);
+
+async function heldThenPlaced(name: string, parts: ReadonlyArray<string>, x: number) {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  await chosen(editor, await importUserFile(editor, name, userRoadFile(name, parts)));
+  backend.aim(x, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  return {
+    heldAt: hover?.placement?.pose.x,
+    held: hover?.plan,
+    placed: plans
+      .issues(planId)
+      .filter((issue) => HELD_HINT_RULES.has(issue.rule))
+      .map((issue) => issue.message),
+  };
+}
+
+it("gives a user's MILS module whose track reaches past its baseplate the same verdict held as placed: the track hanging past the table edge isn't the module overhanging", async () => {
+  const atTheEdge = await heldThenPlaced(
+    "my-mils-module.ldr",
+    [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -140 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 180 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ],
+    320,
+  );
+
+  expect(atTheEdge).toEqual({ heldAt: 320, held: [], placed: [] });
+}, 120_000);
+
+it("states an overhang that isn't a whole millimetre the same while held as the plan row does once placed", async () => {
+  const oneLduOff = await heldThenPlaced(
+    "my-cottage-with-a-step.ldr",
+    [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+      "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 171 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+    ],
+    480,
+  );
+
+  expect(oneLduOff).toEqual({
+    heldAt: 480,
+    held: [{ kind: "overhang", mm: 8.4 }],
+    placed: [expect.stringContaining("reaches 8.4 mm past the nearest table edge")],
+  });
+}, 120_000);
+
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>
     (match[1] ?? "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),

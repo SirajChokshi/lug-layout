@@ -137,6 +137,7 @@ export interface PlanIssue {
   readonly message: string;
   readonly group?: IssueGroup;
   readonly overhangMm: number;
+  readonly overhangShownMm: number;
   readonly nearestTableMm: number;
   readonly entirelyOffTables: boolean;
   readonly offTableMm2: number;
@@ -166,6 +167,7 @@ const NO_SEAM_TALLY: SeamTally = { joined: 0, butted: 0 };
 
 interface OffTable {
   readonly overhangMm: number;
+  readonly overhangShownMm: number;
   readonly nearestTableMm: number;
   readonly entirelyOffTables: boolean;
   readonly offTableMm2: number;
@@ -179,6 +181,7 @@ interface ShownOffTable {
 
 const ON_TABLE: OffTable = {
   overhangMm: 0,
+  overhangShownMm: 0,
   nearestTableMm: 0,
   entirelyOffTables: false,
   offTableMm2: 0,
@@ -326,16 +329,18 @@ function offTableIssue(
   const nearest = exactNearest(box, tables);
   const offArea = exactArea(exactUncovered(box, tables));
   const entirelyOffTables = !tables.some((t) => exactOverlap(t, box));
-  const offTable: OffTable = {
-    overhangMm: (frame.toLdu(reach) * 2) / 5,
-    nearestTableMm: (frame.toLdu(nearest) * 2) / 5,
-    entirelyOffTables,
-    offTableMm2: frame.toMm2(offArea),
-  };
+  const nearestTableMm = (frame.toLdu(nearest) * 2) / 5;
   const shown: ShownOffTable = {
     overhangTenthsUp: frame.ceilTenthsOfMm(reach),
     offTableMm2Up: frame.ceilMm2(offArea),
-    nearestTenths: nearestTenth(offTable.nearestTableMm),
+    nearestTenths: nearestTenth(nearestTableMm),
+  };
+  const offTable: OffTable = {
+    overhangMm: (frame.toLdu(reach) * 2) / 5,
+    overhangShownMm: shown.overhangTenthsUp,
+    nearestTableMm,
+    entirelyOffTables,
+    offTableMm2: frame.toMm2(offArea),
   };
   return issue(
     "fit",

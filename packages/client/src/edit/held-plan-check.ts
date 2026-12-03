@@ -6,7 +6,7 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import type { Placeable } from "./placeable.ts";
-import { posedBox } from "./placed-chunks.ts";
+import { planFootprint, posedBox, type CarriedTrackSource } from "./placed-chunks.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 
@@ -47,7 +47,7 @@ function hintsOf(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<HeldPlanHint> 
       case "fit":
         if (!isOffTable(issue)) kinds.add("obstacle");
         else if (issue.entirelyOffTables) offTables = true;
-        else overhangMm = Math.max(overhangMm, issue.overhangMm);
+        else overhangMm = Math.max(overhangMm, issue.overhangShownMm);
         break;
       case "seam":
         kinds.add("seam");
@@ -64,7 +64,7 @@ function hintsOf(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<HeldPlanHint> 
   }
   const hints: HeldPlanHint[] = [];
   if (offTables) hints.push({ kind: "offTables" });
-  else if (overhangMm > 0) hints.push({ kind: "overhang", mm: Math.ceil(overhangMm) });
+  else if (overhangMm > 0) hints.push({ kind: "overhang", mm: overhangMm });
   for (const kind of ["obstacle", "seam", "reach", "planEdge"] as const) {
     if (kinds.has(kind)) hints.push({ kind });
   }
@@ -76,6 +76,8 @@ export class HeldPlanCheck {
   private checked: HeldAt | null = null;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
 
+  constructor(private readonly carriedTrack: CarriedTrackSource) {}
+
   hintsFor(held: HeldAt): ReadonlyArray<HeldPlanHint> {
     if (sameHeld(this.checked, held)) return this.hints;
     this.checked = held;
@@ -83,16 +85,11 @@ export class HeldPlanCheck {
     return this.hints;
   }
 
-  private evaluate({
-    placeable,
-    x,
-    z,
-    yPlates,
-    rot,
-    regions,
-  }: HeldAt): ReadonlyArray<HeldPlanHint> {
+  private evaluate(held: HeldAt): ReadonlyArray<HeldPlanHint> {
+    const { placeable, x, z, yPlates, rot, regions } = held;
     if (regions.length === 0) return NO_HELD_PLAN_HINTS;
     const box = posedBox(placeable.box, x, z, yPlates * PLATE_LDU, rot);
+    const { shape, carried } = planFootprint(placeable, held, this.carriedTrack, this.shapes);
     const issues: PlanIssue[] = [];
     for (const region of regions) {
       if (!placementInRegion(region.region, box)) continue;
@@ -103,7 +100,8 @@ export class HeldPlanCheck {
           ref: placeable.id,
           label: HELD_LABEL,
           box,
-          shape: this.shapes.of(placeable, rot),
+          shape,
+          carried,
           anchor: { x, z },
         },
         issues,
