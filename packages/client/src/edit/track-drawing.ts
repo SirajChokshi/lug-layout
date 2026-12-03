@@ -158,7 +158,13 @@ import {
   type TrackBlockView,
   type TrackDragView,
 } from "./track-drag.ts";
-import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
+import {
+  NO_SEAT_OWNER,
+  OBSTACLE_RECT_FLOATS,
+  cellKey,
+  seatOwner,
+  type StudSeats,
+} from "./track-obstacles.ts";
 import type { TrackSupport } from "./track-support.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
@@ -340,6 +346,8 @@ export interface RampEndRest {
   readonly antiStuds: Int32Array;
   readonly heldAntiStuds: Int32Array;
   readonly rows: ReadonlyArray<Int32Array>;
+  readonly points: ReadonlyArray<Float64Array>;
+  readonly restPoints: Float64Array;
   readonly xLdu: number;
   readonly zLdu: number;
 }
@@ -349,10 +357,13 @@ interface RampEndDraft {
   readonly catalogIndices: number[];
   readonly held: Int32Array[];
   readonly rows: Int32Array[];
+  readonly points: Float64Array[];
   readonly yPlates: number;
   readonly xLdu: number;
   readonly zLdu: number;
 }
+
+const NO_REST_POINTS = new Float64Array(0);
 
 export type StudSeatProbe = (cellX: number, cellZ: number, baseLdu: number) => boolean;
 
@@ -368,6 +379,10 @@ function endKeyOf(pose: Pose16, yPlates: number): string {
 
 function joinedCells(lists: ReadonlyArray<Int32Array>): Int32Array {
   return Int32Array.from(lists.flatMap((cells) => Array.from(cells)));
+}
+
+function joinedPoints(lists: ReadonlyArray<Float64Array>): Float64Array {
+  return Float64Array.from(lists.flatMap((points) => Array.from(points)));
 }
 
 interface RunHeightsResult {
@@ -1664,6 +1679,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         studlessTops,
         entry.frame,
         onTable,
+        band.field.flatTops,
       )
     ) {
       return HELD_LEVEL;
@@ -1707,6 +1723,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         band.seats,
         band.field.support.studlessTops,
         yPlates === GROUND_PLATES,
+        band.field.flatTops,
       );
       if (!rests) return false;
     }
@@ -1794,15 +1811,45 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
     const at = zeta16ToStuds(placement.position);
+    const holders = this.rampEndHolders(part, placement, yPlates, rise);
+    const skipped =
+      holders.size === 0
+        ? this.skippedIds(field, moving, movingOwners)
+        : field.ownedIds(moving, new Set([...movingOwners, ...holders]));
     const blocker = field.clearance.blockerExcept(
       outline,
       box,
       at.x * STUD_LDU,
       at.z * STUD_LDU,
       joined,
-      this.skippedIds(field, moving, movingOwners),
+      skipped,
     );
     return field.describe(blocker);
+  }
+
+  private rampEndHolders(
+    part: KitPart,
+    placement: Pose16,
+    yPlates: number,
+    rise: number,
+  ): ReadonlySet<number> {
+    const support = this.support;
+    if (!support || rise === 0) return NO_OWNERS;
+    const holders = new Set<number>();
+    const ends = part.def.connectors.length;
+    for (let c = 0; c < ends; c++) {
+      const plates = c === RAMP_HIGH_END ? yPlates + rise : yPlates;
+      const pose = this.connectorPose(part.catalogIndex, placement, c);
+      const studs = zeta16ToStuds(pose.position);
+      const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
+      const row = support.endRowCells(part.catalogIndex, part.piece.partFrame, placement, end);
+      const { seats } = this.bands.laying(plates, plates);
+      for (let i = 0; i < row.length; i += 2) {
+        const owner = seatOwner(seats, cellKey(row[i] ?? 0, row[i + 1] ?? 0));
+        if (owner !== NO_SEAT_OWNER) holders.add(owner);
+      }
+    }
+    return holders;
   }
 
   private joinedAt(
@@ -3647,6 +3694,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           catalogIndices: [],
           held: [],
           rows: [],
+          points: [],
           yPlates,
           ...end,
         };
@@ -3654,17 +3702,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         draft.catalogIndices.push(at.piece);
         draft.held.push(support.antiStudCells(at.piece, part.piece.partFrame, at.pose));
         draft.rows.push(support.endRowCells(at.piece, part.piece.partFrame, at.pose, end));
+        draft.points.push(support.endRowPoints(at.piece, part.piece.partFrame, at.pose, end));
         drafts.set(key, draft);
       }
     }
     return [...drafts.values()].map(
-      ({ indices, catalogIndices, held, rows, yPlates, xLdu, zLdu }) => ({
+      ({ indices, catalogIndices, held, rows, points, yPlates, xLdu, zLdu }) => ({
         indices,
         catalogIndices,
         yPlates,
         antiStuds: joinedCells(rows),
         heldAntiStuds: joinedCells(held),
         rows,
+        points,
+        restPoints: joinedPoints(points),
         xLdu,
         zLdu,
       }),
@@ -3672,10 +3723,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   rampEndSeated(rest: RampEndRest): boolean {
-    const { seats } = this.bands.laying(rest.yPlates, rest.yPlates);
-    return rest.rows.every((row) => {
+    const { seats, field } = this.bands.laying(rest.yPlates, rest.yPlates);
+    return rest.rows.every((row, k) => {
       for (let i = 0; i < row.length; i += 2) {
         if (seats.has(cellKey(row[i] ?? 0, row[i + 1] ?? 0))) return true;
+      }
+      const points = rest.points[k] ?? NO_REST_POINTS;
+      for (let i = 0; i < points.length; i += 2) {
+        if (field.flatTops.covers(points[i] ?? 0, points[i + 1] ?? 0)) return true;
       }
       return false;
     });
@@ -3701,6 +3756,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       studlessTops,
       world,
       false,
+      band.field.flatTops,
     );
   }
 

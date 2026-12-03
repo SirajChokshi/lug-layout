@@ -132,6 +132,7 @@ export type SupportedPiece = (
 
 export class DragField {
   readonly clearance = new TrackClearance();
+  readonly flatTops = new TrackClearance();
   readonly support: SupportSite;
   private readonly pieceIds: Int32Array;
   private readonly rectBase: number;
@@ -170,6 +171,15 @@ export class DragField {
     this.solidRectOf = Int32Array.from(solid);
     this.studlessRectOf = Int32Array.from(studless);
     for (const outline of obstacles.outlines) this.clearance.add(outline);
+    const { flatTops } = obstacles;
+    for (let at = 0; at < flatTops.length; at += OBSTACLE_RECT_FLOATS) {
+      this.flatTops.addRect(
+        flatTops[at] ?? 0,
+        flatTops[at + 1] ?? 0,
+        flatTops[at + 2] ?? 0,
+        flatTops[at + 3] ?? 0,
+      );
+    }
   }
 
   pieceOwner(placement: number | undefined): number {

@@ -846,6 +846,7 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     outlineOwners: new Int32Array(0),
     labels: ["Road plate"],
     seats: new Set(),
+    flatTops: new Float64Array(0),
   };
 }
 

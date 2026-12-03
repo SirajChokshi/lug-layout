@@ -1796,6 +1796,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftChoice = placementChoice();
   private readonly liftNeighbours: PlacedModel[] = [];
   private readonly liftSupports: PlacedModel[] = [];
+  private readonly pierGround: PlacedModel[] = [];
   private liftPlateBoxes = new Float64Array(0);
   private liftPartBoxes = new Float64Array(0);
   private readonly liftCover = new LiftCover();
@@ -2549,6 +2550,12 @@ export class Editor implements IEditor, IEditedWorld {
         bottomLdu: track.bandBottomLdu(piece.yPlates),
         antiStuds,
         heldAntiStuds: antiStuds,
+        restPoints: support.antiStudPoints(
+          piece.catalogIndex,
+          partFrame,
+          piece.placement,
+          WORLD_TRACK_FRAME,
+        ),
         trackColor: trackColor([piece.catalogIndex]),
         centreX: (box.minX + box.maxX) / 2,
         centreZ: (box.minZ + box.maxZ) / 2,
@@ -2559,6 +2566,7 @@ export class Editor implements IEditor, IEditedWorld {
       bottomLdu: track.bandBottomLdu(rest.yPlates),
       antiStuds: rest.antiStuds,
       heldAntiStuds: rest.heldAntiStuds,
+      restPoints: rest.restPoints,
       trackColor: trackColor(rest.catalogIndices),
       centreX: rest.xLdu,
       centreZ: rest.zLdu,
@@ -2567,6 +2575,7 @@ export class Editor implements IEditor, IEditedWorld {
     const trains = this.railYard.standingFootprints();
     return this.piers.piersFor({
       pieces,
+      grounding: (posed) => this.groundedCells(posed),
       studsChecked: (item) => this.studsLanding.get(item) ?? Promise.resolve(),
       fits: (pier, pose, posed, piece) => {
         if (track.changeOverlaps(change, piece.indices, posed)) return false;
@@ -2582,6 +2591,20 @@ export class Editor implements IEditor, IEditedWorld {
         return this.modelRefusal(check, [layered]) === null;
       },
     });
+  }
+
+  private groundedCells(posed: WorldBox): number {
+    const base = posed.minY;
+    this.placed.touching({ ...posed, maxY: base }, this.pierGround);
+    let grounded = 0;
+    const cellX1 = Math.ceil(posed.maxX / STUD_LDU);
+    const cellZ1 = Math.ceil(posed.maxZ / STUD_LDU);
+    for (let cellZ = Math.floor(posed.minZ / STUD_LDU); cellZ < cellZ1; cellZ++) {
+      for (let cellX = Math.floor(posed.minX / STUD_LDU); cellX < cellX1; cellX++) {
+        if (this.pierGround.some((model) => model.seatsStudAt(cellX, cellZ, base))) grounded++;
+      }
+    }
+    return grounded;
   }
 
   private pushUnsupported(): void {
