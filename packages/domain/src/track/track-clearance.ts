@@ -5,7 +5,6 @@ import {
   assertChunkInRange,
   zeta16ToStuds,
   type Pose16,
-  planeHypot,
 } from "@brr/math";
 
 const OUTLINE_POINT_FLOATS = 2;
@@ -46,14 +45,43 @@ function clipped(polygon: ReadonlyArray<number>, a: number, b: number, d: number
   return out;
 }
 
+const UNIT_EDGE = new Float64Array(OUTLINE_POINT_FLOATS);
+const CLIP_PLANE = new Float64Array(3);
+
+function unitEdgeInto(polygon: Float64Array, i: number, j: number, out: Float64Array): boolean {
+  const ex = (polygon[2 * j] ?? 0) - (polygon[2 * i] ?? 0);
+  const ez = (polygon[2 * j + 1] ?? 0) - (polygon[2 * i + 1] ?? 0);
+  const x = Math.abs(ex);
+  const z = Math.abs(ez);
+  let length: number;
+  if (x === Infinity) length = x;
+  else if (z === Infinity) length = z;
+  else if (Number.isNaN(x) || Number.isNaN(z)) length = x + z;
+  else {
+    const largest = x > z ? x : z;
+    if (largest === 0) {
+      length = largest;
+    } else {
+      const a = x / largest;
+      const b = z / largest;
+      length = Math.sqrt(a * a + b * b) * largest;
+    }
+  }
+  if (length === 0) return false;
+  out[0] = ex / length;
+  out[1] = ez / length;
+  return true;
+}
+
 function clippedInto(
   polygon: ArrayLike<number>,
   polygonFloats: number,
-  a: number,
-  b: number,
-  d: number,
+  plane: Float64Array,
   out: Float64Array,
 ): number {
+  const a = plane[0] ?? 0;
+  const b = plane[1] ?? 0;
+  const d = plane[2] ?? 0;
   let written = 0;
   const count = polygonFloats / OUTLINE_POINT_FLOATS;
   for (let i = 0; i < count; i++) {
@@ -204,14 +232,12 @@ function separatedByEdgesOf(
   bz: number,
 ): boolean {
   const count = aFloats / OUTLINE_POINT_FLOATS;
+  const edge = UNIT_EDGE;
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
-    const ex = (a[2 * j] ?? 0) - (a[2 * i] ?? 0);
-    const ez = (a[2 * j + 1] ?? 0) - (a[2 * i + 1] ?? 0);
-    const length = planeHypot(ex, ez);
-    if (length === 0) continue;
-    const nx = -ez / length;
-    const nz = ex / length;
+    if (!unitEdgeInto(a, i, j, edge)) continue;
+    const nx = -(edge[1] ?? 0);
+    const nz = edge[0] ?? 0;
     let minA = Number.POSITIVE_INFINITY;
     let maxA = Number.NEGATIVE_INFINITY;
     for (let p = 0; p < aFloats; p += 2) {
@@ -286,7 +312,7 @@ export function studlessTopOf(blocker: number): number {
   return blocker <= FIRST_STUDLESS_TOP ? FIRST_STUDLESS_TOP - blocker : NO_OBSTACLE;
 }
 
-function signedArea(polygon: ArrayLike<number>): number {
+function clockwise(polygon: ArrayLike<number>): boolean {
   const count = polygon.length / OUTLINE_POINT_FLOATS;
   let twice = 0;
   for (let i = 0; i < count; i++) {
@@ -295,7 +321,7 @@ function signedArea(polygon: ArrayLike<number>): number {
       (polygon[2 * i] ?? 0) * (polygon[2 * j + 1] ?? 0) -
       (polygon[2 * j] ?? 0) * (polygon[2 * i + 1] ?? 0);
   }
-  return twice / 2;
+  return twice / 2 < 0;
 }
 
 function overlapsOutside(
@@ -306,25 +332,20 @@ function overlapsOutside(
   beyond: Float64Array,
 ): boolean {
   const count = joined.length / OUTLINE_POINT_FLOATS;
-  const outward = signedArea(joined) < 0 ? -1 : 1;
+  const outward = clockwise(joined) ? -1 : 1;
+  const edge = UNIT_EDGE;
+  const plane = CLIP_PLANE;
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
+    if (!unitEdgeInto(joined, i, j, edge)) continue;
     const ax = joined[2 * i] ?? 0;
     const az = joined[2 * i + 1] ?? 0;
-    const ex = (joined[2 * j] ?? 0) - ax;
-    const ez = (joined[2 * j + 1] ?? 0) - az;
-    const length = planeHypot(ex, ez);
-    if (length === 0) continue;
-    const nx = (outward * ez) / length;
-    const nz = (-outward * ex) / length;
-    const kept = clippedInto(
-      piece,
-      pieceFloats,
-      -nx,
-      -nz,
-      -(nx * ax + nz * az + REPRESENTATION_LDU),
-      beyond,
-    );
+    const nx = outward * (edge[1] ?? 0);
+    const nz = -outward * (edge[0] ?? 0);
+    plane[0] = -nx;
+    plane[1] = -nz;
+    plane[2] = -(nx * ax + nz * az + REPRESENTATION_LDU);
+    const kept = clippedInto(piece, pieceFloats, plane, beyond);
     if (kept < MIN_POLYGON_FLOATS) continue;
     if (polygonsOverlap(beyond, kept, 0, 0, other, other.length, 0, 0)) return true;
   }
