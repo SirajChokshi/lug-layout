@@ -44,6 +44,8 @@ export const PAINTS = {
   dimension: outline(rgb("#444444"), 0.25),
   rule: outline(rgb("#444444"), 0.25),
   number: filled(PAPER, rgb("#1b4f72"), 0.4),
+  leader: outline(rgb("#1b4f72"), 0.25),
+  leaderFlagged: outline(ISSUE, 0.25),
   numberFlagged: filled(PAPER, ISSUE, 0.6),
   tableNumber: filled(PAPER, rgb("#8a6d3b"), 0.6),
   frame: outline(rgb("#9e9e9e"), 0.2),
