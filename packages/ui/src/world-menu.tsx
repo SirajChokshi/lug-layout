@@ -17,7 +17,9 @@ import {
   BLUEBRICK_FILE_ACCEPT,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
+  blueBrickFile,
   importModelFiles,
+  openBlueBrickFile,
 } from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -199,20 +201,22 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) =>
-        editor.importBlueBrickFile({ name: file.name, bytes: new Uint8Array(buffer) }),
-      )
-      .finally(() => {
-        input.value = "";
-      });
+    void openBlueBrickFile(editor, file).finally(() => {
+      input.value = "";
+    });
   };
 
   const onImport = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
+    const map = blueBrickFile([file]);
+    if (map) {
+      void openBlueBrickFile(editor, map).finally(() => {
+        input.value = "";
+      });
+      return;
+    }
     const replacesUnsaved = storageError !== null && snapshot.placements > 0;
     if (replacesUnsaved && !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)) {
       input.value = "";
@@ -312,7 +316,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           ref={importInput}
           className="world-import"
           type="file"
-          accept=".zip,application/zip"
+          accept={`.zip,application/zip,${BLUEBRICK_FILE_ACCEPT}`}
           aria-label="Import a .brr.zip world"
           onChange={onImport}
         />

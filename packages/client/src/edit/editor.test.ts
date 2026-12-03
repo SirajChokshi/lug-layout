@@ -16778,28 +16778,11 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
 }
 
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
-const HELD_NOTES_DONT_TURN =
-  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
-
-async function heldBlueBrickSquare() {
+async function openedBlueBrickSquare() {
   const started = await startImportingEditor();
-  const { editor, backend } = started;
-  const held = await editor.importBlueBrickFile(await blueBrickMap("club-square.bbm"));
-  backend.aim(OPEN_TABLE_X, 400);
-  await vi.waitFor(
-    () => {
-      editor.pointerMove(0, 0);
-      const gesture = editor.snapshot().gesture;
-      expect(gesture?.kind === "paste" ? gesture.refusal : "not held").toBeNull();
-    },
-    { timeout: 60_000 },
-  );
-  return { ...started, held, notice: editor.snapshot().modelImport };
-}
-
-async function drop(editor: IEditor): Promise<void> {
-  editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const opened = await started.editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+  if (!opened) throw new Error("club-square.bbm didn't open");
+  return started;
 }
 
 function landedAsDrawn(editor: IEditor, container: Container) {
@@ -16875,56 +16858,87 @@ const CLUB_SQUARE_AS_DRAWN = {
 };
 
 describe("BlueBrick maps", () => {
-  it("hold a map as one paste: parts and track on the map's own new layers, every note moved by exactly the drop's whole-stud shift, a palette part in a colour it isn't offered in reported and never imported, and one undo takes it all back", async () => {
-    const { editor, container, held, notice } = await heldBlueBrickSquare();
-    const layersBefore = container
-      .get(LAYER_SERVICE)
-      .table()
-      .layers.map(({ name }) => name);
-    const depth = editor.snapshot().history.undoDepth;
-
-    await drop(editor);
-    const landed = landedAsDrawn(editor, container);
-    const imports = editor.dump().refs.filter((ref) => ref.startsWith("import:"));
-    const steps = editor.snapshot().history.undoDepth - depth;
-    editor.undo(0);
-
-    expect(held).toBe(true);
-    expect(notice?.reason).toBe(
-      "Left out: 3811.14 (1): colour not offered (Yellow). The map's event details weren't applied: Station square, Example LUG, 2026-12-02.",
-    );
-    expect(landed).toEqual({ shiftStuds: [96, 4], ...CLUB_SQUARE_AS_DRAWN });
-    expect(imports).toHaveLength(1);
-    expect(steps).toBe(1);
-    expect(editor.dump().placements.refId).toEqual([]);
-    expect(editor.dump().laidTrack).toEqual([]);
-    expect(container.get(ANNOTATION_SERVICE).notes()).toEqual([]);
-    expect(
+  it("open a map as a new world named after its file, with its parts, track and notes where the map draws them and the map's event as the world's event, in one undo step, leaving the open world as it was", async () => {
+    const { editor, container } = await startImportingEditor();
+    const left = editor.snapshot().world;
+    const worlds = editor.snapshot().worlds.length;
+    const layerNames = () =>
       container
         .get(LAYER_SERVICE)
         .table()
-        .layers.map(({ name }) => name),
-    ).toEqual(layersBefore);
-  }, 240_000);
+        .layers.map(({ name }) => name);
 
-  it("refuse to turn a held map that carries notes, with the reason, and change nothing", async () => {
-    const { editor, container } = await heldBlueBrickSquare();
-    const before = editor.snapshot().gesture;
+    const opened = await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    const world = editor.snapshot().world;
+    const notice = editor.snapshot().modelImport;
+    const landed = landedAsDrawn(editor, container);
+    const event = container.get(EVENT_DETAILS).event();
+    const openedLayers = layerNames();
+    const imports = editor.dump().refs.filter((ref) => ref.startsWith("import:"));
+    const depth = editor.snapshot().history.undoDepth;
+    const selection = editor.snapshot().selection;
+    editor.undo(0);
 
-    editor.rotate(0);
-    const turned = editor.snapshot().gesture;
-    await drop(editor);
-
-    expect(turned).toEqual({ ...before, refusal: HELD_NOTES_DONT_TURN });
-    expect(landedAsDrawn(editor, container)).toEqual({
-      shiftStuds: [96, 4],
-      ...CLUB_SQUARE_AS_DRAWN,
+    expect(opened).toBe(true);
+    expect(world?.name).toBe("club-square");
+    expect(world?.id).not.toBe(left?.id);
+    expect(editor.snapshot().worlds).toHaveLength(worlds + 1);
+    expect(notice).toMatchObject({
+      file: "club-square.bbm",
+      status: "opened",
+      reason: "Left out: 3811.14 (1): colour not offered (Yellow).",
     });
+    expect(landed).toEqual({ shiftStuds: [0, 0], ...CLUB_SQUARE_AS_DRAWN });
+    expect(imports).toHaveLength(1);
+    expect(openedLayers).toEqual(
+      expect.arrayContaining([
+        "Baseplates",
+        "Track",
+        "Town",
+        "Platform zone",
+        "Labels",
+        "Measures",
+      ]),
+    );
+    expect(event).toMatchObject({
+      author: "Brick Railroad",
+      club: "Example LUG",
+      event: "Station square",
+      startDate: "2026-12-02",
+    });
+    expect(depth).toBe(1);
+    expect(selection).toBeNull();
+    expect(editor.dump().placements.refId).toEqual([]);
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(container.get(ANNOTATION_SERVICE).notes()).toEqual([]);
+    expect(container.get(EVENT_DETAILS).event()).toBeNull();
+    expect(layerNames()).not.toContain("Platform zone");
   }, 240_000);
 
-  it("attach a ruler end drawn on a part to that part, so it follows the part after the drop", async () => {
-    const { editor, backend, container } = await heldBlueBrickSquare();
-    await drop(editor);
+  it("refuse a map that draws nothing, or a file that isn't a map, without making a world", async () => {
+    const { editor } = await startImportingEditor();
+    const world = editor.snapshot().world?.id;
+    const worlds = editor.snapshot().worlds.length;
+    const empty = new TextEncoder().encode(
+      '<?xml version="1.0"?><Map><Version>9</Version><Layers></Layers></Map>',
+    );
+
+    const refused = [
+      await editor.openBlueBrickFile({ name: "empty.bbm", bytes: empty }),
+      await editor.openBlueBrickFile({
+        name: "notes.bbm",
+        bytes: new TextEncoder().encode("not a map"),
+      }),
+    ];
+
+    expect(refused).toEqual([false, false]);
+    expect(editor.snapshot().modelImport?.status).toBe("refused");
+    expect(editor.snapshot().world?.id).toBe(world);
+    expect(editor.snapshot().worlds).toHaveLength(worlds);
+  }, 240_000);
+
+  it("attach a ruler end drawn on a part to that part, so it follows the part once the map is open", async () => {
+    const { editor, backend, container } = await openedBlueBrickSquare();
     const annotations = container.get(ANNOTATION_SERVICE);
     const dropped = landedAsDrawn(editor, container).notes.find(([kind]) => kind === "ruler")?.[2];
     const brick = editor.dump().placements;
