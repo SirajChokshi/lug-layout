@@ -837,14 +837,17 @@ button.plan-issue:hover {
   margin: 0;
 }
 
-.select-filter {
+.select-filter-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
-.select-filter h2 {
-  margin: 0;
+.select-filter-legend {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
 }
 
 .inspector .select-filter-hint {
