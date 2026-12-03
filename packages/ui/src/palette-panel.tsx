@@ -870,7 +870,7 @@ export const PalettePanel = memo(function PalettePanel({
                 placeholder={searchPlaceholder(scope, tab)}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
-                aria-controls="palette-results"
+                aria-controls={listing ? "palette-results" : undefined}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
