@@ -859,7 +859,7 @@ export function heldRuns(
 }
 
 export function latticeFrameHeading(rot: number): number {
-  return normalizeHeading16(-QUARTER_TURN_STEPS * rot);
+  return normalizeHeading16(ZETA16_ORDER - QUARTER_TURN_STEPS * rot);
 }
 
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
