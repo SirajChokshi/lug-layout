@@ -122,6 +122,8 @@ import {
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
+import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
   MESH_KIND_BODY,
@@ -212,7 +214,12 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
-const SELECTION_COLOR = 0xff8c00;
+const SELECTION_STROKE: StrokeStyle = {
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  coreSrgb: CUE_SELECTION_SRGB,
+  haloPx: 5,
+  corePx: 2.5,
+};
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
@@ -758,11 +765,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
-  private readonly selectionEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly selectionMaterial = new LineBasicNodeMaterial({
-    color: SELECTION_COLOR,
-    depthTest: false,
-  });
+  private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -863,6 +866,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
+    this.selectionStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
     renderer.setOpaqueSort(opaqueSort);
@@ -1539,13 +1543,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.changed = true;
-    this.selectionObjects = this.outlineBoxes(
-      this.selectionGroup,
-      this.selectionObjects,
-      boxes,
-      this.selectionEdges,
-      this.selectionMaterial,
-      SELECTION_RENDER_ORDER,
+    this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
+      this.selectionStrokes.box(),
     );
   }
 
@@ -1761,18 +1760,28 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
     material: LineBasicNodeMaterial,
     renderOrder: number,
   ): Anchored[] {
+    return this.fitBoxes(group, shown, boxes, () => {
+      const lines = new LineSegments(edges, material);
+      lines.matrixAutoUpdate = false;
+      lines.renderOrder = renderOrder;
+      return lines;
+    });
+  }
+
+  private fitBoxes(
+    group: Group,
+    shown: ReadonlyArray<Anchored>,
+    boxes: ReadonlyArray<WorldBox>,
+    make: () => Group | LineSegments,
+  ): Anchored[] {
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
       if (extra) group.remove(extra.object);
     }
     return boxes.map((box, i) => {
       const reused = shown[i]?.object;
-      const lines = reused ?? new LineSegments(edges, material);
-      if (!reused) {
-        lines.matrixAutoUpdate = false;
-        lines.renderOrder = renderOrder;
-        group.add(lines);
-      }
+      const lines = reused ?? make();
+      if (!reused) group.add(lines);
       lines.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       lines.position.y = (box.minY + box.maxY) / 2;
       const anchored = {

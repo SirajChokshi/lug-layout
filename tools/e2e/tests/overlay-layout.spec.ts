@@ -392,6 +392,21 @@ for (const viewport of VIEWPORTS) {
       await expect(cab).toHaveAttribute("data-play-status", "running");
     });
 
+    test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+      page,
+    }) => {
+      await openEditor(page, "main-street");
+      const key = page.locator(".canvas-key");
+      await expect(key).toBeVisible();
+      await expect(key.locator("[data-cue]")).not.toHaveCount(0);
+      await expectOverlaysApart(page, viewport);
+      await page.keyboard.press("p");
+      await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+      await expect(page.locator(".scale-bar")).toBeVisible();
+      await expect(key).toBeVisible();
+      await expectOverlaysApart(page, viewport);
+    });
+
     test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
       page,
     }) => {

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 const READY_TIMEOUT_MS = 150_000;
 const JOINED_MARKER_RGB = [0x1f, 0xbf, 0x4a] as const;
 const MARKER_TOLERANCE = 10;
-const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud"] as const;
+const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
 
