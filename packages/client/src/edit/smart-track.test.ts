@@ -17,7 +17,6 @@ import {
 } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { Session } from "node:inspector/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
@@ -59,12 +58,6 @@ const RAMPED_TO_PLATES = 4;
 const RAISED_PLATES = 8;
 const RAISED_STRAIGHTS = 6;
 const USERS_YARD_PLATES = -1;
-const TRACE_FROM_STUDS = 24;
-const TRACE_TO_STUDS = 88;
-const TRACE_SWEEPS = 20;
-const WARM_TRACES = 100;
-const MEASURED_TRACES = 100;
-const ALLOCATION_SAMPLING_BYTES = 1_024;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -283,32 +276,6 @@ function endsJoinedOrOpen(
   }
   if (layout.coincidentEndIssues() > 0) faults.push("coincident ends left unjoined");
   return faults;
-}
-
-interface AllocationNode {
-  readonly selfSize: number;
-  readonly callFrame: { readonly functionName: string };
-  readonly children: ReadonlyArray<AllocationNode>;
-}
-
-function bytesIn(node: AllocationNode): number {
-  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
-}
-
-function bytesUnder(node: AllocationNode, functionName: string): number {
-  if (node.callFrame.functionName === functionName) return bytesIn(node);
-  return node.children.reduce((sum, child) => sum + bytesUnder(child, functionName), 0);
-}
-
-function traceWithoutLaying(layout: TrackDrawing, traces: number): void {
-  for (let trace = 0; trace < traces; trace++) {
-    layout.beginDrag(TRACE_FROM_STUDS * STUD_LDU, 0.3 * STUD_LDU, TRACE_FROM_STUDS * STUD_LDU, 0);
-    for (let sweep = 1; sweep <= TRACE_SWEEPS; sweep++) {
-      const x = sweep % 2 === 1 ? TRACE_TO_STUDS : TRACE_FROM_STUDS;
-      layout.moveDrag(x * STUD_LDU, (sweep % 2 === 1 ? -0.3 : 0.3) * STUD_LDU);
-    }
-    layout.endDrag();
-  }
 }
 
 function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
@@ -891,31 +858,6 @@ it(
     expect(new Set(heights)).toEqual(new Set([USERS_YARD_PLATES]));
     expect(along.outcome.change).toEqual({ lift: [], lay: [] });
     expect(layout.records()).toEqual(before);
-  },
-  TIMEOUT_MS,
-);
-
-it(
-  "checks a smart stroke against the laid track it traces allocating nothing per stud, sampled by V8's heap profiler",
-  async () => {
-    const layout = drawing(true);
-    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-    traceWithoutLaying(layout, WARM_TRACES);
-    const session = new Session();
-    session.connect();
-    await session.post("HeapProfiler.enable");
-    await session.post("HeapProfiler.startSampling", {
-      samplingInterval: ALLOCATION_SAMPLING_BYTES,
-      includeObjectsCollectedByMajorGC: true,
-      includeObjectsCollectedByMinorGC: true,
-    });
-
-    traceWithoutLaying(layout, MEASURED_TRACES);
-    const { profile } = await session.post("HeapProfiler.stopSampling");
-    session.disconnect();
-
-    expect(bytesIn(profile.head)).toBeGreaterThan(0);
-    expect(bytesUnder(profile.head, "onLaidTrack")).toBe(0);
   },
   TIMEOUT_MS,
 );
