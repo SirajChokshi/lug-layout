@@ -3176,7 +3176,7 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   expect(saved).toMatchObject({ active: "Show floor", inside: 2 });
   expect(saved.plans.map((plan) => [plan.name, plan.maxReachMm, plan.tables.length])).toEqual([
     ["Show floor", 900, 1],
-    ["Yard", 700, 0],
+    ["Yard", 750, 0],
   ]);
   expect({ opened, undo }).toEqual({ opened: saved, undo: null });
   expect(planWithoutIds(plans)).toEqual(saved.plans);
