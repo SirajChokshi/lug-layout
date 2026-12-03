@@ -999,7 +999,7 @@ describe("parts library", () => {
       refused: {
         part: BRICK_2_X_4,
         color: RED,
-        reason: `importing 3001 Brick 2 x 4 in Red.ldr failed: ${WORKER_UNREACHABLE}`,
+        reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
       },
     });
   }, 120_000);
@@ -1069,7 +1069,7 @@ describe("on-demand sets", () => {
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);
     expect(placer.view().refused?.reason).toBe(
-      `importing ${set.number} ${set.name}.mpd failed: ${WORKER_UNREACHABLE}`,
+      `Couldn't import ${set.number} ${set.name}.mpd: ${WORKER_UNREACHABLE}.`,
     );
   }, 120_000);
 

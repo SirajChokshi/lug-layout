@@ -1,3 +1,4 @@
+import { byCodePoints } from "../code-point-order.ts";
 import type { CsvRecord } from "./csv.ts";
 
 export type PartColorCounts = Map<string, number>;
@@ -204,7 +205,7 @@ function sameColourRequired(kind: DifferenceKind): boolean {
 }
 
 function sortedEntries(counts: PartColorCounts): Array<[string, number]> {
-  return [...counts].filter(([, q]) => q > 0).toSorted(([a], [b]) => (a < b ? -1 : 1));
+  return [...counts].filter(([, q]) => q > 0).toSorted(([a], [b]) => byCodePoints(a, b));
 }
 
 export function compareWithInventory(

@@ -83,6 +83,18 @@ export class StrokePath {
     this.arcs = arcs;
   }
 
+  reversedUntil(arc: number): StrokePath {
+    const end = new Float64Array(2);
+    this.pointAt(arc, end);
+    const reversed = new StrokePath(end[0] ?? 0, end[1] ?? 0, this.spacingLdu);
+    const clamped = Math.min(Math.max(arc, 0), this.length);
+    for (let i = this.segmentAt(clamped); i >= 0; i--) {
+      if ((this.arcs[i] ?? 0) >= clamped) continue;
+      reversed.extend(this.xs[i] ?? 0, this.zs[i] ?? 0);
+    }
+    return reversed;
+  }
+
   private segmentAt(arc: number): number {
     let lo = 0;
     let hi = this.count - 1;
