@@ -249,6 +249,33 @@ describe("reach from crew aisles", () => {
     expect(checkPlan(setBack, [nearBack, nearFront]).issues).toEqual([]);
   });
 
+  it("reports each part out of reach on its own, naming the table it stands on most", () => {
+    const twoTables = region(
+      [
+        { ...table("Table 1", 500, 500, 1500, 2000), number: 1 },
+        { ...table("Table 2", 2000, 500, 1500, 2000), number: 2 },
+      ],
+      {},
+      { aisles: [{ ...backAisle, side: "crew" }] },
+    );
+    const parts = [
+      placed(0, 1000, 2300),
+      placed(1, 1200, 2300),
+      placed(2, 2600, 2300),
+      placed(3, 1990, 2300),
+    ];
+
+    const issues = checkPlan(twoTables, parts).issues;
+
+    expect(issues.map((i) => [i.rule, i.placements.map((key) => key.slot), i.group])).toEqual([
+      ["reach", [0], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [1], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [2], { id: "Table 2", label: "Table 2", order: 2 }],
+      ["seam", [3], undefined],
+      ["reach", [3], { id: "Table 1", label: "Table 1", order: 1 }],
+    ]);
+  });
+
   it("measures from the aisle's edge, so a gap before the table counts against the reach", () => {
     const setBack = {
       ...backAisle,
