@@ -3160,7 +3160,9 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
   ];
   editor.chooseItem(null);
   const standing = placedRefs(editor);
-  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3));
+  await vi.waitFor(() =>
+    expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(3),
+  );
   const reopened = await startSeatingEditor(repository);
   await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(3), {
     timeout: 120_000,
