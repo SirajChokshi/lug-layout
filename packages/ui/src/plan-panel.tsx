@@ -16,6 +16,7 @@ import {
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
+  shortTableTypes,
   tableNeeds,
   tableShortText,
   tableName,
@@ -1007,9 +1008,9 @@ function IssueRows({
 function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
   const region = plans.plans().find((plan) => plan.id === planId);
   if (!region) return null;
-  const typed = tableNeeds(region, plans.tableTypes()).types;
-  if (typed.length === 0) return null;
-  const short = typed.filter((need) => need.toGet > 0);
+  const types = plans.tableTypes();
+  if (tableNeeds(region, types).types.length === 0) return null;
+  const short = shortTableTypes(region, types);
   const counts = { errors: 0, warnings: short.length };
   return (
     <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
