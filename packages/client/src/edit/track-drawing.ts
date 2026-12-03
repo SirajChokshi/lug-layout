@@ -1068,6 +1068,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private laidEndList: ReadonlyArray<TrackEnd> | null = null;
+  private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1450,31 +1451,50 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return joins - placementCount + parts;
   }
 
-  openEndsJoining(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<number> {
+  openEndsJoining(
+    ends: ReadonlyArray<TrackEnd>,
+    moving: ReadonlySet<number> = NO_PLACEMENTS,
+  ): ReadonlyArray<number> {
     const joined: number[] = [];
     for (const end of ends) {
       for (const index of this.openEndsAt(endKeyOf(end.pose, end.yPlates))) {
         const open = this.ends[index];
-        if (open && posesJoin16(open, end.pose) && !joined.includes(index)) joined.push(index);
+        if (!open || !posesJoin16(open, end.pose) || joined.includes(index)) continue;
+        if (!moving.has(this.endOwners[index] ?? NO_END)) joined.push(index);
       }
     }
     return joined.toSorted((a, b) => a - b);
   }
 
-  laidEnds(): ReadonlyArray<TrackEnd> {
-    this.laidEndList ??= this.unjoinedLaidEnds();
+  pieceEndsAt(catalogIndex: number, pose: Pose16, yPlates: number, rise: number): TrackEnd[] {
+    const spec = this.combined.pieces[catalogIndex];
+    if (!spec) throw new RangeError(`track piece ${catalogIndex} is not in the piece table`);
+    const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
+    return pieceEnds(spec, placement).ends.map((end) => ({
+      pose: end.pose,
+      yPlates: end.yPlates,
+      frame: WORLD_TRACK_FRAME,
+    }));
+  }
+
+  laidEnds(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<TrackEnd> {
+    if (!this.laidEndList || this.laidEndsMoving !== moving) {
+      this.laidEndList = this.unjoinedLaidEnds(moving);
+      this.laidEndsMoving = moving;
+    }
     return this.laidEndList;
   }
 
-  private unjoinedLaidEnds(): ReadonlyArray<TrackEnd> {
+  private unjoinedLaidEnds(moving: ReadonlySet<number>): ReadonlyArray<TrackEnd> {
     const graph = this.graph;
     const laid = this.layout.count;
     const ends: TrackEnd[] = [];
     for (let end = 0; end < graph.endCount; end++) {
       const placement = graph.endPlacement[end] ?? laid;
-      if (placement >= laid) continue;
+      if (placement >= laid || moving.has(placement)) continue;
       const partner = graph.endPartner[end] ?? NO_END;
-      if (partner !== NO_END && (graph.endPlacement[partner] ?? laid) < laid) continue;
+      const partnerAt = partner === NO_END ? laid : (graph.endPlacement[partner] ?? laid);
+      if (partnerAt < laid && !moving.has(partnerAt)) continue;
       ends.push({
         pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
         yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
@@ -2583,6 +2603,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   pieceLabel(piece: TrackPieceDef): string {
     return this.pieceSet.label(this.placeablePiece(piece.id).catalogIndex);
+  }
+
+  branchEnd(end: number): boolean {
+    const owner = this.endOwners[end];
+    if (owner === undefined) return false;
+    return (this.pieces[this.combined.piece(owner)]?.connectors.length ?? 0) > ENDS_PER_RUN;
   }
 
   private openEndJoining(end: Pose16, plates: number): number | null {
