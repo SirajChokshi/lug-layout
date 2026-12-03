@@ -1975,6 +1975,7 @@ export class Editor implements IEditor, IEditedWorld {
     kits: [],
     fileError: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
@@ -2556,7 +2557,8 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      if (announced) this.reportAlreadyImported(file, id);
+      if (announced && this.studsLanding.has(id)) this.rejoinCheckingImport(file, id);
+      else if (announced) this.reportAlreadyImported(file, id);
       return { kind: "added", item: id };
     }
     const importing = {
@@ -2574,6 +2576,25 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
     }
+  }
+
+  private rejoinCheckingImport(file: LibraryImport, item: string): void {
+    this.announcedImports.set(item, file.name);
+    const refId = this.catalog.itemRefId(item);
+    const pending = refId === null ? null : this.catalog.placeables()[refId];
+    const listed = this.state.catalog.find((entry) => entry.id === item);
+    this.update({
+      modelImport: {
+        file: file.name,
+        status: "checking",
+        item,
+        reason: null,
+        report: null,
+        studio: null,
+        ...(listed ? listedAs(listed) : {}),
+        ...(pending ? this.replaceOffer(pending) : {}),
+      },
+    });
   }
 
   private reportAlreadyImported(file: LibraryImport, item: string): void {
