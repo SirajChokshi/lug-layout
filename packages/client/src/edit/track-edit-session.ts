@@ -277,6 +277,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
   nextConnector(): void;
@@ -488,7 +489,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
   private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
-  private readonly layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
+  private layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -1206,6 +1207,18 @@ export class TrackEditSession implements ITrackEditSession {
 
   clearEnds(): void {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
+  }
+
+  resetWorld(): void {
+    this.lastCommit = null;
+    this.lastBlock = null;
+    this.lastWithheld = null;
+    this.lastUnsupported = null;
+    this.lastOverhangs = 0;
+    this.lastLow = null;
+    this.lastMismatched = NO_MISMATCHES;
+    this.layMismatches = new WeakMap();
+    this.clearEnds();
   }
 
   targetEnds(targets: ReadonlyArray<number>): void {

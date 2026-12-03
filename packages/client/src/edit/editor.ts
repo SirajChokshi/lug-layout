@@ -8107,7 +8107,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchedLaidEnds = null;
     this.searchIds.clear();
     this.searchModels.clear();
-    this.tracks.clearEnds();
+    this.tracks.resetWorld();
     this.world = world;
     this.consists = new ConsistLayout();
     this.history = new EditHistory(world, this.consists, this.annotations, this.layerLocks);

@@ -6077,13 +6077,14 @@ function hintLine(editor: IEditor): string {
   return detail === null ? title : `${title} · ${detail}`;
 }
 
-it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widths only while that lay is the last edit standing: Esc letting go of the end clears the line, Ctrl+Z leaves it off, and Ctrl+Y of that lay brings it back", async () => {
+it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widths only while that lay is the last edit standing: Esc letting go of the end clears the line, Ctrl+Z leaves it off, Ctrl+Y of that lay brings it back, and a new world shows no lay outcome at all", async () => {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
       bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     },
   );
   const camera = container.get(EDITOR_CAMERA);
@@ -6105,6 +6106,9 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
     crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
     hint: hintLine(editor),
   };
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+  const opened = await editor.newWorld("Other");
+  const otherWorld = { pieces: laidRefs(editor).length, hint: hintLine(editor) };
 
   expect(laid).toBe(`Laid · ${crossingInSixWide}`);
   expect(letGo.mode).toBe("track");
@@ -6112,6 +6116,9 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
   expect(undone.crossings).toBe(false);
   expect(undone.hint).not.toContain(crossingInSixWide);
   expect(redone).toEqual({ crossings: true, hint: `Laid · ${crossingInSixWide}` });
+  expect({ opened, pieces: otherWorld.pieces }).toEqual({ opened: true, pieces: 0 });
+  expect(otherWorld.hint).not.toContain("Laid");
+  expect(otherWorld.hint).not.toContain(crossingInSixWide);
 }, 240_000);
 
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
