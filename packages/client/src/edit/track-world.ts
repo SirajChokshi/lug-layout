@@ -165,6 +165,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
   syncModelTrack(): boolean;
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined): void;
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
@@ -258,6 +259,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly clashed = clashOut();
   private clash: PartClash | null = null;
   private awaitingSolids = false;
+  private trackOwnerOf: (model: PlacedModel) => number | undefined = () => undefined;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -272,7 +274,10 @@ export class TrackWorld implements ITrackWorld {
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
     @inject(TRACK_NETWORK)
-    private readonly network: Pick<ITrackNetwork, "syncLaid" | "insert" | "remove">,
+    private readonly network: Pick<
+      ITrackNetwork,
+      "syncLaid" | "insert" | "remove" | "partner" | "pointHolders"
+    >,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
@@ -825,7 +830,19 @@ export class TrackWorld implements ITrackWorld {
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);
+    drawing.useWorldNetwork({
+      network: this.network,
+      syncLaid: (members) => this.network.syncLaid(members),
+      carrierOwner: (carrier) => {
+        const model = this.heldTrackModels[carrier];
+        return model ? this.trackOwnerOf(model) : undefined;
+      },
+    });
     return drawing;
+  }
+
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined): void {
+    this.trackOwnerOf = ownerOf;
   }
 
   private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {

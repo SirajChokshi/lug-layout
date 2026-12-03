@@ -65,6 +65,7 @@ import {
   type LduRect,
   type RampPart,
   type RoadPlacement,
+  TrackGraph,
   type TrackNetworkIndex,
 } from "@brr/domain";
 import { LevelCrossingFacts } from "@brr/schema/bundle";
@@ -181,6 +182,7 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
+import type { ITrackWorld } from "./track-world.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -12401,6 +12403,69 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
     undo: null,
     undoDepth: 0,
   });
+}, 120_000);
+
+function graphShape(graph: TrackGraph) {
+  return {
+    endPartner: [...graph.endPartner],
+    openEnds: [...graph.openEnds],
+    issues: graph.issues,
+    edgePlacement: [...graph.edgePlacement],
+    edgeRoute: [...graph.edgeRoute],
+    successors: [...graph.successors],
+    switchEnd: [...graph.switchEnd],
+  };
+}
+
+it("reads the track graph from the one track network exactly as the combined layout alone builds it, every combined piece a member, with a laid 9V run joined to a user's crane yard and a user's file of 9V straights apart", async () => {
+  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+    network: null,
+    world: null,
+  };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    captured.network = bound.get(TRACK_NETWORK);
+    captured.world = bound.get(TRACK_WORLD);
+  });
+  const yard = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  const siding = await importUserFile(
+    editor,
+    "my-gantry-siding.ldr",
+    userRoadFile("my-gantry-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(yard, 0, 0);
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  trackDrawer(editor, backend)(
+    [east.xLdu, east.zLdu],
+    [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu],
+  );
+  editor.chooseItem(null);
+  await place(siding, 0, 64 * STUD);
+  const drawing = captured.world?.drawing();
+  const network = captured.network;
+  if (!drawing || !network) throw new Error("the editor has no track drawing or network");
+  const track = drawing.playTrack();
+  const own = TrackGraph.of(track.layout);
+
+  expect(graphShape(track.graph)).toEqual(graphShape(own));
+  expect({ members: network.memberCount, joins: network.joins() }).toEqual({
+    members: track.layout.count,
+    joins: track.graph.endPartner.filter((partner) => partner !== -1).length / 2,
+  });
+  expect(track.graph.openEnds.length).toBeLessThan(track.graph.endPartner.length);
 }, 120_000);
 
 it("makes each of a user's crane yard's own track pieces a whole member of the one track network, its internal joint joined and only its outer ends open, as the track tool reads them", async () => {
