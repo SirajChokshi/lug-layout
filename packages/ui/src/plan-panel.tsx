@@ -818,6 +818,7 @@ const PLAN_CHECKS = {
   fit: "On the tables",
   unsupported: "Supported",
   clearance: "Bridge clearance",
+  trainClearance: "Trains clear the models",
   seam: "Clear of seams",
   reach: "Within reach",
   overlap: "No overlaps",

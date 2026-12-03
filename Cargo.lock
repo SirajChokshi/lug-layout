@@ -59,6 +59,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-rolling",
  "brick-track",
  "lug-engine",
 ]

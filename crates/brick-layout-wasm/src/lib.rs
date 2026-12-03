@@ -1,3 +1,4 @@
+mod envelope;
 mod state;
 mod track;
 
@@ -317,4 +318,58 @@ pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.closure_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_out_floats() -> usize {
+    STATE.with_borrow_mut(State::out_floats)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_new(routes: usize, successors: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_new(routes, successors))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_refused(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_refused(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.guideway_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_new(guideway: u32, trains: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_new(guideway, trains))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.envelope_size(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_check(handle: u32, boxes: usize, budget: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_outline(handle, step))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.envelope_drop(handle));
 }

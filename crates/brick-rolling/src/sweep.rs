@@ -65,15 +65,28 @@ pub enum Outcome {
     Unsure,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exists {
+    Yes,
+    Maybe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+    lo: f64,
+    hi: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Config {
-    Feasible {
-        rear_lead: Option<(f64, f64)>,
-        front: (f64, f64),
-        front_lead: Option<(f64, f64)>,
+    Placed {
+        exists: Exists,
+        rear_lead: Option<Span>,
+        front: Span,
+        front_lead: Option<Span>,
     },
     Infeasible,
-    Unsure,
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -327,84 +340,157 @@ impl<'a> Sweep<'a> {
         self.section.longest_chord() * STEER_RATIO < self.window.min_radius
     }
 
-    fn beyond(&self) -> Config {
+    fn beyond(&self) -> Option<Config> {
         if self.window.open_end {
-            Config::Unsure
+            None
         } else {
-            Config::Infeasible
+            Some(Config::Infeasible)
         }
+    }
+
+    fn located(&self, found: Ahead) -> Result<(Span, Exists), Option<Config>> {
+        let end = self.window.path.end();
+        match found {
+            Ahead::Found { lo, hi } => Ok((Span { lo, hi }, Exists::Yes)),
+            Ahead::Within { lo } => Ok((Span { lo, hi: end }, Exists::Maybe)),
+            Ahead::Beyond => Err(self.beyond()),
+            Ahead::Unsure => Err(None),
+        }
+    }
+
+    fn front_bogie(
+        &self,
+        bogie: &Bogie,
+        rear_point: Point,
+        from: f64,
+    ) -> Result<(Span, Exists), Option<Config>> {
+        let path = &self.window.path;
+        let span = self.section.span();
+        let rear_fast = rear_point.mid();
+        let found = path.solve(
+            from,
+            |t| {
+                let trail = path.fast_point(t);
+                let lead = path.fast_point(path.fast_ahead(trail, t, bogie.spacing())?);
+                Some(fast_excess(fast_pivot(bogie, trail, lead), rear_fast, span))
+            },
+            |t| {
+                let trail = path.point(t);
+                match path.ahead(trail, t, bogie.spacing()) {
+                    Ahead::Found { lo, hi } => Excess::Value(excess(
+                        pivot(bogie, trail, path.piece(lo, hi)),
+                        rear_point,
+                        span,
+                    )),
+                    Ahead::Beyond => Excess::Beyond,
+                    Ahead::Within { .. } | Ahead::Unsure => Excess::Unsure,
+                }
+            },
+        );
+        match found {
+            Ahead::Found { .. } | Ahead::Beyond => self.located(found),
+            Ahead::Within { .. } | Ahead::Unsure => {
+                if self.runs_out_before(bogie, rear_point, from) {
+                    return Err(self.beyond());
+                }
+                self.located(found)
+            }
+        }
+    }
+
+    fn runs_out_before(&self, bogie: &Bogie, rear_point: Point, from: f64) -> bool {
+        let path = &self.window.path;
+        if self.window.open_end {
+            return false;
+        }
+        let end_point = path.point(path.end());
+        let chord = bogie.spacing();
+        let last = path.solve(
+            from,
+            |t| {
+                let [ex, ez] = end_point.mid();
+                let [px, pz] = path.fast_point(t);
+                Some(chord * chord - ((ex - px) * (ex - px) + (ez - pz) * (ez - pz)))
+            },
+            |t| {
+                Excess::Value(
+                    Real::exact(chord)
+                        .square()
+                        .minus(end_point.minus(path.point(t)).norm_squared()),
+                )
+            },
+        );
+        let Ahead::Found { lo, hi } = last else {
+            return false;
+        };
+        let boundary = pivot(bogie, path.piece(lo, hi), end_point);
+        excess(boundary, rear_point, self.section.span()).certainly_negative()
     }
 
     fn configure(&self, s: f64) -> Config {
         let path = &self.window.path;
         let section = self.section;
+        let end = path.end();
         let trail = path.point(s);
+        let mut exists = Exists::Yes;
         let (rear_point, from, rear_lead) = match section.rear() {
             Guide::Axle { .. } => (trail, s, None),
             Guide::Bogie(index) => {
                 let bogie = section.bogie(index);
-                match path.ahead(trail, s, bogie.spacing()) {
-                    Ahead::Found { lo, hi } => {
-                        (pivot(bogie, trail, path.piece(lo, hi)), lo, Some((lo, hi)))
+                match self.located(path.ahead(trail, s, bogie.spacing())) {
+                    Ok((lead, known)) => {
+                        if known == Exists::Maybe {
+                            exists = Exists::Maybe;
+                        }
+                        (
+                            pivot(bogie, trail, path.piece(lead.lo, lead.hi)),
+                            lead.lo,
+                            Some(lead),
+                        )
                     }
-                    Ahead::Beyond => return self.beyond(),
-                    Ahead::Unsure => return Config::Unsure,
+                    Err(config) => return config.unwrap_or(Config::Unknown),
                 }
             }
         };
-        let span = section.span();
-        match section.front() {
-            Guide::Axle { .. } => match path.ahead(rear_point, from, span) {
-                Ahead::Found { lo, hi } => Config::Feasible {
-                    rear_lead,
-                    front: (lo, hi),
-                    front_lead: None,
-                },
-                Ahead::Beyond => self.beyond(),
-                Ahead::Unsure => Config::Unsure,
-            },
+        let located = match section.front() {
+            Guide::Axle { .. } => self.located(path.ahead(rear_point, from, section.span())),
+            Guide::Bogie(index) => self.front_bogie(section.bogie(index), rear_point, from),
+        };
+        let (front, known) = match located {
+            Ok(found) => found,
+            Err(config) => return config.unwrap_or(Config::Unknown),
+        };
+        if known == Exists::Maybe {
+            exists = Exists::Maybe;
+        }
+        let front_lead = match section.front() {
+            Guide::Axle { .. } => None,
             Guide::Bogie(index) => {
-                let bogie = section.bogie(index);
-                let rear_fast = rear_point.mid();
-                let found = path.solve(
-                    from,
-                    |t| {
-                        let trail = path.fast_point(t);
-                        let lead = path.fast_point(path.fast_ahead(trail, t, bogie.spacing())?);
-                        Some(fast_excess(fast_pivot(bogie, trail, lead), rear_fast, span))
-                    },
-                    |t| {
-                        let trail = path.point(t);
-                        match path.ahead(trail, t, bogie.spacing()) {
-                            Ahead::Found { lo, hi } => Excess::Value(excess(
-                                pivot(bogie, trail, path.piece(lo, hi)),
-                                rear_point,
-                                span,
-                            )),
-                            Ahead::Beyond => Excess::Beyond,
-                            Ahead::Unsure => Excess::Unsure,
-                        }
-                    },
-                );
-                let (lo, hi) = match found {
-                    Ahead::Found { lo, hi } => (lo, hi),
-                    Ahead::Beyond => return self.beyond(),
-                    Ahead::Unsure => return Config::Unsure,
+                let spacing = section.bogie(index).spacing();
+                let first = path.ahead(path.point(front.lo), front.lo, spacing);
+                let last = path.ahead(path.point(front.hi), front.hi, spacing);
+                let lead_lo = match first {
+                    Ahead::Found { lo, .. } | Ahead::Within { lo } => lo,
+                    Ahead::Beyond | Ahead::Unsure => front.lo,
                 };
-                let first = path.ahead(path.point(lo), lo, bogie.spacing());
-                let last = path.ahead(path.point(hi), hi, bogie.spacing());
-                match (first, last) {
-                    (Ahead::Found { lo: lead_lo, .. }, Ahead::Found { hi: lead_hi, .. }) => {
-                        Config::Feasible {
-                            rear_lead,
-                            front: (lo, hi),
-                            front_lead: Some((lead_lo, lead_hi)),
-                        }
-                    }
-                    (Ahead::Unsure, _) | (_, Ahead::Unsure) => Config::Unsure,
-                    _ => self.beyond(),
+                let lead_hi = match last {
+                    Ahead::Found { hi, .. } => hi,
+                    _ => end,
+                };
+                if !matches!((first, last), (Ahead::Found { .. }, Ahead::Found { .. })) {
+                    exists = Exists::Maybe;
                 }
+                Some(Span {
+                    lo: lead_lo,
+                    hi: lead_hi,
+                })
             }
+        };
+        Config::Placed {
+            exists,
+            rear_lead,
+            front,
+            front_lead,
         }
     }
 
@@ -417,31 +503,44 @@ impl<'a> Sweep<'a> {
     ) -> Option<[Option<Placed<'a>>; 3]> {
         let path = &self.window.path;
         let end = path.end();
-        let Config::Feasible {
-            rear_lead,
-            front,
-            front_lead,
-        } = start
-        else {
-            return None;
-        };
-        let (last_rear_lead, last_front, last_front_lead) = match finish {
-            Config::Feasible {
+        let section = self.section;
+        let (low_rear_lead, low_front, low_front_lead) = match start {
+            Config::Placed {
                 rear_lead,
                 front,
                 front_lead,
+                ..
             } => (
-                rear_lead.map_or(end, |r| r.1),
-                front.1,
-                front_lead.map_or(end, |r| r.1),
+                rear_lead.map_or(a, |r| r.lo),
+                front.lo,
+                front_lead.map_or(a, |r| r.lo),
             ),
-            _ => (end, end, end),
+            Config::Infeasible => return None,
+            Config::Unknown => (a, a, a),
         };
-        let section = self.section;
+        let (high_rear_lead, high_front, high_front_lead) = match finish {
+            Config::Placed {
+                rear_lead,
+                front,
+                front_lead,
+                ..
+            } => (
+                rear_lead.map_or(end, |r| r.hi),
+                front.hi,
+                front_lead.map_or(end, |r| r.hi),
+            ),
+            Config::Infeasible | Config::Unknown => (end, end, end),
+        };
         let rear_trail = path.piece(a, b);
-        let rear_lead_piece = rear_lead.map(|r| path.piece(r.0, last_rear_lead));
-        let front_trail = path.piece(front.0, last_front);
-        let front_lead_piece = front_lead.map(|r| path.piece(r.0, last_front_lead));
+        let lead_piece = |guide: Guide, low: f64, high: f64| -> Option<Point> {
+            match guide {
+                Guide::Axle { .. } => None,
+                Guide::Bogie(_) => Some(path.piece(low, high)),
+            }
+        };
+        let rear_lead_piece = lead_piece(section.rear(), low_rear_lead, high_rear_lead);
+        let front_trail = path.piece(low_front, high_front);
+        let front_lead_piece = lead_piece(section.front(), low_front_lead, high_front_lead);
         let guide_point = |guide: Guide, trail: Point, lead: Option<Point>| -> Option<Point> {
             match guide {
                 Guide::Axle { .. } => Some(trail),
@@ -524,21 +623,22 @@ impl<'a> Sweep<'a> {
         }
         *budget -= 1;
         let splittable = depth < MAX_DEPTH && b - a > SMALLEST_STEP * b.abs().max(1.0);
+        let Some(placed) = self.placed(a, b, start, finish) else {
+            return Outcome::Clear;
+        };
+        let certain = matches!(
+            start,
+            Config::Placed {
+                exists: Exists::Yes,
+                ..
+            }
+        );
         let mut still = Vec::new();
-        match (start, finish) {
-            (Config::Infeasible, _) => return Outcome::Clear,
-            (Config::Unsure, _) | (_, Config::Unsure) => still.extend_from_slice(live),
-            _ => {
-                let Some(placed) = self.placed(a, b, start, finish) else {
-                    return Outcome::Unsure;
-                };
-                for &index in live {
-                    match Self::contact(&placed, &boxes[index], &self.window.rail) {
-                        Contact::Overlap => return Outcome::Conflict { s: a },
-                        Contact::Unsure => still.push(index),
-                        Contact::Apart => {}
-                    }
-                }
+        for &index in live {
+            match Self::contact(&placed, &boxes[index], &self.window.rail) {
+                Contact::Overlap if certain => return Outcome::Conflict { s: a },
+                Contact::Overlap | Contact::Unsure => still.push(index),
+                Contact::Apart => {}
             }
         }
         if still.is_empty() {
@@ -564,17 +664,8 @@ impl<'a> Sweep<'a> {
     pub fn bounds(&self, a: f64, b: f64) -> Option<WorldBox> {
         let start = self.configure(a);
         let finish = self.configure(b);
-        if let Config::Infeasible = start {
-            return None;
-        }
-        let placed = match (start, finish) {
-            (Config::Unsure, _) | (_, Config::Unsure) => None,
-            _ => self.placed(a, b, start, finish),
-        };
         let rail = &self.window.rail;
-        let Some(placed) = placed else {
-            return self.coarse(a, b);
-        };
+        let placed = self.placed(a, b, start, finish)?;
         let mut hull: Option<WorldBox> = None;
         for rigid in placed.iter().flatten() {
             let lean = lean(rigid.rigid, rigid.frame.mid, rail.slope);
@@ -585,28 +676,17 @@ impl<'a> Sweep<'a> {
         hull
     }
 
-    fn coarse(&self, a: f64, b: f64) -> Option<WorldBox> {
-        let path = &self.window.path;
-        let reach = self.section.reach();
-        let piece = path.piece(a, path.end().min(b + 1.0));
-        let outline = self.section.body().outline();
-        let rail = &self.window.rail;
-        Some(WorldBox {
-            min: [
-                piece.x.lo() - reach,
-                rail.low.lo() + outline.min[1] - reach * rail.slope,
-                piece.z.lo() - reach,
-            ],
-            max: [
-                piece.x.hi() + reach,
-                rail.high.hi() + outline.max[1] + reach * rail.slope,
-                piece.z.hi() + reach,
-            ],
-        })
-    }
-
     pub fn outline_at(&self, s: f64) -> Option<Vec<[f64; 8]>> {
         let config = self.configure(s);
+        if !matches!(
+            config,
+            Config::Placed {
+                exists: Exists::Yes,
+                ..
+            }
+        ) {
+            return None;
+        }
         let placed = self.placed(s, s, config, config)?;
         Some(
             placed

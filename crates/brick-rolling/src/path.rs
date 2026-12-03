@@ -5,11 +5,13 @@ const SEARCH_STEPS: u32 = 96;
 const FIRST_BRACKET: f64 = 4e-15;
 const LAST_BRACKET: f64 = 1e-6;
 const BRACKET_GROWTH: f64 = 4.0;
+const BACK_STEPS: u32 = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ahead {
     Found { lo: f64, hi: f64 },
     Beyond,
+    Within { lo: f64 },
     Unsure,
 }
 
@@ -117,7 +119,7 @@ enum Found {
     Root(f64),
     Beyond,
     BeyondFrom,
-    BeyondBetween(f64, f64),
+    BeyondAfter(f64),
     Lost,
 }
 
@@ -252,7 +254,7 @@ impl Path {
         }
         match high_value {
             Some(_) => Found::Root(high_at),
-            None => Found::BeyondBetween(low, high_at),
+            None => Found::BeyondAfter(low),
         }
     }
 
@@ -262,46 +264,51 @@ impl Path {
         C: FnMut(f64) -> Excess,
     {
         let end = self.end();
-        let root = match self.search(from, &mut estimate) {
+        let hint = match self.search(from, &mut estimate) {
             Found::Root(root) => root,
-            Found::Lost => return Ahead::Unsure,
+            Found::Lost => from,
             Found::Beyond => {
-                return match certify(end) {
-                    Excess::Value(value) if value.certainly_negative() => Ahead::Beyond,
-                    _ => Ahead::Unsure,
-                };
+                if matches!(certify(end), Excess::Value(v) if v.certainly_negative()) {
+                    return Ahead::Beyond;
+                }
+                end
             }
             Found::BeyondFrom => {
-                return if certify(from) == Excess::Beyond {
-                    Ahead::Beyond
-                } else {
-                    Ahead::Unsure
-                };
+                if certify(from) == Excess::Beyond {
+                    return Ahead::Beyond;
+                }
+                from
             }
-            Found::BeyondBetween(last, lost) => {
-                let fits = matches!(certify(last), Excess::Value(v) if v.certainly_negative());
-                return if fits && certify(lost) == Excess::Beyond {
-                    Ahead::Beyond
-                } else {
-                    Ahead::Unsure
-                };
-            }
+            Found::BeyondAfter(last) => last,
         };
-        let mut width = FIRST_BRACKET * root.abs().max(1.0);
+        let mut lowest_below: Option<f64> = None;
+        let mut width = FIRST_BRACKET * hint.abs().max(1.0);
         while width <= LAST_BRACKET {
-            let lo = (root - width).max(from);
-            let hi = (root + width).min(end);
-            let below = matches!(certify(lo), Excess::Value(v) if v.certainly_negative());
-            if below {
-                if let Excess::Value(v) = certify(hi) {
-                    if v.certainly_positive() {
-                        return Ahead::Found { lo, hi };
-                    }
+            let lo = (hint - width).max(from);
+            let hi = (hint + width).min(end);
+            if matches!(certify(lo), Excess::Value(v) if v.certainly_negative()) {
+                lowest_below = Some(lowest_below.map_or(lo, |known| known.max(lo)));
+                if matches!(certify(hi), Excess::Value(v) if v.certainly_positive()) {
+                    return Ahead::Found { lo, hi };
                 }
             }
             width *= BRACKET_GROWTH;
         }
-        Ahead::Unsure
+        if let Some(lo) = lowest_below {
+            return Ahead::Within { lo };
+        }
+        let mut back = hint;
+        for _ in 0..BACK_STEPS {
+            back = from + (back - from) / 2.0;
+            if matches!(certify(back), Excess::Value(v) if v.certainly_negative()) {
+                return Ahead::Within { lo: back };
+            }
+        }
+        if matches!(certify(from), Excess::Value(v) if v.certainly_negative()) {
+            Ahead::Within { lo: from }
+        } else {
+            Ahead::Unsure
+        }
     }
 
     pub fn fast_ahead(&self, from_point: [f64; 2], from: f64, chord: f64) -> Option<f64> {

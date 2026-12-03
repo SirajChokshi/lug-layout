@@ -76,6 +76,8 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  SOLID_BOX_FLOATS,
+  type TrainBlock,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -218,6 +220,11 @@ import {
   PosedPlaceable,
   clashOut,
 } from "../trains/part-clash.ts";
+import {
+  ClearanceEnvelopes,
+  type EnvelopeState,
+  type TrainClearance,
+} from "../trains/clearance-envelopes.ts";
 import {
   placementChoice,
   type IPlacementSearch,
@@ -595,10 +602,24 @@ export interface EngineView {
   readonly layout: LayoutModuleStatus;
 }
 
+export interface BlockedModelView {
+  readonly model: string;
+  readonly train: string;
+  readonly proved: boolean;
+}
+
+export interface TrainClearanceView {
+  readonly state: EnvelopeState["kind"];
+  readonly trains: ReadonlyArray<string>;
+  readonly blocked: ReadonlyArray<BlockedModelView>;
+  readonly gap: string | null;
+}
+
 export interface EditorSnapshot
   extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
   readonly engine: EngineView;
+  readonly trainClearance: TrainClearanceView;
   readonly error: string | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
@@ -1653,6 +1674,26 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
   );
 }
 
+interface ClearanceVerdict {
+  readonly key: string;
+  readonly verdict: TrainClearance;
+}
+
+function trainBlockOf(verdict: TrainClearance): TrainBlock | null {
+  switch (verdict.kind) {
+    case "clear":
+      return null;
+    case "blocks":
+      return { train: verdict.train, piece: verdict.where, proved: true };
+    case "unsure":
+      return { train: verdict.trains.join(", ") || "a train", piece: null, proved: false };
+    default: {
+      const unhandled: never = verdict;
+      throw new Error(`unhandled train clearance ${String(unhandled)}`);
+    }
+  }
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -1727,6 +1768,7 @@ export class Editor implements IEditor, IEditedWorld {
     modelImport: null,
     studChecks: 0,
     engine: { layout: { state: "loading" } },
+    trainClearance: { state: "noTrains", trains: [], blocked: [], gap: null },
     connectorGaps: [],
     queuedPlacement: null,
     trains: [],
@@ -1960,6 +2002,15 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
+  private readonly clearance = new ClearanceEnvelopes({
+    kernel: () => this.layoutKernel.kernel,
+    rails: () => this.railYard.rails(),
+    trains: () => this.railYard.trains(),
+    solids: () => this.catalog.partSolids(),
+  });
+  private readonly clearanceVerdicts = new Map<number, ClearanceVerdict>();
+  private readonly clearancePose = new PosedPlaceable();
+  private reportedClearance = -1;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2460,6 +2511,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.measureSupport();
     this.pushUnsupported();
     this.reportClearance();
+    this.reportTrainClearance();
     this.trackWorld.refreshCrossings();
   }
 
@@ -2469,6 +2521,84 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
     }
     this.trackWorld.refreshCrossings();
+  }
+
+  private modelObstacleBoxes(placeable: Placeable, x: number, z: number, yPlates: number, rot: number): Float64Array {
+    const posed = this.clearancePose;
+    posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
+    const carried = this.trackWorld.carriedParts(placeable);
+    const boxes = new Float64Array((posed.count - carried.size) * SOLID_BOX_FLOATS);
+    let at = 0;
+    for (let i = 0; i < posed.count; i++) {
+      if (carried.has(i)) continue;
+      boxes.set(posed.boxes.subarray(i * SOLID_BOX_FLOATS, (i + 1) * SOLID_BOX_FLOATS), at);
+      at += SOLID_BOX_FLOATS;
+    }
+    return boxes;
+  }
+
+  private trainClearanceGap(): string | null {
+    const state = this.clearance.state();
+    switch (state.kind) {
+      case "noTrains":
+        return null;
+      case "noEngine":
+        return this.railYard.trains().length > 0
+          ? "the layout engine didn't load in this browser"
+          : null;
+      case "ready": {
+        const unmeasured = state.unmeasured[0];
+        if (unmeasured !== undefined) return `${unmeasured}'s running gear couldn't be measured`;
+        if (state.refusedPieces > 0) {
+          return `${state.refusedPieces} track ${state.refusedPieces === 1 ? "piece has" : "pieces have"} no exact centreline`;
+        }
+        return null;
+      }
+      default: {
+        const unhandled: never = state;
+        throw new Error(`unhandled envelope state ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private reportTrainClearance(): void {
+    const revision = this.clearance.revision();
+    const state = this.clearance.state();
+    const ready = state.kind === "ready";
+    const blocks = new Map<number, TrainBlock>();
+    const blocked: BlockedModelView[] = [];
+    const seen = new Set<number>();
+    if (ready) {
+      for (const model of this.placed.models()) {
+        const { x, z, yPlates, rot } = model.handle;
+        const key = `${revision}:${x}:${z}:${yPlates}:${rot}`;
+        seen.add(model.id);
+        let known = this.clearanceVerdicts.get(model.id);
+        if (known?.key !== key) {
+          const boxes = this.modelObstacleBoxes(model.placeable, x, z, yPlates, rot);
+          known = { key, verdict: this.clearance.check(boxes) };
+          this.clearanceVerdicts.set(model.id, known);
+        }
+        const block = trainBlockOf(known.verdict);
+        if (!block) continue;
+        blocks.set(model.id, block);
+        blocked.push({ model: model.placeable.label, train: block.train, proved: block.proved });
+      }
+    }
+    for (const id of [...this.clearanceVerdicts.keys()]) {
+      if (!seen.has(id)) this.clearanceVerdicts.delete(id);
+    }
+    this.reportedClearance = revision;
+    const gap = this.trainClearanceGap();
+    this.plans.setTrainClearance(blocks, gap);
+    this.update({
+      trainClearance: {
+        state: state.kind,
+        trains: state.kind === "ready" ? state.trains : [],
+        blocked,
+        gap,
+      },
+    });
   }
 
   private reportClearance(): void {
@@ -3415,6 +3545,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly frameWork = (startMs: number): void => {
+    if (this.clearance.revision() !== this.reportedClearance) this.reportTrainClearance();
     this.assistFrame(startMs);
     this.closureFrame(startMs);
     this.loopScanFrame(startMs);

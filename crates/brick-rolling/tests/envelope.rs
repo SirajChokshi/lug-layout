@@ -342,3 +342,81 @@ fn a_train_reaches_only_the_track_joined_to_where_it_stands() {
     let on_detached = plan_box(900.0, 1100.0, 4990.0, 5010.0, 0.0, 100.0);
     assert_eq!(envelope.check(&[on_detached], BUDGET), Verdict::Clear);
 }
+
+fn buffered_straight(pieces: u32) -> (Window, f64) {
+    let elements = (0..pieces)
+        .map(|k| {
+            let x0 = 320.0 * f64::from(k);
+            Element::line(Point::exact(x0, 0.0), Point::exact(x0 + 320.0, 0.0))
+        })
+        .collect();
+    let path = Path::new(elements);
+    let window = Window {
+        rear_end: path.end(),
+        path,
+        open_end: false,
+        rail: RailBand::level(24.0),
+        min_radius: f64::INFINITY,
+    };
+    (window, 320.0 * f64::from(pieces))
+}
+
+fn measured_bogie(lead: f64, trail: f64, axle_z: f64, pivot: f64) -> Bogie {
+    Bogie {
+        lead,
+        trail,
+        axle_z,
+        pivot: [pivot, 0.0],
+        rigid: Some(
+            Rigid::new(vec![LocalBox {
+                min: [-50.0, -4.0, -40.0],
+                max: [50.0, 20.0, 40.0],
+            }])
+            .unwrap(),
+        ),
+    }
+}
+
+fn measured_locomotive() -> Section {
+    Section::new(
+        Guide::Bogie(0),
+        Guide::Bogie(1),
+        vec![
+            measured_bogie(
+                230.000_014_494_598_5,
+                110.000_027_874_225_96,
+                -0.004_722,
+                180.000_020_069_443_3,
+            ),
+            measured_bogie(
+                -110.000_023_152_004_26,
+                -230.000_009_772_376_84,
+                -0.005_278,
+                -180.000_020_069_443_3,
+            ),
+        ],
+        Rigid::new(vec![LocalBox {
+            min: [-330.028_263_480_647, 8.0, -88.791_481_187_196_2],
+            max: [330.028_447_647_293_2, 120.0, 88.662_147_868_283_16],
+        }])
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn at_a_buffer_the_last_stretch_and_the_front_overhang_are_in_the_way_and_beyond_them_is_clear() {
+    let (window, end) = buffered_straight(4);
+    let section = measured_locomotive();
+    let beside = plan_box(end - 60.0, end - 20.0, 60.0, 120.0, 40.0, 80.0);
+    assert!(conflicts(check(&window, &section, beside)));
+    let overhang = plan_box(end + 10.0, end + 30.0, -20.0, 20.0, 40.0, 80.0);
+    assert!(conflicts(check(&window, &section, overhang)));
+    let mut budget = BUDGET;
+    let past = plan_box(end + 300.0, end + 320.0, -20.0, 20.0, 40.0, 80.0);
+    assert_eq!(
+        Sweep::new(&window, &section).check(&[past], &mut budget),
+        Outcome::Clear
+    );
+    assert!(BUDGET - budget < 100, "used {}", BUDGET - budget);
+}

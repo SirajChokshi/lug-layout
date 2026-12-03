@@ -24,6 +24,7 @@ pub struct Route {
     pub end: TrackPose,
     pub segments: Vec<Segment>,
     pub rail: RailBand,
+    pub frame: [f64; 2],
     pub owner: u32,
 }
 
@@ -135,8 +136,9 @@ impl Route {
         {
             return Err(RouteError::BadHeading);
         }
-        let start = zeta_point(&self.start.coefficients, STUD_LDU);
-        let end = zeta_point(&self.end.coefficients, STUD_LDU);
+        let offset = Point::exact(self.frame[0], self.frame[1]);
+        let start = zeta_point(&self.start.coefficients, STUD_LDU).plus(offset);
+        let end = zeta_point(&self.end.coefficients, STUD_LDU).plus(offset);
         let mut joints = vec![start];
         let mut at = start.mid();
         let mut heading = f64::from(self.start.heading) * core::f64::consts::PI / 8.0;
@@ -287,6 +289,7 @@ mod tests {
                 sweep: core::f64::consts::PI / 8.0,
             }],
             rail: RailBand::level(0.0),
+            frame: [0.0, 0.0],
             owner: 0,
         };
         let elements = route.elements().unwrap();
@@ -305,6 +308,7 @@ mod tests {
             end: pose([16, 0, 0, 0, 0, 0, 0, 0], 0),
             segments: vec![Segment::Straight { length: 300.0 }],
             rail: RailBand::level(0.0),
+            frame: [0.0, 0.0],
             owner: 0,
         };
         assert_eq!(route.elements(), Err(RouteError::JointsDisagree));
@@ -326,6 +330,7 @@ mod tests {
                 },
             ],
             rail: RailBand::level(0.0),
+            frame: [0.0, 0.0],
             owner: 0,
         };
         let elements = route.elements().unwrap();

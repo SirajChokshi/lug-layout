@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 5;
+export const LAYOUT_PROTOCOL = 7;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -27,6 +27,26 @@ const KIT_HEADINGS = 16;
 const ZETA_COEFFICIENTS = 8;
 const SUPPORT_QUERY_WORDS = 2 + ZETA_COEFFICIENTS;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
+const ENVELOPE_CLEAR = 0;
+const ENVELOPE_CONFLICT = 1;
+const ENVELOPE_UNSURE = 2;
+const UNKNOWN_GUIDEWAY = -50;
+const UNKNOWN_ENVELOPE = -51;
+const BAD_ENVELOPE_STAGING = -52;
+const BAD_SECTION = -53;
+const ROUTE_WORDS = 2 * (ZETA_COEFFICIENTS + 1) + 2;
+const ROUTE_FLOATS = 5;
+const SEGMENT_FLOATS = 3;
+const SEGMENT_ARC = 1;
+const SECTION_WORDS = 7;
+const GUIDE_FLOATS = 4;
+const BOGIE_FLOATS = 5;
+export const ENVELOPE_BOX_FLOATS = 6;
+export const ENVELOPE_QUAD_FLOATS = 8;
+const GUIDE_AXLE = 0;
+const GUIDE_BOGIE = 1;
+const WITNESS_WORDS = 3;
+const WITNESS_FLOATS = 3;
 
 type Call = (...args: number[]) => number;
 
@@ -62,6 +82,15 @@ export interface LayoutExports {
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
   readonly brr_layout_closure_drop: Call;
+  readonly brr_layout_out_floats: Call;
+  readonly brr_layout_guideway_new: Call;
+  readonly brr_layout_guideway_refused: Call;
+  readonly brr_layout_guideway_drop: Call;
+  readonly brr_layout_envelope_new: Call;
+  readonly brr_layout_envelope_size: Call;
+  readonly brr_layout_envelope_check: Call;
+  readonly brr_layout_envelope_outline: Call;
+  readonly brr_layout_envelope_drop: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -97,6 +126,15 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
   "brr_layout_closure_drop",
+  "brr_layout_out_floats",
+  "brr_layout_guideway_new",
+  "brr_layout_guideway_refused",
+  "brr_layout_guideway_drop",
+  "brr_layout_envelope_new",
+  "brr_layout_envelope_size",
+  "brr_layout_envelope_check",
+  "brr_layout_envelope_outline",
+  "brr_layout_envelope_drop",
 ];
 
 export interface LayoutPluginInfo {
@@ -178,6 +216,85 @@ export type KernelClosureStep =
       readonly heading: number;
       readonly coefficients: ReadonlyArray<number>;
     };
+
+export interface KernelTrackPose {
+  readonly coefficients: ArrayLike<number>;
+  readonly heading: number;
+}
+
+export type KernelSegment =
+  | { readonly kind: "straight"; readonly lengthLdu: number }
+  | { readonly kind: "arc"; readonly radiusLdu: number; readonly sweepRadians: number };
+
+export interface KernelRoute {
+  readonly start: KernelTrackPose;
+  readonly end: KernelTrackPose;
+  readonly segments: ReadonlyArray<KernelSegment>;
+  readonly railLowLdu: number;
+  readonly railHighLdu: number;
+  readonly slope: number;
+  readonly frameXLdu: number;
+  readonly frameZLdu: number;
+  readonly owner: number;
+}
+
+export interface KernelGuideway {
+  readonly routes: ReadonlyArray<KernelRoute>;
+  readonly successorStart: ArrayLike<number>;
+  readonly successors: ArrayLike<number>;
+}
+
+export type KernelGuide =
+  | { readonly kind: "axle"; readonly xLdu: number; readonly zLdu: number }
+  | { readonly kind: "bogie"; readonly bogie: number };
+
+export interface KernelBogie {
+  readonly leadLdu: number;
+  readonly trailLdu: number;
+  readonly axleZLdu: number;
+  readonly pivotXLdu: number;
+  readonly pivotZLdu: number;
+  readonly boxes: Float64Array;
+}
+
+export interface KernelTrainSection {
+  readonly front: KernelGuide;
+  readonly rear: KernelGuide;
+  readonly bogies: ReadonlyArray<KernelBogie>;
+  readonly body: Float64Array;
+  readonly starts: ReadonlyArray<number>;
+}
+
+export type KernelClearance =
+  | { readonly kind: "clear" }
+  | { readonly kind: "unsure" }
+  | {
+      readonly kind: "conflict";
+      readonly section: number;
+      readonly edge: number;
+      readonly run: number;
+      readonly s: number;
+      readonly xLdu: number;
+      readonly zLdu: number;
+    };
+
+const CLEAR: KernelClearance = { kind: "clear" };
+const UNSURE: KernelClearance = { kind: "unsure" };
+
+function boxCount(boxes: Float64Array): number {
+  if (boxes.length % ENVELOPE_BOX_FLOATS !== 0) {
+    throw new RangeError(`${boxes.length} floats are not whole boxes of ${ENVELOPE_BOX_FLOATS}`);
+  }
+  return boxes.length / ENVELOPE_BOX_FLOATS;
+}
+
+function guideWords(guide: KernelGuide): readonly [number, number] {
+  return guide.kind === "bogie" ? [GUIDE_BOGIE, guide.bogie] : [GUIDE_AXLE, 0];
+}
+
+function guideFloats(guide: KernelGuide): readonly [number, number] {
+  return guide.kind === "axle" ? [guide.xLdu, guide.zLdu] : [0, 0];
+}
 
 export interface KernelRegion {
   readonly min: readonly [number, number, number];
@@ -532,6 +649,151 @@ export class LayoutKernel {
     this.exports.brr_layout_closure_drop(handle);
   }
 
+  guidewayNew(guideway: KernelGuideway): { readonly handle: number; readonly refused: ReadonlyArray<number> } {
+    const { routes, successorStart, successors } = guideway;
+    let floatCount = 0;
+    for (const route of routes) floatCount += ROUTE_FLOATS + route.segments.length * SEGMENT_FLOATS;
+    const words = new Uint32Array(routes.length * ROUTE_WORDS + successorStart.length + successors.length);
+    const floats = this.floatsView(floatCount);
+    let w = 0;
+    let f = 0;
+    for (const route of routes) {
+      for (const pose of [route.start, route.end]) {
+        for (let k = 0; k < ZETA_COEFFICIENTS; k++) words[w++] = (pose.coefficients[k] ?? 0) >>> 0;
+        words[w++] = pose.heading;
+      }
+      words[w++] = route.owner;
+      words[w++] = route.segments.length;
+      floats[f++] = route.railLowLdu;
+      floats[f++] = route.railHighLdu;
+      floats[f++] = route.slope;
+      floats[f++] = route.frameXLdu;
+      floats[f++] = route.frameZLdu;
+      for (const segment of route.segments) {
+        if (segment.kind === "arc") {
+          floats[f++] = SEGMENT_ARC;
+          floats[f++] = segment.radiusLdu;
+          floats[f++] = segment.sweepRadians;
+        } else {
+          floats[f++] = 0;
+          floats[f++] = segment.lengthLdu;
+          floats[f++] = 0;
+        }
+      }
+    }
+    for (let k = 0; k < successorStart.length; k++) words[w++] = successorStart[k] ?? 0;
+    for (let k = 0; k < successors.length; k++) words[w++] = successors[k] ?? 0;
+    this.stageWords(words);
+    const handle = this.exports.brr_layout_guideway_new(routes.length, successors.length);
+    if (handle < 0) throw this.failure(handle);
+    const refusedCount = this.exports.brr_layout_guideway_refused(handle);
+    if (refusedCount < 0) throw this.failure(refusedCount);
+    const refused = Array.from(
+      new Uint32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, refusedCount),
+    );
+    return { handle, refused };
+  }
+
+  guidewayDrop(handle: number): void {
+    this.exports.brr_layout_guideway_drop(handle);
+  }
+
+  envelopeNew(guideway: number, trains: ReadonlyArray<KernelTrainSection>): number | "refused" {
+    const words: number[] = [];
+    let floatCount = 0;
+    for (const train of trains) {
+      floatCount += GUIDE_FLOATS + train.bogies.length * BOGIE_FLOATS + train.body.length;
+      for (const bogie of train.bogies) floatCount += bogie.boxes.length;
+    }
+    const floats = this.floatsView(floatCount);
+    let f = 0;
+    for (const train of trains) {
+      words.push(
+        ...guideWords(train.front),
+        ...guideWords(train.rear),
+        train.bogies.length,
+        boxCount(train.body),
+        train.starts.length,
+      );
+      for (const bogie of train.bogies) words.push(boxCount(bogie.boxes));
+      words.push(...train.starts);
+      for (const value of [...guideFloats(train.front), ...guideFloats(train.rear)]) {
+        floats[f++] = value;
+      }
+      for (const bogie of train.bogies) {
+        floats[f++] = bogie.leadLdu;
+        floats[f++] = bogie.trailLdu;
+        floats[f++] = bogie.axleZLdu;
+        floats[f++] = bogie.pivotXLdu;
+        floats[f++] = bogie.pivotZLdu;
+      }
+      floats.set(train.body, f);
+      f += train.body.length;
+      for (const bogie of train.bogies) {
+        floats.set(bogie.boxes, f);
+        f += bogie.boxes.length;
+      }
+    }
+    if (words.length < trains.length * SECTION_WORDS) throw new Error("envelope staging is short");
+    this.stageWords(Uint32Array.from(words));
+    const handle = this.exports.brr_layout_envelope_new(guideway, trains.length);
+    if (handle === BAD_SECTION) return "refused";
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  envelopeSize(handle: number): number {
+    const size = this.exports.brr_layout_envelope_size(handle);
+    if (size < 0) throw this.failure(size);
+    return size;
+  }
+
+  envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
+    const count = boxCount(boxes);
+    this.floatsView(boxes.length).set(boxes);
+    const verdict = this.exports.brr_layout_envelope_check(handle, count, budget);
+    switch (verdict) {
+      case ENVELOPE_CLEAR:
+        return CLEAR;
+      case ENVELOPE_UNSURE:
+        return UNSURE;
+      case ENVELOPE_CONFLICT: {
+        const memory = this.exports.memory.buffer;
+        const words = new Uint32Array(memory, this.exports.brr_layout_out() >>> 0, WITNESS_WORDS);
+        const floats = new Float64Array(
+          memory,
+          this.exports.brr_layout_out_floats() >>> 0,
+          WITNESS_FLOATS,
+        );
+        return {
+          kind: "conflict",
+          section: words[0] ?? 0,
+          edge: words[1] ?? 0,
+          run: words[2] ?? 0,
+          s: floats[0] ?? 0,
+          xLdu: floats[1] ?? 0,
+          zLdu: floats[2] ?? 0,
+        };
+      }
+      default:
+        throw this.failure(verdict);
+    }
+  }
+
+  envelopeOutline(handle: number, stepLdu: number): Float64Array {
+    const quads = this.exports.brr_layout_envelope_outline(handle, stepLdu);
+    if (quads < 0) throw this.failure(quads);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out_floats() >>> 0,
+      quads * ENVELOPE_QUAD_FLOATS,
+    ).slice();
+  }
+
+  envelopeDrop(handle: number): void {
+    this.exports.brr_layout_envelope_drop(handle);
+  }
+
   private floatsView(count: number): Float64Array {
     const at = this.exports.brr_layout_floats(count) >>> 0;
     return new Float64Array(this.exports.memory.buffer, at, count);
@@ -576,6 +838,12 @@ export class LayoutKernel {
         return new RangeError("the layout module refused a pose that isn't a quarter turn");
       case CELL_OUT_OF_RANGE:
         return new RangeError("the layout module refused an outline outside the int32 LDU world");
+      case UNKNOWN_GUIDEWAY:
+        return new Error("the layout module has no guideway with that handle");
+      case UNKNOWN_ENVELOPE:
+        return new Error("the layout module has no envelope with that handle");
+      case BAD_ENVELOPE_STAGING:
+        return new RangeError("the layout module could not read the staged guideway or envelope");
       default:
         return new Error(`the layout module answered ${status}`);
     }

@@ -49,6 +49,7 @@ struct Pair {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     sections: Vec<Section>,
+    origins: Vec<u32>,
     runs: Vec<Run>,
     pairs: Vec<Pair>,
     grid: BTreeMap<(i64, i64), Vec<u32>>,
@@ -72,12 +73,14 @@ fn hull_of(boxes: &[WorldBox]) -> Option<WorldBox> {
 impl Envelope {
     pub fn new(guideway: &dyn Guideway, trains: Vec<Train>) -> Envelope {
         let mut sections: Vec<Section> = Vec::new();
+        let mut origins: Vec<u32> = Vec::new();
         let mut starts: Vec<Vec<usize>> = Vec::new();
-        for train in trains {
+        for (index, train) in trains.into_iter().enumerate() {
             match sections.iter().position(|known| *known == train.section) {
-                Some(index) => starts[index].extend(train.starts),
+                Some(known) => starts[known].extend(train.starts),
                 None => {
                     sections.push(train.section);
+                    origins.push(index as u32);
                     starts.push(train.starts);
                 }
             }
@@ -118,6 +121,7 @@ impl Envelope {
         }
         Envelope {
             sections,
+            origins,
             runs,
             pairs,
             grid,
@@ -126,6 +130,10 @@ impl Envelope {
 
     pub fn is_empty(&self) -> bool {
         self.pairs.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.pairs.len()
     }
 
     pub fn sections(&self) -> &[Section] {
@@ -200,7 +208,7 @@ impl Envelope {
                     Outcome::Conflict { s } => {
                         let run_ref = &self.runs[run as usize];
                         return Verdict::Conflict(Witness {
-                            section,
+                            section: self.origins[section as usize],
                             run,
                             edge: run_ref.edge_at(s),
                             s,

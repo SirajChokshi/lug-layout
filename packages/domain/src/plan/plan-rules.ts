@@ -57,6 +57,7 @@ export type PlanRuleId =
   | "crossesRegion"
   | "unsupported"
   | "clearance"
+  | "trainClearance"
   | "seam"
   | "reach"
   | "overlap"
@@ -87,6 +88,12 @@ export interface PlateClearance {
   readonly hasPlates: number;
 }
 
+export interface TrainBlock {
+  readonly train: string;
+  readonly piece: string | null;
+  readonly proved: boolean;
+}
+
 export interface PlanPlacement {
   readonly key: PlacementKey;
   readonly ref: string;
@@ -95,6 +102,7 @@ export interface PlanPlacement {
   readonly unsupported?: boolean;
   readonly carriedTrackUnsupported?: boolean;
   readonly lowClearance?: PlateClearance;
+  readonly trainBlock?: TrainBlock | null;
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
@@ -876,6 +884,7 @@ export function placementIssueCount(
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
   let count = rows.unsupported[row] === HELD ? 0 : 1;
   if ((rows.clearanceNeed[row] ?? 0) > 0) count++;
+  if (rows.trainBlock[row]) count++;
   if (!(minX >= room.minX && maxX <= room.maxX && minZ >= room.minZ && maxZ <= room.maxZ)) count++;
   const obstacles = ctx.obstacleEdges;
   for (let i = 0; i < obstacles.length; i += RECT_STRIDE) {
@@ -1352,6 +1361,7 @@ export function placementIssues(
       ),
     );
   }
+  if (placement.trainBlock) out.push(trainBlockIssue(key, label, placement.trainBlock));
   if (!rectContains(room, placement.box)) {
     out.push(issue("crossesRegion", [key], `${label} crosses the edge of plan "${region.name}".`));
   }
@@ -1455,6 +1465,32 @@ export function placementIssues(
       ),
     );
   }
+}
+
+function trainBlockIssue(key: PlacementKey, label: string, block: TrainBlock): PlanIssue {
+  if (!block.proved) {
+    return {
+      ...issue(
+        "trainClearance",
+        [key],
+        `${label} couldn't be proved clear of where ${block.train} runs: a part only touches the space the train sweeps.`,
+      ),
+      severity: "warning",
+    };
+  }
+  const where = block.piece === null ? "" : ` on ${block.piece}`;
+  return issue(
+    "trainClearance",
+    [key],
+    `${label} is in the way of ${block.train}: the train sweeps into it as it runs past${where}.`,
+  );
+}
+
+export function trainClearanceGapIssue(reason: string): PlanIssue {
+  return {
+    ...issue("trainClearance", [], `Trains weren't checked against the models: ${reason}`),
+    severity: "warning",
+  };
 }
 
 export function bomMappingIssueCount(rebrickable: number, brickLink: number): number {

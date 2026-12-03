@@ -1,0 +1,360 @@
+use brick_rolling::{
+    Bogie, Envelope, Guide, Guideway, LocalBox, RailBand, Real, Rigid, Section, Train, Verdict,
+    WorldBox,
+};
+use brick_track::laid::ZETA_COEFFICIENTS;
+use brick_track::{LaidTrack, Route, Segment, TrackPose};
+
+use crate::state::State;
+
+pub const ENVELOPE_CLEAR: i32 = 0;
+pub const ENVELOPE_CONFLICT: i32 = 1;
+pub const ENVELOPE_UNSURE: i32 = 2;
+pub const UNKNOWN_GUIDEWAY: i32 = -50;
+pub const UNKNOWN_ENVELOPE: i32 = -51;
+pub const BAD_ENVELOPE_STAGING: i32 = -52;
+pub const BAD_SECTION: i32 = -53;
+
+const ROUTE_WORDS: usize = 2 * (ZETA_COEFFICIENTS + 1) + 2;
+const ROUTE_FLOATS: usize = 5;
+const SEGMENT_FLOATS: usize = 3;
+const SEGMENT_ARC: f64 = 1.0;
+const SECTION_WORDS: usize = 7;
+const GUIDE_FLOATS: usize = 4;
+const BOGIE_FLOATS: usize = 5;
+const BOX_FLOATS: usize = 6;
+const GUIDE_BOGIE: u32 = 1;
+const QUAD_FLOATS: usize = 8;
+
+#[derive(Default)]
+pub struct Envelopes {
+    guideways: Vec<Option<LaidTrack>>,
+    envelopes: Vec<Option<Envelope>>,
+    pub(crate) out_floats: Vec<f64>,
+}
+
+fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
+    match slots.iter().position(Option::is_none) {
+        Some(free) => {
+            slots[free] = Some(value);
+            free as i32
+        }
+        None => {
+            slots.push(Some(value));
+            (slots.len() - 1) as i32
+        }
+    }
+}
+
+struct Reader<'a, T> {
+    items: &'a [T],
+    at: usize,
+}
+
+impl<'a, T: Copy> Reader<'a, T> {
+    fn new(items: &'a [T]) -> Self {
+        Reader { items, at: 0 }
+    }
+
+    fn take(&mut self, count: usize) -> Option<&'a [T]> {
+        let taken = self.items.get(self.at..self.at.checked_add(count)?)?;
+        self.at += count;
+        Some(taken)
+    }
+}
+
+fn pose(words: &[u32]) -> Option<TrackPose> {
+    let mut coefficients = [0i64; ZETA_COEFFICIENTS];
+    for (k, word) in words.get(..ZETA_COEFFICIENTS)?.iter().enumerate() {
+        coefficients[k] = i64::from(*word as i32);
+    }
+    Some(TrackPose {
+        coefficients,
+        heading: u8::try_from(*words.get(ZETA_COEFFICIENTS)?).ok()?,
+    })
+}
+
+fn rail(floats: &[f64]) -> Option<RailBand> {
+    let [low, high, slope] = <[f64; 3]>::try_from(floats.get(..3)?).ok()?;
+    if !(low.is_finite() && high.is_finite() && slope.is_finite()) || low > high || slope < 0.0 {
+        return None;
+    }
+    Some(RailBand {
+        low: Real::exact(low),
+        high: Real::exact(high),
+        slope,
+    })
+}
+
+fn routes_of(
+    count: usize,
+    words: &mut Reader<'_, u32>,
+    floats: &mut Reader<'_, f64>,
+) -> Option<Vec<Route>> {
+    let mut routes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let record = words.take(ROUTE_WORDS)?;
+        let start = pose(&record[..=ZETA_COEFFICIENTS])?;
+        let end = pose(&record[ZETA_COEFFICIENTS + 1..2 * (ZETA_COEFFICIENTS + 1)])?;
+        let owner = record[2 * (ZETA_COEFFICIENTS + 1)];
+        let segments = record[2 * (ZETA_COEFFICIENTS + 1) + 1] as usize;
+        let record_floats = floats.take(ROUTE_FLOATS)?;
+        let band = rail(record_floats)?;
+        let frame = [record_floats[3], record_floats[4]];
+        if !(frame[0].is_finite() && frame[1].is_finite()) {
+            return None;
+        }
+        let mut shapes = Vec::with_capacity(segments);
+        for _ in 0..segments {
+            let segment = floats.take(SEGMENT_FLOATS)?;
+            shapes.push(if segment[0] == SEGMENT_ARC {
+                Segment::Arc {
+                    radius: segment[1],
+                    sweep: segment[2],
+                }
+            } else {
+                Segment::Straight { length: segment[1] }
+            });
+        }
+        routes.push(Route {
+            start,
+            end,
+            segments: shapes,
+            rail: band,
+            frame,
+            owner,
+        });
+    }
+    Some(routes)
+}
+
+fn boxes_of(count: usize, floats: &mut Reader<'_, f64>) -> Option<Vec<LocalBox>> {
+    let mut boxes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let b = floats.take(BOX_FLOATS)?;
+        boxes.push(LocalBox {
+            min: [b[0], b[1], b[2]],
+            max: [b[3], b[4], b[5]],
+        });
+    }
+    Some(boxes)
+}
+
+fn guide(kind: u32, bogie: u32, x: f64, z: f64) -> Guide {
+    if kind == GUIDE_BOGIE {
+        Guide::Bogie(bogie as usize)
+    } else {
+        Guide::Axle { x, z }
+    }
+}
+
+enum Staged {
+    Train(Train),
+    Bad,
+    Refused,
+}
+
+fn train_of(words: &mut Reader<'_, u32>, floats: &mut Reader<'_, f64>) -> Staged {
+    let Some(header) = words.take(SECTION_WORDS) else {
+        return Staged::Bad;
+    };
+    let [front_kind, front_bogie, rear_kind, rear_bogie, bogies, body_boxes, starts] =
+        <[u32; SECTION_WORDS]>::try_from(header).unwrap_or([0; SECTION_WORDS]);
+    let (Some(bogie_boxes), Some(guides)) =
+        (words.take(bogies as usize), floats.take(GUIDE_FLOATS))
+    else {
+        return Staged::Bad;
+    };
+    let mut gear = Vec::with_capacity(bogies as usize);
+    for _ in 0..bogies {
+        let Some(b) = floats.take(BOGIE_FLOATS) else {
+            return Staged::Bad;
+        };
+        gear.push(Bogie {
+            lead: b[0],
+            trail: b[1],
+            axle_z: b[2],
+            pivot: [b[3], b[4]],
+            rigid: None,
+        });
+    }
+    let Some(body) = boxes_of(body_boxes as usize, floats) else {
+        return Staged::Bad;
+    };
+    for (bogie, &count) in gear.iter_mut().zip(bogie_boxes) {
+        let Some(boxes) = boxes_of(count as usize, floats) else {
+            return Staged::Bad;
+        };
+        if !boxes.is_empty() {
+            match Rigid::new(boxes) {
+                Ok(rigid) => bogie.rigid = Some(rigid),
+                Err(_) => return Staged::Refused,
+            }
+        }
+    }
+    let Some(start_edges) = words.take(starts as usize) else {
+        return Staged::Bad;
+    };
+    let body = match Rigid::new(body) {
+        Ok(body) => body,
+        Err(_) => return Staged::Refused,
+    };
+    let section = Section::new(
+        guide(front_kind, front_bogie, guides[0], guides[1]),
+        guide(rear_kind, rear_bogie, guides[2], guides[3]),
+        gear,
+        body,
+    );
+    match section {
+        Ok(section) => Staged::Train(Train {
+            section,
+            starts: start_edges.iter().map(|&edge| edge as usize).collect(),
+        }),
+        Err(_) => Staged::Refused,
+    }
+}
+
+impl State {
+    pub fn guideway_new(&mut self, routes: usize, successors: usize) -> i32 {
+        let mut words = Reader::new(&self.words);
+        let mut floats = Reader::new(&self.floats);
+        let Some(parsed) = routes_of(routes, &mut words, &mut floats) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let Some(start) = words.take(2 * routes + 1) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let start = start.to_vec();
+        let Some(list) = words.take(successors) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let track = LaidTrack::new(&parsed, start, list.to_vec());
+        slot(&mut self.envelopes.guideways, track)
+    }
+
+    pub fn guideway_refused(&mut self, handle: u32) -> i32 {
+        let Some(track) = self
+            .envelopes
+            .guideways
+            .get(handle as usize)
+            .and_then(Option::as_ref)
+        else {
+            return UNKNOWN_GUIDEWAY;
+        };
+        self.out.clear();
+        self.out
+            .extend(track.refused().iter().map(|&(route, _)| route));
+        track.refused().len() as i32
+    }
+
+    pub fn guideway_drop(&mut self, handle: u32) {
+        if let Some(entry) = self.envelopes.guideways.get_mut(handle as usize) {
+            *entry = None;
+        }
+    }
+
+    pub fn envelope_new(&mut self, guideway: u32, trains: usize) -> i32 {
+        let Some(track) = self
+            .envelopes
+            .guideways
+            .get(guideway as usize)
+            .and_then(Option::as_ref)
+        else {
+            return UNKNOWN_GUIDEWAY;
+        };
+        let mut words = Reader::new(&self.words);
+        let mut floats = Reader::new(&self.floats);
+        let mut parsed = Vec::with_capacity(trains);
+        let edges = track.edges().len();
+        for _ in 0..trains {
+            match train_of(&mut words, &mut floats) {
+                Staged::Train(train) => {
+                    if train.starts.iter().any(|&edge| edge >= edges) {
+                        return BAD_ENVELOPE_STAGING;
+                    }
+                    parsed.push(train);
+                }
+                Staged::Bad => return BAD_ENVELOPE_STAGING,
+                Staged::Refused => return BAD_SECTION,
+            }
+        }
+        let envelope = Envelope::new(track, parsed);
+        slot(&mut self.envelopes.envelopes, envelope)
+    }
+
+    pub fn envelope_drop(&mut self, handle: u32) {
+        if let Some(entry) = self.envelopes.envelopes.get_mut(handle as usize) {
+            *entry = None;
+        }
+    }
+
+    pub fn envelope_size(&self, handle: u32) -> i32 {
+        self.envelopes
+            .envelopes
+            .get(handle as usize)
+            .and_then(Option::as_ref)
+            .map_or(UNKNOWN_ENVELOPE, |envelope| {
+                i32::try_from(envelope.len()).unwrap_or(i32::MAX)
+            })
+    }
+
+    pub fn envelope_check(&mut self, handle: u32, boxes: usize, budget: u32) -> i32 {
+        let Some(staged) = self.floats.get(..boxes * BOX_FLOATS) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let obstacles: Vec<WorldBox> = staged
+            .as_chunks::<BOX_FLOATS>()
+            .0
+            .iter()
+            .map(|b| WorldBox {
+                min: [b[0], b[1], b[2]],
+                max: [b[3], b[4], b[5]],
+            })
+            .collect();
+        let Some(envelope) = self
+            .envelopes
+            .envelopes
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_ENVELOPE;
+        };
+        self.out.clear();
+        self.envelopes.out_floats.clear();
+        match envelope.check(&obstacles, budget) {
+            Verdict::Clear => ENVELOPE_CLEAR,
+            Verdict::Unsure => ENVELOPE_UNSURE,
+            Verdict::Conflict(witness) => {
+                let run = &envelope.runs()[witness.run as usize];
+                let [x, z] = run.window.path.fast_point(witness.s);
+                self.out
+                    .extend_from_slice(&[witness.section, witness.edge, witness.run]);
+                self.envelopes
+                    .out_floats
+                    .extend_from_slice(&[witness.s, x, z]);
+                ENVELOPE_CONFLICT
+            }
+        }
+    }
+
+    pub fn envelope_outline(&mut self, handle: u32, step: f64) -> i32 {
+        let Some(envelope) = self
+            .envelopes
+            .envelopes
+            .get(handle as usize)
+            .and_then(Option::as_ref)
+        else {
+            return UNKNOWN_ENVELOPE;
+        };
+        if !(step.is_finite() && step > 0.0) {
+            return BAD_ENVELOPE_STAGING;
+        }
+        self.envelopes.out_floats.clear();
+        envelope.outlines(step, &mut self.envelopes.out_floats);
+        (self.envelopes.out_floats.len() / QUAD_FLOATS) as i32
+    }
+
+    pub fn out_floats(&mut self) -> usize {
+        self.envelopes.out_floats.as_mut_ptr() as usize
+    }
+}

@@ -291,6 +291,7 @@ export {
   type CarriedTrack,
   type ConnectionCheck,
   type PlateClearance,
+  type TrainBlock,
   type PlanRegionContext,
   type PlanRuleId,
   type TableTop,
@@ -549,9 +550,19 @@ export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export {
+  ENVELOPE_BOX_FLOATS,
+  ENVELOPE_QUAD_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  type KernelBogie,
+  type KernelClearance,
+  type KernelGuide,
+  type KernelGuideway,
+  type KernelRoute,
+  type KernelSegment,
+  type KernelTrackPose,
+  type KernelTrainSection,
   type LayoutExportName,
   type LayoutExports,
   type KernelCompletion,

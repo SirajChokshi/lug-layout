@@ -1,0 +1,304 @@
+import {
+  ENVELOPE_BOX_FLOATS,
+  SOLID_BOX_FLOATS,
+  SOLID_MATRIX_FLOATS,
+  posedBoxBounds,
+  type GuideGeometry,
+  type KernelBogie,
+  type KernelClearance,
+  type KernelGuide,
+  type KernelGuideway,
+  type KernelRoute,
+  type KernelTrainSection,
+  type LayoutKernel,
+} from "@brr/domain";
+import { HALF_TURN_16, PLATE_LDU, normalizeHeading16, type Pose16 } from "@brr/math";
+import type { PieceKind } from "@brr/schema/bundle";
+import type { IPartSolids } from "../catalog/part-solids.ts";
+import type { PlayModel } from "../play/play-models.ts";
+import type { ConsistVehicle, RigidBodyInstances } from "../sim/consist.ts";
+import type { RailTrack } from "./rail-track.ts";
+import type { RailTrain } from "./rail-yard.ts";
+
+const MIN_Y = 1;
+const MAX_Y = 4;
+export const CLEARANCE_BUDGET = 20_000;
+
+export interface ClearanceSources {
+  kernel(): LayoutKernel | null;
+  rails(): RailTrack | null;
+  trains(): ReadonlyArray<RailTrain>;
+  solids(): IPartSolids;
+}
+
+export type EnvelopeState =
+  | { readonly kind: "noEngine" }
+  | { readonly kind: "noTrains" }
+  | {
+      readonly kind: "ready";
+      readonly trains: ReadonlyArray<string>;
+      readonly unmeasured: ReadonlyArray<string>;
+      readonly refusedPieces: number;
+    };
+
+export type TrainClearance =
+  | { readonly kind: "clear" }
+  | { readonly kind: "unsure"; readonly trains: ReadonlyArray<string> }
+  | {
+      readonly kind: "blocks";
+      readonly train: string;
+      readonly piece: number;
+      readonly where: string | null;
+      readonly xLdu: number;
+      readonly zLdu: number;
+    };
+
+const CLEAR: TrainClearance = { kind: "clear" };
+const NO_ENGINE: EnvelopeState = { kind: "noEngine" };
+const NO_TRAINS: EnvelopeState = { kind: "noTrains" };
+
+const PIECE_PHRASE: Readonly<Record<PieceKind, string>> = {
+  straight: "a straight",
+  curve: "a curve",
+  switch: "a switch",
+  crossing: "a crossing",
+};
+
+function coefficientsOf(pose: Pose16): number[] {
+  return pose.position.map((coefficient) => Number(coefficient));
+}
+
+export function guidewayOf(rails: RailTrack): KernelGuideway {
+  const { graph, play } = rails;
+  const { layout, pieces, railTopY } = play;
+  const routes: KernelRoute[] = [];
+  for (let edge = 0; edge < graph.edgeCount; edge += 2) {
+    const placement = graph.edgePlacement[edge] ?? 0;
+    const piece = pieces[layout.piece(placement)];
+    const route = piece?.routes[graph.edgeRoute[edge] ?? 0];
+    if (!route) throw new Error(`track edge ${edge} has no catalog route`);
+    const start = layout.connectorPose(placement, route.from);
+    const end = layout.connectorPose(placement, route.to);
+    const frame = layout.frame(placement);
+    const fromTop = railTopY + layout.endYPlates(placement, route.from) * PLATE_LDU;
+    const toTop = railTopY + layout.endYPlates(placement, route.to) * PLATE_LDU;
+    routes.push({
+      start: {
+        coefficients: coefficientsOf(start),
+        heading: normalizeHeading16(start.heading + HALF_TURN_16),
+      },
+      end: { coefficients: coefficientsOf(end), heading: end.heading },
+      segments: route.segments,
+      railLowLdu: Math.min(fromTop, toTop),
+      railHighLdu: Math.max(fromTop, toTop),
+      slope: fromTop === toTop ? 0 : Math.abs(toTop - fromTop) / route.lengthLdu,
+      frameXLdu: frame.xLdu,
+      frameZLdu: frame.zLdu,
+      owner: placement,
+    });
+  }
+  return { routes, successorStart: graph.successorStart, successors: graph.successors };
+}
+
+function rigidBoxes(
+  rigid: RigidBodyInstances,
+  model: PlayModel,
+  solids: IPartSolids,
+  railTopY: number,
+): Float64Array {
+  const out = new Float64Array(rigid.instances.length * ENVELOPE_BOX_FLOATS);
+  for (let k = 0; k < rigid.instances.length; k++) {
+    const part = model.model.partIndex[rigid.instances[k] ?? 0] ?? 0;
+    const at = k * SOLID_BOX_FLOATS;
+    posedBoxBounds(rigid.transforms, k * SOLID_MATRIX_FLOATS, solids.box(part), 0, out, at);
+    out[at + MIN_Y] = (out[at + MIN_Y] ?? 0) - railTopY;
+    out[at + MAX_Y] = (out[at + MAX_Y] ?? 0) - railTopY;
+  }
+  return out;
+}
+
+export function sectionOf(
+  vehicle: ConsistVehicle,
+  model: PlayModel,
+  solids: IPartSolids,
+  start: number,
+): KernelTrainSection | null {
+  const geometry = vehicle.spec.geometry;
+  if (!geometry) return null;
+  const bogies: KernelBogie[] = [];
+  const guide = (gear: GuideGeometry, rigid: RigidBodyInstances | null): KernelGuide => {
+    if (!gear.pivots) return { kind: "axle", xLdu: gear.pivotXLdu, zLdu: gear.pivotZLdu };
+    bogies.push({
+      leadLdu: gear.leadAxleXLdu,
+      trailLdu: gear.trailAxleXLdu,
+      axleZLdu: gear.axleZLdu,
+      pivotXLdu: gear.pivotXLdu,
+      pivotZLdu: gear.pivotZLdu,
+      boxes: rigid ? rigidBoxes(rigid, model, solids, vehicle.railTopY) : new Float64Array(0),
+    });
+    return { kind: "bogie", bogie: bogies.length - 1 };
+  };
+  const front = guide(geometry.front, vehicle.frontBogie);
+  const rear = guide(geometry.rear, vehicle.rearBogie);
+  return {
+    front,
+    rear,
+    bogies,
+    body: rigidBoxes(vehicle.body, model, solids, vehicle.railTopY),
+    starts: [start],
+  };
+}
+
+function sameTrains(a: ReadonlyArray<RailTrain>, b: ReadonlyArray<RailTrain>): boolean {
+  if (a.length !== b.length) return false;
+  for (let t = 0; t < a.length; t++) {
+    const left = a[t];
+    const right = b[t];
+    if (!left || !right) return false;
+    if (left.handle !== right.handle || left.head.edge !== right.head.edge) return false;
+    if (left.consist !== right.consist) return false;
+  }
+  return true;
+}
+
+interface Built {
+  readonly kernel: LayoutKernel;
+  readonly rails: RailTrack;
+  readonly trains: ReadonlyArray<RailTrain>;
+  readonly guideway: number;
+  readonly envelope: number | null;
+  readonly labels: ReadonlyArray<string>;
+  readonly state: EnvelopeState;
+}
+
+export class ClearanceEnvelopes {
+  private built: Built | null = null;
+  private version = 0;
+
+  constructor(private readonly sources: ClearanceSources) {}
+
+  revision(): number {
+    this.current();
+    return this.version;
+  }
+
+  state(): EnvelopeState {
+    const kernel = this.sources.kernel();
+    if (!kernel) return NO_ENGINE;
+    return this.current()?.state ?? NO_TRAINS;
+  }
+
+  check(boxes: Float64Array): TrainClearance {
+    const built = this.current();
+    if (!built || built.envelope === null || boxes.length === 0) return CLEAR;
+    return this.explain(built, built.kernel.envelopeCheck(built.envelope, boxes, CLEARANCE_BUDGET));
+  }
+
+  outline(stepLdu: number): Float64Array {
+    const built = this.current();
+    if (!built || built.envelope === null) return new Float64Array(0);
+    return built.kernel.envelopeOutline(built.envelope, stepLdu);
+  }
+
+  dispose(): void {
+    this.release();
+  }
+
+  private explain(built: Built, verdict: KernelClearance): TrainClearance {
+    switch (verdict.kind) {
+      case "clear":
+        return CLEAR;
+      case "unsure":
+        return { kind: "unsure", trains: built.state.kind === "ready" ? built.state.trains : [] };
+      case "conflict": {
+        const { graph, play } = built.rails;
+        const piece = graph.edgePlacement[verdict.edge] ?? -1;
+        const kind = piece < 0 ? undefined : play.pieces[play.layout.piece(piece)]?.kind;
+        return {
+          kind: "blocks",
+          train: built.labels[verdict.section] ?? "a train",
+          piece,
+          where: kind ? PIECE_PHRASE[kind] : null,
+          xLdu: verdict.xLdu,
+          zLdu: verdict.zLdu,
+        };
+      }
+      default: {
+        const unhandled: never = verdict;
+        throw new Error(`unhandled clearance ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private release(): void {
+    const built = this.built;
+    if (!built) return;
+    if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
+    built.kernel.guidewayDrop(built.guideway);
+    this.built = null;
+  }
+
+  private current(): Built | null {
+    const kernel = this.sources.kernel();
+    const rails = this.sources.rails();
+    const trains = this.sources.trains();
+    if (!kernel || !rails || trains.length === 0) {
+      if (this.built) {
+        this.release();
+        this.version++;
+      }
+      return null;
+    }
+    const built = this.built;
+    if (built && built.kernel === kernel && built.rails === rails && sameTrains(built.trains, trains)) {
+      return built;
+    }
+    this.release();
+    this.version++;
+    this.built = this.build(kernel, rails, trains);
+    return this.built;
+  }
+
+  private build(
+    kernel: LayoutKernel,
+    rails: RailTrack,
+    trains: ReadonlyArray<RailTrain>,
+  ): Built {
+    const { handle: guideway, refused } = kernel.guidewayNew(guidewayOf(rails));
+    const solids = this.sources.solids();
+    const sections: KernelTrainSection[] = [];
+    const labels: string[] = [];
+    const named: string[] = [];
+    const unmeasured: string[] = [];
+    for (const train of trains) {
+      const label = train.members.map((member) => member.model.label).join(" + ");
+      named.push(label);
+      const { vehicles, vehicleModels } = train.consist;
+      vehicles.forEach((vehicle, v) => {
+        const model = vehicleModels[v];
+        const section = model ? sectionOf(vehicle, model, solids, train.head.edge) : null;
+        if (!section) {
+          unmeasured.push(label);
+          return;
+        }
+        sections.push(section);
+        labels.push(label);
+      });
+    }
+    const made = sections.length > 0 ? kernel.envelopeNew(guideway, sections) : null;
+    const envelope = typeof made === "number" ? made : null;
+    if (made === "refused") unmeasured.push(...named);
+    const refusedPieces = new Set(
+      refused.map((route) => rails.graph.edgePlacement[route * 2] ?? -1),
+    ).size;
+    return {
+      kernel,
+      rails,
+      trains: [...trains],
+      guideway,
+      envelope,
+      labels,
+      state: { kind: "ready", trains: named, unmeasured, refusedPieces },
+    };
+  }
+}
