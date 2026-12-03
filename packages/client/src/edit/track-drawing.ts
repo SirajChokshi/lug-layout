@@ -981,6 +981,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly ownerBox = new Float64Array(PIECE_BOX_FLOATS);
   private readonly headingOutlines = new Map<number, HeadingOutline>();
   private readonly joinedOwners: number[] = [];
+  private readonly coveringFlatTops: number[] = [];
   private readonly carriedJoinOwners: number[] = [];
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private ends: Pose16[] = [];
@@ -2102,19 +2103,50 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (!support || rise === 0) return NO_OWNERS;
     const holders = new Set<number>();
     const ends = part.def.connectors.length;
+    const { catalogIndex } = part;
+    const { partFrame } = part.piece;
     for (let c = 0; c < ends; c++) {
       const plates = c === RAMP_HIGH_END ? yPlates + rise : yPlates;
-      const pose = this.connectorPose(part.catalogIndex, placement, c);
+      const pose = this.connectorPose(catalogIndex, placement, c);
       const studs = zeta16ToStuds(pose.position);
       const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
-      const row = support.endRowCells(part.catalogIndex, part.piece.partFrame, placement, end);
-      const { seats } = this.bands.laying(plates, plates);
-      for (let i = 0; i < row.length; i += 2) {
-        const owner = seatOwner(seats, cellKey(row[i] ?? 0, row[i + 1] ?? 0));
-        if (owner !== NO_SEAT_OWNER) holders.add(owner);
-      }
+      this.rampEndRowHeld(
+        this.bands.laying(plates, plates),
+        support.endRowCells(catalogIndex, partFrame, placement, end),
+        support.endRowPoints(catalogIndex, partFrame, placement, end),
+        holders,
+      );
     }
     return holders;
+  }
+
+  private rampEndRowHeld(
+    { seats, field }: LayingBand,
+    row: ArrayLike<number>,
+    points: ArrayLike<number>,
+    holders: Set<number> | null,
+  ): boolean {
+    let held = false;
+    for (let i = 0; i < row.length; i += 2) {
+      const key = cellKey(row[i] ?? 0, row[i + 1] ?? 0);
+      if (!seats.has(key)) continue;
+      if (holders === null) return true;
+      held = true;
+      const owner = seatOwner(seats, key);
+      if (owner !== NO_SEAT_OWNER) holders.add(owner);
+    }
+    const covering = this.coveringFlatTops;
+    for (let i = 0; i < points.length; i += 2) {
+      field.flatTops.coveringIds(points[i] ?? 0, points[i + 1] ?? 0, covering);
+      if (covering.length === 0) continue;
+      if (holders === null) return true;
+      held = true;
+      for (let k = 0; k < covering.length; k++) {
+        const owner = field.flatTopOwner(covering[k] ?? NO_OBSTACLE);
+        if (owner !== NO_OBSTACLE) holders.add(owner);
+      }
+    }
+    return held;
   }
 
   private joinedAt(
@@ -4006,17 +4038,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   rampEndSeated(rest: RampEndRest): boolean {
-    const { seats, field } = this.bands.laying(rest.yPlates, rest.yPlates);
-    return rest.rows.every((row, k) => {
-      for (let i = 0; i < row.length; i += 2) {
-        if (seats.has(cellKey(row[i] ?? 0, row[i + 1] ?? 0))) return true;
-      }
-      const points = rest.points[k] ?? NO_REST_POINTS;
-      for (let i = 0; i < points.length; i += 2) {
-        if (field.flatTops.covers(points[i] ?? 0, points[i + 1] ?? 0)) return true;
-      }
-      return false;
-    });
+    const band = this.bands.laying(rest.yPlates, rest.yPlates);
+    return rest.rows.every((row, k) =>
+      this.rampEndRowHeld(band, row, rest.points[k] ?? NO_REST_POINTS, null),
+    );
   }
 
   raisedCount(): number {

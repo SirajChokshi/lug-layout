@@ -15815,6 +15815,94 @@ it("holds a raised curve on a user's own tile-topped pier exactly as on a genera
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
+async function myTiledPierUnderSecondRampDown(
+  editor: IEditor,
+  backend: AimedBackend,
+  endPlates: number,
+) {
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(CURVE_PLATES + 1);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-32 * STUD, 0]);
+  editor.extendTrack("left", 0);
+  await piersPlaced(editor);
+  editor.setTrackRampPlates(1);
+  editor.raiseTrack(-1);
+  editor.extendTrack("left", 0);
+  await piersPlaced(editor);
+  const before = new Set(flatPiers(editor).map((pier) => `${pier.x},${pier.z}`));
+  editor.raiseTrack(-1);
+  editor.extendTrack("left", 0);
+  await piersPlaced(editor);
+  const generated = flatPiers(editor).find(
+    (pier) =>
+      !before.has(`${pier.x},${pier.z}`) &&
+      catalogLabel(editor, pier.ref) === `track-pier-2x2-${endPlates}-plates-flat.ldr`,
+  );
+  editor.undo(0);
+  await editor.importModelFile({
+    name: "my-tiled-pier.ldr",
+    bytes: new TextEncoder().encode(MY_FLAT_PIER),
+  });
+  const mine = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("precise");
+  await chosen(editor, mine);
+  const placed = placerNow(editor, backend)(mine, generated?.x ?? 0, generated?.z ?? 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.extendTrack("left", 0);
+  await piersPlaced(editor);
+  const track = editor.snapshot().track;
+  return {
+    generated: generated !== undefined,
+    placed,
+    lastCommit: track?.lastCommit ?? null,
+    lastBlock: track?.lastBlock ?? null,
+    laid: laidHeights(editor),
+    generatedThereAgain: flatPiers(editor).some(
+      (pier) => pier.x === generated?.x && pier.z === generated.z,
+    ),
+    unsupported: track?.unsupported,
+  };
+}
+
+it("lays a downhill curved ramp whose high end rests on a user's own tile-topped pier, seated on its flat top with no pier built there, and still refuses the ramp when that 4-plate pier stands under its 3-plate low end", async () => {
+  const onHighEnd = await raisedEditor([]);
+  const resting = await myTiledPierUnderSecondRampDown(onHighEnd.editor, onHighEnd.backend, 4);
+  const underLowEnd = await raisedEditor([]);
+  const runningInto = await myTiledPierUnderSecondRampDown(
+    underLowEnd.editor,
+    underLowEnd.backend,
+    3,
+  );
+
+  expect(resting).toEqual({
+    generated: true,
+    placed: expect.objectContaining({ refusedClicks: 0 }),
+    lastCommit: "laid",
+    lastBlock: null,
+    laid: [
+      [CURVE_PLATES + 1, 0],
+      [CURVE_PLATES + 1, 0],
+      [CURVE_PLATES, 1],
+      [CURVE_PLATES - 1, 1],
+    ],
+    generatedThereAgain: false,
+    unsupported: 0,
+  });
+  expect(runningInto).toEqual({
+    generated: true,
+    placed: expect.objectContaining({ refusedClicks: 0 }),
+    lastCommit: null,
+    lastBlock: { kind: "model", label: "my-tiled-pier.ldr", unseated: false },
+    laid: [
+      [CURVE_PLATES + 1, 0],
+      [CURVE_PLATES + 1, 0],
+      [CURVE_PLATES, 1],
+    ],
+    generatedThereAgain: false,
+    unsupported: 0,
+  });
+}, 300_000);
+
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_SLEEPER_PAIR_STUDS = [1, 2];
 

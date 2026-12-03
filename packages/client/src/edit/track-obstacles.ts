@@ -53,6 +53,7 @@ export interface TrackObstacles {
   readonly labels: ReadonlyArray<string>;
   readonly seats: StudSeats;
   readonly flatTops: Float64Array;
+  readonly flatTopOwners: Int32Array;
 }
 
 export const NO_TRACK_OBSTACLES: TrackObstacles = {
@@ -64,6 +65,7 @@ export const NO_TRACK_OBSTACLES: TrackObstacles = {
   labels: [],
   seats: new Set(),
   flatTops: new Float64Array(0),
+  flatTopOwners: new Int32Array(0),
 };
 
 export interface SolidOutline {
@@ -112,7 +114,8 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
     sameOutlineList(a.outlines, b.outlines) &&
     sameLabels(a.labels, b.labels) &&
     sameSeats(a.seats, b.seats) &&
-    sameNumbers(a.flatTops, b.flatTops)
+    sameNumbers(a.flatTops, b.flatTops) &&
+    sameNumbers(a.flatTopOwners, b.flatTopOwners)
   );
 }
 
@@ -228,6 +231,7 @@ class ObstacleList {
     labels: ReadonlyArray<string>,
     seats: StudSeats,
     flatTops: ReadonlyArray<number> = [],
+    flatTopOwners: ReadonlyArray<number> = [],
   ): TrackObstacles {
     const { solid, unseated } = this.owners;
     return {
@@ -239,6 +243,7 @@ class ObstacleList {
       labels,
       seats,
       flatTops: Float64Array.from(flatTops),
+      flatTopOwners: Int32Array.from(flatTopOwners),
     };
   }
 
@@ -329,9 +334,15 @@ export function obstaclesOver<M extends SupportModel>(
   const seats = studSeats(reached, bottom, owners);
   const list = new ObstacleList();
   const flatTops: number[] = [];
+  const flatTopOwners: number[] = [];
   models.forEach((model, owner) => {
     if (reaching[owner] !== REACHES) return;
-    if (model.box.maxY >= bottom && model.box.minY <= bottom) model.flatTopsAt(bottom, flatTops);
+    if (model.box.maxY >= bottom && model.box.minY <= bottom) {
+      const before = flatTops.length;
+      model.flatTopsAt(bottom, flatTops);
+      for (let at = before; at < flatTops.length; at += OBSTACLE_RECT_FLOATS)
+        flatTopOwners.push(owner);
+    }
     const boxes = model.worldPartBoxes();
     const track = trackParts(model);
     const { seatedTops } = model.placeable;
@@ -354,6 +365,7 @@ export function obstaclesOver<M extends SupportModel>(
     models.map((model) => model.placeable.label),
     seats,
     flatTops,
+    flatTopOwners,
   );
 }
 

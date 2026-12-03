@@ -196,6 +196,10 @@ export class DragField {
     return placement === undefined ? NO_OBSTACLE : (this.pieceIds[placement] ?? NO_OBSTACLE);
   }
 
+  flatTopOwner(flatTop: number): number {
+    return this.obstacles.flatTopOwners[flatTop] ?? NO_OBSTACLE;
+  }
+
   get tracks(): number {
     return this.rectBase;
   }
