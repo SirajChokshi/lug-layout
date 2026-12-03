@@ -69,6 +69,7 @@ export const REASON = {
   alreadyImported: "lug:already-imported",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
+  importCancelled: "lug:import-cancelled",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

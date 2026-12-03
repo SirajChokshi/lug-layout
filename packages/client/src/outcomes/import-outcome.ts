@@ -23,7 +23,13 @@ export type ImportedFileResult =
       readonly notDrawn: NotDrawn | null;
     }
   | { readonly kind: "already"; readonly file: string; readonly item: string }
-  | { readonly kind: "refused"; readonly file: string; readonly reason: string }
+  | {
+      readonly kind: "refused";
+      readonly file: string;
+      readonly reason: string;
+      readonly retry: boolean;
+    }
+  | { readonly kind: "cancelled"; readonly file: string }
   | { readonly kind: "not-a-model"; readonly file: string; readonly world: boolean };
 
 const NAMED_AT_MOST = 3;
@@ -113,6 +119,14 @@ export function importOutcome(
           reason: because({ code: REASON.importRefused, subjects: [file], detail: result.reason }),
         });
         break;
+      case "cancelled":
+        changes.push({
+          kind: "skipped",
+          subject: file,
+          count: 1,
+          reason: because({ code: REASON.importCancelled, subjects: [file] }),
+        });
+        break;
       case "not-a-model":
         changes.push({
           kind: "skipped",
@@ -139,6 +153,8 @@ export function importOutcome(
       subjects: [heldFile, ...others].map(fileSubject),
     });
   }
-  const unchanged = results.every((result) => result.kind === "already");
+  const unchanged = results.every(
+    (result) => result.kind === "already" || result.kind === "cancelled",
+  );
   return settleOutcome(changes, reasons, unchanged ? "no-change" : "refused");
 }

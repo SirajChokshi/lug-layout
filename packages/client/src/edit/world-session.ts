@@ -12,6 +12,7 @@ import {
   type World,
 } from "@brr/domain";
 import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -256,12 +257,21 @@ export type ModelFileOutcome =
       readonly already?: boolean;
       readonly notDrawn?: Promise<NotDrawn | null>;
     }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly retry?: ImportRetry };
+
+export type ImportRetry = "network" | "cancelled";
+
+function importRetry(error: unknown): { readonly retry?: ImportRetry } {
+  if (error instanceof ImportCancelled) return { retry: "cancelled" };
+  return error instanceof PartLibraryUnanswered ? { retry: "network" } : {};
+}
 
 export function modelImportFailure(error: unknown): string {
-  return error instanceof PartLibraryUnanswered
-    ? `the part library didn't answer for ${error.part}. Try again`
-    : `model import failed: ${errorText(error)}`;
+  if (error instanceof ImportCancelled) return "you cancelled the import";
+  if (error instanceof PartLibraryUnanswered) {
+    return `${error.message}. Try again${error.busy ? " in a minute" : ""}`;
+  }
+  return `model import failed: ${errorText(error)}`;
 }
 
 const CAMERA_SAVE_DELAY_MS = 500;
@@ -1384,7 +1394,7 @@ export class WorldSession implements IWorldSession {
         try {
           outcome = await this.addModelBytes(input, notice, failureKey);
         } catch (error) {
-          outcome = { kind: "refused", reason: modelImportFailure(error) };
+          outcome = { kind: "refused", reason: modelImportFailure(error), ...importRetry(error) };
         }
       },
       true,

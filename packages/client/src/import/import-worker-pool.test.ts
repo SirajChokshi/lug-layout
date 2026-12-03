@@ -175,14 +175,43 @@ it("rejects an import the worker failed because the part library didn't answer a
     unansweredPart: "3001.dat",
   });
   const failure = await unanswered.catch((error: unknown) => error);
-  const other = pool.run(run, []);
+  const busy = pool.run(run, []);
   await vi.waitFor(() => expect(primary().imports()).toHaveLength(2));
-  primary().answer(primary().imports()[1] as Sent, { kind: "failed", message: "compile failed" });
+  primary().answer(primary().imports()[1] as Sent, {
+    kind: "failed",
+    message: "the part library is busy and didn't send 3001.dat",
+    unansweredPart: "3001.dat",
+    unansweredStatus: 429,
+  });
+  const busyFailure = await busy.catch((error: unknown) => error);
+  const other = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(3));
+  primary().answer(primary().imports()[2] as Sent, { kind: "failed", message: "compile failed" });
 
   expect(failure).toBeInstanceOf(PartLibraryUnanswered);
-  expect(failure).toMatchObject({ part: "3001.dat" });
+  expect(failure).toMatchObject({ part: "3001.dat", status: null, busy: false });
+  expect(busyFailure).toMatchObject({ part: "3001.dat", status: 429, busy: true });
   await expect(other).rejects.toThrow("compile failed");
   await expect(other).rejects.not.toBeInstanceOf(PartLibraryUnanswered);
+});
+
+it("cancelling stops a hung import and the one queued behind it, terminates the pool that ran it, and runs the next import on a fresh pool", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const hung = pool.run(run, []);
+  const queued = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const cancelledPool = started.slice();
+
+  pool.cancelImports();
+  const next = pool.run(run, []);
+
+  await expect(hung).rejects.toThrow("the import was cancelled");
+  await expect(queued).rejects.toThrow("the import was cancelled");
+  expect(cancelledPool.every((worker) => worker.terminated)).toBe(true);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  expect(cancelledPool).not.toContain(primary());
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
 function placement(name: string): PlacedImport {

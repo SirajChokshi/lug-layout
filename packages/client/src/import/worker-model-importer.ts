@@ -44,6 +44,7 @@ export interface IModelImporter {
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   warmCompiler(lod?: BundleLod): Promise<void>;
+  cancelImports(): void;
 }
 
 @injectable()
@@ -114,6 +115,10 @@ export class WorkerModelImporter implements IModelImporter {
       ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  cancelImports(): void {
+    this.workers.cancelImports();
   }
 
   async warmCompiler(lod: BundleLod = "standard"): Promise<void> {

@@ -6,10 +6,16 @@ import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
+export interface NoticeAction {
+  readonly label: string;
+  run(): void;
+}
+
 export interface Notice {
   readonly id: number;
   readonly tone: NoticeTone;
   readonly text: string;
+  readonly action?: NoticeAction;
 }
 
 type NoticeSource = "model-import" | "catalog" | "file" | "frame";
@@ -85,7 +91,10 @@ export class NoticeService implements INotices {
   private fileError: string | null = null;
   private frameRefusal: string | null = null;
 
+  private readonly cancelImport: NoticeAction;
+
   constructor(@inject(EDITOR) editor: IEditor) {
+    this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
     editor.subscribe(() => this.notice(editor.snapshot()));
   }
 
@@ -109,9 +118,16 @@ export class NoticeService implements INotices {
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
       const shown = modelImport !== null && noticedImport(modelImport.status);
+      const cancellable = modelImport?.status === "importing";
       this.show(
         "model-import",
-        shown ? { tone: modelImportTone(modelImport), text: modelImportText(modelImport) } : null,
+        shown
+          ? {
+              tone: modelImportTone(modelImport),
+              text: modelImportText(modelImport),
+              ...(cancellable ? { action: this.cancelImport } : {}),
+            }
+          : null,
       );
     }
     if (catalogError !== this.catalogError) {

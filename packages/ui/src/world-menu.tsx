@@ -100,7 +100,15 @@ function WorldRow({
   );
 }
 
-function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
+function ModelImportStatus({
+  view,
+  editor,
+  retry,
+}: {
+  readonly view: ModelImportView;
+  readonly editor: IEditor;
+  readonly retry: ReadonlyArray<string> | null;
+}) {
   return (
     <section
       className="model-import"
@@ -110,6 +118,25 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
     >
       <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
         {modelImportText(view)}
+        {view.status === "importing" && (
+          <button
+            type="button"
+            className="model-import-cancel"
+            onClick={() => editor.cancelImport()}
+          >
+            Cancel
+          </button>
+        )}
+        {view.status !== "importing" && retry !== null && (
+          <button
+            type="button"
+            className="model-import-retry"
+            title={`Import ${retry.join(", ")} again`}
+            onClick={() => void editor.retryImport()}
+          >
+            Try again
+          </button>
+        )}
       </p>
       {view.report && (
         <details className="model-import-report">
@@ -152,7 +179,8 @@ export function WorldMenu({ editor, snapshot, starters, picker }: WorldMenuProps
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
-  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
+  const needsAttention =
+    storageError !== null || readOnly || world?.save === "failed" || snapshot.importRetry !== null;
   useUnloadGuard(snapshot.unsavedEdits);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
@@ -293,7 +321,21 @@ export function WorldMenu({ editor, snapshot, starters, picker }: WorldMenuProps
           Import as layout
         </button>
       </div>
-      {modelImport && <ModelImportStatus view={modelImport} />}
+      {modelImport && (
+        <ModelImportStatus view={modelImport} editor={editor} retry={snapshot.importRetry} />
+      )}
+      {!modelImport && snapshot.importRetry !== null && (
+        <p className="world-note">
+          {snapshot.importRetry.join(", ")} didn&apos;t finish importing.{" "}
+          <button
+            type="button"
+            className="model-import-retry"
+            onClick={() => void editor.retryImport()}
+          >
+            Try again
+          </button>
+        </p>
+      )}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>

@@ -429,6 +429,7 @@ export {
   modelImportWarns,
   type INotices,
   type Notice,
+  type NoticeAction,
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";

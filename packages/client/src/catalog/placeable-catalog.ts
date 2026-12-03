@@ -174,6 +174,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
+  cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
@@ -736,6 +737,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importer.warmCompiler(this.lod).catch(() => {
       this.warmed = false;
     });
+  }
+
+  cancelImports(): void {
+    this.nextPrepared = null;
+    this.importer.cancelImports();
   }
 
   prepareImport(file: ImportedFile): void {

@@ -74,6 +74,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.worldFile]: (reason) =>
     `${fileName(reason)} is a world file: open it with World, Import .brr.zip`,
   [REASON.importRunning]: "an import is still running",
+  [REASON.importCancelled]: (reason) => `${fileName(reason)}: you cancelled its import`,
   [REASON.alreadyImported]: (reason) => `${fileName(reason)} is already in Your models`,
   [REASON.heldOfImported]: (reason) =>
     `${fileName(reason)} is held; ${otherNames(reason)} ${reason.subjects.length === 2 ? "is" : "are"} in your hotbar and Your models`,

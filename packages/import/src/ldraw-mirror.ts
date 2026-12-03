@@ -72,7 +72,10 @@ export class LdrawMirror {
       this.notFound++;
       return undefined;
     }
-    if (!response.ok) throw new Error(`GET ${url} failed with ${response.status}`);
+    if (!response.ok) {
+      const failure = new Error(`GET ${url} failed with ${response.status}`);
+      throw new PartLibraryUnanswered(path, failure, response.status);
+    }
     const text = await response.text();
     this.found++;
     this.bytes += text.length;

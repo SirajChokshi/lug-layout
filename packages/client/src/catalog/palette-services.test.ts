@@ -264,6 +264,8 @@ function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
 }
 
 class UnreachableWorkerImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
@@ -292,6 +294,8 @@ class UnreachableWorkerImporter implements IModelImporter {
 }
 
 class CountingImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];

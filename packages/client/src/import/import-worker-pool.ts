@@ -17,6 +17,7 @@ import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
+import { ImportCancelled } from "./import-cancelled.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -25,7 +26,7 @@ type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 function failureFrom(reply: FailedReply): Error {
   return reply.unansweredPart === undefined
     ? new Error(reply.message)
-    : new PartLibraryUnanswered(reply.unansweredPart);
+    : new PartLibraryUnanswered(reply.unansweredPart, undefined, reply.unansweredStatus ?? null);
 }
 
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
@@ -43,6 +44,7 @@ export interface IImportWorkerPool {
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   warmCompiler(compilerUrl: string): void;
+  cancelImports(): void;
 }
 
 interface Primary {
@@ -75,6 +77,8 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private idleRelease: ReturnType<typeof setTimeout> | null = null;
   private nextTicket = 1;
   private listening: Listening | null = null;
+  private generation = 0;
+  private cancelRunning: ((reason: ImportCancelled) => void) | null = null;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
@@ -86,9 +90,25 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
-    const result = this.queue.then(() => this.runAlone(request, transfer, onPlaced));
+    const generation = this.generation;
+    const result = this.queue.then(() =>
+      generation === this.generation
+        ? this.runAlone(request, transfer, onPlaced)
+        : Promise.reject(new ImportCancelled()),
+    );
     this.queue = result.catch(() => undefined);
     return result;
+  }
+
+  cancelImports(): void {
+    this.generation += 1;
+    const cancel = this.cancelRunning;
+    if (cancel === null) return;
+    this.cancelRunning = null;
+    this.primary?.worker.terminate();
+    this.primary = null;
+    this.releaseHelpers();
+    cancel(new ImportCancelled());
   }
 
   private async runAlone(
@@ -102,10 +122,14 @@ export class ImportWorkerPool implements IImportWorkerPool {
     if (this.helpers.length < this.helperCount) this.startHelpers(primary);
     const ticket = this.nextTicket++;
     this.listening = { ticket, onPlaced };
+    const cancelled = new Promise<never>((_, reject) => {
+      this.cancelRunning = reject;
+    });
     try {
       const response = await Promise.race([
         primary.endpoint.request({ ...request, kind: "import", ticket }, transfer),
         primary.crashed,
+        cancelled,
       ]);
       switch (response.kind) {
         case "imported":
@@ -126,6 +150,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       }
     } finally {
       this.listening = null;
+      this.cancelRunning = null;
       this.scheduleIdleRelease();
     }
   }

@@ -27,7 +27,12 @@ type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 
 function failureOf(error: unknown): FailedReply {
   if (error instanceof PartLibraryUnanswered) {
-    return { kind: "failed", message: error.message, unansweredPart: error.part };
+    return {
+      kind: "failed",
+      message: error.message,
+      unansweredPart: error.part,
+      ...(error.status === null ? {} : { unansweredStatus: error.status }),
+    };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
 }

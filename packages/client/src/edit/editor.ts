@@ -401,6 +401,7 @@ import type {
   WorldSessionView,
 } from "./world-session.ts";
 import { modelImportFailure } from "./world-session.ts";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
@@ -621,6 +622,7 @@ export interface EditorSnapshot
   readonly catalogSkipped: ReadonlyArray<SkippedCatalogModel>;
   readonly mode: EditorMode;
   readonly activeItem: string | null;
+  readonly importRetry: ReadonlyArray<string> | null;
   readonly ghostRot: number;
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
@@ -801,6 +803,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
   importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
+  cancelImport(): boolean;
+  retryImport(): Promise<ImportedFiles>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -1303,6 +1307,10 @@ interface StartedImport {
   readonly chosen: string | null;
   readonly result: Promise<ImportedFileResult>;
 }
+
+function retriesImport(result: ImportedFileResult | undefined): boolean {
+  return result?.kind === "cancelled" || (result?.kind === "refused" && result.retry);
+}
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
 const KIT_REFUSED = "Can't place the kit here.";
@@ -1721,6 +1729,7 @@ export class Editor implements IEditor, IEditedWorld {
     trackTools: [],
     mode: "select",
     activeItem: null,
+    importRetry: null,
     ghostRot: 0,
     hover: null,
     selection: null,
@@ -1936,6 +1945,8 @@ export class Editor implements IEditor, IEditedWorld {
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
+  private importBatch: { cancelled: boolean } | null = null;
+  private retryFiles: ReadonlyArray<ChosenFile> = [];
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly realElements: RealElementsCheck;
@@ -2345,7 +2356,10 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       if (this.state.modelImport === importing) {
         this.update({
-          modelImport: { ...importing, status: "refused", reason: modelImportFailure(error) },
+          modelImport:
+            error instanceof ImportCancelled
+              ? null
+              : { ...importing, status: "refused", reason: modelImportFailure(error) },
         });
       }
       throw error;
@@ -2689,20 +2703,48 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
+    const batch = { cancelled: false };
+    this.importBatch = batch;
     const pending: Array<Promise<ImportedFileResult>> = [];
     let chosen: string | null = null;
     for (const file of files) {
+      if (batch.cancelled) {
+        pending.push(Promise.resolve({ kind: "cancelled", file: file.name }));
+        continue;
+      }
       const started = await this.importChosen(file);
       if (started.chosen !== null) chosen = started.chosen;
       pending.push(started.result);
     }
     const results = await Promise.all(pending);
+    if (this.importBatch === batch) this.importBatch = null;
+    this.offerRetry(files.filter((_, at) => retriesImport(results[at])));
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     if (results.length > 0) {
       this.outcomes.report(importAction(results), importOutcome(results, held), "document");
     }
     const offered = results.filter(({ kind }) => kind === "added" || kind === "already").length;
     return { held, offered };
+  }
+
+  cancelImport(): boolean {
+    const batch = this.importBatch;
+    if (batch === null || this.state.modelImport?.status !== "importing") return false;
+    batch.cancelled = true;
+    this.catalog.cancelImports();
+    return true;
+  }
+
+  retryImport(): Promise<ImportedFiles> {
+    const files = this.retryFiles;
+    this.offerRetry([]);
+    return this.importModelFiles(files);
+  }
+
+  private offerRetry(files: ReadonlyArray<ChosenFile>): void {
+    this.retryFiles = files;
+    const importRetry = files.length === 0 ? null : files.map((file) => file.name);
+    if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
   private async importChosen(file: ChosenFile): Promise<StartedImport> {
@@ -2716,7 +2758,15 @@ export class Editor implements IEditor, IEditedWorld {
       "announce",
     );
     if (added.kind === "refused") {
-      const result = { kind: "refused", file: file.name, reason: added.reason } as const;
+      const result: ImportedFileResult =
+        added.retry === "cancelled"
+          ? { kind: "cancelled", file: file.name }
+          : {
+              kind: "refused",
+              file: file.name,
+              reason: added.reason,
+              retry: added.retry === "network",
+            };
       return { chosen: null, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
