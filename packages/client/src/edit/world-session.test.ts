@@ -237,6 +237,10 @@ class BaseplateWorld implements IEditedWorld {
     return consists.map((consist) => consist.ref);
   }
 
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
+  }
+
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
   }

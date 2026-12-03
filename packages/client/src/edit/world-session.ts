@@ -11,6 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -100,6 +101,17 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
+
+function modelImportFailure(file: string, error: unknown): string {
+  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
+    return `Couldn't import ${file}: ${error.message}. Try again.`;
+  }
+  return `model import failed: ${errorText(error)}`;
+}
+
+function modelImportFailureKey(fileName: string): string {
+  return `model import ${fileName}`;
+}
 
 export type SaveState = "saved" | "saving" | "failed" | "off";
 
@@ -204,6 +216,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
   ): Promise<ReadonlyArray<string>>;
+  partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
 }
 
 export interface IWorldFiles {
@@ -442,6 +455,7 @@ export class WorldSession implements IWorldSession {
   private lease: WorldLease | null = null;
   private saveFailed = false;
   private lastSaveError: string | null = null;
+  private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -952,6 +966,8 @@ export class WorldSession implements IWorldSession {
     task: () => Promise<void>,
     keepsCurrentEdits = false,
     savesFirst = true,
+    failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
+    failureKey = action,
   ): Promise<boolean> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
@@ -963,12 +979,22 @@ export class WorldSession implements IWorldSession {
       try {
         this.update({ fileNote: null });
         await task();
+        this.clearOwnFailure(failureKey);
         return true;
       } catch (error) {
-        this.update({ fileError: `${action} failed: ${errorText(error)}` });
+        const fileError = failureText(error);
+        this.actionFailure = { key: failureKey, fileError };
+        this.update({ fileError });
         return false;
       }
     });
+  }
+
+  private clearOwnFailure(key: string): void {
+    const failure = this.actionFailure;
+    if (failure?.key !== key) return;
+    this.actionFailure = null;
+    if (this.state.fileError === failure.fileError) this.update({ fileError: null });
   }
 
   worldNameIssue(name: string): string | null {
@@ -1251,7 +1277,7 @@ export class WorldSession implements IWorldSession {
           credits,
           imports,
         });
-        await this.storeKit(manifest, library, bytes);
+        await this.storeKit(manifest, library, bytes, await this.editedWorld().partsIn(shards));
         saved = { fileName: exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
         this.update({ fileNote: trainsLeftNote(trainsLeft, KIT_LEAVES) });
       },
@@ -1282,7 +1308,7 @@ export class WorldSession implements IWorldSession {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         const archive = await this.repository.readArchive(bytes);
         if (!archive.ok) throw new Error(issueText(archive.issues));
-        const { manifest, notes, imports } = archive.value;
+        const { manifest, notes, shards, imports } = archive.value;
         const consists = manifest.consists ?? [];
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
@@ -1293,7 +1319,9 @@ export class WorldSession implements IWorldSession {
             `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
           );
         }
-        await this.storeKit(manifest, "club", bytes);
+        const carried = new Map(imports.map((file) => [file.sha256, file]));
+        await this.ensureImports({ shards, consists: [] }, async (sha256) => carried.get(sha256));
+        await this.storeKit(manifest, "club", bytes, await this.editedWorld().partsIn(shards));
       },
       true,
     );
@@ -1327,10 +1355,12 @@ export class WorldSession implements IWorldSession {
     manifest: WorldManifestV2,
     library: KitLibrary,
     bytes: Uint8Array,
+    parts: number | null,
   ): Promise<void> {
     const { name, placements, track } = manifest;
     const id = await contentSha256(bytes);
-    await this.repository.putKit({ id, name, library, placements, track }, bytes);
+    const counted = parts === null ? {} : { parts };
+    await this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes);
     this.update({ kits: await this.repository.kits(), fileError: null });
   }
 
@@ -1387,6 +1417,7 @@ export class WorldSession implements IWorldSession {
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {
     let outcome: ModelFileOutcome | null = null;
+    const failureKey = modelImportFailureKey(input.name);
     await this.fileAction(
       "model import",
       async () => {
@@ -1410,6 +1441,8 @@ export class WorldSession implements IWorldSession {
               () => this.repository.putImportedFile(file),
               true,
               false,
+              undefined,
+              failureKey,
             );
           }
         }
@@ -1417,6 +1450,8 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
+      (error) => modelImportFailure(input.name, error),
+      failureKey,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }

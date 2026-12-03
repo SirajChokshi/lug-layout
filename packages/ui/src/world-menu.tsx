@@ -13,6 +13,7 @@ import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
 import { ImportReportDetails } from "./import-report.tsx";
+import { RealElementsRow } from "./real-elements-row.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -112,7 +113,12 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       {view.report && (
         <details className="model-import-report">
           <summary>Import report</summary>
-          <ImportReportDetails report={view.report} studio={view.studio}>
+          <ImportReportDetails
+            report={view.report}
+            studio={view.studio}
+            refused={view.status === "refused"}
+          >
+            <RealElementsRow view={view.realElements} />
             {view.numbered && (
               <div>
                 <dt>Listed as</dt>

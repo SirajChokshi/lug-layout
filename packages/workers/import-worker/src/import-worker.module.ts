@@ -41,7 +41,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
     bind(LDRAW_MIRROR_FACTORY)
       .toDynamicValue((context) => {
         const fetchUrl = context.get(IMPORT_FETCH);
-        return (source, baseUrl) => new LdrawMirror(source, fetchUrl, baseUrl);
+        return (source, baseUrl, listing) => new LdrawMirror(source, fetchUrl, baseUrl, listing);
       })
       .inSingletonScope();
     bind(MODEL_IMPORT_ENGINE_FACTORY)
