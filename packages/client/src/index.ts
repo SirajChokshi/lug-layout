@@ -156,6 +156,7 @@ export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 export {
   NO_ROW,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   planPointText,

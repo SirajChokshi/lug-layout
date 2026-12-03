@@ -6,7 +6,7 @@ import type { PieceBox, PlanRegion } from "./plan-region.ts";
 import { LABEL_AT, LABEL_NUMBERED } from "./plan-rows.ts";
 import { TRACK_OPEN_END, TRACK_REVERSING } from "./track-issue-rows.ts";
 
-const BALLOON: PieceBox = [-1240.0482535107422, 0, 640, -439.9517464892578, 56, 1440];
+const BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
 const SWITCH: PieceBox = [-440, 0, 960, -120, 56, 1120];
 const ONE_STUD = 20;
 
