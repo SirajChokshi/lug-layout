@@ -46,7 +46,7 @@ export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
-const IMPORT_STORE = "files";
+export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
 const KIT_STORE = "kits";
 const KIT_ARCHIVE_STORE = "archives";
@@ -134,6 +134,27 @@ export interface IWorldRepository {
 const HEX_RADIX = 16;
 const HEX_BYTE_DIGITS = 2;
 
+function openImportDatabase(factory: IDBFactory): Promise<IDBDatabase> {
+  return openDatabase(
+    factory,
+    IMPORT_DATABASE,
+    [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
+    IMPORT_DATABASE_VERSION,
+  );
+}
+
+export async function withImportDatabase<T>(
+  factory: IDBFactory,
+  use: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  const db = await openImportDatabase(factory);
+  try {
+    return await use(db);
+  } finally {
+    db.close();
+  }
+}
+
 export async function contentSha256(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
   return Array.from(digest, (byte) => byte.toString(HEX_RADIX).padStart(HEX_BYTE_DIGITS, "0")).join(
@@ -160,7 +181,7 @@ function storedNumber(value: object): number | null {
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-function storedImport(value: unknown): StoredImport | null {
+export function storedImport(value: unknown): StoredImport | null {
   if (!isImportedFile(value)) return null;
   const { sha256, name, bytes } = value;
   const number = storedNumber(value);
@@ -353,7 +374,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       db.addEventListener("close", gone);
       db.addEventListener("versionchange", gone);
     };
-    for (const opening of [this.openIndex(), this.openWorld(id), this.openImports()]) {
+    for (const opening of [
+      this.openIndex(),
+      this.openWorld(id),
+      openImportDatabase(this.factory),
+    ]) {
       void opening.then(hold, gone);
     }
     return stop;
@@ -637,22 +662,8 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return { ok: true, value: { ...archive.value, imports } };
   }
 
-  private openImports(): Promise<IDBDatabase> {
-    return openDatabase(
-      this.factory,
-      IMPORT_DATABASE,
-      [{ name: IMPORT_STORE, keyPath: "sha256", indexes: [IMPORT_NAME_INDEX] }],
-      IMPORT_DATABASE_VERSION,
-    );
-  }
-
-  private async withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await this.openImports();
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+  private withImports<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
+    return withImportDatabase(this.factory, use);
   }
 
   putImportedFile(file: LibraryImport): Promise<void> {
