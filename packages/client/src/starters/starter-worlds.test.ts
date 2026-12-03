@@ -146,7 +146,6 @@ class HeadlessBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}

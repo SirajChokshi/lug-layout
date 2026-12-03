@@ -39,7 +39,6 @@ class ViewRecordingBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}

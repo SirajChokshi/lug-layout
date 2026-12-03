@@ -121,7 +121,6 @@ export class AimedBackend implements ISceneBackend {
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
   setShadows(): void {}
-
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}

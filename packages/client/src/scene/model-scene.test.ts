@@ -95,7 +95,6 @@ class RecordingBackend implements ISceneBackend {
   }
   setTrackEnds(): void {}
   setShadows(): void {}
-
   setGround(): void {}
   forceTier(): void {}
   setFarModel(_id: number, placement: FarModelPlacement | null): void {

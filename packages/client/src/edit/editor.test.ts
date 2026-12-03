@@ -495,7 +495,6 @@ class HeadlessBackend implements ISceneBackend {
     this.trackEnds = markers;
   }
   setShadows(): void {}
-
   setGround(): void {}
   readonly vehicles = new Map<number, ReadonlyArray<number>>();
   readonly vehicleModels = new Map<number, ChunkInstances>();
@@ -11568,7 +11567,6 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
     this.three.setTrackEnds(...args);
   }
   setShadows(): void {}
-
   setGround(...args: Parameters<ISceneBackend["setGround"]>): void {
     this.three.setGround(...args);
   }

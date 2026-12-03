@@ -327,7 +327,6 @@ class WindowlessBackend implements ISceneBackend {
     this.scene.setTrackEnds(markers);
   }
   setShadows(): void {}
-
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }
