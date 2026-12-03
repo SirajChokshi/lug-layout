@@ -11,14 +11,14 @@ import {
   sixteenths,
   verticalSign,
 } from "./lattice-frame.ts";
-import type { UnnamedPartnerFinder } from "./mate-finder.ts";
+import type { PlacementNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
 import { MateClasses } from "./mate-classes.ts";
 import { MODEL_CACHE_CONNECTORS, MODEL_CACHE_MODELS, ModelCache } from "./model-cache.ts";
-import { NO_PARTNER, type MateReport } from "./mate-report.ts";
+import type { MateReport } from "./mate-report.ts";
 import type { SnapMating } from "./mating.ts";
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
-import { StudLevel } from "./stud-level.ts";
+import { MOST_STACKED_OWNERS, NO_OWNER, STACKED_OWNERS, StudLevel } from "./stud-level.ts";
 
 const WORD_SHIFT = 5;
 const WORD_MASK = 31;
@@ -210,10 +210,11 @@ class PhaseGroups {
   }
 }
 
-export class LatticeStudFinder implements UnnamedPartnerFinder {
-  readonly namesPartners = false;
+export class LatticeStudFinder implements PlacementNamingFinder {
+  readonly namesPartnerParts = false;
   readonly proposesEveryPose = true;
   private readonly classes: MateClasses;
+  private readonly stacked = new Int32Array(MOST_STACKED_OWNERS);
   private readonly levelYs: Int32Array[] = [];
   private readonly levelsOf: StudLevel[][] = [];
   private levelCount = new Int32Array(0);
@@ -241,12 +242,12 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
     this.classes = new MateClasses(mating);
   }
 
-  insert(model: ModelConnectors, pose: LatticePose): void {
-    this.stamp(model, pose, true);
+  insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.stamp(model, pose, owner, true);
   }
 
-  remove(model: ModelConnectors, pose: LatticePose): void {
-    this.stamp(model, pose, false);
+  remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.stamp(model, pose, owner, false);
   }
 
   clear(): void {
@@ -262,6 +263,10 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
 
   placedChanged(): void {
     this.revision++;
+  }
+
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.preparedPhases.pin(models);
   }
 
   proposeOnLattice(
@@ -390,20 +395,19 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
             if (!ys || !levels) continue;
             for (let l = this.firstLevelFrom(bucket, from); l < size && (ys[l] ?? 0) <= to; l++) {
               if (!this.classes.pairEngages(p, Math.imul((ys[l] ?? 0) - y, axis))) continue;
-              if (!levels[l]?.has(x, z)) continue;
-              out.push(
-                i,
-                model.shape[i] ?? 0,
-                model.gender[i] ?? 0,
-                classes.shapeOf(partner),
-                classes.genderOf(partner),
-                ownSource | provenanceSource(provenance),
-                Math.max(ownStatus, provenanceStatus(provenance)),
-                NO_PARTNER,
-                model.instance[i] ?? NO_INSTANCE,
-                NO_INSTANCE,
-                null,
-              );
+              const level = levels[l];
+              const owner = level?.ownerAt(x, z) ?? NO_OWNER;
+              if (owner === NO_OWNER) continue;
+              const source = ownSource | provenanceSource(provenance);
+              const status = Math.max(ownStatus, provenanceStatus(provenance));
+              if (owner !== STACKED_OWNERS) {
+                pushMate(out, model, i, classes, partner, source, status, owner);
+                continue;
+              }
+              const owners = level?.stackedOwners(x, z, this.stacked) ?? 0;
+              for (let o = 0; o < owners; o++) {
+                pushMate(out, model, i, classes, partner, source, status, this.stacked[o] ?? 0);
+              }
             }
           }
         }
@@ -449,7 +453,7 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
     return false;
   }
 
-  private stamp(model: ModelConnectors, pose: LatticePose, adding: boolean): void {
+  private stamp(model: ModelConnectors, pose: LatticePose, owner: number, adding: boolean): void {
     checkPose(pose);
     this.prepare(model);
     const phases = this.phases;
@@ -487,11 +491,11 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
       const found = l < (this.levelCount[bucket] ?? 0) && this.levelYs[bucket]?.[l] === y;
       const level = found ? this.levelsOf[bucket]?.[l] : undefined;
       if (adding) {
-        (level ?? this.addLevel(bucket, l, y)).add(x, z);
+        (level ?? this.addLevel(bucket, l, y)).add(x, z, owner);
         this.use(provenance, 1);
       } else {
         if (!level) throw new RangeError(`no placed connector to remove at cell ${x}, ${z}`);
-        level.remove(x, z);
+        level.remove(x, z, owner);
         this.use(provenance, -1);
       }
     }
@@ -672,6 +676,31 @@ export class LatticeStudFinder implements UnnamedPartnerFinder {
     this.levelCount[bucket] = size + 1;
     return level;
   }
+}
+
+function pushMate(
+  out: MateReport,
+  model: ModelConnectors,
+  connector: number,
+  classes: MateClasses,
+  partnerClass: number,
+  source: number,
+  status: number,
+  partner: number,
+): void {
+  out.push(
+    connector,
+    model.shape[connector] ?? 0,
+    model.gender[connector] ?? 0,
+    classes.shapeOf(partnerClass),
+    classes.genderOf(partnerClass),
+    source,
+    status,
+    partner,
+    model.instance[connector] ?? NO_INSTANCE,
+    NO_INSTANCE,
+    null,
+  );
 }
 
 const BUCKETS_PER_CLASS = 2 * PROVENANCES;

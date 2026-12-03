@@ -1,6 +1,7 @@
 import {
   directColorSrgb,
   DIRECT_COLOR_ALPHA,
+  UNCOLOURED_EDGE_SRGB,
   isDirectColor,
   type ModelFarMesh,
   type PartAsset,
@@ -98,6 +99,10 @@ export class ColorTable {
     return code;
   }
 
+  nameOfCode(code: number): string | null {
+    return this.bundle.colors.find((c) => c.code === code)?.name ?? null;
+  }
+
   indexOfName(name: string): number {
     const entry = this.bundle.colors.find((c) => c.name === name);
     if (!entry) throw new Error(`LDConfig colour ${name} is missing from the bundle`);
@@ -109,6 +114,27 @@ export class ColorTable {
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => {
       const value = colorOf(lookup, code).srgb;
+      srgb[i * COLOR_CHANNELS] = (value >> 16) & 0xff;
+      srgb[i * COLOR_CHANNELS + 1] = (value >> 8) & 0xff;
+      srgb[i * COLOR_CHANNELS + 2] = value & 0xff;
+    });
+    return srgb;
+  }
+
+  toEdgeSrgb(): Uint8Array {
+    const edges = new Map(
+      this.bundle.colors.map(
+        (c) =>
+          [
+            c.code,
+            c.edge === undefined ? UNCOLOURED_EDGE_SRGB : Number.parseInt(c.edge.slice(1), 16),
+          ] as const,
+      ),
+    );
+    const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
+    this.codes.forEach((code, i) => {
+      const value = isDirectColor(code) ? UNCOLOURED_EDGE_SRGB : edges.get(code);
+      if (value === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);
       srgb[i * COLOR_CHANNELS] = (value >> 16) & 0xff;
       srgb[i * COLOR_CHANNELS + 1] = (value >> 8) & 0xff;
       srgb[i * COLOR_CHANNELS + 2] = value & 0xff;
@@ -161,6 +187,7 @@ function partPalette(
     ...(farModel ? { farModels: [farModel.mesh] } : {}),
     colorsSrgb: colors.toSrgb(),
     colorsAlpha: colors.toAlpha(),
+    colorsEdgeSrgb: colors.toEdgeSrgb(),
     ldrawColors: ldrawColors(bundle),
   };
 }
