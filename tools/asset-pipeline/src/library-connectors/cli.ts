@@ -1,4 +1,4 @@
-import { LibraryConnectorsPin, LibraryEndFaces } from "@brr/schema/bundle";
+import { LibraryConnectorsPin, LibraryEndFaces, LibraryMoves } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -24,6 +24,7 @@ import {
 } from "../publication/pinned-publication.ts";
 import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
+import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -151,6 +152,7 @@ async function precompute(check: boolean): Promise<void> {
     process.stdout.write(`${LIBRARY_CONNECTORS_PIN} matches: ${summary}\n`);
   }
   await surveyOrCheckEndFaces(lock, shards, check);
+  await surveyOrCheckMoves(lock, check);
 }
 
 const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
@@ -196,6 +198,28 @@ async function surveyOrCheckEndFaces(
     process.exitCode = 1;
   } else {
     process.stdout.write(`${LIBRARY_END_FACES} matches: ${summary}\n`);
+  }
+}
+
+async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void> {
+  const started = performance.now();
+  const survey = await surveyMoves({
+    binary: trackGeometryBinary,
+    libraryRoot: ldrawLibraryRoot,
+    ldraw: lock.source,
+  });
+  const seconds = Math.round((performance.now() - started) / 1000);
+  const summary = `${survey.moves.length} of ${survey.surveyed} parts move by renumbering, in ${seconds} s`;
+  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_MOVES), LibraryMoves, survey, check);
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_MOVES}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_MOVES} differs from the moves the pinned library and this code produce (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_MOVES} matches: ${summary}\n`);
   }
 }
 

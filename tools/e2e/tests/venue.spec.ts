@@ -29,55 +29,8 @@ const AISLE_IN_FRONT: readonly [LatticePoint, LatticePoint] = [
   { x: 8960, z: 8000 },
 ];
 
-type VenueList = "rooms" | "obstacles" | "aisles";
-
 function mmRect(x: number, z: number, width: number, depth: number): PlanRect {
   return { x, z, width, depth };
-}
-
-async function addVenueItem(
-  page: Page,
-  list: VenueList,
-  rect: Partial<PlanRect>,
-  choice?: string,
-): Promise<void> {
-  await page.locator(`[data-action="add-${list}"]`).click();
-  await editVenueItem(
-    page,
-    list,
-    (await page.locator(`[data-venue="${list}"]`).count()) - 1,
-    rect,
-    choice,
-  );
-}
-
-async function drawAisles(
-  editor: EditorPage,
-  page: Page,
-  aisles: ReadonlyArray<readonly [LatticePoint, LatticePoint]>,
-): Promise<void> {
-  const toggle = page.locator('[data-action="draw-aisles"]');
-  await toggle.click();
-  await expect(toggle).toHaveText("Done drawing aisles");
-  for (const [from, to] of aisles) await editor.dragFrom(from, to);
-  await toggle.click();
-  await expect(toggle).toHaveText("Draw aisles");
-}
-
-async function editVenueItem(
-  page: Page,
-  list: VenueList,
-  index: number,
-  rect: Partial<PlanRect>,
-  choice?: string,
-): Promise<void> {
-  const item = page.locator(`[data-venue="${list}"]`).nth(index);
-  if (choice !== undefined) await item.locator("select").selectOption(choice);
-  for (const [key, value] of Object.entries(rect)) {
-    const field = item.locator(`input[name$="-${key}"]`);
-    await field.fill(String(value));
-    await field.press("Enter");
-  }
 }
 
 function withoutId<T extends { readonly id: string }>({ id: _id, ...rest }: T) {
@@ -155,14 +108,14 @@ test("a venue's room rectangles, pillar, door, power point and the aisles drawn 
   await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
   const beforeVenue = await rowsOf(editor);
 
-  await addVenueItem(page, "rooms", {});
-  await addVenueItem(page, "rooms", { width: 1200, depth: 1600, x: 4000 });
-  await addVenueItem(page, "obstacles", {});
-  await addVenueItem(page, "obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
-  await addVenueItem(page, "obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
-  await drawAisles(editor, page, [AISLE_BEHIND, AISLE_IN_FRONT]);
+  await editor.addVenueItem("rooms", {});
+  await editor.addVenueItem("rooms", { width: 1200, depth: 1600, x: 4000 });
+  await editor.addVenueItem("obstacles", {});
+  await editor.addVenueItem("obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
+  await editor.addVenueItem("obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
+  await editor.drawAisles([AISLE_BEHIND, AISLE_IN_FRONT]);
   const drawnAisles = (await venueOf(editor)).aisles;
-  await editVenueItem(page, "aisles", 1, { depth: 900 }, "public");
+  await editor.editVenueItem("aisles", 1, { depth: 900 }, "public");
   await editor.saved();
   const publicFront = { venue: await venueOf(editor), rows: await rowsOf(editor) };
   await page.locator('.plan-panel [data-action="view-plan"]').click();
