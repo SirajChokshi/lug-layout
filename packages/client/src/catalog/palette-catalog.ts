@@ -13,6 +13,8 @@ export interface PaletteCatalogSnapshot {
   readonly itemIds: ReadonlySet<string>;
   readonly trackBrushes: EditorSnapshot["trackBrushes"];
   readonly trackCategory: EditorSnapshot["trackCategory"];
+  readonly thirdParty: PaletteIndex;
+  readonly allowThirdParty: boolean;
 }
 
 export interface IPaletteCatalog {
@@ -22,6 +24,7 @@ export interface IPaletteCatalog {
 
 interface IndexedCatalog extends PaletteCatalogSnapshot {
   readonly trackTerms: string;
+  readonly thirdPartyCatalog: EditorSnapshot["thirdPartyCatalog"];
 }
 
 const ELEMENT_NAMESPACE = /^[a-z]+:/u;
@@ -51,7 +54,16 @@ function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<Pa
 }
 
 function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null): IndexedCatalog {
-  const { catalog, catalogSkipped, track, trackTools, trackBrushes, trackCategory } = snapshot;
+  const {
+    catalog,
+    catalogSkipped,
+    track,
+    trackTools,
+    trackBrushes,
+    trackCategory,
+    thirdPartyCatalog,
+    allowThirdParty,
+  } = snapshot;
   const terms = trackTerms(track);
   const tool = defaultTrackTool(trackTools);
   const key = [tool, ...terms].join("\n");
@@ -60,12 +72,25 @@ function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null)
     previous?.catalog === catalog &&
     previous.trackTerms === key &&
     previous.trackBrushes === trackBrushes;
-  if (sameIndex && sameSkipped && previous.trackCategory === trackCategory) return previous;
+  const sameThirdParty = previous?.thirdPartyCatalog === thirdPartyCatalog;
+  if (
+    sameIndex &&
+    sameSkipped &&
+    sameThirdParty &&
+    previous.trackCategory === trackCategory &&
+    previous.allowThirdParty === allowThirdParty
+  ) {
+    return previous;
+  }
   return {
     catalog,
     trackTerms: key,
     trackBrushes,
     trackCategory,
+    thirdPartyCatalog,
+    allowThirdParty,
+    thirdParty:
+      previous && sameThirdParty ? previous.thirdParty : new PaletteIndex(thirdPartyCatalog),
     index:
       sameIndex && previous
         ? previous.index

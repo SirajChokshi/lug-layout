@@ -398,7 +398,7 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
-  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one picks its system", async () => {
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
     search.setTab("track");
@@ -412,6 +412,7 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery("curved");
     const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
     editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+    const held = editor.snapshot().track?.held?.item;
     search.setQuery("");
     const afterPick = sectionOf(search, "track");
 
@@ -449,8 +450,26 @@ describe("palette search over the editor's catalog", () => {
         [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
       ]),
     );
-    expect(afterPick.track?.chosen?.name).toBe("9V");
-    expect(rowKeys(afterPick.rows)).toContain(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+    expect(held).toBe("ldraw:74747");
+    expect({ chosen: afterPick.track?.chosen?.name, rows: afterPick.rows }).toEqual({
+      chosen: "12V",
+      rows: [],
+    });
+  }, 120_000);
+
+  it("counts the third-party pieces a search matches while the world leaves third-party track off, and lists them, tagged with their vendor's system, once it's on", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("R56");
+    const off = { hits: hitKeys(search.snapshot()), hidden: search.snapshot().hiddenThirdParty };
+    editor.setAllowThirdParty(true);
+    const on = search.snapshot();
+
+    expect(off).toEqual({ hits: [], hidden: { count: 1, vendors: ["Fx Bricks"] } });
+    expect(on.hiddenThirdParty).toBe(null);
+    expect(on.hits.map((hit) => [hit.entry.key, hit.trackBrush])).toEqual([
+      [`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`, "Fx Bricks"],
+    ]);
   }, 120_000);
 
   it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {

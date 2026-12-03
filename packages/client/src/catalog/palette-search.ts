@@ -23,6 +23,7 @@ import {
   itemInColor,
   type PaletteCategory,
   type PaletteColorChoice,
+  type PaletteFilter,
   type PaletteEntry,
   type PaletteHit,
   type PaletteIndex,
@@ -64,6 +65,11 @@ export interface PaletteSection {
   readonly track: PaletteTrackCategories | null;
 }
 
+export interface HiddenThirdPartyMatches {
+  readonly count: number;
+  readonly vendors: ReadonlyArray<string>;
+}
+
 export interface PaletteSearchSnapshot {
   readonly query: string;
   readonly searching: boolean;
@@ -79,6 +85,7 @@ export interface PaletteSearchSnapshot {
   readonly status: CatalogSearchStatus;
   readonly library: LibrarySearchView | null;
   readonly omrSets: OmrSetSearchView | null;
+  readonly hiddenThirdParty: HiddenThirdPartyMatches | null;
 }
 
 export interface IPaletteSearch {
@@ -197,6 +204,17 @@ function section(
     shelves: category === "sets" ? shelves(shown, skipped) : [],
     track,
   };
+}
+
+function hiddenMatches(
+  { thirdParty }: PaletteCatalogSnapshot,
+  query: LibraryQuery,
+  filter: PaletteFilter,
+): HiddenThirdPartyMatches | null {
+  const hits = thirdParty.search(query, filter);
+  if (hits.length === 0) return null;
+  const vendors = hits.flatMap(({ items }) => items.flatMap((item) => item.thirdPartyVendor ?? []));
+  return { count: hits.length, vendors: [...new Set(vendors)] };
 }
 
 function localCount(
@@ -350,6 +368,8 @@ export class PaletteSearch implements IPaletteSearch {
       status: results.status,
       library: tab === "all" ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
+      hiddenThirdParty:
+        searching && !catalog.allowThirdParty ? hiddenMatches(catalog, parsed, filter) : null,
     };
   }
 

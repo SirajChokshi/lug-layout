@@ -620,6 +620,7 @@ export interface EditorSnapshot
   readonly snapRoads: boolean;
   readonly allowThirdParty: boolean;
   readonly thirdPartyVendors: ReadonlyArray<string>;
+  readonly thirdPartyCatalog: ReadonlyArray<CatalogItemView>;
   readonly thirdPartyRefusal: string | null;
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
@@ -1700,6 +1701,7 @@ export class Editor implements IEditor, IEditedWorld {
     showJoins: true,
     allowThirdParty: false,
     thirdPartyVendors: [],
+    thirdPartyCatalog: [],
     thirdPartyRefusal: null,
     showGrid: true,
     snapRoads: true,
@@ -2194,6 +2196,7 @@ export class Editor implements IEditor, IEditedWorld {
         thirdPartyVendors: [
           ...new Set(this.thirdPartyItems.flatMap((item) => item.thirdPartyVendor ?? [])),
         ],
+        thirdPartyCatalog: this.thirdPartyItems,
       });
       const loadMs = performance.now() - started;
       await this.session.start(this, index.bundleVersion);

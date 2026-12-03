@@ -19,6 +19,7 @@ import {
   itemCaption,
   type CatalogItemView,
   type EditorSnapshot,
+  type HiddenThirdPartyMatches,
   type IEditor,
   type IPalette,
   type IPaletteDrag,
@@ -509,6 +510,26 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
   );
 }
 
+function HiddenThirdParty({
+  matches,
+  query,
+  editor,
+  snapshot,
+}: Pick<PaletteProps, "editor" | "snapshot"> & {
+  readonly matches: HiddenThirdPartyMatches;
+  readonly query: string;
+}) {
+  const pieces = `${matches.count} third-party ${matches.count === 1 ? "piece" : "pieces"}`;
+  return (
+    <div className="palette-third-party" data-hidden-third-party={matches.count}>
+      <p className="palette-note">
+        {`${pieces} from ${matches.vendors.join(", ")} ${matches.count === 1 ? "matches" : "match"} “${query.trim()}”, hidden while this world leaves third-party track off`}
+      </p>
+      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
+    </div>
+  );
+}
+
 function ThirdPartyBadge({ item }: { readonly item: CatalogItemView }) {
   if (item.thirdPartyVendor === undefined) return null;
   return (
@@ -681,6 +702,7 @@ function ResultRow({
               {row.trackBrush}
             </span>
           )}
+          {chosen && <ThirdPartyBadge item={chosen} />}
           {chosen?.aliases.map((alias) => (
             <span key={alias} className="palette-alias" title="Rebrickable part number">
               {alias}
@@ -859,6 +881,7 @@ export const PalettePanel = memo(function PalettePanel({
     status,
     library,
     omrSets,
+    hiddenThirdParty,
   } = usePaletteSearchSnapshot(search);
   const nothingListed = hits.length === 0 && unplaceable.length === 0;
   const onlyUnderMoreSets = searching && nothingListed && (omrSets?.hits.length ?? 0) > 0;
@@ -983,6 +1006,14 @@ export const PalettePanel = memo(function PalettePanel({
           <div className="palette-list" ref={listRef}>
             {listing ? (
               <>
+                {hiddenThirdParty !== null && (
+                  <HiddenThirdParty
+                    matches={hiddenThirdParty}
+                    query={query}
+                    editor={editor}
+                    snapshot={snapshot}
+                  />
+                )}
                 {nothingOnTab && (
                   <NothingOnTab
                     tab={tab}

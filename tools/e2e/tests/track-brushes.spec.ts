@@ -62,7 +62,7 @@ test("the track tool draws with the system picked on it, a run of either system 
   );
 });
 
-test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, and the picked result's system is the one listed after", async ({
+test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, picking a result of another system leaves the picked system listed, and third-party pieces a search matches are counted while they're off", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -98,9 +98,20 @@ test("the library's Track tab asks for a track system before it lists any piece,
       ["track-piece:ldraw:53400", "RC / Powered Up"],
     ]),
   );
-  await expect(palette.locator(`[data-track-category="${NINE_VOLT}"]`)).toHaveAttribute(
+  await expect(palette.locator(`[data-track-category="${PLASTIC}"]`)).toHaveAttribute(
     "aria-checked",
     "true",
   );
-  await expect(pieces.filter({ hasText: "9V Curved" })).toHaveCount(1);
+  await expect(page.locator(".tool-hud")).toContainText("9V track, not the RC / Powered Up");
+  await expect(pieces).toHaveCount(2);
+
+  await editor.escape();
+  await palette.locator(".palette-search").fill("R56");
+  const hidden = palette.locator("[data-hidden-third-party]");
+  await expect(hidden).toHaveAttribute("data-hidden-third-party", "1");
+  await hidden.locator("[data-third-party-toggle]").click();
+  const wide = palette.locator('.palette-results [data-group="track-piece:fxbricks:FxTrackR56"]');
+  await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
+  await expect(wide.locator('[data-badge="third-party"]')).toBeVisible();
+  await expect(hidden).toHaveCount(0);
 });
