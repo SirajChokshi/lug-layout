@@ -54,6 +54,7 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
@@ -71,7 +72,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
-import { SIDE_PANEL_ID, SkipLinks } from "./skip-links.tsx";
+import { SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -227,6 +228,7 @@ export function EditorApp({
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
+  useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -362,12 +364,10 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <aside
-        id={SIDE_PANEL_ID}
-        className="side-panel"
-        aria-label="Side panel"
-        tabIndex={-1}
-        hidden={narrow && shownDrawer !== "side"}
+      <SidePanel
+        panels={panels}
+        compact={layout !== "wide"}
+        drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
@@ -430,7 +430,7 @@ export function EditorApp({
             <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
           </ShellSection>
         )}
-      </aside>
+      </SidePanel>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}

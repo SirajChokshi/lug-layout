@@ -19,7 +19,7 @@ function DrawerToggle({
     <button
       type="button"
       className={library ? "tool-button" : "tool-button drawer-toggle-side"}
-      data-action={library ? "toggle-library" : "toggle-side-panel"}
+      data-action={library ? "toggle-library" : "toggle-side-drawer"}
       aria-expanded={open === drawer}
       aria-controls={library ? LIBRARY_ID : SIDE_PANEL_ID}
       onClick={() => onToggle(drawer)}
