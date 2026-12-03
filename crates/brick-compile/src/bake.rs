@@ -6,7 +6,7 @@ use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
 use crate::cover::{
-    inscribed_radius, model_cover_with, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
+    inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
     StudShape,
 };
@@ -571,6 +571,25 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         lattice: Option<&ModelLattice>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
+        self.cover_resting_on(drawn, lattice, None, shard)
+    }
+
+    pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
+        let slots = self.slots(drawn)?;
+        Ok(drawn
+            .iter()
+            .zip(&slots)
+            .map(|(instance, &slot)| self.solids[slot].lowest_y(&instance.matrix))
+            .fold(f64::INFINITY, f64::min))
+    }
+
+    pub fn cover_resting_on(
+        &mut self,
+        drawn: &[ModelInstance],
+        lattice: Option<&ModelLattice>,
+        underside: Option<f64>,
+        shard: CoverShard,
+    ) -> Result<ModelCover, BakeError> {
         let slots = self.slots(drawn)?;
         let instances: Vec<CoverInstance> = drawn
             .iter()
@@ -588,13 +607,14 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             opacity: &self.opacity,
             stud: self.stud_shape,
         };
-        model_cover_with(
+        model_cover_resting_on(
             &model,
             lattice.map(|lattice| CellLattice {
                 phase: lattice.phase,
                 layer_y: lattice.phase_layer_y,
                 framed: lattice.framed,
             }),
+            underside,
             shard,
             self.table_depth,
             &mut self.probes,

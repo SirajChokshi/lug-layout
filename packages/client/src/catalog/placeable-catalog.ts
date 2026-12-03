@@ -13,8 +13,10 @@ import {
   type PartVehicle,
 } from "@brr/catalog";
 import {
+  ASSEMBLY_ROOT,
   directAssemblies,
   ModelAssembly,
+  NO_NODE,
   type AssemblyVehicle,
   type PlacementTarget,
 } from "@brr/domain";
@@ -42,9 +44,21 @@ import {
   type NotDrawnSection,
   type Vec3,
 } from "@brr/schema/bundle";
-import { IMPORT_REF_PREFIX, importRef, type ImportedFile } from "@brr/schema/world";
+import {
+  IMPORT_REF_PREFIX,
+  importRef,
+  importedSha256,
+  pieceOfRef,
+  pieceRef,
+  WHOLE_FILE_PIECE,
+  type ImportedFile,
+  type PieceOfFile,
+  type PieceSpec,
+} from "@brr/schema/world";
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
+import { assemblyLabel } from "../edit/assembly-labels.ts";
+import { errorText } from "../edit/error-text.ts";
 import type { FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
@@ -160,6 +174,21 @@ export type ImportOutcome =
     }
   | (ImportReports & { readonly kind: "refused"; readonly refusal: string });
 
+export type PieceOutcome =
+  | { readonly kind: "piece"; readonly refId: number; readonly placeable: Placeable }
+  | { readonly kind: "empty" }
+  | { readonly kind: "refused"; readonly reason: string };
+
+function sourceFileName(url: string): string {
+  return decodeURIComponent(new URL(url).pathname.split("/").at(-1) ?? url);
+}
+
+export interface ModelSource {
+  readonly file: string;
+  readonly url: string;
+  readonly sha256: string;
+}
+
 export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
   | { readonly kind: "missing"; readonly reason: string };
@@ -179,6 +208,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   colors(): ColorTable;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
+  itemIds(): ReadonlyArray<string>;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
@@ -197,6 +227,9 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   assembly(placeable: Placeable): ModelAssembly;
+  piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
+  modelSource(placeable: Placeable): ModelSource | null;
+  ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
   partSolids(): IPartSolids;
   loadPartSolids(partIndices: ReadonlySet<number>): Promise<void>;
@@ -249,6 +282,14 @@ function importedAssemblies(
 
 function bundleSetFile(entry: Pick<BundleModelEntry, "source" | "sha256">): SetFile {
   return { url: entry.source, sha256: entry.sha256, name: entry.source.split("/").at(-1) ?? "" };
+}
+
+function pieceInstances(assembly: ModelAssembly, spec: PieceSpec): number[] | null {
+  const keep = spec.keep === WHOLE_FILE_PIECE ? ASSEMBLY_ROOT : assembly.nodeWithToken(spec.keep);
+  const without = spec.without.map((token) => assembly.nodeWithToken(token));
+  if (keep === NO_NODE || without.includes(NO_NODE)) return null;
+  const dropped = new Set(without.flatMap((node) => [...assembly.instances(node)]));
+  return [...assembly.instances(keep)].filter((instance) => !dropped.has(instance));
 }
 
 function vehicleAssembly(vehicle: PartVehicle): AssemblyVehicle {
@@ -459,6 +500,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly vehicleIssues = new Map<string, string>();
   private readonly bakes = new Map<string, BakedStructure>();
   private readonly assemblies = new WeakMap<Placeable, ModelAssembly>();
+  private readonly importSources = new Map<string, LibraryImport>();
+  private readonly modelSources = new Map<string, ModelSource>();
+  private readonly pieces = new Map<string, Promise<PieceOutcome>>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
@@ -624,6 +668,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return refId < 0 ? null : refId;
   }
 
+  itemIds(): ReadonlyArray<string> {
+    return this.slots.map((slot) => slot.id);
+  }
+
   refs(): ReadonlyArray<string> {
     return this.slots.map((slot) => slot.group);
   }
@@ -684,6 +732,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installMerged(palette, before);
     this.notDrawnSections.set(placeable, entry.notDrawn ?? []);
     this.modelNames.set(placeable, entry.name);
+    this.modelSources.set(placeable.id, {
+      file: sourceFileName(entry.source),
+      url: entry.source,
+      sha256: entry.sha256,
+    });
     this.bakes.set(placeable.id, model);
     return placeable;
   }
@@ -842,6 +895,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async addImported(file: LibraryImport): Promise<ImportOutcome> {
+    this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const { placement, imported } = this.takePrepared(file);
     const naming = this.importNaming(file);
@@ -1162,6 +1216,128 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {
     return this.bakes.get(placeable.id) ?? null;
+  }
+
+  piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome> {
+    const ref = this.pieceRefOf(whole, spec);
+    if (typeof ref !== "string") return Promise.resolve(ref);
+    const known = this.resolveRef(ref, whole.worldColor);
+    const placed = known && this.placeablesByRefId[known.refId];
+    if (known && placed) {
+      return Promise.resolve({ kind: "piece", refId: known.refId, placeable: placed });
+    }
+    const pending = this.pieces.get(ref);
+    if (pending) return pending;
+    const loading = this.loadPiece(whole, spec, ref).catch((error: unknown): PieceOutcome => ({
+      kind: "refused",
+      reason: errorText(error),
+    }));
+    this.pieces.set(ref, loading);
+    void loading.then((outcome) => {
+      if (outcome.kind === "refused") this.pieces.delete(ref);
+    });
+    return loading;
+  }
+
+  async ensurePieces(
+    placed: Iterable<{ readonly ref: string; readonly color: number }>,
+  ): Promise<void> {
+    const wanted = new Map<string, { readonly piece: PieceOfFile; readonly color: number }>();
+    for (const { ref, color } of placed) {
+      const piece = pieceOfRef(ref);
+      if (piece !== null) wanted.set(`${ref} ${color}`, { piece, color });
+    }
+    await Promise.all(
+      [...wanted.values()].map(async ({ piece, color }) => {
+        const target = this.resolveRef(importRef(piece.sha256), color);
+        if (!target) return;
+        await this.piece(await this.load(target.refId), piece);
+      }),
+    );
+  }
+
+  modelSource(placeable: Placeable): ModelSource | null {
+    return this.modelSources.get(placeable.id) ?? null;
+  }
+
+  private pieceRefOf(whole: Placeable, spec: PieceSpec): string | PieceOutcome {
+    const sha256 = importedSha256(whole.id);
+    if (sha256 === null || whole.id !== importRef(sha256)) {
+      return { kind: "refused", reason: `${whole.label} isn't a file imported into this world` };
+    }
+    const instances = pieceInstances(this.assembly(whole), spec);
+    if (instances === null) return { kind: "refused", reason: `${whole.label} has no such piece` };
+    return instances.length === 0 ? { kind: "empty" } : pieceRef(sha256, spec);
+  }
+
+  private async loadPiece(whole: Placeable, spec: PieceSpec, ref: string): Promise<PieceOutcome> {
+    const sha256 = importedSha256(whole.id) ?? "";
+    const source = this.importSources.get(sha256);
+    if (!source) {
+      return { kind: "refused", reason: `${whole.label}'s file isn't open in this world` };
+    }
+    const assembly = this.assembly(whole);
+    const instances = pieceInstances(assembly, spec) ?? [];
+    const result = await this.importer.importPiece(
+      source.name,
+      source.bytes.slice(),
+      { instances, drawn: whole.parts.count },
+      this.lod,
+    );
+    const { bake } = result;
+    if (!bake || bake.lattice === null || bake.cells === null) {
+      const refusal =
+        result.report.bakeIssue ?? bake?.latticeIssue ?? noLatticeReason(result.report);
+      return { kind: "refused", reason: refusal };
+    }
+    const placed = { ...result, sections: result.report.sections, bake };
+    const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
+    const set = await this.loader.loadPartSet(this.lod, result.partIds, result.compiled);
+    for (const { partId, source: from } of result.compiled) this.compiledSources.set(partId, from);
+    const palette = this.requirePalette();
+    const before = palette.parts.length;
+    const remapped = palette.remap(model, set.parts);
+    for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
+    const kept = assembly.nodeWithToken(spec.keep);
+    const label =
+      kept === NO_NODE
+        ? whole.label
+        : `${assemblyLabel(assembly, kept, whole.label)} (${whole.label})`;
+    const credit = whole.credit ?? {
+      name: source.name,
+      source: `${IMPORTED_SOURCE} ${source.name}`,
+      sections: model.sections,
+    };
+    const placeable = modelPlaceable(
+      ref,
+      label,
+      label,
+      remapped,
+      credit,
+      palette.parts,
+      this.colors(),
+      null,
+      whole.frameShift,
+    );
+    if (model.vehicles.length > 0) {
+      const identity = { name: source.name, label, sha256 };
+      this.playModels.set(
+        placeable.id,
+        playModel(identity, model, set, palette, this.colors(), this.studBoxes),
+      );
+    }
+    this.noteVehicleIssue(placeable, bake);
+    this.installMerged(palette, before);
+    this.bakes.set(placeable.id, remapped);
+    this.importedTracks.set(placeable, result.track);
+    this.importPartsById.set(placeable.id, importPartCredits(result.report));
+    const refId = this.placeablesByRefId.length;
+    this.placeablesByRefId.push(placeable);
+    this.slots.push({
+      ...placeableSlot(placeable, this.bundleColors, new Map(), undefined),
+      worldColor: whole.worldColor,
+    });
+    return { kind: "piece", refId, placeable };
   }
 
   assembly(placeable: Placeable): ModelAssembly {

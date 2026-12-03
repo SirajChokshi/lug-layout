@@ -86,6 +86,7 @@ import {
   shardName,
   worldHeader,
   worldManifest,
+  importedSha256,
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
@@ -129,6 +130,7 @@ import type {
   FetchFunction,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -2887,7 +2889,7 @@ function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } 
   return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
 }
 
-it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, moves the whole set from the piece, and says a piece can't be deleted on its own", async () => {
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, and moves the whole set from the piece", async () => {
   const { editor, backend } = await startImportingEditor();
   const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
   await placer(editor, backend)(item, 0, 0);
@@ -2911,9 +2913,6 @@ it("picks a piece of a user's own set with one click and all of the set with a s
   const figure = boxCentre(editor);
   click(at.x + 4000, at.z);
   const clickedFigure = click(figure.x, figure.z);
-  editor.deleteSelection(0);
-  const refusal = editor.snapshot().selectionRefusal;
-  const kept = editor.snapshot().placements;
   editor.moveSelectionBy(STUD, 0, 0);
   const nudged = {
     x: (editor.dump().placements.x[0] ?? 0) - at.x,
@@ -2921,7 +2920,7 @@ it("picks a piece of a user's own set with one click and all of the set with a s
   };
   const wholeAgain = click(figure.x + STUD, figure.z);
 
-  expect({ platform, whole, pieces, clickedFigure, refusal, kept, nudged, wholeAgain }).toEqual({
+  expect({ platform, whole, pieces, clickedFigure, nudged, wholeAgain }).toEqual({
     platform: {
       label: "My platform",
       of: MY_STATION_PLATFORM,
@@ -2939,12 +2938,118 @@ it("picks a piece of a user's own set with one click and all of the set with a s
       of: MY_STATION_PLATFORM,
       path: [MY_STATION_PLATFORM, "My figure (2)"],
     },
-    refusal: `My figure (2) is part of ${MY_STATION_PLATFORM}. Select all of ${MY_STATION_PLATFORM} to delete it.`,
-    kept: 1,
     nudged: { x: STUD, still: "My figure (2)" },
     wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
   });
 }, 240_000);
+
+function placedRefs(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map((refId, i) => ({
+      ref: refs[refId] ?? "",
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    }))
+    .toSorted((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+}
+
+async function placedChange(editor: IEditor, before: string): Promise<void> {
+  await vi.waitFor(() => expect(JSON.stringify(placedRefs(editor))).not.toBe(before), {
+    timeout: 120_000,
+  });
+}
+
+it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  const sha256 = importedSha256(item) ?? "";
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
+  const at = { x: placed.x, z: placed.z, yPlates: placed.yPlates, rot: placed.rot };
+  clickGround(editor, backend, at.x, at.z);
+  clickGround(editor, backend, at.x, at.z);
+  const set = editor.snapshot().selection?.primary;
+  const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+  const nodeOf = (label: string) => nodes.find((child) => child.label === label)?.node ?? -1;
+  editor.selectInAssembly(nodeOf("My figure (2)"));
+  const figureBox = editor.snapshot().selection?.box;
+  const figure = boxCentre(editor);
+  editor.selectInAssembly(nodeOf("My figure (1)"));
+  const otherFigure = boxCentre(editor);
+  editor.selectInAssembly(nodeOf("My figure (2)"));
+
+  const tookOut = await editor.takeOutSelected(0);
+  const out = {
+    refs: placedRefs(editor),
+    selected: editor.snapshot().selection?.primary.label,
+    box: editor.snapshot().selection?.box,
+    undo: editor.snapshot().history.undoLabel,
+  };
+  clickGround(editor, backend, otherFigure.x, otherFigure.z);
+  const pickedInRest = selectedPiece(editor);
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+  const deleted = placedRefs(editor).map(({ ref }) => ref);
+  editor.undo(0);
+  const undoneOnce = placedRefs(editor).map(({ ref }) => ref);
+  editor.undo(0);
+  const undoneTwice = placedRefs(editor).map(({ ref }) => ref);
+  editor.redo(0);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+  const reopened = await startImportingEditor(() => repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+    timeout: 120_000,
+  });
+  clickGround(reopened.editor, reopened.backend, figure.x, figure.z);
+
+  const rest = `piece:w-s2.${sha256}`;
+  const piece = `piece:s2.${sha256}`;
+  expect({
+    tookOut,
+    out,
+    pickedInRest,
+    deleted,
+    undoneOnce,
+    undoneTwice,
+    redone,
+    reopened: placedRefs(reopened.editor),
+    reopenedPick: reopened.editor.snapshot().selection?.primary.label,
+  }).toEqual({
+    tookOut: true,
+    out: {
+      refs: [
+        { ref: piece, ...at },
+        { ref: rest, ...at },
+      ],
+      selected: `My figure (2) (${MY_STATION_PLATFORM})`,
+      box: figureBox,
+      undo: "take out",
+    },
+    pickedInRest: {
+      label: "My figure",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure"],
+    },
+    deleted: [piece, `piece:w-s1-s2.${sha256}`],
+    undoneOnce: [piece, rest],
+    undoneTwice: [item],
+    redone: [
+      { ref: piece, ...at },
+      { ref: `piece:w-s1-s2.${sha256}`, ...at },
+    ],
+    reopened: redone,
+    reopenedPick: `My figure (2) (${MY_STATION_PLATFORM})`,
+  });
+}, 480_000);
 
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
@@ -6339,6 +6444,10 @@ class RefusingModelImporter implements IModelImporter {
     return this.refused(fileName);
   }
 
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
   studioSource(fileName: string): Promise<StudioSource> {
     return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
@@ -6693,6 +6802,15 @@ class CrashingImporter implements IModelImporter {
     throw new Error(WORKER_CRASH);
   }
 
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
+  }
+
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
   }
@@ -6889,6 +7007,10 @@ class GatedModelImporter implements IModelImporter {
     });
     await this.opened;
     return result;
+  }
+
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
   }
 
   importStudio(
@@ -7567,6 +7689,10 @@ class BakedRecordImporter implements IModelImporter {
   }
 
   async importText(fileName: string): Promise<ImportResult> {
+    return this.imported(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
     return this.imported(fileName);
   }
 
@@ -12420,6 +12546,10 @@ class ImporterBringing implements IModelImporter {
     };
   }
 
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.importText(fileName);
+  }
+
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.importText(fileName);
   }
@@ -15194,6 +15324,15 @@ class StudsLandLaterImporter implements IModelImporter {
     });
     await this.gate.promise;
     return result;
+  }
+
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
   }
 
   importStudio(): Promise<ImportResult> {

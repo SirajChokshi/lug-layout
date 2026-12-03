@@ -794,6 +794,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             gesture("Click it again", `select all of ${primary.of}`),
             gesture("Drag", `move all of ${primary.of}`),
             key("rotate", "turn it all"),
+            key("delete", "delete this piece"),
             key("focus", "frame"),
             key("select-tool", "deselect"),
           ],

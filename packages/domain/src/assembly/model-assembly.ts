@@ -27,16 +27,28 @@ interface DraftNode {
   kind: AssemblyNodeKind;
   readonly name: string;
   readonly submodel: number;
+  readonly vehicle: number;
   readonly children: number[];
   own: number[];
 }
 
+const NO_VEHICLE = -1;
+const SUBMODEL_TOKEN = "s";
+const VEHICLE_TOKEN = "v";
+const LOOSE_TOKEN = "l";
+
 class Draft {
   readonly nodes: DraftNode[] = [];
 
-  add(parent: number, kind: AssemblyNodeKind, name: string, submodel: number): number {
+  add(
+    parent: number,
+    kind: AssemblyNodeKind,
+    name: string,
+    submodel: number,
+    vehicle = NO_VEHICLE,
+  ): number {
     const id = this.nodes.length;
-    this.nodes.push({ parent, kind, name, submodel, children: [], own: [] });
+    this.nodes.push({ parent, kind, name, submodel, vehicle, children: [], own: [] });
     if (parent !== NO_NODE) this.node(parent).children.push(id);
     return id;
   }
@@ -60,6 +72,14 @@ class Draft {
       for (const instance of node.own) holder[instance] = id;
     });
     return holder;
+  }
+
+  token(id: number): string {
+    const node = this.node(id);
+    if (node.parent === NO_NODE) return "";
+    if (node.submodel !== NO_SUBMODEL) return `${SUBMODEL_TOKEN}${node.submodel}`;
+    if (node.vehicle !== NO_VEHICLE) return `${VEHICLE_TOKEN}${node.vehicle}`;
+    return `${LOOSE_TOKEN}${this.token(node.parent)}`;
   }
 
   ancestry(id: number): number[] {
@@ -125,7 +145,12 @@ function lowestCommonNode(draft: Draft, holders: ReadonlyArray<number>): number 
   return common.at(-1) ?? NO_NODE;
 }
 
-function carveVehicle(draft: Draft, instances: ReadonlyArray<number>, instanceCount: number): void {
+function carveVehicle(
+  draft: Draft,
+  instances: ReadonlyArray<number>,
+  instanceCount: number,
+  index: number,
+): void {
   const holder = draft.holders(instanceCount);
   const inVehicle = new Set(instances);
   const holders = instances.map((instance) => holder[instance] ?? NO_NODE);
@@ -148,7 +173,7 @@ function carveVehicle(draft: Draft, instances: ReadonlyArray<number>, instanceCo
     if (inside !== total) return;
     whole.push(child);
   }
-  const vehicle = draft.add(common, "vehicle", "", NO_SUBMODEL);
+  const vehicle = draft.add(common, "vehicle", "", NO_SUBMODEL, index);
   for (const child of whole) reparent(draft, child, vehicle);
   const takeOwn = (from: DraftNode): void => {
     draft.node(vehicle).own.push(...from.own.filter((instance) => inVehicle.has(instance)));
@@ -207,18 +232,26 @@ export class ModelAssembly {
   private readonly last: Uint32Array;
   private readonly order: Uint32Array;
   private readonly holder: Int32Array;
+  private readonly tokens: ReadonlyArray<string>;
+  private readonly byToken: ReadonlyMap<string, number>;
 
   private constructor(draft: Draft, instanceCount: number) {
-    const kept = draft.nodes.map((_, id) => draft.subtreeCount(id) > 0 || id === ASSEMBLY_ROOT);
+    const kept = draft.nodes.map((_, id) => draft.subtreeCount(id) > 0);
+    const keptChildren = (id: number): number[] =>
+      draft.node(id).children.filter((child) => kept[child]);
+    let top = ASSEMBLY_ROOT;
+    for (let only = keptChildren(top); only.length === 1 && draft.node(top).own.length === 0;) {
+      top = only[0] ?? top;
+      only = keptChildren(top);
+    }
     const renumber = new Int32Array(draft.nodes.length).fill(NO_NODE);
     const visit: number[] = [];
     const walk = (id: number): void => {
-      if (!kept[id]) return;
       renumber[id] = visit.length;
       visit.push(id);
-      for (const child of draft.node(id).children) walk(child);
+      for (const child of keptChildren(id)) walk(child);
     };
-    walk(ASSEMBLY_ROOT);
+    walk(top);
     this.size = visit.length;
     this.parents = new Int32Array(this.size);
     this.submodels = new Int32Array(this.size);
@@ -229,6 +262,7 @@ export class ModelAssembly {
     this.holder = new Int32Array(instanceCount).fill(NO_NODE);
     const kinds: AssemblyNodeKind[] = [];
     const names: string[] = [];
+    const tokens: string[] = [];
     const childLists: number[][] = [];
     let at = 0;
     const place = (id: number): void => {
@@ -239,35 +273,39 @@ export class ModelAssembly {
         this.order[at++] = instance;
         this.holder[instance] = own;
       }
-      for (const child of node.children) if (kept[child]) place(child);
+      for (const child of keptChildren(id)) place(child);
       this.last[own] = at;
     };
+    const root = draft.node(ASSEMBLY_ROOT);
     visit.forEach((id, own) => {
       const node = draft.node(id);
-      const parent = node.parent === NO_NODE ? NO_NODE : (renumber[node.parent] ?? NO_NODE);
+      const atTop = id === top;
+      const parent = atTop ? NO_NODE : (renumber[node.parent] ?? NO_NODE);
       this.parents[own] = parent;
       this.submodels[own] = node.submodel;
       this.depths[own] = parent === NO_NODE ? 0 : (this.depths[parent] ?? 0) + 1;
-      kinds.push(node.kind);
-      names.push(node.name);
-      childLists.push(
-        node.children.filter((child) => kept[child]).map((child) => renumber[child] ?? NO_NODE),
-      );
+      kinds.push(atTop && node.kind !== "vehicle" ? root.kind : node.kind);
+      names.push(atTop ? root.name : node.name);
+      tokens.push(atTop ? "" : draft.token(id));
+      childLists.push(keptChildren(id).map((child) => renumber[child] ?? NO_NODE));
     });
-    place(ASSEMBLY_ROOT);
+    place(top);
     if (at !== instanceCount) {
       throw new Error(`the assembly holds ${at} of the model's ${instanceCount} part instances`);
     }
     this.kinds = kinds;
     this.names = names;
+    this.tokens = tokens;
+    this.byToken = new Map(tokens.map((token, node) => [token, node]));
     this.childLists = childLists;
   }
 
   static of(source: AssemblySource): ModelAssembly {
     const draft = draftFromSubmodels(source);
-    for (const vehicle of source.vehicles) {
-      carveVehicle(draft, vehicleInstances(vehicle, source.instanceCount), source.instanceCount);
-    }
+    source.vehicles.forEach((vehicle, index) => {
+      const instances = vehicleInstances(vehicle, source.instanceCount);
+      carveVehicle(draft, instances, source.instanceCount, index);
+    });
     for (const node of draft.nodes) {
       node.children.sort(
         (a, b) => Number(draft.node(a).kind === "loose") - Number(draft.node(b).kind === "loose"),
@@ -304,6 +342,14 @@ export class ModelAssembly {
 
   nameOf(node: number): string {
     return this.names[this.checked(node)] ?? "";
+  }
+
+  tokenOf(node: number): string {
+    return this.tokens[this.checked(node)] ?? "";
+  }
+
+  nodeWithToken(token: string): number {
+    return this.byToken.get(token) ?? NO_NODE;
   }
 
   submodelOf(node: number): number {

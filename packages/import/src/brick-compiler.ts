@@ -118,6 +118,7 @@ export interface CompileOutput {
 export interface BakeInputs {
   readonly source: string;
   readonly drawn: Uint8Array;
+  readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly translucentColors: ReadonlyArray<number>;
@@ -517,12 +518,13 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, faces, ...rest } = request;
+    const { drawn, source, faces, piece, ...rest } = request;
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
         source: utf8.encode(source),
         drawn,
+        ...(piece === undefined ? {} : { piece }),
         ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,

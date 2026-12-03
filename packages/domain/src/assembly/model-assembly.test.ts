@@ -43,6 +43,10 @@ function shape(assembly: ModelAssembly, node = ASSEMBLY_ROOT): Shape {
   };
 }
 
+function tokens(assembly: ModelAssembly): ReadonlyArray<string> {
+  return Array.from({ length: assembly.size }, (_, node) => assembly.tokenOf(node));
+}
+
 function leaf(kind: string, name: string, instances: ReadonlyArray<number>): Shape {
   return { kind, name, instances, children: [] };
 }
@@ -86,12 +90,18 @@ describe("ModelAssembly", () => {
     expect(held.toSorted((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
-  it("leaves out a sub-model with nothing drawn, and keeps a plain file with no sub-models whole", () => {
-    expect(shape(ModelAssembly.of(source([ROOT, ROOT], [1, 1])))).toEqual({
+  it("leaves out a sub-model with nothing drawn, opens a file that wraps everything in one sub-model onto that sub-model's own pieces, and keeps a plain file whole", () => {
+    expect(shape(ModelAssembly.of(source([ROOT, ROOT, ROOT], [1, 1, 2])))).toEqual({
       kind: "model",
       name: "station.mpd",
-      instances: [0, 1],
-      children: [leaf("submodel", "piece 1.ldr", [0, 1])],
+      instances: [0, 1, 2],
+      children: [leaf("submodel", "piece 1.ldr", [0, 1]), leaf("submodel", "piece 2.ldr", [2])],
+    });
+    expect(shape(ModelAssembly.of(source([ROOT, 0, 0], [1, 2, 2])))).toEqual({
+      kind: "model",
+      name: "station.mpd",
+      instances: [0, 1, 2],
+      children: [leaf("submodel", "piece 1.ldr", [0]), leaf("submodel", "piece 2.ldr", [1, 2])],
     });
     expect(shape(ModelAssembly.of(source([], [ROOT, ROOT, ROOT])))).toEqual(
       leaf("model", "station.mpd", [0, 1, 2]),
@@ -129,6 +139,18 @@ describe("ModelAssembly", () => {
   it("makes no vehicle piece when the detected vehicle takes only part of a sub-model beside other pieces", () => {
     const assembly = ModelAssembly.of(source([ROOT, ROOT], [0, 0, 1], [{ instances: [0, 2] }]));
     expect(shape(assembly).children.map((child) => child.kind)).toEqual(["submodel", "submodel"]);
+  });
+
+  it("names every piece by where the file puts it, the same whichever pieces are drawn", () => {
+    const whole = ModelAssembly.of(
+      source([ROOT, 0, ROOT, ROOT], [1, 0, 0, 2, ROOT, 3, ROOT], [{ instances: [5, 6] }]),
+    );
+    expect(tokens(whole)).toEqual(["", "s0", "s1", "ls0", "s2", "v0", "s3", "lv0", "l"]);
+    const piece = ModelAssembly.of(source([ROOT, 0, ROOT, ROOT], [1, 0, 0]));
+    expect(tokens(piece)).toEqual(["", "s1", "ls0"]);
+    expect(piece.nodeWithToken("s1")).toBe(1);
+    expect(whole.nodeWithToken("s1")).toBe(2);
+    expect(whole.nodeWithToken("s9")).toBe(NO_NODE);
   });
 
   it("refuses names that don't match the sub-models and instances that name no sub-model", () => {
