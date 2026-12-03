@@ -54,10 +54,10 @@ const COLORS_CSV = [
   "72,Dark Bluish Gray,6C6E68,False,1,1,2004,2026",
 ].join("\n");
 
-const LDCONFIG = [
-  "0 !COLOUR Dark_Grey CODE 8 VALUE #6D6E5C EDGE #333333",
-  "0 !COLOUR Dark_Bluish_Grey CODE 72 VALUE #646464 EDGE #333333",
-].join("\n");
+const LDRAW_COLORS = [
+  { code: 8, name: "Dark_Grey" },
+  { code: 72, name: "Dark_Bluish_Grey" },
+];
 
 function piece(id: string, kind: BrushPiece["kind"], system: string): BrushPiece {
   return { id: `ldraw:${id}`, ldraw: id, kind, system, datText: `0 Train Track ${id}\n` };
@@ -78,7 +78,7 @@ function inputs(pieces: ReadonlyArray<BrushPiece> = PIECES) {
     inventoryPartsCsv: INVENTORY_PARTS_CSV,
     elementsCsv: ELEMENTS_CSV,
     colorsCsv: COLORS_CSV,
-    ldconfig: LDCONFIG,
+    ldrawColors: LDRAW_COLORS,
     pieces,
     displayColors: new Map([["9001", 72]]),
   };
@@ -159,7 +159,7 @@ const SHORTCUT_COLORS_CSV = [
   "7,Light Gray,9BA19D,False,1,1,1955,2026",
 ].join("\n");
 
-const SHORTCUT_LDCONFIG = "0 !COLOUR Light_Grey CODE 7 VALUE #9BA19D EDGE #333333";
+const SHORTCUT_LDRAW_COLORS = [{ code: 7, name: "Light_Grey" }];
 
 function component(ldraw: string, color: number) {
   return { ldraw, color, datText: `0 Track component ${ldraw}\n` };
@@ -206,7 +206,7 @@ function shortcutInputs(sets: Readonly<Record<string, HeldSet>>) {
     ].join("\n"),
     elementsCsv: "element_id,part_num,color_id,design_id",
     colorsCsv: SHORTCUT_COLORS_CSV,
-    ldconfig: SHORTCUT_LDCONFIG,
+    ldrawColors: SHORTCUT_LDRAW_COLORS,
     pieces: [WITH_INSERT, PLAIN],
     displayColors: new Map<string, number>(),
   };

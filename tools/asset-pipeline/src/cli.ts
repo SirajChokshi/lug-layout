@@ -104,7 +104,6 @@ import {
 } from "./fetch-ldraw.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
-  ldconfigColors,
   producedColors,
   readProducedColorInputs,
   REBRICKABLE_EXPORT,
@@ -214,6 +213,7 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
@@ -793,7 +793,7 @@ async function shortcutDisplayColors(
   if (unshown.length === 0) return new Map();
   const inputs = await readShortcutColorInputs(rebrickableDirectory, ldrawRoot);
   const moved = movedParts(await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)));
-  const names = ldconfigColors(inputs.ldconfig);
+  const names = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
   const shortcuts = (
     await Promise.all(
       palette.parts

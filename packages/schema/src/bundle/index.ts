@@ -1295,7 +1295,7 @@ export const BundleIndex = v.object({
     paletteSha256: Sha256Hex,
   }),
   trackCatalog: TrackCatalog,
-  trackBrushes: TrackBrushes,
+  trackBrushes: v.optional(TrackBrushes),
   trackGate: v.optional(TrackGate),
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
