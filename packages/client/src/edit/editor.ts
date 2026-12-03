@@ -78,6 +78,10 @@ import {
   NO_SHAPE,
   type ModelConnectors,
   type TrackEnd,
+  BOX_MAX_X,
+  BOX_MAX_Z,
+  BOX_MIN_X,
+  BOX_MIN_Z,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -256,6 +260,7 @@ import {
   ON_TOP_FACE,
   PlacedChunks,
   posedBox,
+  posedBoxInto,
   posedSeatsStudAt,
   writePosedPartBoxes,
   type PlacedModel,
@@ -1892,6 +1897,7 @@ export class Editor implements IEditor, IEditedWorld {
   private copied: Copied | null = null;
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
+  private readonly heldStageBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
@@ -4415,13 +4421,21 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.active;
     const stage = this.ground.stage();
     if (held === null || stage === null) return false;
-    const pose = placement?.pose ?? { x: this.hoverX, z: this.hoverZ, yPlates, rot: this.placeRot };
-    const box = posedBox(held.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
+    const pose = placement?.pose;
+    const box = this.heldStageBox;
+    posedBoxInto(
+      held.box,
+      pose ? pose.x : this.hoverX,
+      pose ? pose.z : this.hoverZ,
+      (pose ? pose.yPlates : yPlates) * PLATE_LDU,
+      pose ? pose.rot : this.placeRot,
+      box,
+    );
     return (
-      box.minX < stage.minX ||
-      box.minZ < stage.minZ ||
-      box.maxX > stage.maxX ||
-      box.maxZ > stage.maxZ
+      (box[BOX_MIN_X] ?? 0) < stage.minX ||
+      (box[BOX_MIN_Z] ?? 0) < stage.minZ ||
+      (box[BOX_MAX_X] ?? 0) > stage.maxX ||
+      (box[BOX_MAX_Z] ?? 0) > stage.maxZ
     );
   }
 
