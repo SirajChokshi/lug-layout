@@ -7,7 +7,9 @@ const QUARTER_TURNS = [0, 1, 2, 3] as const;
 const TOGGLE_KEY = "a";
 const SHOW_JOINS_KEY = "j";
 const MARKET_STREET = "omr:10190-1";
-const MARKERS_DRAWN_PX = 100;
+const SOLID_MARKERS_DRAWN_PX = 100;
+const OPEN_EDGE_DASH_SHARE = 24 / 40;
+const MARKERS_DRAWN_PX = SOLID_MARKERS_DRAWN_PX * OPEN_EDGE_DASH_SHARE;
 
 function myCar(): string {
   return [
