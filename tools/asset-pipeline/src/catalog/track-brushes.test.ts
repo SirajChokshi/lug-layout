@@ -142,6 +142,25 @@ it("refuses a system that no brush's sets hold, or that two brushes' sets hold e
   );
 });
 
+it("never counts a set that lists a piece only as a spare, so spares don't decide which brush a system goes to", () => {
+  const spareOnly = {
+    ...inputs(),
+    setsCsv: [SETS_CSV, "s5-1,City Station,2011,4,900,", "s6-1,City Depot,2012,4,800,"].join("\n"),
+    inventoriesCsv: [INVENTORIES_CSV, "5,1,s5-1", "6,1,s6-1"].join("\n"),
+    inventoryPartsCsv: [INVENTORY_PARTS_CSV, "5,9003,72,1,True,", "6,9003,72,1,True,"].join("\n"),
+  };
+  const systems = deriveTrackBrushes(AUTHORED, spareOnly).map(({ name, systems: held }) => ({
+    name,
+    systems: held?.map(({ system }) => system),
+  }));
+
+  expect(systems).toEqual([
+    { name: "9V", systems: ["ldraw:9001", "ldraw:9003"] },
+    { name: "City trains", systems: ["ldraw:8001"] },
+    { name: "12V", systems: [] },
+  ]);
+});
+
 const SHORTCUT_THEMES_CSV = [
   "id,name,parent_id",
   "1,Train,",

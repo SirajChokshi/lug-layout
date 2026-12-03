@@ -309,8 +309,8 @@ function setsHoldingParts(
     const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
     const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
     start = end < 0 ? inventoryPartsCsv.length : end + 1;
-    const [inventory = "", part = ""] = line.split(COMMA, 2);
-    if (!parts.has(part)) continue;
+    const [inventory = "", part = "", , , spare = ""] = line.split(COMMA, 5);
+    if (!parts.has(part) || spare === SPARE) continue;
     const set = inventories.get(inventory);
     if (set === undefined) continue;
     const sets = holding.get(part) ?? new Set<string>();
