@@ -255,6 +255,7 @@ export interface ITrackEditSession {
   cycleChoice(step: 1 | -1): TrackEditView | null;
   selectChoice(index: number): TrackEditView | null;
   dropExtension(): boolean;
+  armNear(xLdu: number, zLdu: number): boolean;
   scanLoops(deadlineMs: number): TrackEditView | null;
   previewLoop(key: string | null): TrackEditView | null;
   closeLoop(key: string | null): TrackLayRequest | null;
@@ -638,7 +639,8 @@ export class TrackEditSession implements ITrackEditSession {
     const arrangement = source === null ? null : this.arrangementOf(track, source);
     if (source !== null && arrangement === null) return false;
     track.cancelDrag();
-    track.extension.drop();
+    if (source !== null) track.extension.drop();
+    else track.extension.stopContinuing();
     this.held =
       source === null || arrangement === null
         ? null
@@ -918,7 +920,16 @@ export class TrackEditSession implements ITrackEditSession {
   nextPreviewEnd(): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track || this.held || track.isDragging()) return null;
-    return track.extension.nextEntry() ? this.paint(track) : null;
+    const { extension } = track;
+    return extension.nextEntry() || extension.nextEnd() ? this.paint(track) : null;
+  }
+
+  armNear(xLdu: number, zLdu: number): boolean {
+    const track = this.trackWorld.drawing();
+    if (!track || this.held || track.isDragging() || this.worldSession.view().readOnly) {
+      return false;
+    }
+    return track.extension.armNear(xLdu, zLdu);
   }
 
   cycleChoice(step: 1 | -1): TrackEditView | null {
