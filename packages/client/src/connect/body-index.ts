@@ -79,6 +79,38 @@ export interface IBodyIndex {
   standsOnTable(held: HeldCells, standing: number, tableLdu: number): boolean;
 }
 
+export class LazyHeld implements HeldCells {
+  local: CellVolumes;
+  private readonly at = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private fresh = false;
+
+  constructor(private readonly scratch: PosedCells) {
+    this.local = scratch;
+  }
+
+  get pose(): LatticePose {
+    return this.at;
+  }
+
+  get posed(): CellVolumes {
+    if (!this.fresh) {
+      this.scratch.place(this.local, this.at);
+      this.fresh = true;
+    }
+    return this.scratch;
+  }
+
+  as(local: CellVolumes, pose: LatticePose): this {
+    this.local = local;
+    this.at.x = pose.x;
+    this.at.z = pose.z;
+    this.at.yPlates = pose.yPlates;
+    this.at.rot = pose.rot;
+    this.fresh = false;
+    return this;
+  }
+}
+
 export class LiveExemptions implements BodyExemptions {
   constructor(
     private readonly movingOf: () => number,

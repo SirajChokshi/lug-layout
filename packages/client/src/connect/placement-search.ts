@@ -26,6 +26,7 @@ import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } 
 import { inject, injectable } from "inversify";
 import { BODY_INDEX, CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
 import {
+  LazyHeld,
   LiveExemptions,
   type BodyExemptions,
   type HeldCells,
@@ -459,18 +460,10 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private readonly exemptions: BodyExemptions;
-  private readonly heldCells: {
-    local: CellVolumes;
-    pose: LatticePose;
-    posed: CellVolumes;
-  } = { local: this.scratch, pose: this.pose, posed: this.scratch };
+  private readonly heldCells = new LazyHeld(this.scratch);
 
-  private held(local: CellVolumes, pose: LatticePose, posed: CellVolumes): HeldCells {
-    const held = this.heldCells;
-    held.local = local;
-    held.pose = pose;
-    held.posed = posed;
-    return held;
+  private held(local: CellVolumes, pose: LatticePose): HeldCells {
+    return this.heldCells.as(local, pose);
   }
 
   private readonly bystands = (owner: number): boolean =>
@@ -997,12 +990,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private firstOverlappingCell(volumes: CellVolumes, pose: LatticePose): number {
-    const placed = this.scratch.place(volumes, pose);
-    const at = this.bodies.firstOverlapFrom(
-      this.held(volumes, pose, placed),
-      this.exemptions,
-      this.hit,
-    );
+    const at = this.bodies.firstOverlapFrom(this.held(volumes, pose), this.exemptions, this.hit);
     if (at !== NO_OVERLAP) this.remember(at);
     return at;
   }
@@ -1040,7 +1028,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private hintBlocks(volumes: CellVolumes, pose: LatticePose): boolean {
-    const held = this.held(volumes, pose, this.scratch);
+    const held = this.held(volumes, pose);
     return (
       this.bodies.firstOverlapAtHints(held, this.hints, this.exemptions, this.hit) !== NO_OVERLAP
     );
@@ -1066,8 +1054,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {
-    const placed = this.scratch.place(volumes, pose);
-    const owners = this.bodies.restingOn(this.held(volumes, pose, placed), moving ?? NO_PLACEMENT);
+    const owners = this.bodies.restingOn(this.held(volumes, pose), moving ?? NO_PLACEMENT);
     if (owners.length > 1) this.sortByPlacement(owners);
     return owners;
   }
@@ -1252,9 +1239,8 @@ export class PlacementSearch implements IPlacementSearch {
 
   standsOnTable(placement: number, tableYPlates: number): boolean {
     const placed = this.placedAt(placement);
-    const world = this.scratch.place(placed.volumes, placed.pose);
     return this.bodies.standsOnTable(
-      this.held(placed.volumes, placed.pose, world),
+      this.held(placed.volumes, placed.pose),
       placement,
       tableYPlates * PLATE_LDU,
     );

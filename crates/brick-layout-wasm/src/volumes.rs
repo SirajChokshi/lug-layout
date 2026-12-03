@@ -27,6 +27,7 @@ pub struct VolumeWorlds {
     worlds: Vec<Option<VolumeWorld>>,
     exemptions: Exemptions,
     held: PosedCells,
+    held_as: Option<(u32, u64, VolumePose)>,
     owners: Vec<i32>,
 }
 
@@ -162,6 +163,7 @@ impl State {
     }
 
     pub fn volumes_drop(&mut self, handle: u32) {
+        self.volumes.held_as = None;
         if let Some(slot) = self.volumes.worlds.get_mut(handle as usize) {
             *slot = None;
         }
@@ -172,6 +174,7 @@ impl State {
             return BAD_STAGING;
         };
         let key = load.key;
+        self.volumes.held_as = None;
         let Some(world) = self.volume_world(handle) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
@@ -182,6 +185,7 @@ impl State {
     }
 
     pub fn volumes_unload(&mut self, handle: u32, key: u64) -> i32 {
+        self.volumes.held_as = None;
         match self.volume_world(handle) {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
@@ -248,6 +252,11 @@ impl State {
     }
 
     fn pose_held(&mut self, handle: u32, held: &Held) -> Result<(), i32> {
+        let as_now = Some((handle, held.key, held.pose));
+        if self.volumes.held_as == as_now {
+            return Ok(());
+        }
+        self.volumes.held_as = None;
         let VolumeWorlds {
             worlds,
             held: cells,
@@ -261,6 +270,7 @@ impl State {
             .volumes(held.key)
             .ok_or_else(|| report(&mut self.out, VolumeError::UnknownVolumes(held.key)))?;
         cells.place(local, held.pose);
+        self.volumes.held_as = as_now;
         Ok(())
     }
 
