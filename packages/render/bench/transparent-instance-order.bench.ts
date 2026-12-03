@@ -2,7 +2,6 @@ import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import {
   BoxGeometry,
-  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   MeshStandardNodeMaterial,
@@ -79,13 +78,11 @@ const rows: string[] = [];
 for (const count of INSTANCE_COUNTS) {
   const source = scattered(count);
   const colors = new Float32Array(count * COLOR_CHANNELS).fill(0.5);
-  const drawnMatrices = new InstancedBufferAttribute(source.slice(), MATRIX4_FLOATS);
-  const drawnColors = new InstancedBufferAttribute(colors.slice(), COLOR_CHANNELS);
+  const order = new TransparentInstanceOrder(source, colors, new Uint32Array(count));
   const mesh = new InstancedMesh(geometry, material, count);
-  mesh.instanceMatrix = drawnMatrices;
-  mesh.instanceColor = drawnColors;
+  mesh.instanceMatrix = order.matrices;
+  if (order.colors) mesh.instanceColor = order.colors;
   mesh.updateMatrixWorld();
-  const order = new TransparentInstanceOrder(source, colors, drawnMatrices, drawnColors);
   const label = `${count.toLocaleString("en-US")} instances`;
   rows.push(
     await probe(`${label}: camera orbiting, sorted every call`, (index) => {

@@ -24,6 +24,7 @@ export const KitIndexEntry = v.strictObject(
     library: v.picklist(KIT_LIBRARIES),
     placements: Count,
     track: Count,
+    parts: v.optional(Count),
   },
   strictMessage,
 );

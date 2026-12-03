@@ -1,6 +1,5 @@
 import {
   BoxGeometry,
-  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   MeshStandardNodeMaterial,
@@ -19,6 +18,7 @@ const PLACES: ReadonlyArray<readonly [number, number]> = [
   [100, 30],
   [300, 0],
 ];
+const PLACE_COLOR_INDICES = [1, 4, 7, 10];
 const EYE_X = 1_000;
 const EYE_SIDE_Z = 500;
 
@@ -33,13 +33,15 @@ function eye(x: number, y: number, z: number): PerspectiveCamera {
 function row() {
   const sourceMatrices = new Float32Array(PLACES.length * MATRIX4_FLOATS);
   const sourceColors = new Float32Array(PLACES.length * COLOR_CHANNELS);
+  const sourceColorIndices = Uint32Array.from(PLACE_COLOR_INDICES);
   const matrix = new Matrix4();
   PLACES.forEach(([x, z], item) => {
     sourceMatrices.set(matrix.makeTranslation(x, 0, z).elements, item * MATRIX4_FLOATS);
     sourceColors.fill(item / PLACES.length, item * COLOR_CHANNELS, (item + 1) * COLOR_CHANNELS);
   });
-  const matrices = new InstancedBufferAttribute(sourceMatrices.slice(), MATRIX4_FLOATS);
-  const colors = new InstancedBufferAttribute(sourceColors.slice(), COLOR_CHANNELS);
+  const order = new TransparentInstanceOrder(sourceMatrices, sourceColors, sourceColorIndices);
+  const { matrices, colors, colorIndices } = order;
+  if (!colors) throw new Error("a coloured batch draws its own colours");
   const geometry = new BoxGeometry(20, 24, 20);
   geometry.computeBoundingSphere();
   const material = new MeshStandardNodeMaterial({ transparent: true, opacity: 0.5 });
@@ -47,13 +49,13 @@ function row() {
   mesh.instanceMatrix = matrices;
   mesh.instanceColor = colors;
   mesh.updateMatrixWorld();
-  const order = new TransparentInstanceOrder(sourceMatrices, sourceColors, matrices, colors);
   const uploaded = () => ({
-    versions: [matrices.version, colors.version],
+    versions: [matrices.version, colors.version, colorIndices.version],
     slots: PLACES.map((_, slot) => [
       matrices.array[slot * MATRIX4_FLOATS + TRANSLATION_X],
       matrices.array[slot * MATRIX4_FLOATS + TRANSLATION_Z],
       colors.array[slot * COLOR_CHANNELS],
+      colorIndices.array[slot],
     ]),
   });
   return { mesh, order, uploaded };
@@ -71,30 +73,30 @@ it("re-uploads a transparent batch when the camera's move changes its back-to-fr
 
   expect({ first, swapped, raised }).toEqual({
     first: {
-      versions: [1, 1],
+      versions: [1, 1, 1],
       slots: [
-        [0, 0, 0],
-        [100, 30, 0.5],
-        [100, -30, 0.25],
-        [300, 0, 0.75],
+        [0, 0, 0, 1],
+        [100, 30, 0.5, 7],
+        [100, -30, 0.25, 4],
+        [300, 0, 0.75, 10],
       ],
     },
     swapped: {
-      versions: [2, 2],
+      versions: [2, 2, 2],
       slots: [
-        [0, 0, 0],
-        [100, -30, 0.25],
-        [100, 30, 0.5],
-        [300, 0, 0.75],
+        [0, 0, 0, 1],
+        [100, -30, 0.25, 4],
+        [100, 30, 0.5, 7],
+        [300, 0, 0.75, 10],
       ],
     },
     raised: {
-      versions: [2, 2],
+      versions: [2, 2, 2],
       slots: [
-        [0, 0, 0],
-        [100, -30, 0.25],
-        [100, 30, 0.5],
-        [300, 0, 0.75],
+        [0, 0, 0, 1],
+        [100, -30, 0.25, 4],
+        [100, 30, 0.5, 7],
+        [300, 0, 0.75, 10],
       ],
     },
   });

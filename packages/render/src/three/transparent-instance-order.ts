@@ -1,9 +1,9 @@
 import {
+  InstancedBufferAttribute,
   Matrix4,
   Sphere,
   type BufferGeometry,
   type Camera,
-  type InstancedBufferAttribute,
   type InstancedMesh,
 } from "three/webgpu";
 import { COLOR_CHANNELS } from "../scene-backend.ts";
@@ -16,6 +16,9 @@ const PARENT_KEY_OFFSET = 2 * MATRIX4_FLOATS;
 const NO_ITEM = -1;
 
 export class TransparentInstanceOrder {
+  readonly matrices: InstancedBufferAttribute;
+  readonly colors: InstancedBufferAttribute | undefined;
+  readonly colorIndices: InstancedBufferAttribute;
   private readonly projection = new ProjectedTransparentOrder();
   private readonly instanceMatrix = new Matrix4();
   private readonly worldMatrix = new Matrix4();
@@ -31,9 +34,13 @@ export class TransparentInstanceOrder {
   constructor(
     private readonly sourceMatrices: Float32Array,
     private readonly sourceColors: Float32Array | undefined,
-    private readonly matrices: InstancedBufferAttribute,
-    private readonly colors: InstancedBufferAttribute | undefined,
+    private readonly sourceColorIndices: Uint32Array,
   ) {
+    this.matrices = new InstancedBufferAttribute(sourceMatrices.slice(), MATRIX4_FLOATS);
+    this.colors = sourceColors
+      ? new InstancedBufferAttribute(sourceColors.slice(), COLOR_CHANNELS)
+      : undefined;
+    this.colorIndices = new InstancedBufferAttribute(sourceColorIndices.slice(), 1);
     const capacity = sourceMatrices.length / MATRIX4_FLOATS;
     this.drawn = new Uint8Array(capacity);
     this.slotItems = new Int32Array(capacity).fill(NO_ITEM);
@@ -72,6 +79,7 @@ export class TransparentInstanceOrder {
     if (!this.changed) return;
     this.matrices.needsUpdate = true;
     if (this.colors) this.colors.needsUpdate = true;
+    this.colorIndices.needsUpdate = true;
   }
 
   private place(item: number, slot: number): void {
@@ -121,6 +129,7 @@ export class TransparentInstanceOrder {
     const m = from * MATRIX4_FLOATS;
     const n = to * MATRIX4_FLOATS;
     for (let f = 0; f < MATRIX4_FLOATS; f++) matrices[n + f] = this.sourceMatrices[m + f] ?? 0;
+    this.colorIndices.array[to] = this.sourceColorIndices[from] ?? 0;
     const sourceColors = this.sourceColors;
     if (!sourceColors || !this.colors) return;
     const colors = this.colors.array;

@@ -2,6 +2,7 @@ import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE } from "./plan-rules.ts";
 import { BOX_READ } from "./plan-rows.ts";
 import type { PlanShape } from "./plan-shape.ts";
+import { NO_MEETINGS } from "./seam-meetings.ts";
 import { TrackIssueRows } from "./track-issue-rows.ts";
 import type { TrackOutline } from "./track-outline.ts";
 import type { CarriedTrack } from "./plan-rules.ts";
@@ -52,6 +53,7 @@ export class PlanDelta {
   readonly shape: Array<PlanShape | null> = [];
   readonly outline: Array<TrackOutline | null> = [];
   readonly carried: Array<CarriedTrack | null> = [];
+  readonly meetings: Float64Array[] = [];
   readonly ref: string[] = [];
   readonly labelBase: string[] = [];
   readonly original: unknown[] = [];
@@ -117,6 +119,7 @@ export class PlanDelta {
     this.shape[at] = null;
     this.outline[at] = null;
     this.carried[at] = null;
+    this.meetings[at] = NO_MEETINGS;
     clearFacts(this.facts, at * FACT_STRIDE);
     this.original[at] = undefined;
     this.caught[at] = undefined;
