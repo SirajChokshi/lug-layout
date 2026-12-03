@@ -247,9 +247,14 @@ footer {
   white-space: nowrap;
 }
 
-.tool-button:hover .tool-tip,
 .tool-button:focus-visible .tool-tip {
   display: block;
+}
+
+@media (hover: hover) {
+  .tool-button:hover .tool-tip {
+    display: block;
+  }
 }
 
 .editor:is([data-layout="compact"], [data-layout="narrow"]) .tool-label,
@@ -367,7 +372,10 @@ footer {
 
 .editor[data-layout="narrow"] .side-panel {
   left: 0;
+  bottom: var(--statusbar-reach);
   width: auto;
+  max-width: none;
+  border-bottom: 0;
   border-left: 0;
 }
 
@@ -411,6 +419,33 @@ footer {
   color: var(--text-primary);
 }
 
+.side-panel:is([data-open="false"], [data-sections="folded"]) {
+  bottom: auto;
+  width: auto;
+  max-width: var(--side-column);
+  border-bottom: 1px solid var(--border-chrome);
+}
+
+.side-panel[data-open="false"] .shell-section > :not(.world-menu),
+.side-panel[data-open="false"] .world-menu > :not(summary) {
+  display: none;
+}
+
+.side-panel[data-open="false"] .world-menu > summary {
+  margin-bottom: 0;
+}
+
+.side-panel-bar {
+  display: flex;
+  flex-shrink: 0;
+  padding: var(--space-1);
+}
+
+.side-panel[data-open="true"] .side-panel-bar {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.side-panel-body,
 .shell-section {
   flex-shrink: 0;
 }
@@ -824,6 +859,11 @@ button.plan-issue:hover {
 .plan-note,
 .inspector p {
   color: var(--text-secondary);
+}
+
+.plan-seams {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .inspector p {
