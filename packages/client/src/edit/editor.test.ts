@@ -197,7 +197,11 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import {
+  TYPED_ARRAYS,
+  constructedDuring,
+  typedArraysConstructedDuring,
+} from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -223,6 +227,7 @@ const RAY_HEIGHT_LDU = 10_000;
 const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
+const HOVER_STEPS_ON_ONE_PIECE = 24;
 const STUDLESS_SET = "10016-1";
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -3038,6 +3043,40 @@ describe("groups", () => {
       locked: { pick: null, outlines: 0 },
       held: { pick: null, outlines: 0 },
       left: { pick: null, outlines: 0 },
+    });
+  }, 240_000);
+
+  it("keeps the hover outline without building anything while the pointer stays on one member in Select: no Set and no typed array per move, and a move onto another member outlines that one", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const hoverAt = ([x, z]: Ground) => {
+      backend.aim(x, z);
+      input.hover(0, 0);
+    };
+    hoverAt([0, 0]);
+    const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
+      for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
+    });
+    const stayed = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    hoverAt(onBaseplate);
+    const moved = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect(onTrack.pick?.startsWith("track") ?? false).toBe(true);
+    expect({ built, stayed, moved }).toEqual({
+      built: 0,
+      stayed: onTrack,
+      moved: { pick: baseplate, outlines: 1 },
     });
   }, 240_000);
 
