@@ -26,8 +26,6 @@ const MEMBER_TWICE = -50;
 const UNKNOWN_MEMBER = -51;
 const BAD_NETWORK_STAGING = -52;
 const NOTHING_HELD = -53;
-const NETWORK_POSE_WORDS = 4;
-const NETWORK_MATE_WORDS = 4;
 const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
@@ -236,6 +234,7 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
+  private outSigned = new Int32Array(0);
 
   constructor(private readonly exports: LayoutExports) {
     const protocol = exports.brr_layout_protocol();
@@ -609,7 +608,7 @@ export class LayoutKernel {
     cells: number,
     except: number,
     hasExcept: number,
-  ): Int32Array {
+  ): number {
     const count = this.exports.brr_layout_network_propose(
       pose.x,
       pose.z,
@@ -621,11 +620,17 @@ export class LayoutKernel {
       hasExcept,
     );
     if (count < 0) throw this.failure(count);
-    return new Int32Array(
-      this.exports.memory.buffer,
-      this.exports.brr_layout_out() >>> 0,
-      count * NETWORK_POSE_WORDS,
-    );
+    return count;
+  }
+
+  outSignedWords(): Int32Array {
+    const { buffer } = this.exports.memory;
+    if (this.outSigned.buffer !== buffer) this.outSigned = new Int32Array(buffer);
+    return this.outSigned;
+  }
+
+  outAt(): number {
+    return (this.exports.brr_layout_out() >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
   }
 
   networkCount(pose: KernelPose, except: number, hasExcept: number): number {
@@ -641,7 +646,7 @@ export class LayoutKernel {
     return count;
   }
 
-  networkMates(pose: KernelPose, except: number, hasExcept: number): Uint32Array {
+  networkMates(pose: KernelPose, except: number, hasExcept: number): number {
     const count = this.exports.brr_layout_network_mates(
       pose.x,
       pose.z,
@@ -651,11 +656,7 @@ export class LayoutKernel {
       hasExcept,
     );
     if (count < 0) throw this.failure(count);
-    return new Uint32Array(
-      this.exports.memory.buffer,
-      this.exports.brr_layout_out() >>> 0,
-      count * NETWORK_MATE_WORDS,
-    );
+    return count;
   }
 
   networkJoinsPart(
