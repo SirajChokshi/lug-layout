@@ -2,7 +2,6 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   type EditorSnapshot,
   type IEditor,
   type IStarterWorlds,
@@ -12,8 +11,7 @@ import {
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -110,23 +108,7 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
         {modelImportText(view)}
       </p>
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails report={view.report} studio={view.studio}>
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      <ModelImportReport view={view} />
     </section>
   );
 }

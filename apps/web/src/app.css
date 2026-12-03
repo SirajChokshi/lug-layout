@@ -2248,3 +2248,12 @@ footer a {
   align-items: center;
   gap: var(--space-1);
 }
+
+.selection-import {
+  margin: var(--space-2) 0;
+}
+
+.selection-import-file {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+}

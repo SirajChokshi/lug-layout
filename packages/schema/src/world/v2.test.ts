@@ -329,6 +329,17 @@ describe("world schema v2", () => {
       "$.noteShards",
     ],
     ["an unknown key", manifestWith({ layer: 0 }), "$.layer"],
+    ["an empty list of kept models", manifestWith({ models: [] }), "$.models"],
+    [
+      "a kept model that isn't a SHA-256",
+      manifestWith({ models: ["my-module.ldr"] }),
+      "$.models.0",
+    ],
+    [
+      "kept models out of order",
+      manifestWith({ models: ["b".repeat(64), "a".repeat(64)] }),
+      "$.models",
+    ],
     ["an empty table type list", manifestWith({ tableTypes: [] }), "$.tableTypes"],
     [
       "table types out of id order",

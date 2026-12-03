@@ -17253,3 +17253,70 @@ describe("names and owners", () => {
     });
   }, 240_000);
 });
+
+function importedSha256(item: string): string {
+  return item.slice("import:".length);
+}
+
+describe("imported models kept with the world", () => {
+  it("keeps a user's imported model the world doesn't place through a reopen and an export, and keeps each model's import report reachable from its placement after the reopen", async () => {
+    const indexedDb = new IDBFactory();
+    const start = () =>
+      startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(INDEXED_DB).toConstantValue(indexedDb);
+      });
+    const { editor, backend, container } = await start();
+    const repository = container.get(WORLD_REPOSITORY);
+    const corner = await importUserFile(
+      editor,
+      "my-corner.mpd",
+      userFileWithOwnPart("my-corner.mpd", CC_BY_4),
+    );
+    const straight = await importUserFile(
+      editor,
+      "my-straight.mpd",
+      userFileWithOwnPart("my-straight.mpd", CC_BY_4),
+    );
+    await placer(editor, backend)(straight, 0, 0);
+    const kept = async () => {
+      const [entry] = await repository.list();
+      const read = entry ? await repository.read(entry.id) : null;
+      return read?.ok ? (read.value.manifest.models ?? []) : [];
+    };
+    await vi.waitFor(async () =>
+      expect(await kept()).toEqual([importedSha256(corner), importedSha256(straight)].toSorted()),
+    );
+
+    const reopened = await start();
+    const catalog = reopened.editor.snapshot().catalog.map((item) => item.id);
+    selectAt(reopened.editor, reopened.backend, 0, 0);
+    const selected = reopened.editor.snapshot().selection?.primary.item;
+    const report = selected ? reopened.editor.snapshot().importReports.get(selected) : undefined;
+    const exported = await repository.readArchive((await reopened.editor.exportWorld()).bytes);
+
+    expect({
+      listed: [corner, straight].map((item) => catalog.includes(item)),
+      selected,
+      report: report && {
+        file: report.file,
+        status: report.status,
+        reported: report.report !== null,
+      },
+      exported: exported.ok && {
+        models: exported.value.manifest.models,
+        files: exported.value.imports.map((file) => file.name).toSorted(),
+      },
+    }).toEqual({
+      listed: [true, true],
+      selected: straight,
+      report: { file: "my-straight.mpd", status: "placeable", reported: true },
+      exported: {
+        models: [importedSha256(corner), importedSha256(straight)].toSorted(),
+        files: ["my-corner.mpd", "my-straight.mpd"],
+      },
+    });
+  }, 240_000);
+});

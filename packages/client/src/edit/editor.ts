@@ -640,6 +640,7 @@ export interface EditorSnapshot
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
   readonly modelImport: ModelImportView | null;
+  readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
   readonly queuedPlacement: QueuedPlacement | null;
@@ -1751,6 +1752,7 @@ export class Editor implements IEditor, IEditedWorld {
     frameRefusal: null,
     coldStartMs: null,
     modelImport: null,
+    importReports: new Map(),
     studChecks: 0,
     connectorGaps: [],
     queuedPlacement: null,
@@ -2292,8 +2294,12 @@ export class Editor implements IEditor, IEditedWorld {
     notice: ModelImportNotice,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
-    if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
     const announced = notice === "announce";
+    if (this.catalog.itemRefId(id) !== null) {
+      const recorded = this.state.importReports.get(id);
+      if (announced && recorded) this.update({ modelImport: recorded });
+      return { kind: "added", item: id };
+    }
     const importing = {
       file: file.name,
       status: "importing",
@@ -2330,17 +2336,16 @@ export class Editor implements IEditor, IEditedWorld {
         const imported = refId === null ? null : this.catalog.placeables()[refId];
         if (imported) await this.connectorTables.load(imported);
         this.remeasureTrains(imported);
-        const reported = {
+        const reported: ModelImportView = {
           ...importing,
           ...listedAs(outcome.item),
           report: outcome.report,
           studio: outcome.studio,
+          status: "placeable",
+          item: outcome.item.id,
         };
-        this.addImportedItem(
-          outcome.item,
-          outcome.credit,
-          announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
-        );
+        this.recordReport(reported);
+        this.addImportedItem(outcome.item, outcome.credit, announced ? reported : null);
         if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
       }
@@ -2348,13 +2353,14 @@ export class Editor implements IEditor, IEditedWorld {
         await this.connectorTables.load(outcome.pending);
         this.remeasureTrains(outcome.pending);
         this.studChecks.add(outcome.pending);
-        this.addImportedItem(
-          outcome.item,
-          outcome.credit,
-          announced
-            ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
-            : null,
-        );
+        const checking: ModelImportView = {
+          ...importing,
+          ...listedAs(outcome.item),
+          status: "checking",
+          item: outcome.item.id,
+        };
+        this.recordReport(checking);
+        this.addImportedItem(outcome.item, outcome.credit, announced ? checking : null);
         if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
@@ -2377,9 +2383,18 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       realElements = { kind: "unchecked", reason: errorText(error) };
     }
+    const recorded = this.state.importReports.get(placeable.id);
+    if (recorded) this.recordReport({ ...recorded, realElements });
     const current = this.state.modelImport;
     if (current === null || current.item !== placeable.id) return;
     this.update({ modelImport: { ...current, realElements } });
+  }
+
+  private recordReport(view: ModelImportView): void {
+    if (view.item === null) return;
+    const reports = new Map(this.state.importReports);
+    reports.set(view.item, view);
+    this.update({ importReports: reports });
   }
 
   private addImportedItem(
@@ -2401,19 +2416,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.studChecks.delete(pending);
     const current = this.state.modelImport;
     const ours = current !== null && current.item === pending.id;
+    const recorded = this.state.importReports.get(pending.id);
     switch (checked.kind) {
       case "checked": {
         this.studsLanded(pending, checked.placeable);
+        const { report, studio } = checked;
+        if (recorded) this.recordReport({ ...recorded, status: "placeable", report, studio });
         if (ours) {
-          const { report, studio } = checked;
           this.update({ modelImport: { ...current, status: "placeable", report, studio } });
         }
         break;
       }
       case "failed": {
+        const { report, studio } = checked;
+        const reason = `stud check failed: ${checked.failure}`;
+        if (recorded) {
+          this.recordReport({ ...recorded, status: "check-failed", reason, report, studio });
+        }
         if (ours) {
-          const { report, studio } = checked;
-          const reason = `stud check failed: ${checked.failure}`;
           this.update({
             modelImport: { ...current, status: "check-failed", reason, report, studio },
           });
