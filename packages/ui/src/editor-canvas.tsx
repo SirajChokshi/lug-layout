@@ -274,12 +274,13 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     };
     const onGestureStart = (event: Event): void => {
       event.preventDefault();
+      if (twoFingers.active) return;
       gestureLastScale = gestureScale(event) ?? 1;
     };
     const onGestureChange = (event: Event): void => {
       event.preventDefault();
       const scale = gestureScale(event);
-      if (scale === null) return;
+      if (scale === null || twoFingers.active) return;
       camera.pinch(scale / gestureLastScale, pointer.current.ndcX, pointer.current.ndcY);
       gestureLastScale = scale;
       editor.pointerMove(pointer.current.ndcX, pointer.current.ndcY);

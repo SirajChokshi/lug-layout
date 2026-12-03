@@ -65,25 +65,56 @@ class Fingers {
     await this.slide([from], [to]);
   }
 
-  async slide(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>): Promise<void> {
-    for (let down = 1; down <= from.length; down++) {
-      await this.send("touchStart", from.slice(0, down));
+  async press(at: ReadonlyArray<Point>): Promise<void> {
+    for (let down = 1; down <= at.length; down++) {
+      await this.send("touchStart", at.slice(0, down));
     }
-    for (let step = 1; step <= STEPS; step++) {
-      const t = step / STEPS;
-      await this.send(
-        "touchMove",
-        from.map((start, i) => {
-          const end = to[i] ?? start;
-          return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
-        }),
-      );
-    }
-    await this.send("touchEnd", []);
-    await this.page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
   }
+
+  async moveTo(at: ReadonlyArray<Point>): Promise<void> {
+    await this.send("touchMove", at);
+  }
+
+  async lift(): Promise<void> {
+    await this.send("touchEnd", []);
+    await nextFrames(this.page);
+  }
+
+  async slide(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>): Promise<void> {
+    await this.press(from);
+    for (let step = 1; step <= STEPS; step++) await this.moveTo(between(from, to, step / STEPS));
+    await this.lift();
+  }
+}
+
+function between(
+  from: ReadonlyArray<Point>,
+  to: ReadonlyArray<Point>,
+  t: number,
+): ReadonlyArray<Point> {
+  return from.map((start, i) => {
+    const end = to[i] ?? start;
+    return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
+  });
+}
+
+async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+type WebKitGesture = "gesturestart" | "gesturechange" | "gestureend";
+
+async function webKitGesture(page: Page, type: WebKitGesture, scale: number): Promise<void> {
+  await page.locator("canvas.scene").evaluate(
+    (canvas, fired) => {
+      const event = new Event(fired.type, { cancelable: true });
+      Object.defineProperty(event, "scale", { value: fired.scale });
+      canvas.dispatchEvent(event);
+    },
+    { type, scale },
+  );
 }
 
 interface LaidOut {
@@ -318,6 +349,43 @@ test.describe("on a touchscreen", () => {
     });
     expect(after.pitch).toBeCloseTo(before.pitch, 9);
     expect(after.yaw).toBeCloseTo(before.yaw, 9);
+  });
+
+  test("an iOS pinch zooms the view once: the gesture events WebKit fires alongside a two-finger touch pinch add no zoom of their own", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const from = apart(centre, PINCH_SPREAD_PX);
+    const to = apart(centre, 2 * PINCH_SPREAD_PX);
+    const before = await cameraView(editor);
+
+    await fingers.press(from);
+    await webKitGesture(page, "gesturestart", 1);
+    for (let step = 1; step <= STEPS; step++) {
+      await fingers.moveTo(between(from, to, step / STEPS));
+      await webKitGesture(page, "gesturechange", 1 + step / STEPS);
+    }
+    await webKitGesture(page, "gestureend", 2);
+    await fingers.lift();
+
+    const after = await cameraView(editor);
+    expect(before.distance / after.distance).toBeCloseTo(2, 6);
+    expect(await pageScale(page)).toBe(1);
+  });
+
+  test("a Safari trackpad pinch still zooms the view when no finger is down", async ({ page }) => {
+    const { editor } = await cabinOnBaseplate(page);
+    const before = await cameraView(editor);
+
+    await webKitGesture(page, "gesturestart", 1);
+    await webKitGesture(page, "gesturechange", 1.5);
+    await webKitGesture(page, "gesturechange", 2);
+    await webKitGesture(page, "gestureend", 2);
+    await nextFrames(page);
+
+    const after = await cameraView(editor);
+    expect(before.distance / after.distance).toBeCloseTo(2, 6);
   });
 
   test("one finger dragging sideways across the view, the library, the side column or the top bar never takes the tab back out of the editor", async ({
