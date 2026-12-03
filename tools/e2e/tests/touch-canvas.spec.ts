@@ -260,4 +260,54 @@ test.describe("on a touchscreen", () => {
     expect(after.yaw).toBeCloseTo(before.yaw, 9);
     expect(after.distance).toBeCloseTo(before.distance, 6);
   });
+
+  test("one finger dragging sideways across the view, the library, the side column or the top bar never takes the tab back out of the editor", async ({
+    page,
+  }) => {
+    await page.goto("about:blank");
+    const { fingers } = await cabinOnBaseplate(page);
+    const opened = page.url();
+    const view = await centreOf(page, "canvas.scene");
+    const across = async (selector: string): Promise<readonly [Point, Point]> => {
+      const box = await page.locator(selector).first().boundingBox();
+      if (!box) throw new Error(`${selector} isn't laid out`);
+      const y = box.y + Math.min(box.height / 2, 300);
+      return [
+        { x: box.x + 4, y },
+        { x: box.x + box.width - 4, y },
+      ];
+    };
+    const left: Array<readonly [string, string]> = [];
+    const drags: ReadonlyArray<readonly [string, readonly [Point, Point]]> = [
+      [
+        "view",
+        [
+          { x: view.x - 200, y: view.y },
+          { x: view.x + 400, y: view.y },
+        ],
+      ],
+      ["library", await across(".palette-list")],
+      ["side column", await across(".side-panel")],
+      ["top bar", await across(".chrome")],
+    ];
+
+    for (const [where, [from, to]] of drags) {
+      await fingers.drag(from, to);
+      await page.waitForTimeout(1000);
+      left.push([where, page.url()]);
+    }
+
+    expect({
+      left,
+      status: await page
+        .locator(".editor")
+        .getAttribute("data-status", { timeout: 2000 })
+        .catch(() => "gone"),
+      pageScale: await pageScale(page),
+    }).toEqual({
+      left: drags.map(([where]) => [where, opened]),
+      status: "ready",
+      pageScale: 1,
+    });
+  });
 });
