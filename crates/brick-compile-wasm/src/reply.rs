@@ -235,19 +235,24 @@ pub struct FileColor {
     code: u32,
     value: String,
     alpha: u8,
-    drawn_as: Option<u32>,
+    edge: Option<String>,
+    drawn_as: u32,
     instances: usize,
+}
+
+fn hex_rgb([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
 }
 
 impl From<FileColour> for FileColor {
     fn from(used: FileColour) -> Self {
-        let [red, green, blue] = used.colour.rgb;
         FileColor {
             section: used.section,
             name: used.colour.name,
             code: used.colour.code,
-            value: format!("#{red:02X}{green:02X}{blue:02X}"),
+            value: hex_rgb(used.colour.rgb),
             alpha: used.colour.alpha,
+            edge: used.colour.edge.map(hex_rgb),
             drawn_as: used.drawn_as,
             instances: used.instances,
         }

@@ -8,6 +8,7 @@ import {
   type IPlanSceneBackend,
 } from "@brr/render";
 import { decodePlanGlyph } from "@brr/schema/bundle";
+import { recoloredGlyph } from "../scene/file-colors.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { Placeable } from "./placeable.ts";
 
@@ -120,7 +121,7 @@ export class PlanChunks {
     }
     const ref = { id: this.sprites.size, topLdu: bodyTop(placeable) };
     this.plan.setSprite(ref.id, {
-      glyph: decoded.value,
+      glyph: recoloredGlyph(decoded.value, placeable.fileColorCodes),
       inheritedColor: placeable.worldColor,
       shiftX: placeable.frameShift[0],
       shiftZ: placeable.frameShift[2],

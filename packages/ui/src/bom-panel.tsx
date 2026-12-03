@@ -1,4 +1,5 @@
 import {
+  followedPlanId,
   ldrawColorText,
   MAIN_COLOR,
   type BillOfMaterials,
@@ -11,8 +12,9 @@ import {
   type IOwnedParts,
   type PlacementRegion,
   type PlanRegion,
+  type PlanRenames,
 } from "@brr/client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useActivePlan } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
@@ -108,12 +110,16 @@ function scopeKeyOf(
     case "region":
       return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
     case "plan":
-      return `${kind}:${plan?.id ?? ""}`;
+      return planScopeKey(plan?.id ?? "");
     default: {
       const unhandled: never = kind;
       throw new Error(`unhandled scope ${String(unhandled)}`);
     }
   }
+}
+
+function planScopeKey(planId: string): string {
+  return `plan:${planId}`;
 }
 
 interface BuiltList {
@@ -126,6 +132,18 @@ function unmappedColorText(code: number, missing: string): string {
   return code === MAIN_COLOR
     ? `in the main colour (${MAIN_COLOR}), which its file never sets ${id}`
     : `colour ${ldrawColorText(code)} ${id}`;
+}
+
+function followedList(built: BuiltList | null, renames: PlanRenames): BuiltList | null {
+  const scope = built?.bom.scope;
+  if (!built || scope?.kind !== "plan") return built;
+  const planId = followedPlanId(scope.planId, renames);
+  if (planId === null) return null;
+  if (planId === scope.planId) return built;
+  return {
+    scopeKey: planScopeKey(planId),
+    bom: { ...built.bom, scope: { kind: "plan", planId } },
+  };
 }
 
 function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
@@ -162,6 +180,10 @@ export function BomPanel({
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const [built, setBuilt] = useState<BuiltList | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(
+    () => plans?.onRenamed((renames) => setBuilt((shown) => followedList(shown, renames))),
+    [plans],
+  );
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
   const bom = built?.scopeKey === scopeKey ? built.bom : null;
 
@@ -172,10 +194,18 @@ export function BomPanel({
       setError(scope);
       return;
     }
-    service.billOfMaterials(source, scope).then(
-      (list) => setBuilt({ scopeKey, bom: list }),
-      (e: unknown) => setError(String(e)),
-    );
+    const renamedWhileBuilding: PlanRenames[] = [];
+    const unfollow = plans?.onRenamed((renames) => renamedWhileBuilding.push(renames));
+    service
+      .billOfMaterials(source, scope)
+      .then(
+        (list) =>
+          setBuilt(
+            renamedWhileBuilding.reduce<BuiltList | null>(followedList, { scopeKey, bom: list }),
+          ),
+        (e: unknown) => setError(String(e)),
+      )
+      .finally(() => unfollow?.());
   };
 
   return (

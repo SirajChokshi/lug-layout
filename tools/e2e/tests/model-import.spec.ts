@@ -189,7 +189,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
   ).toBeVisible();
 });
 
-test("a custom file that defines its own colours draws the bricks in them, including a submodel that inherits one, and its Import report names each colour and the brick the file never colours", async ({
+test("a custom file that defines its own colours draws the bricks in them, a translucent one and a submodel that inherits one included, and its Import report names each colour and the brick the file never colours", async ({
   page,
 }) => {
   const file = test.info().outputPath("my-orange-shed.mpd");
@@ -205,17 +205,15 @@ test("a custom file that defines its own colours draws the bricks in them, inclu
   await report.locator("summary").click();
 
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
-    "5 of 6",
+    "6 of 6",
   );
   const colours = report.locator('[data-kind="fileColors"] dd > div');
   await expect(colours).toHaveText([
     "Shed_Orange (500) ×3: drawn in #E8761B, as the file defines it",
-    "Window_Tint (501) ×1: translucent (alpha 128), and translucent colours a file defines aren't drawn yet",
+    "Window_Tint (501) ×1: drawn in #9BC7E8 at alpha 128, translucent, as the file defines it",
   ]);
   await expect(report.locator('[data-kind="mainColor"] dd')).toContainText("3003.dat ×1");
-  await expect(report.locator('.not-drawn [data-kind="unknownColor"]')).toHaveText(
-    /^Colour 501 ×1: Window_Tint is a translucent colour the file defines/u,
-  );
+  await expect(report.locator('[data-kind="unknownColor"]')).toHaveCount(0);
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({

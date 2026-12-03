@@ -64,6 +64,11 @@ pub struct Colour {
 const OPAQUE: u8 = 255;
 const FIRST_ATTRIBUTE: usize = 3;
 const DIRECT_COLOUR_TAG: u32 = 0x0200_0000;
+pub const TRANSLUCENT_FILE_COLOURS: std::ops::Range<u32> = 0x0800_0000..0x0900_0000;
+
+pub fn is_translucent_file_colour(code: u32) -> bool {
+    TRANSLUCENT_FILE_COLOURS.contains(&code)
+}
 
 impl Colour {
     pub fn is_opaque(&self) -> bool {

@@ -500,6 +500,29 @@ export const ErratumEvidence = v.variant("kind", [
     course: v.pipe(v.array(OmrLine), v.minLength(2)),
     summary: v.string(),
   }),
+  v.strictObject({
+    kind: v.literal("inventory-colour"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    part: v.string(),
+    fromColor: Integer,
+    toColor: Integer,
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
+  v.strictObject({
+    kind: v.literal("inventory-part"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    fromPart: v.string(),
+    toPart: v.string(),
+    color: Integer,
+    relation: v.picklist(["revision", "alternate", "sibling-variant", "same-components"]),
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
 ]);
 export type ErratumEvidence = v.InferOutput<typeof ErratumEvidence>;
 
@@ -1321,7 +1344,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 1;
+export const LIBRARY_PARTS_FORMAT = 2;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1331,6 +1354,7 @@ export const LibraryPartColumns = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
+  inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
 });
 export type LibraryPartColumns = v.InferOutput<typeof LibraryPartColumns>;
 
@@ -1349,6 +1373,7 @@ export const LibraryPartsFile = v.pipe(
       parts.keywords,
       parts.rebrickable,
       parts.colorCount,
+      parts.inventoryCount,
     ];
     const colors = parts.colorCount.reduce((sum, colorCount) => sum + colorCount, 0);
     return (
@@ -1728,18 +1753,21 @@ export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 export const CompilerBlobs = v.record(v.string(), ByteRange);
 export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
+const HexRgb = v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u));
+
 export const FileColor = v.pipe(
   v.object({
     section: v.string(),
     name: v.string(),
     code: Count,
-    value: v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u)),
+    value: HexRgb,
     alpha: v.pipe(Count, v.maxValue(255)),
-    drawnAs: v.nullable(Count),
+    edge: v.nullable(HexRgb),
+    drawnAs: Count,
     instances: Count,
   }),
   v.description(
-    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours. An opaque one is drawn as the direct colour of its VALUE (`drawnAs`); a translucent one keeps its code (`drawnAs` null), which LDConfig doesn't know, so those instances aren't drawn",
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one is drawn as the direct colour of its VALUE. A translucent one is drawn under a code of the model's own in the translucent file colour range, never under its own code, which LDConfig may define as another colour; its VALUE, ALPHA and `edge` (the file's EDGE when it's given as #RRGGBB, else null) say how. That code means this colour only within this model",
   ),
 );
 export type FileColor = v.InferOutput<typeof FileColor>;

@@ -300,11 +300,19 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
   );
 }
 
+const OPAQUE_ALPHA = 255;
+
+function edgeText(color: FileColor): string {
+  return color.edge === null
+    ? "; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured"
+    : "";
+}
+
 function fileColorText(color: FileColor): string {
   const named = `${color.name} (${ldrawColorText(color.code)}) ×${integer.format(color.instances)}`;
-  return color.drawnAs === null
-    ? `${named}: translucent (alpha ${color.alpha}), and translucent colours a file defines aren't drawn yet`
-    : `${named}: drawn in ${color.value}, as the file defines it`;
+  return color.alpha === OPAQUE_ALPHA
+    ? `${named}: drawn in ${color.value}, as the file defines it`
+    : `${named}: drawn in ${color.value} at alpha ${color.alpha}, translucent, as the file defines it${edgeText(color)}`;
 }
 
 function FileColors({ colors }: { readonly colors: ReadonlyArray<FileColor> }) {
@@ -345,15 +353,7 @@ function MainColorParts({ parts }: { readonly parts: ImportReport["mainColorPart
   );
 }
 
-function unknownColorText(
-  code: number,
-  fileColors: ReadonlyArray<FileColor>,
-  studio: StudioReport | null,
-): string {
-  const translucent = fileColors.find((color) => color.code === code && color.drawnAs === null);
-  if (translucent) {
-    return `: ${translucent.name} is a translucent colour the file defines, and translucent colours a file defines aren't drawn yet, so these instances are not drawn.`;
-  }
+function unknownColorText(studio: StudioReport | null): string {
   const studioNote = studio
     ? " It is a Studio colour code and the file carries no RGB for it."
     : "";
@@ -478,7 +478,7 @@ export function ImportReportDetails({
             {report.unknownColors.map((color) => (
               <li key={`color-${color.code}`} data-kind="unknownColor">
                 Colour <code>{ldrawColorText(color.code)}</code> ×{color.instances}
-                {unknownColorText(color.code, report.fileColors, studio)}
+                {unknownColorText(studio)}
               </li>
             ))}
           </ul>

@@ -36,6 +36,7 @@ import {
   Sphere,
   type TextureNode,
 } from "three/webgpu";
+import type { Matrix4Tuple } from "three";
 import { texture } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
@@ -85,8 +86,9 @@ import {
 import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
+import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startWebGpu } from "./webgpu-start.ts";
-import { GroundPlane } from "./ground-plane.ts";
+import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
@@ -119,6 +121,8 @@ import {
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
+import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
   MESH_KIND_BODY,
@@ -209,7 +213,12 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
 const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
-const SELECTION_COLOR = 0xff8c00;
+const SELECTION_STROKE: StrokeStyle = {
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  coreSrgb: CUE_SELECTION_SRGB,
+  haloPx: 5,
+  corePx: 2.5,
+};
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
@@ -350,7 +359,7 @@ function frozen<T extends object>(value: T): T {
 
 function matrixWithFrozenElements(): Matrix4 {
   const matrix = new Matrix4();
-  frozen(matrix.elements);
+  matrix.elements = frozen<Matrix4Tuple>([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return matrix;
 }
 
@@ -704,11 +713,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly ghostGroup = addContainerGroup(this.scene);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.scene);
-  private readonly ground = new GroundPlane(
-    addContainerGroup(this.scene),
-    SKY_COLOR,
-    CAMERA_FAR_LDU,
-  );
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
   private readonly selectionGroup = addContainerGroup(this.scene);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
@@ -756,11 +761,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
-  private readonly selectionEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly selectionMaterial = new LineBasicNodeMaterial({
-    color: SELECTION_COLOR,
-    depthTest: false,
-  });
+  private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -837,7 +838,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private rebaseCount = 0;
   private eyeMovedAt = 0;
   private readonly scratchColor = new Color();
-  private readonly readbackPixel = new Uint8Array(4);
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
     ldrawColor: (code) => this.ldrawColor(code),
@@ -862,6 +862,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
+    this.selectionStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
     renderer.setOpaqueSort(opaqueSort);
@@ -1083,7 +1084,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     );
   }
 
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
+  setColors(
+    colorsSrgb: Uint8Array,
+    colorsAlpha: Uint8Array,
+    colorsEdgeSrgb: Uint8Array,
+    ldrawColors: ReadonlyMap<number, LdrawColor>,
+  ): void {
     const { colorAlphaSlot } = alphaSlotsOf(colorsSrgb, colorsAlpha);
     if (!this.everyPage((page) => preservesAlphaSlotSharing(page, colorAlphaSlot))) {
       throw new Error(
@@ -1091,6 +1097,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       );
     }
     this.changed = true;
+    this.ldrawColorTable = ldrawColors;
     this.installColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
     this.rebuildPages(
       () => true,
@@ -1534,13 +1541,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.changed = true;
-    this.selectionObjects = this.outlineBoxes(
-      this.selectionGroup,
-      this.selectionObjects,
-      boxes,
-      this.selectionEdges,
-      this.selectionMaterial,
-      SELECTION_RENDER_ORDER,
+    this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
+      this.selectionStrokes.box(),
     );
   }
 
@@ -1577,10 +1579,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   setGround(ground: GroundSettings | null): void {
     this.changed = true;
     this.ground.configure(ground);
+    this.scene.backgroundNode = ground ? this.ground.backdrop : null;
     this.aimGround();
   }
 
   private aimGround(): void {
+    this.ground.anchor(this.renderOriginX, this.renderOriginZ);
     const centreX = this.atX - this.renderOriginX;
     const centreZ = this.atZ - this.renderOriginZ;
     if (this.camera === this.orthographic) {
@@ -1592,10 +1596,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       );
       return;
     }
+    const eyeOffsetX = this.eyeX - this.atX;
+    const eyeOffsetY = this.eyeY - this.atY;
+    const eyeOffsetZ = this.eyeZ - this.atZ;
     this.ground.followPerspective(
       centreX,
       centreZ,
-      Math.hypot(this.eyeX - this.atX, this.eyeY - this.atY, this.eyeZ - this.atZ),
+      Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ),
     );
   }
 
@@ -1704,18 +1711,28 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     material: LineBasicNodeMaterial,
     renderOrder: number,
   ): Anchored[] {
+    return this.fitBoxes(group, shown, boxes, () => {
+      const lines = new LineSegments(edges, material);
+      lines.matrixAutoUpdate = false;
+      lines.renderOrder = renderOrder;
+      return lines;
+    });
+  }
+
+  private fitBoxes(
+    group: Group,
+    shown: ReadonlyArray<Anchored>,
+    boxes: ReadonlyArray<WorldBox>,
+    make: () => Group | LineSegments,
+  ): Anchored[] {
     for (let i = boxes.length; i < shown.length; i++) {
       const extra = shown[i];
       if (extra) group.remove(extra.object);
     }
     return boxes.map((box, i) => {
       const reused = shown[i]?.object;
-      const lines = reused ?? new LineSegments(edges, material);
-      if (!reused) {
-        lines.matrixAutoUpdate = false;
-        lines.renderOrder = renderOrder;
-        group.add(lines);
-      }
+      const lines = reused ?? make();
+      if (!reused) group.add(lines);
       lines.scale.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       lines.position.y = (box.minY + box.maxY) / 2;
       const anchored = {
@@ -2608,7 +2625,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       await device.queue.onSubmittedWorkDone();
     } else {
       const gl = webGl2Context(renderer.backend);
-      gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.readbackPixel);
+      if (gl) await webGlCommandsDone(gl);
     }
     this.throwIfFailed();
   }
