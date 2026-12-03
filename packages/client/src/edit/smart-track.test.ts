@@ -62,6 +62,8 @@ const FIELD_STUDS = 200;
 const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
+const RAISED_PLATES = 8;
+const RAISED_STRAIGHTS = 6;
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
@@ -105,7 +107,13 @@ function drawing(smart: boolean): TrackDrawing {
   return made;
 }
 
-function layLine(layout: TrackDrawing, start: StudPoint, heading: number, count: number): void {
+function layLine(
+  layout: TrackDrawing,
+  start: StudPoint,
+  heading: number,
+  count: number,
+  yPlates = 0,
+): void {
   const straight = pieceIndex(STRAIGHT);
   const along = heading === 0 ? [1, 0] : [0, 1];
   for (let i = 0; i < count; i++) {
@@ -114,7 +122,7 @@ function layLine(layout: TrackDrawing, start: StudPoint, heading: number, count:
       start[1] + (along[1] ?? 0) * 16 * i,
       heading,
     );
-    layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, 0));
+    layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, yPlates));
   }
 }
 
@@ -871,6 +879,39 @@ it(
 
     expect(await crossingsAt(false)).toEqual([56, 56]);
     expect(await crossingsAt(true)).toEqual([40, 40]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke pressed on ground track and drawn along a line raised 8 plates over it leaves the ground line, so it branches through a switch, on a generated line and on a user's own layout",
+  async () => {
+    const grounds: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of grounds) {
+      const layout = drawing(true);
+      await lay(layout);
+      layLine(layout, [40, -8], 4, RAISED_STRAIGHTS, RAISED_PLATES);
+      const branched = stroke(
+        layout,
+        polyline([
+          [40, 0.4],
+          [40.3, 30],
+          [40, 60],
+        ]),
+      );
+
+      expect(laidTurnouts(layout)).toHaveLength(1);
+      expect(
+        branched.outcome.change.lift.map((at) => bundle.trackCatalog.pieces[at.piece]?.id),
+      ).toContain(STRAIGHT);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+    }
   },
   TIMEOUT_MS,
 );
