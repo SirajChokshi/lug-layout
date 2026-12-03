@@ -2,6 +2,7 @@ import {
   SCENE_BACKEND,
   type BufferMemory,
   type ISceneBackend,
+  type PlanOverlay,
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
@@ -14,6 +15,7 @@ import { PLAN_SERVICE } from "../tokens.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
+  overlays: ReadonlyArray<PlanOverlay> = [];
   async init(): Promise<never> {
     throw new Error("not used");
   }
@@ -30,7 +32,9 @@ class IssueBoxBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
-  setPlanOverlays(): void {}
+  setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
+    this.overlays = overlays;
+  }
   setMarkers(): void {}
   setTrackEnds(): void {}
   setGround(): void {}
@@ -61,12 +65,16 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
+function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const plans = container.get(PLAN_SERVICE);
+  return { plans: container.get(PLAN_SERVICE), backend };
+}
+
+it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
+  const { plans, backend } = planService();
   const planId = plans.createPlan({
     name: "Room",
     roomWidthMm: 4000,
@@ -120,4 +128,94 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
+  const { plans, backend } = planService();
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 3600,
+    roomDepthMm: 4200,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Shelf",
+    rect: { x: 0, z: 0, width: 3600, depth: 768 },
+    heightMm: 750,
+  });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 768, width: 3600, depth: 1200 },
+    side: "crew",
+  });
+  const beyondOnly = backend.overlays[0]?.reach;
+  plans.showReach(true);
+  const banded = backend.overlays[0]?.reach;
+  const opened = plans.addition({
+    name: "Club plan",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: { roomWidthMm: 1000, roomDepthMm: 1000, tables: [], obstacles: [] },
+  });
+
+  expect({
+    reach: plans.plans()[0]?.maxReachMm,
+    beyondOnly: beyondOnly && [Array.from(beyondOnly.beyond), beyondOnly.within.length],
+    banded: banded && [Array.from(banded.beyond), Array.from(banded.within)],
+    opened: opened.after.regions.at(-1)?.maxReachMm,
+  }).toEqual({
+    reach: 750,
+    beyondOnly: [[0, 0, 9000, 45], 0],
+    banded: [
+      [0, 0, 9000, 45],
+      [0, 45, 9000, 1920],
+    ],
+    opened: 700,
+  });
+});
+
+it("joins two butted tables as one top and parts them again, each one plan edit, and forgets a removed table's joints", () => {
+  const { plans } = planService();
+  const edits: number[] = [];
+  plans.onEdit(() => edits.push(edits.length));
+  const planId = plans.createPlan({
+    name: "Shelf",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const x of [0, 768, 1536]) {
+    plans.addTable(planId, {
+      name: `Table at ${x}`,
+      rect: { x, z: 0, width: 768, depth: 768 },
+      heightMm: 750,
+    });
+  }
+  const before = edits.length;
+  plans.joinTables(planId, 2, 1, true);
+  plans.joinTables(planId, 2, 3, true);
+  plans.joinTables(planId, 1, 2, true);
+  const joined = plans.tableJoints(planId);
+  plans.joinTables(planId, 2, 3, false);
+  const parted = plans.plans()[0]?.footprint.joinedTables;
+  plans.removeTable(planId, plans.plans()[0]?.footprint.tables[0]?.id ?? "");
+
+  expect({
+    edits: edits.length - before,
+    joined,
+    parted,
+    afterRemoval: plans.plans()[0]?.footprint.joinedTables,
+  }).toEqual({
+    edits: 4,
+    joined: [
+      { low: 1, high: 2, butted: true, oneTop: true },
+      { low: 2, high: 3, butted: true, oneTop: true },
+    ],
+    parted: [[1, 2]],
+    afterRemoval: undefined,
+  });
 });

@@ -233,12 +233,16 @@ function bandsOf(view: PlanRegionContext, reach: ReachContext): ReachBands {
   return bands;
 }
 
+const NO_BAND = new Float64Array(0);
+
 function reachOverlay(
   view: PlanRegionContext | undefined,
   tableTopY: number,
+  bandShown: boolean,
 ): Pick<PlanOverlay, "reach"> {
   if (!view?.reach) return {};
-  return { reach: { y: tableTopY, ...bandsOf(view, view.reach) } };
+  const { within, beyond } = bandsOf(view, view.reach);
+  return { reach: { y: tableTopY, within: bandShown ? within : NO_BAND, beyond } };
 }
 
 function planOverlays(
@@ -288,7 +292,7 @@ function planOverlays(
         ...onFloor(mmRectInWorld(plan, aisle.rect)),
         crew: aisle.side === "crew",
       })),
-      ...(reachShown ? reachOverlay(view, tableTopY) : {}),
+      ...reachOverlay(view, tableTopY, reachShown),
       active: plan.id === activePlanId,
     };
   });
@@ -377,7 +381,7 @@ export class PlanService implements IPlanService {
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
-  private reach = true;
+  private reach = false;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -672,8 +676,8 @@ export class PlanService implements IPlanService {
       this.evaluation.resetChanges();
       const index = this.regions.findIndex((plan) => plan.id === planId);
       const plan = this.regions[index];
-      if (plan) {
-        const replaced = next(plan);
+      const replaced = plan && next(plan);
+      if (plan && replaced && replaced !== plan) {
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);

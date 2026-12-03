@@ -1247,8 +1247,8 @@ function ActivePlan({
           checked={plans.reachShown()}
           onChange={(event) => plans.showReach(event.target.checked)}
         />{" "}
-        Show reach on the 2D plan: blue within {plan.maxReachMm} mm of {reachFrom(plan)}, orange
-        beyond
+        Shade the reach band on the 2D plan: blue within {plan.maxReachMm} mm of {reachFrom(plan)}.
+        What&apos;s beyond it is always shaded orange.
       </label>
       <p className="plan-meta">
         {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
