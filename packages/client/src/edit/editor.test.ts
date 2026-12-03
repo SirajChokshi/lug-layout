@@ -3180,7 +3180,62 @@ function usersFigure(stationText: string, x: number, z: number): Uint8Array {
   );
 }
 
-it("places a user's whole minifig wherever its file puts its origin, framed by the connectors it stands on", async () => {
+const OMR_FIGURE_FILES: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  [
+    "r2-omr-whole.ldr",
+    [
+      "0 R2 OMR whole minifig (off-grid origin)",
+      "0 Name: r2-omr-whole.ldr",
+      "0 Author: critic R2-03 from 4557-1 minifig 1",
+      "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+      "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+      "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+      "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+      "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+      "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+      "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+      "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+    ],
+  ],
+  [
+    "r2-omr-legs.ldr",
+    [
+      "0 R2 OMR legs (off-grid origin)",
+      "0 Name: r2-omr-legs.ldr",
+      "0 Author: critic R2-03",
+      "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+    ],
+  ],
+  [
+    "r2-omr-head.ldr",
+    [
+      "0 R2 OMR head with hair (off-grid origin)",
+      "0 Name: r2-omr-head.ldr",
+      "0 Author: critic R2-03",
+      "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+      "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+    ],
+  ],
+  [
+    "r2-omr-torso.ldr",
+    [
+      "0 R2 OMR torso with arms (off-grid origin)",
+      "0 Name: r2-omr-torso.ldr",
+      "0 Author: critic R2-03",
+      "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+      "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+      "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+      "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+      "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+    ],
+  ],
+];
+
+it("places a user's whole minifig, and its legs, head and torso on their own, wherever its file puts its origin, framed by the connectors it stands on", async () => {
   const { editor, backend } = await startImportingEditor();
   const station = await readFile(FREIGHT_STATION, "utf8");
   const place = placer(editor, backend);
@@ -3193,10 +3248,23 @@ it("places a user's whole minifig wherever its file puts its origin, framed by t
     usersFigure(station, 13.5, -7.25),
   );
   const shiftedPlaced = await place(shifted, OPEN_TABLE_X + 200, 0);
+  const split = [];
+  for (const [index, [name, lines]] of OMR_FIGURE_FILES.entries()) {
+    const item = await importUserFile(editor, name, new TextEncoder().encode(lines.join("\n")));
+    split.push({ name, ...(await place(item, OPEN_TABLE_X + 400 + index * 200, 0)) });
+  }
 
   expect(offGridPlaced).toEqual({ placements: 1, refusedClicks: 0, reason: null });
   expect(shiftedPlaced).toEqual({ placements: 2, refusedClicks: 0, reason: null });
-}, 240_000);
+  expect(split).toEqual(
+    OMR_FIGURE_FILES.map(([name], index) => ({
+      name,
+      placements: 3 + index,
+      refusedClicks: 0,
+      reason: null,
+    })),
+  );
+}, 300_000);
 
 function drawTable(
   editor: IEditor,
