@@ -1450,7 +1450,19 @@ const NOTHING_DRAWN = "nothing in the file is drawn";
 interface StartedImport {
   readonly chosen: string | null;
   readonly offered: boolean;
-  readonly result: Promise<ImportedFileResult>;
+  readonly result: Promise<ImportedFileResult | null>;
+}
+
+interface UnreadFile {
+  readonly unread: string;
+}
+
+async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
+  try {
+    return await file.read();
+  } catch (error) {
+    return { unread: `the file couldn't be read: ${errorText(error)}` };
+  }
 }
 
 function cancelledImport(file: ChosenFile): StartedImport {
@@ -1458,7 +1470,7 @@ function cancelledImport(file: ChosenFile): StartedImport {
   return { chosen: null, offered: false, result: Promise.resolve(result) };
 }
 
-function retriesImport(result: ImportedFileResult | undefined): boolean {
+function retriesImport(result: ImportedFileResult | null): boolean {
   return result?.kind === "cancelled" || (result?.kind === "refused" && result.retry);
 }
 
@@ -1993,6 +2005,7 @@ export class Editor implements IEditor, IEditedWorld {
     kits: [],
     fileError: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
@@ -2163,6 +2176,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studsLanding = new Map<string, Promise<void>>();
   private importBatch: { cancelled: boolean } | null = null;
   private retryFiles: ReadonlyArray<ChosenFile> = [];
+  private readonly rejoinedNames = new Map<string, string>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly realElements: RealElementsCheck;
@@ -2575,6 +2589,10 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
+      if (announced && this.studsLanding.has(id)) {
+        this.rejoinCheckingImport(file, id);
+        return { kind: "added", item: id, joined: true };
+      }
       if (announced) this.showAlreadyImported(file, id);
       return { kind: "added", item: id, already: true };
     }
@@ -2600,6 +2618,25 @@ export class Editor implements IEditor, IEditedWorld {
       }
       throw error;
     }
+  }
+
+  private rejoinCheckingImport(file: LibraryImport, item: string): void {
+    this.rejoinedNames.set(item, file.name);
+    const refId = this.catalog.itemRefId(item);
+    const pending = refId === null ? null : this.catalog.placeables()[refId];
+    const listed = this.state.catalog.find((entry) => entry.id === item);
+    this.update({
+      modelImport: {
+        file: file.name,
+        status: "checking",
+        item,
+        reason: null,
+        report: null,
+        studio: null,
+        ...(listed ? listedAs(listed) : {}),
+        ...(pending ? this.replaceOffer(pending) : {}),
+      },
+    });
   }
 
   private showAlreadyImported(file: LibraryImport, item: string): void {
@@ -3140,10 +3177,21 @@ export class Editor implements IEditor, IEditedWorld {
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
-      this.offerRetry(files.filter((_, at) => retriesImport(results[at])));
-      if (results.length > 0) this.reportImports(results, held);
+      this.offerRetry(files.filter((_, at) => retriesImport(results[at] ?? null)));
+      const told = results.flatMap((result) =>
+        result === null ? [] : [this.namedAsChosen(result)],
+      );
+      if (told.length > 0) this.reportImports(told, held);
     });
     return { held, offered, reported };
+  }
+
+  private namedAsChosen(result: ImportedFileResult): ImportedFileResult {
+    if (result.kind !== "added") return result;
+    const name = this.rejoinedNames.get(result.item);
+    if (name === undefined) return result;
+    this.rejoinedNames.delete(result.item);
+    return { ...result, file: name };
   }
 
   private reportImports(results: ReadonlyArray<ImportedFileResult>, held: string | null): void {
@@ -3185,10 +3233,18 @@ export class Editor implements IEditor, IEditedWorld {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
-    const added = await this.session.addModelFile(
-      { name: file.name, bytes: await file.read() },
-      "announce",
-    );
+    const bytes = await readChosen(file);
+    if (!(bytes instanceof Uint8Array)) {
+      const result = {
+        kind: "refused",
+        file: file.name,
+        reason: bytes.unread,
+        retry: false,
+        skips: NO_SKIPS,
+      } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
+    const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {
       const skips = added.skips ?? NO_SKIPS;
       const result: ImportedFileResult =
@@ -3205,6 +3261,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const chosen = this.state.readOnly ? null : added.item;
     if (chosen !== null) this.chooseItem(chosen);
+    if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
