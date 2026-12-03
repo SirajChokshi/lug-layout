@@ -1118,11 +1118,6 @@ interface GroupShift {
   readonly dz: number;
 }
 
-interface TrackJoinShift extends GroupShift {
-  readonly joins: number;
-  readonly distance: number;
-}
-
 interface GroupTrack {
   readonly drawing: TrackDrawing | null;
   readonly models: ReadonlyArray<ModelMember>;
@@ -1904,6 +1899,26 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly connected = new Map<string, Connected>();
   private groupTrack: GroupTrack | null = null;
   private readonly groupJoinPoses = new CandidatePoses();
+  private readonly joinShiftDx = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftDz = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftJoins = new Int32Array(TRIED_TRACK_JOIN_SHIFTS);
+  private readonly joinShiftDistance = new Float64Array(TRIED_TRACK_JOIN_SHIFTS);
+  private joinShiftCount = 0;
+  private joinedDx = 0;
+  private joinedDz = 0;
+  private readonly joinWindow = { x: 0, z: 0, yPlates: 0, rot: 0, cells: 0, plates: 0, turns: 1 };
+  private readonly joinAt = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private joinConnectors: ModelConnectors | null = null;
+  private readonly joinMoving = new Set<number>();
+  private joinMovingFor: ReadonlyArray<PieceMember> | null = null;
+  private readonly joinExempt = new Set<number>();
+  private joinExemptFor: ReadonlySet<PlacedModel> | null = null;
+  private readonly fillJoinShifts = (): void => {
+    this.trackJoinShifts();
+  };
+  private readonly fillJoinShiftsWithoutLaid = (): void => {
+    this.trackWorld.withoutLaid(this.joinMoving, this.fillJoinShifts);
+  };
   private studShapeFlags = new Uint8Array(0);
   private readonly studShapes: Pick<ReadonlySet<number>, "has"> = {
     has: (shape) => this.studShapeFlags[shape] === 1,
@@ -6464,10 +6479,10 @@ export class Editor implements IEditor, IEditedWorld {
     const cursor = this.cursorShift(held);
     const assist = this.placementMode() === "assist";
     const joined = assist ? this.trackJoined(held, cursor) : null;
-    const { dx, dz } = joined?.shift ?? cursor;
+    const dx = joined === null ? cursor.dx : this.joinedDx;
+    const dz = joined === null ? cursor.dz : this.joinedDz;
     const placement =
-      joined?.placement ??
-      this.placeGroup(held, shiftedTargets(held, dx, dz), this.state.snapRoads && assist);
+      joined ?? this.placeGroup(held, shiftedTargets(held, dx, dz), this.state.snapRoads && assist);
     this.gesture = { ...held, placement };
     const target =
       held.frameModel === null
@@ -6482,22 +6497,43 @@ export class Editor implements IEditor, IEditedWorld {
     return placement;
   }
 
-  private trackJoined(
-    held: HeldGroup,
-    cursor: GroupShift,
-  ): { readonly shift: GroupShift; readonly placement: GroupPlacement } | null {
+  private trackJoined(held: HeldGroup, cursor: GroupShift): GroupPlacement | null {
     const connectors = this.groupTrackConnectors(held);
     if (!connectors) return null;
-    const moving = new Set<number>();
-    for (const piece of held.pieces) if (piece.index !== null) moving.add(piece.index);
-    const shifts = this.search.withdrawn(this.searchIdsOf(held.exempt), () =>
-      this.trackWorld.withoutLaid(moving, () => this.trackJoinShifts(connectors, cursor)),
-    );
-    for (const shift of shifts) {
-      const placement = this.placeGroup(held, shiftedTargets(held, shift.dx, shift.dz), false);
-      if (placement.refusal === null) return { shift, placement };
+    this.joinConnectors = connectors;
+    this.joinWindow.x = cursor.dx;
+    this.joinWindow.z = cursor.dz;
+    this.rememberJoinMoving(held.pieces);
+    this.search.withdrawn(this.joinExemptIds(held.exempt), this.fillJoinShiftsWithoutLaid);
+    for (let k = 0; k < this.joinShiftCount; k++) {
+      const dx = this.joinShiftDx[k] ?? 0;
+      const dz = this.joinShiftDz[k] ?? 0;
+      const placement = this.placeGroup(held, shiftedTargets(held, dx, dz), false);
+      if (placement.refusal === null) {
+        this.joinedDx = dx;
+        this.joinedDz = dz;
+        return placement;
+      }
     }
     return null;
+  }
+
+  private rememberJoinMoving(pieces: ReadonlyArray<PieceMember>): void {
+    if (this.joinMovingFor === pieces) return;
+    this.joinMoving.clear();
+    for (const piece of pieces) if (piece.index !== null) this.joinMoving.add(piece.index);
+    this.joinMovingFor = pieces;
+  }
+
+  private joinExemptIds(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
+    if (this.joinExemptFor === models) return this.joinExempt;
+    this.joinExempt.clear();
+    for (const model of models) {
+      const id = this.searchIds.get(model.id);
+      if (id !== undefined) this.joinExempt.add(id);
+    }
+    this.joinExemptFor = models;
+    return this.joinExempt;
   }
 
   private groupTrackConnectors(held: HeldGroup): ModelConnectors | null {
@@ -6520,39 +6556,52 @@ export class Editor implements IEditor, IEditedWorld {
     return connectors;
   }
 
-  private trackJoinShifts(
-    connectors: ModelConnectors,
-    cursor: GroupShift,
-  ): ReadonlyArray<TrackJoinShift> {
+  private trackJoinShifts(): void {
+    const connectors = this.joinConnectors;
+    this.joinShiftCount = 0;
+    if (!connectors) return;
     const reach = this.assistReachLdu();
+    const cursorDx = this.joinWindow.x;
+    const cursorDz = this.joinWindow.z;
     const poses = this.groupJoinPoses;
     poses.clear();
-    this.trackEnds.propose(
-      connectors,
-      {
-        x: cursor.dx,
-        z: cursor.dz,
-        yPlates: 0,
-        rot: 0,
-        cells: Math.ceil(reach / STUD_LDU),
-        plates: 0,
-        turns: 1,
-      },
-      poses,
-    );
-    const shifts: TrackJoinShift[] = [];
+    this.joinWindow.cells = Math.ceil(reach / STUD_LDU);
+    this.trackEnds.propose(connectors, this.joinWindow, poses);
     for (let k = 0; k < poses.count; k++) {
       if (poses.yPlates[k] !== 0 || poses.rot[k] !== 0) continue;
       const dx = poses.x[k] ?? 0;
       const dz = poses.z[k] ?? 0;
-      const distance = planeHypot(dx - cursor.dx, dz - cursor.dz);
+      const distance = planeHypot(dx - cursorDx, dz - cursorDz);
       if (distance > reach) continue;
-      const joins = this.trackEnds.count(connectors, { x: dx, z: dz, yPlates: 0, rot: 0 });
-      if (joins > 0) shifts.push({ dx, dz, joins, distance });
+      this.joinAt.x = dx;
+      this.joinAt.z = dz;
+      const joins = this.trackEnds.count(connectors, this.joinAt);
+      if (joins > 0) this.keepJoinShift(dx, dz, joins, distance);
     }
-    return shifts
-      .toSorted((a, b) => b.joins - a.joins || a.distance - b.distance)
-      .slice(0, TRIED_TRACK_JOIN_SHIFTS);
+  }
+
+  private keepJoinShift(dx: number, dz: number, joins: number, distance: number): void {
+    let at = this.joinShiftCount;
+    while (at > 0) {
+      const above = at - 1;
+      const theirJoins = this.joinShiftJoins[above] ?? 0;
+      const theirDistance = this.joinShiftDistance[above] ?? 0;
+      const better = joins > theirJoins || (joins === theirJoins && distance < theirDistance);
+      if (!better) break;
+      if (at < TRIED_TRACK_JOIN_SHIFTS) {
+        this.joinShiftDx[at] = this.joinShiftDx[above] ?? 0;
+        this.joinShiftDz[at] = this.joinShiftDz[above] ?? 0;
+        this.joinShiftJoins[at] = theirJoins;
+        this.joinShiftDistance[at] = theirDistance;
+      }
+      at = above;
+    }
+    if (at >= TRIED_TRACK_JOIN_SHIFTS) return;
+    this.joinShiftDx[at] = dx;
+    this.joinShiftDz[at] = dz;
+    this.joinShiftJoins[at] = joins;
+    this.joinShiftDistance[at] = distance;
+    this.joinShiftCount = Math.min(this.joinShiftCount + 1, TRIED_TRACK_JOIN_SHIFTS);
   }
 
   private placedBoxes(
