@@ -1,12 +1,40 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { ACCENT_SRGB, CUE_HOVER_SRGB } from "./design-tokens.ts";
+import {
+  ACCENT_SRGB,
+  CUE_END_GAP_SRGB,
+  CUE_END_JOINABLE_SRGB,
+  CUE_END_OPEN_SRGB,
+  CUE_END_TARGET_SRGB,
+  CUE_HOVER_SRGB,
+  CUE_INK_SRGB,
+  CUE_JOINED_SRGB,
+  CUE_MISMATCH_SRGB,
+  CUE_OPEN_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+} from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
 const HEX_RADIX = 16;
 const DECLARATION = /^\s*(--[\w-]+):\s*([^;]+);/gmu;
 const REFERENCE = /^var\((--[\w-]+)\)$/u;
 const HEX_COLOR = /^#([0-9a-f]{6})$/iu;
+
+const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
+  ["--accent", ACCENT_SRGB],
+  ["--cue-joined", CUE_JOINED_SRGB],
+  ["--cue-open", CUE_OPEN_SRGB],
+  ["--cue-mismatch", CUE_MISMATCH_SRGB],
+  ["--cue-end-open", CUE_END_OPEN_SRGB],
+  ["--cue-end-target", CUE_END_TARGET_SRGB],
+  ["--cue-end-gap", CUE_END_GAP_SRGB],
+  ["--cue-end-joinable", CUE_END_JOINABLE_SRGB],
+  ["--cue-selection", CUE_SELECTION_SRGB],
+  ["--cue-selection-halo", CUE_SELECTION_HALO_SRGB],
+  ["--cue-hover", CUE_HOVER_SRGB],
+  ["--cue-ink", CUE_INK_SRGB],
+];
 
 function resolved(declarations: ReadonlyMap<string, string>, token: string): number {
   const value = declarations.get(token);
@@ -19,14 +47,13 @@ function resolved(declarations: ReadonlyMap<string, string>, token: string): num
 }
 
 describe("the render side's design tokens", () => {
-  it("draws the accent and the hover outline in the colours tokens.css gives --accent and --cue-hover", async () => {
+  it("draws the accent and every canvas cue in the colour tokens.css gives it, so the key beside the table matches what's drawn on it", async () => {
     const css = await readFile(TOKENS_CSS, "utf8");
     const declarations = new Map(
       [...css.matchAll(DECLARATION)].map(([, name = "", value = ""]) => [name, value.trim()]),
     );
-    expect([ACCENT_SRGB, CUE_HOVER_SRGB]).toEqual([
-      resolved(declarations, "--accent"),
-      resolved(declarations, "--cue-hover"),
-    ]);
+    expect(DRAWN_AS.map(([token, srgb]) => [token, srgb.toString(HEX_RADIX)])).toEqual(
+      DRAWN_AS.map(([token]) => [token, resolved(declarations, token).toString(HEX_RADIX)]),
+    );
   });
 });

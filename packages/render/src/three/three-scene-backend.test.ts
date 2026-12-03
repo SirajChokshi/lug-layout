@@ -5,12 +5,14 @@ import {
   type StudPrimitiveAsset,
 } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
+import { Session } from "node:inspector/promises";
 import {
   Box3,
   DirectionalLight,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
+  Line2NodeMaterial,
   Matrix3,
   Matrix4,
   Mesh,
@@ -36,6 +38,7 @@ import type {
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
+import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -900,6 +903,30 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   );
 }
 
+it("outlines every selected box with a wide white halo under a narrower selection-blue core, never in the open-join amber", () => {
+  const backend = edgeBackend();
+  backend.setSelectionBoxes([worldBox(0, 0, 20), worldBox(100, 0, 20)]);
+  const selection: Object3D = backend["selectionGroup"];
+  const strokes = selection.children.map((holder) =>
+    holder.children
+      .filter((stroke): stroke is Mesh => stroke instanceof Mesh)
+      .toSorted((a, b) => a.renderOrder - b.renderOrder)
+      .map((stroke) => {
+        const { material } = stroke;
+        if (!(material instanceof Line2NodeMaterial)) throw new Error("not a wide line");
+        return { srgb: material.color.getHex().toString(16), widthPx: material.linewidth };
+      }),
+  );
+  const halo = { srgb: CUE_SELECTION_HALO_SRGB.toString(16), widthPx: 5 };
+  const core = { srgb: CUE_SELECTION_SRGB.toString(16), widthPx: 2.5 };
+
+  expect(strokes).toEqual([
+    [halo, core],
+    [halo, core],
+  ]);
+  expect(strokes.flat().some(({ srgb }) => srgb === CUE_OPEN_SRGB.toString(16))).toBe(false);
+});
+
 it("keeps every holder under its own container, and the scene's direct children unchanged, through repeated updates", () => {
   const backend = edgeBackend();
   const model = partsAndStudAt(0, 0);
@@ -1536,4 +1563,58 @@ it.each([
   viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
 
   expect(shadowed.backend.needsFrame()).toBe(false);
+});
+
+const ORBIT_STEPS = 400;
+const ORBIT_EYE = { x: -1_200, z: 900 };
+const ORBIT_TARGET = { x: 100.25, y: 0.5, z: -40.75 };
+const ORBITED_CHUNK_KEYS = [1, 2, 3];
+const WARM_UP_VIEWS = 300_000;
+const MEASURED_VIEWS = 100_000;
+const ALLOCATION_SAMPLING_BYTES = 1_024;
+const MOST_BYTES_PER_VIEW = 256;
+
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function bytesIn(node: AllocationNode): number {
+  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
+}
+
+function orbit(backend: ThreeSceneBackend, views: number): void {
+  for (let view = 0; view < views; view++) {
+    const step = view % ORBIT_STEPS;
+    backend.setView(
+      ORBIT_EYE.x + step,
+      VIEW_EYE_HEIGHT_LDU + (step >> 1),
+      ORBIT_EYE.z - 2 * step,
+      ORBIT_TARGET.x,
+      ORBIT_TARGET.y,
+      ORBIT_TARGET.z,
+    );
+  }
+}
+
+it("moves the camera over placed chunks allocating under 256 bytes a view once warm, sampled by V8's heap profiler", async () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend.setPalette(palette(PARTS));
+  for (const key of ORBITED_CHUNK_KEYS) backend.setChunk(key, MIXED);
+  orbit(backend, WARM_UP_VIEWS);
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+
+  orbit(backend, MEASURED_VIEWS);
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+
+  expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
 });
