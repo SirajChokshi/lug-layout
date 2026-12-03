@@ -10542,7 +10542,7 @@ describe("selection groups", () => {
     }).toEqual({
       boxed: {
         kind: "box",
-        inside: { kind: "box", models: 2, pieces: 0, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 2, pieces: 0, trains: 0 },
         selected: [PLAIN_MODULE, SET].toSorted(),
         outlined: 2,
       },
@@ -10925,7 +10925,7 @@ describe("selection groups with laid track", () => {
     expect({ partial, pulledOff, rejoined }).toEqual({
       partial: {
         kind: "box",
-        inside: { kind: "box", models: 1, pieces: 1, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0 },
         selected: [HELD_BRICK, STRAIGHT_PIECE].toSorted(),
         outlined: 2,
       },
