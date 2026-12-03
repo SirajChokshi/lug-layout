@@ -70,6 +70,7 @@ import {
   type PartSink,
   outlinesOverlap,
   GENDER_MALE,
+  IDENTITY_ORIENTATION,
   NO_SHAPE,
   type ModelConnectors,
 } from "@brr/domain";
@@ -1952,7 +1953,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldSides: HeldSides;
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
-    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    build: (source, offset, orientation) =>
+      this.session.addFrameVariant(source, offset, orientation),
     built: (variant, held) => {
       if (this.active?.id === held && this.hovering) this.holdFrameVariant(variant);
     },
@@ -3369,7 +3371,9 @@ export class Editor implements IEditor, IEditedWorld {
     const mode = this.placementMode();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
-    const refusal = framed ? this.followFrame(placeable, connected.model) : null;
+    const tilts = mode === "assist" && placeable.parts.count === 1;
+    const refusal =
+      framed || tilts ? this.followFrame(placeable, connected.model, framed, tilts) : null;
     this.assist.aim({ placeable, connected, mode }, this.pick, startedMs);
     if (this.assist.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
@@ -3385,7 +3389,12 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private followFrame(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+  private followFrame(
+    placeable: Placeable,
+    held: ModelConnectors,
+    framed: boolean,
+    tilts: boolean,
+  ): FrameRefusal | null {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
     const { frameOffset, frameSeat } = this;
@@ -3399,17 +3408,20 @@ export class Editor implements IEditor, IEditedWorld {
       this.assistLdu,
       frameOffset,
       frameSeat,
+      tilts,
     );
     this.frameModels.length = 0;
     this.framePoses.length = 0;
     if (!found) return null;
-    if (isZeroOffset(frameOffset)) {
+    const turn = this.frameSnap.orientation;
+    if (!framed && turn === IDENTITY_ORIENTATION) return null;
+    if (turn === IDENTITY_ORIENTATION && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
       this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
       this.pick.z = frameSeat[2] ?? this.pick.z;
       return null;
     }
-    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
+    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset, turn);
     switch (lookup.kind) {
       case "variant":
         if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);

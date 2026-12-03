@@ -6,6 +6,7 @@ import {
   worldPlacements,
   type AppliedEdit,
   type AppliedGroupChange,
+  type Orientation,
   type PlanRegion,
   type PlanState,
   type TrackPieceAt,
@@ -244,7 +245,11 @@ export interface IWorldSession extends IWorldFiles {
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
-  addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
+  addFrameVariant(
+    item: string,
+    offsetSixteenths: ArrayLike<number>,
+    orientation: Orientation,
+  ): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean>;
 }
 
@@ -1414,6 +1419,7 @@ export class WorldSession implements IWorldSession {
   async addFrameVariant(
     item: string,
     offsetSixteenths: ArrayLike<number>,
+    orientation: Orientation,
   ): Promise<ModelFileOutcome> {
     const source = item.startsWith(IMPORT_REF_PREFIX)
       ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
@@ -1425,7 +1431,10 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }
-    return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
+    return this.addModelFile(
+      frameVariantFile(source, frame, offsetSixteenths, orientation),
+      "quiet",
+    );
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {

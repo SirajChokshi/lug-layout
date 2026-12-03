@@ -647,3 +647,15 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  IDENTITY_ORIENTATION,
+  ORIENTATIONS,
+  inverseOrientation,
+  orient,
+  orientation,
+  orientationRows,
+  orientationWith,
+  orientedAxis,
+  type Orientation,
+  type PartFrame,
+} from "./connect/orientation.ts";
