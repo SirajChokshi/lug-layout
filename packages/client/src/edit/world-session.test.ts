@@ -67,6 +67,7 @@ import type {
   PlanOpening,
   StoredContents,
   WorldContents,
+  WorldLoadReport,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -166,6 +167,10 @@ class BaseplateWorld implements IEditedWorld {
     if (!applied) throw new Error("the group edit carried no group change");
     this.groups = applied.after;
     return applied;
+  }
+
+  loadReport(): WorldLoadReport {
+    return { moved: null, unloaded: null };
   }
 
   contents(): WorldContents {

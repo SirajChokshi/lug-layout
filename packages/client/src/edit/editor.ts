@@ -413,6 +413,7 @@ import {
 import type {
   ExportedWorld,
   IEditedWorld,
+  WorldLoadReport,
   IWorldFiles,
   IWorldSession,
   KitContents,
@@ -8190,6 +8191,15 @@ export class Editor implements IEditor, IEditedWorld {
     const rails = this.trackWorld.playRails();
     this.railYard.setTrack(rails.track, rails.carriers);
     this.refreshTrains();
+  }
+
+  loadReport(): WorldLoadReport {
+    const { loadNote, unloadedNote } = this.state;
+    return {
+      moved: loadNote,
+      unloaded:
+        unloadedNote === null ? null : { count: this.unresolved.length, text: unloadedNote },
+    };
   }
 
   validate(stored: StoredContents): ReadonlyArray<Issue> {

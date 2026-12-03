@@ -219,8 +219,14 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface WorldLoadReport {
+  readonly moved: string | null;
+  readonly unloaded: { readonly count: number; readonly text: string } | null;
+}
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
+  loadReport(): WorldLoadReport;
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(): ReadonlyArray<WorldImportCredit>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
@@ -300,6 +306,12 @@ const FILE_ACTIONS = {
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
 
 type FileActionName = keyof typeof FILE_ACTIONS;
+
+interface OpenedReport {
+  readonly changes: ReadonlyArray<Change>;
+  readonly reasons: ReadonlyArray<Reason>;
+  readonly noted: boolean;
+}
 
 const SAVE: OutcomeAction = { name: "Save", done: "Saved" };
 const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
@@ -521,6 +533,33 @@ export class WorldSession implements IWorldSession {
       code: CHANGE.opened,
       subjects: [{ kind: SUBJECT.world, id: current?.id ?? "unsaved", name: current?.name ?? "" }],
     };
+  }
+
+  private openedReport(base: ReadonlyArray<Reason> = []): OpenedReport {
+    const { moved, unloaded } = this.editedWorld().loadReport();
+    const reasons: Reason[] = [...base];
+    const changes: Change[] = [this.worldSubject()];
+    if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
+    if (unloaded !== null) {
+      reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
+      changes.push({
+        kind: "skipped",
+        subject: { kind: SUBJECT.placement, id: "unloaded" },
+        count: unloaded.count,
+        reason: reasons.length - 1,
+      });
+    }
+    return { changes, reasons, noted: reasons.length > base.length };
+  }
+
+  private reportOpened(
+    action: OutcomeAction,
+    object: string,
+    base: ReadonlyArray<Reason>,
+    quiet: "canvas" | "document" = "document",
+  ): void {
+    const { changes, reasons, noted } = this.openedReport(base);
+    this.reportDone(action, object, changes, reasons, noted ? "document" : quiet);
   }
 
   private failed(action: FileActionName, fileError: string): void {
@@ -858,13 +897,14 @@ export class WorldSession implements IWorldSession {
       await this.refreshWorlds();
       return;
     }
-    if (latest && latest.placements + latest.track > 0) {
+    const reopened = this.openedReport([reasonFor(REASON.historyAfterLoad)]);
+    if (latest && (latest.placements + latest.track > 0 || reopened.noted)) {
       this.reportDone(
         FILE_ACTIONS.reopen,
         quotedName(latest.name),
-        [this.worldSubject()],
-        [reasonFor(REASON.historyAfterLoad)],
-        "canvas",
+        reopened.changes,
+        reopened.reasons,
+        reopened.noted ? "document" : "canvas",
       );
     }
     await this.refreshWorlds();
@@ -896,6 +936,12 @@ export class WorldSession implements IWorldSession {
         try {
           await this.loadWorld(id);
           this.update({ readOnly: false });
+          this.reportOpened(
+            FILE_ACTIONS.reopen,
+            quotedName(this.current?.name ?? ""),
+            [reasonFor(REASON.otherTabLetGo)],
+            "canvas",
+          );
         } catch (error) {
           const name = this.current?.name ?? "";
           lease.release();
@@ -1160,12 +1206,9 @@ export class WorldSession implements IWorldSession {
       if (this.state.storageError !== null || this.current?.id === id) return;
       await this.openStored(id);
       await this.refreshWorlds();
-      this.reportDone(
-        FILE_ACTIONS.open,
-        quotedName(this.current?.name ?? ""),
-        [this.worldSubject()],
-        [reasonFor(REASON.historyPerWorld)],
-      );
+      this.reportOpened(FILE_ACTIONS.open, quotedName(this.current?.name ?? ""), [
+        reasonFor(REASON.historyPerWorld),
+      ]);
     });
   }
 
@@ -1189,9 +1232,18 @@ export class WorldSession implements IWorldSession {
           await this.openLatestOrNew();
         }
         await this.refreshWorlds();
-        this.reportDone(FILE_ACTIONS.delete, quotedName(name), [
-          { kind: "removed", subject: { kind: SUBJECT.world, id, name } },
-        ]);
+        const removed: Change = { kind: "removed", subject: { kind: SUBJECT.world, id, name } };
+        if (!current) {
+          this.reportDone(FILE_ACTIONS.delete, quotedName(name), [removed]);
+          return;
+        }
+        const next = this.openedReport();
+        this.reportDone(
+          FILE_ACTIONS.delete,
+          `${quotedName(name)} and opened ${quotedName(this.current?.name ?? "")}`,
+          [removed, ...next.changes],
+          next.reasons,
+        );
       },
       true,
     );
@@ -1655,6 +1707,9 @@ export class WorldSession implements IWorldSession {
       if (issues.length > 0) throw new Error(issueText(issues));
       if (this.state.storageError !== null) {
         await this.loadShards(null, archive.value, stored, started);
+        this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
+          reasonFor(REASON.historyPerWorld),
+        ]);
         return;
       }
       const summary = await this.repository.create(
@@ -1664,12 +1719,9 @@ export class WorldSession implements IWorldSession {
       );
       await this.openStored(summary.id);
       await this.refreshWorlds();
-      this.reportDone(
-        FILE_ACTIONS.import,
-        quotedName(summary.name),
-        [this.worldSubject()],
-        [reasonFor(REASON.historyPerWorld)],
-      );
+      this.reportOpened(FILE_ACTIONS.import, quotedName(summary.name), [
+        reasonFor(REASON.historyPerWorld),
+      ]);
     });
   }
 
