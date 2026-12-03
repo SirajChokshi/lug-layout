@@ -2304,7 +2304,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (train) nearest = Math.min(nearest, train.t);
     const piece = this.trackWorld.drawing()?.pieceOnRay(ray, layers) ?? null;
     if (piece) nearest = Math.min(nearest, piece.distance);
-    return nearest;
+    return Math.min(nearest, this.ground.topHit(ray));
   }
 
   private labelsOf(state: EditorSnapshot): ReadonlyArray<LabelView> {

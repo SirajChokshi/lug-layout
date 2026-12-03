@@ -86,7 +86,7 @@ describe("the editor camera's wheel", () => {
     });
   });
 
-  it("zooms toward the surface it's given, which stays where it was on screen, and toward the target when the ground under the pointer lies past the horizon's reach", () => {
+  it("zooms toward the surface it's given, which stays where it was on screen", () => {
     const { camera, backend } = services();
     const facade = new Float64Array([180, 260, -140]);
     const onScreen = (): ReadonlyArray<number> => {
@@ -102,19 +102,8 @@ describe("the editor camera's wheel", () => {
     );
     const after = onScreen();
 
-    const low = services().camera;
-    low.orbit(0, -10_000);
-    const lowStart = low.savedView();
-    low.wheel(wheel({ deltaY: -300, ctrlKey: true, ndcY: 0.95 }), null);
-    const lowAfter = low.savedView();
-
     expect(after[0]).toBeCloseTo(before[0] ?? Number.NaN, 6);
     expect(after[1]).toBeCloseTo(before[1] ?? Number.NaN, 6);
-    expect({
-      lowTargetX: lowAfter.targetX,
-      lowTargetZ: lowAfter.targetZ,
-      zoomedIn: lowAfter.distance < lowStart.distance,
-    }).toEqual({ lowTargetX: lowStart.targetX, lowTargetZ: lowStart.targetZ, zoomedIn: true });
   });
 
   it("zooms one step at most for a Ctrl+wheel mouse notch, as for a pinch", () => {

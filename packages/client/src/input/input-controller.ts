@@ -433,7 +433,8 @@ export class InputController implements IInputController {
   }
 
   pinch(scaleRatio: number): void {
-    this.camera.pinch(scaleRatio, this.lastNdcX, this.lastNdcY);
+    const anchored = this.editor.surfaceAt(this.lastNdcX, this.lastNdcY, this.surface);
+    this.camera.pinch(scaleRatio, this.lastNdcX, this.lastNdcY, anchored ? this.surface : null);
     this.editor.pointerMove(this.lastNdcX, this.lastNdcY);
   }
 

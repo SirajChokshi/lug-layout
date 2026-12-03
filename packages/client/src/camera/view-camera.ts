@@ -21,6 +21,7 @@ const ZOOM_GLIDE_DONE = 1e-4;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
 const ZOOM_ANCHOR_REACH_FACTOR = 3;
+const ZOOM_OUT_FIT_FACTOR = 4;
 const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 export const GROUND_Y_LDU = 0;
@@ -84,6 +85,8 @@ export class ViewCamera {
   private readonly from = new Pose();
   private readonly to = new Pose();
   private readonly orbitAngles = new Pose();
+  private readonly reach = new Pose();
+  private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
@@ -242,6 +245,22 @@ export class ViewCamera {
     this.glideLog += logScale;
   }
 
+  zoomAtTarget(logScale: number): void {
+    this.settle();
+    this.glideLog = 0;
+    this.zoomAbout(this.pose.targetX, this.pose.targetY, this.pose.targetZ, logScale);
+  }
+
+  glideZoomAtTarget(logScale: number): void {
+    this.glideZoomAbout(this.pose.targetX, this.pose.targetY, this.pose.targetZ, logScale);
+  }
+
+  limitZoomOut(layout: WorldBox): void {
+    this.reach.copy(this.pose);
+    this.framePose(layout, this.mode, this.reach);
+    this.farthestLdu = Math.min(this.reach.distance * ZOOM_OUT_FIT_FACTOR, MAX_DISTANCE_LDU);
+  }
+
   private anchorHit(ndcX: number, ndcY: number, out: Float64Array): boolean {
     if (!this.groundHit(ndcX, ndcY, out)) return false;
     if (this.orthographic) return true;
@@ -266,7 +285,8 @@ export class ViewCamera {
 
   private zoomAbout(anchorX: number, anchorY: number, anchorZ: number, logScale: number): boolean {
     const before = this.pose.distance;
-    const after = clamp(before * Math.exp(logScale), MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    const farthest = Math.max(before, this.farthestLdu);
+    const after = clamp(before * Math.exp(logScale), MIN_DISTANCE_LDU, farthest);
     const scale = after / before;
     this.pose.distance = after;
     this.pose.targetX = anchorX + (this.pose.targetX - anchorX) * scale;

@@ -39,7 +39,7 @@ export interface IEditorCamera {
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -88,6 +88,21 @@ function wheelPixels(delta: number, deltaMode: number): number {
 
 function clamped(value: number, limit: number): number {
   return Math.min(Math.max(value, -limit), limit);
+}
+
+function atLeastHomeSized(box: WorldBox): WorldBox {
+  const centreX = (box.minX + box.maxX) / 2;
+  const centreZ = (box.minZ + box.maxZ) / 2;
+  const halfX = Math.max((box.maxX - box.minX) / 2, HOME_HALF_LDU);
+  const halfZ = Math.max((box.maxZ - box.minZ) / 2, HOME_HALF_LDU);
+  return {
+    minX: centreX - halfX,
+    minY: box.minY,
+    minZ: centreZ - halfZ,
+    maxX: centreX + halfX,
+    maxY: box.maxY,
+    maxZ: centreZ + halfZ,
+  };
 }
 
 function flatBox(rect: LduRect): WorldBox {
@@ -193,48 +208,63 @@ export class EditorCamera implements IEditorCamera {
       return;
     }
     if (input.ctrlKey) {
-      this.zoomToward(input, anchor, clamped(dy * PINCH_ZOOM_PER_PX, ZOOM_STEP_LOG), false);
+      const logScale = clamped(dy * PINCH_ZOOM_PER_PX, ZOOM_STEP_LOG);
+      this.zoomToward(input.ndcX, input.ndcY, anchor, logScale, false);
       return;
     }
     const zooms = this.state.scroll === "zoom" ? !input.shiftKey : input.deltaMode !== 0;
     if (zooms) {
-      this.zoomToward(input, anchor, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX, true);
+      const logScale = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
+      this.zoomToward(input.ndcX, input.ndcY, anchor, logScale, true);
       return;
     }
     this.view.scrollPan(dx, dy);
   }
 
   private zoomToward(
-    input: WheelInput,
+    ndcX: number,
+    ndcY: number,
     anchor: Float64Array | null,
     logScale: number,
     glide: boolean,
   ): void {
-    if (anchor && this.state.mode === "orbit") {
-      const x = anchor[0] ?? 0;
-      const y = anchor[1] ?? 0;
-      const z = anchor[2] ?? 0;
-      if (glide) this.view.glideZoomAbout(x, y, z, logScale);
-      else this.view.zoomAboutPoint(x, y, z, logScale);
+    this.limitZoomOut();
+    if (this.state.mode === "plan") {
+      if (glide) this.view.glideZoomAt(ndcX, ndcY, logScale);
+      else this.view.zoomAt(ndcX, ndcY, logScale);
       return;
     }
-    if (glide) this.view.glideZoomAt(input.ndcX, input.ndcY, logScale);
-    else this.view.zoomAt(input.ndcX, input.ndcY, logScale);
+    if (!anchor) {
+      if (glide) this.view.glideZoomAtTarget(logScale);
+      else this.view.zoomAtTarget(logScale);
+      return;
+    }
+    const x = anchor[0] ?? 0;
+    const y = anchor[1] ?? 0;
+    const z = anchor[2] ?? 0;
+    if (glide) this.view.glideZoomAbout(x, y, z, logScale);
+    else this.view.zoomAboutPoint(x, y, z, logScale);
   }
 
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
+  private limitZoomOut(): void {
+    this.view.limitZoomOut(atLeastHomeSized(fitAllBox(this.plans, this.fitsPlan)));
+  }
+
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomAt(ndcX, ndcY, -Math.log(scaleRatio));
+    this.zoomToward(ndcX, ndcY, anchor, -Math.log(scaleRatio), false);
     this.view.apply(this.backend);
   }
 
   zoomBy(scaleRatio: number): void {
     if (!(scaleRatio > 0)) return;
+    this.limitZoomOut();
     this.view.zoomAtSafeCentre(-Math.log(scaleRatio));
     this.view.apply(this.backend);
   }
 
   zoomStep(steps: number): void {
+    this.limitZoomOut();
     this.view.glideZoomAtSafeCentre(-steps * ZOOM_STEP_LOG);
   }
 
