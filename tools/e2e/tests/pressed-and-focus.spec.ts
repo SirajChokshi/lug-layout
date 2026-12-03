@@ -9,8 +9,11 @@ interface Look {
   readonly color: string;
 }
 
-async function lookOf(button: Locator): Promise<Look> {
-  return button.evaluate((node) => {
+async function restingLookOf(button: Locator): Promise<Look> {
+  return button.evaluate(async (node) => {
+    await Promise.all(
+      node.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+    );
     const style = getComputedStyle(node);
     return {
       outlineStyle: style.outlineStyle,
@@ -49,8 +52,8 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   await expect(build).toHaveAttribute("aria-pressed", "true");
   await expect(play).toHaveAttribute("aria-pressed", "false");
   expect(await play.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
-  const pressed = await lookOf(build);
-  const focused = await lookOf(play);
+  const pressed = await restingLookOf(build);
+  const focused = await restingLookOf(play);
 
   expect(pressed).toMatchObject({ borderColor: accent, background: accentSoftStrong });
   expect(focused.outlineStyle).not.toBe("none");
@@ -75,8 +78,8 @@ test("the library's held track system shows the pressed toggles' style and the o
   const other = tracks.and(page.locator(`:not([data-item="${TRACK_ITEM}"])`)).first();
   await expect(held).toHaveAttribute("aria-pressed", "true");
   await expect(other).toHaveAttribute("aria-pressed", "false");
-  const heldTrack = await lookOf(held);
-  const otherTrack = await lookOf(other);
+  const heldTrack = await restingLookOf(held);
+  const otherTrack = await restingLookOf(other);
 
   expect(heldTrack).toMatchObject({
     borderColor: accent,
