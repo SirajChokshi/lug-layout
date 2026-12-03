@@ -78,7 +78,13 @@ export interface PlacementHover {
   readonly assistNeighbourhood: AssistNeighbourhood;
   readonly settled: boolean;
   readonly turnSettled: boolean;
+  readonly trackEnds: number;
+  readonly trackJoins: number;
 }
+
+export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
+
+export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,
