@@ -8053,9 +8053,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteIssues.length > 0) return { ok: false, issues: noteIssues };
     const records = worldTrack(shards);
     const refused = document.allowThirdParty
-      ? []
-      : (this.trackWorld.drawing()?.thirdPartyIssues(records) ?? []);
-    if (refused.length > 0) return { ok: false, issues: refused };
+      ? null
+      : (this.trackWorld.drawing()?.unallowedThirdParty(records) ?? null);
+    if (refused) return { ok: false, issues: [refused] };
     const drawing = this.trackWorld.drawing();
     const lays = (record: TrackRecordV2): boolean => drawing?.laysPiece(record.ref) ?? false;
     const unresolvedTrack = records
