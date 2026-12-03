@@ -37,6 +37,7 @@ import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { BodyIndex } from "./connect/body-index.ts";
 import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
@@ -105,6 +106,7 @@ import {
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
+  BODY_INDEX,
   SPARSE_CONNECTOR_FINDER,
   TRACK_END_FINDER,
   CREDITS,
@@ -242,6 +244,9 @@ const clientModule = new ContainerModule(({ bind }) => {
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
     .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(BODY_INDEX)
+    .toDynamicValue(() => new BodyIndex())
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))

@@ -20,6 +20,7 @@ const CELL_WORDS: usize = 5;
 const ZONE_WORDS: usize = 5;
 const PAIR_WORDS: usize = 20;
 const NO_MOVING: i32 = i32::MIN;
+const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
@@ -291,7 +292,10 @@ impl State {
         };
         exemptions.moving = (moving != NO_MOVING).then_some(moving);
         exemptions.deferred.clear();
-        let mut hit = OverlapHit::default();
+        let mut hit = OverlapHit {
+            instance: UNWRITTEN,
+            ..OverlapHit::default()
+        };
         let found = {
             let mut ignore = Ignore::Exempt(exemptions);
             if cells == 0 {
@@ -303,17 +307,30 @@ impl State {
                     .iter()
                     .map(|&cell| cell as i32)
                     .find(|&cell| {
-                        cell >= 0
-                            && (cell as usize) < posed.count()
-                            && world
+                        if cell < 0 || (cell as usize) >= posed.count() {
+                            return false;
+                        }
+                        let Ignore::Exempt(exemptions) = &mut ignore else {
+                            return false;
+                        };
+                        let before = exemptions.deferred.len();
+                        let found =
+                            world
                                 .index
-                                .overlaps_at(posed, cell as usize, &mut ignore, &mut hit)
+                                .overlaps_at(posed, cell as usize, &mut ignore, &mut hit);
+                        if let Ignore::Exempt(exemptions) = &mut ignore {
+                            for d in &mut exemptions.deferred[before..] {
+                                d.held_cell = 0;
+                            }
+                        }
+                        found
                     })
                     .unwrap_or(NO_OVERLAP)
             }
         };
         self.out.clear();
         push_hit(&mut self.out, &hit);
+        self.out.push(u32::from(hit.instance != UNWRITTEN));
         self.out.push(exemptions.deferred.len() as u32);
         for d in &exemptions.deferred {
             self.out
