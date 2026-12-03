@@ -8755,7 +8755,9 @@ it("says how many of a held module's track ends join, from the same exact test l
   expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
     flush: {
       at: [MODULE_LDU, 0],
-      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · 1 track end joins my-mils-straight\.ldr$/u,
+      ),
     },
     besidePlain: {
       at: [MODULE_LDU, 2 * MODULE_LDU],
