@@ -311,7 +311,7 @@ export function EditorApp({
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
       <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
-      <CanvasKey snapshot={snapshot} shellMode={mode} />
+      <CanvasKey snapshot={snapshot} shellMode={mode} trackHeights={trackHeights} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -339,7 +339,7 @@ export function EditorApp({
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
-      <PlanScaleBar scaleBar={scaleBar} trackHeights={trackHeights} />
+      <PlanScaleBar scaleBar={scaleBar} />
       <SidePanel panels={panels} compact={compact}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />

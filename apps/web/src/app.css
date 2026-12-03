@@ -1015,15 +1015,16 @@ button.plan-issue:hover {
   color: var(--text-secondary);
 }
 
-.plan-key {
+.scale-bar {
   position: fixed;
   top: calc(var(--chrome-top) + var(--panel-gap));
   right: var(--centre-right);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
+  align-items: flex-end;
+  gap: var(--space-1);
+  block-size: var(--scale-bar-block);
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-chrome);
   border-radius: var(--radius-sm);
@@ -1036,46 +1037,10 @@ button.plan-issue:hover {
   pointer-events: none;
 }
 
-.scale-bar {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-1);
-}
-
-.height-key {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
-}
-
-.height-key-title {
-  margin: 0;
-  font-size: var(--text-small);
-  font-weight: 600;
-}
-
-.height-key-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.height-key-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .height-key-swatch {
   box-sizing: border-box;
   flex: none;
-  width: 28px;
+  width: 20px;
   height: 12px;
 }
 
