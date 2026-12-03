@@ -2191,7 +2191,18 @@ export class Editor implements IEditor, IEditedWorld {
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
+    layers.subscribe(() => this.dropGoneFilterLayer());
     notes.subscribe(() => this.noteToolChanged());
+  }
+
+  private dropGoneFilterLayer(): void {
+    const filter = this.state.selectionFilter;
+    if (filter.layer === null || this.isPartsLayer(filter.layer)) return;
+    this.update({ selectionFilter: { ...filter, layer: null } });
+  }
+
+  private isPartsLayer(layer: number): boolean {
+    return this.layers.table().layer(layer)?.kind === "parts";
   }
 
   private noteToolChanged(): void {
@@ -5166,16 +5177,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.reportLeftOut(locked, shown);
   }
 
-  setSelectionFilter(filter: SelectionFilter): void {
+  setSelectionFilter(requested: SelectionFilter): void {
+    const layer =
+      requested.layer !== null && this.isPartsLayer(requested.layer) ? requested.layer : null;
     const current = this.state.selectionFilter;
     if (
-      current.kinds === filter.kinds &&
-      current.layer === filter.layer &&
-      current.shape === filter.shape
+      current.kinds === requested.kinds &&
+      current.layer === layer &&
+      current.shape === requested.shape
     ) {
       return;
     }
-    this.update({ selectionFilter: filter });
+    this.update({ selectionFilter: { ...requested, layer } });
   }
 
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy> {
@@ -8294,6 +8307,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.open(stored.plans);
     const allowThirdParty = stored.document.allowThirdParty === true;
     this.update({
+      selectionFilter: { ...this.state.selectionFilter, layer: null },
       allowThirdParty,
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),

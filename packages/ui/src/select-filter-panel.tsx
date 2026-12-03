@@ -49,10 +49,9 @@ export function SelectFilterPanel({
   const [open, setOpen] = useState(true);
   const filter = snapshot.selectionFilter;
   const partsLayers = table.layers.filter((layer) => layer.kind === "parts");
-  const chosenLayer = partsLayers.some((layer) => layer.id === filter.layer) ? filter.layer : null;
   const choose = (patch: Partial<SelectionFilter>): void =>
     editor.setSelectionFilter({ ...filter, ...patch });
-  const layerName = partsLayers.find((layer) => layer.id === chosenLayer)?.name ?? null;
+  const layerName = partsLayers.find((layer) => layer.id === filter.layer)?.name ?? null;
   return (
     <details
       className="inspector select-filter"
@@ -83,7 +82,7 @@ export function SelectFilterPanel({
             <span className="selection-field-label">Layer</span>
             <select
               id={layerId}
-              value={chosenLayer === null ? ANY_LAYER : String(chosenLayer)}
+              value={filter.layer === null ? ANY_LAYER : String(filter.layer)}
               onChange={(event) =>
                 choose({
                   layer: event.target.value === ANY_LAYER ? null : Number(event.target.value),
