@@ -650,6 +650,8 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,
+    key("cursor-commit", "place here"),
+    key("cursor-forward", "move by keys"),
     gesture("Drag", "fill an area"),
     key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
     key("rotate", turning ? "turn to snap" : "rotate"),
@@ -662,6 +664,19 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
 
 function filledSpeech(filled: Omit<HintView, "hints">): ToolSpeech {
   return { verdict: [filled.title, filled.detail].filter(Boolean).join(". "), turn: null };
+}
+
+function cursorAt(snapshot: EditorSnapshot): ReadonlyArray<string> {
+  const cell = snapshot.keyboardCursor;
+  if (cell === null) return [];
+  return [`cursor at ${cell.x / STUD_LDU + 0}, ${cell.z / STUD_LDU + 0} studs`];
+}
+
+function selectDetail(snapshot: EditorSnapshot): string | null {
+  const parts = [selectionFilterText(snapshot.selectionFilter), ...cursorAt(snapshot)].filter(
+    (part) => part !== null,
+  );
+  return parts.length === 0 ? null : parts.join(" · ");
 }
 
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
@@ -684,7 +699,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   return {
     tone: feedback?.tone === "refused" ? "warn" : "place",
     title,
-    detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
+    detail: [MODE_NAMES[mode], degrees, ...said, ...cursorAt(snapshot)].join(" · "),
     hints,
     busy: pending,
     waiting: lines.find(showsLate)?.text ?? null,
@@ -751,6 +766,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),
+        key("cursor-forward", "aim by keys"),
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         key("undo", "undo"),
         key("draw-track", "done"),
@@ -867,9 +883,12 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: snapshot.selectionRefusal ?? selectionFilterText(snapshot.selectionFilter),
+        detail: snapshot.selectionRefusal ?? selectDetail(snapshot),
         hints: [
           gesture("Click", "select"),
+          key("cursor-commit", "select here"),
+          key("cursor-forward", "keyboard cursor"),
+          key("select-next", "next"),
           gesture("Drag", "box-select"),
           key("paste", "paste"),
           key("open-palette", "find a part"),

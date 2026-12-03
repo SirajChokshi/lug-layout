@@ -48,6 +48,7 @@ export interface IEditorCamera {
   focus(box: WorldBox): void;
   fitAll(): void;
   lookAt(x: number, z: number, animate: boolean): void;
+  showsGround(x: number, z: number): boolean;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
   planLduPerPx(): number | null;
@@ -66,6 +67,7 @@ const WHEEL_ZOOM_PER_PX = 0.0015;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
+const SHOWN_MARGIN_SHARE = 0.15;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -239,6 +241,10 @@ export class EditorCamera implements IEditorCamera {
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  showsGround(x: number, z: number): boolean {
+    return this.view.showsGround(x, z, SHOWN_MARGIN_SHARE);
   }
 
   viewPlan(planId: string): void {
