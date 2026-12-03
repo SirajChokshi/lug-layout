@@ -39,6 +39,7 @@ export type PlacementLineKind =
   | "snap"
   | "mates"
   | "lift"
+  | "loose"
   | "lifts"
   | "turn"
   | "rails";
@@ -328,6 +329,14 @@ function snapText(move: MagnetMove, mates: ReadonlyArray<HoverMateCount>): strin
   return met ? `${snapped} to meet the ${met.many}` : `${snapped} to mate`;
 }
 
+function looseText(placement: PlacementHover): string {
+  const on = modelNames(placement.restsOn);
+  if (placement.pose.yPlates > 0) {
+    return `Stands loose ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}, not clipped`;
+  }
+  return `Stands loose on ${on ?? "the table"}, not clipped`;
+}
+
 function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
   const met = sharedNoun(turnMates.flatMap((mate) => mate.partnerKinds));
   return met ? `Turn it to meet the ${met.many}` : "Turn it to snap here";
@@ -397,7 +406,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines);
-    if (placement.lifted && placement.pose.yPlates > 0) {
+    if (mates.length === 0) {
+      lines.push(line("loose", looseText(placement)));
+    } else if (placement.lifted && placement.pose.yPlates > 0) {
       const on = modelNames(placement.restsOn);
       lines.push(
         line("lift", `Lands ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}`),

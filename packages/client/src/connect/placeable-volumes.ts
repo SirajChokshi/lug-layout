@@ -1,5 +1,5 @@
 import { EMPTY_COLUMN } from "@brr/catalog";
-import type { CellParts, CellVolumes } from "@brr/domain";
+import type { CellParts, RestModel, RoadSurface } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlaceableCells } from "../edit/placeable.ts";
@@ -12,6 +12,7 @@ type ColumnCells = Pick<
 export interface PlaceableColumns {
   readonly cells: ColumnCells;
   readonly slabBoxes: Float32Array;
+  readonly road?: RoadSurface | null;
 }
 
 function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array {
@@ -32,7 +33,7 @@ function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array 
   return bottoms;
 }
 
-export class FrozenVolumes implements CellVolumes {
+export class FrozenVolumes implements RestModel {
   readonly #cellX: Int32Array;
   readonly #cellZ: Int32Array;
   readonly #bottomLdu: Int32Array;
@@ -49,6 +50,7 @@ export class FrozenVolumes implements CellVolumes {
     topLdu: Int32Array,
     partsAt: Int32Array,
     readonly parts: CellParts,
+    readonly road: RoadSurface | null,
   ) {
     this.#cellX = cellX;
     this.#cellZ = cellZ;
@@ -104,6 +106,15 @@ export class FrozenVolumes implements CellVolumes {
         n++;
       }
     }
-    return new FrozenVolumes(count, cellX, cellZ, bottomLdu, topLdu, partsAt, cells.parts);
+    return new FrozenVolumes(
+      count,
+      cellX,
+      cellZ,
+      bottomLdu,
+      topLdu,
+      partsAt,
+      cells.parts,
+      placeable.road ?? null,
+    );
   }
 }

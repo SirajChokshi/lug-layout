@@ -8,6 +8,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementChoice,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -21,7 +22,7 @@ import type {
   PlacementHover,
   PlacementMode,
 } from "./placement-hover.ts";
-import { refusalText } from "./placement-hover-view.ts";
+import { refusalText, type Unsupported } from "./placement-hover-view.ts";
 
 export interface Connected {
   readonly model: ModelConnectors;
@@ -49,6 +50,7 @@ export interface AssistHost {
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  unsupported(choice: PlacementChoice): Unsupported | null;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -418,6 +420,8 @@ export class AssistSession {
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return this.choice.accepted
+      ? blocked
+      : refusalText(placeable.label, hit, liftWithheld, this.host.unsupported(this.choice));
   }
 }
