@@ -1,13 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  STUD,
-  byPosition,
-  type Box,
-  type HoverState,
-  type LatticePoint,
-} from "./editor-page.ts";
+import { EditorPage, STUD, byPosition, type HoverState, type LatticePoint } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const BRICK_2_X_4 = "3001";

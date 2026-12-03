@@ -12,14 +12,8 @@ import {
   type MatchScores,
 } from "./search-text.ts";
 
-export interface SetFile {
-  readonly url: string;
-  readonly sha256: string;
-  readonly name: string;
-}
-
 export interface SetAssemblies {
-  readonly file: SetFile;
+  readonly sha256: string;
   readonly listed: ReadonlyArray<DirectAssembly>;
 }
 
@@ -30,7 +24,6 @@ export interface SetAssemblyView {
   readonly name: string;
   readonly title: string;
   readonly parts: number;
-  readonly file: SetFile;
 }
 
 export interface SetAssemblyHit {
@@ -44,13 +37,7 @@ export interface AssemblySet {
   readonly assemblies?: SetAssemblies;
 }
 
-export const ASSEMBLY_FILE = "brr-assembly.ldr";
-export const ASSEMBLY_META = "!BRR_ASSEMBLY";
-
 const LDRAW_EXTENSION = /\.(?:ldr|dat|mpd)$/iu;
-const FILE_LINE = /^[ \t]*0[ \t]+FILE[ \t]/u;
-const IDENTITY = "1 0 0 0 1 0 0 0 1";
-const INHERITED_COLOUR = 16;
 const LONGER_NUMBER = 1;
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const SET_WORD: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
@@ -63,35 +50,20 @@ export function assemblyTitle(name: string): string {
   return name.replace(LDRAW_EXTENSION, "");
 }
 
-export function assemblyLabel(title: string, setLabel: string): string {
+export function assemblyFromSetLabel(title: string, setLabel: string): string {
   return `${title}, from ${setLabel}`;
-}
-
-export function assemblyFileText(setText: string, assembly: SetAssemblyView): string {
-  const firstLine = setText.split(/\r?\n/u).find((line) => line.trim() !== "") ?? "";
-  const setFile = FILE_LINE.test(firstLine) ? setText : `0 FILE ${assembly.file.name}\n${setText}`;
-  return [
-    `0 FILE ${ASSEMBLY_FILE}`,
-    `0 ${assemblyLabel(assembly.title, assembly.setLabel)}`,
-    `0 Name: ${ASSEMBLY_FILE}`,
-    `0 ${ASSEMBLY_META} ${assembly.set} ${assembly.name}`,
-    `1 ${INHERITED_COLOUR} 0 0 0 ${IDENTITY} ${assembly.name}`,
-    setFile,
-  ].join("\n");
 }
 
 export function assembliesOf(sets: ReadonlyArray<AssemblySet>): ReadonlyArray<SetAssemblyView> {
   return sets.flatMap(({ id, label, assemblies }) => {
     if (assemblies === undefined) return [];
-    const { file, listed } = assemblies;
-    return listed.map(({ name, parts }) => ({
+    return assemblies.listed.map(({ name, parts }) => ({
       item: assemblyItemId(id, name),
       set: id,
       setLabel: label,
       name,
       title: assemblyTitle(name),
       parts,
-      file,
     }));
   });
 }

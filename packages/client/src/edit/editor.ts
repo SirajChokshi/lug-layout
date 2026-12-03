@@ -73,6 +73,7 @@ import {
   NO_SHAPE,
   type ModelConnectors,
   ASSEMBLY_ROOT,
+  type ModelAssembly,
   NO_NODE,
 } from "@brr/domain";
 import {
@@ -802,6 +803,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   goTo(x: number, z: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -1387,6 +1389,15 @@ interface PiecesOut {
 interface WholeFile {
   readonly whole: Placeable;
   readonly offset: FileOffset;
+}
+
+function shallowestNamed(assembly: ModelAssembly, name: string): number | undefined {
+  const queue = [ASSEMBLY_ROOT];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    if (next !== ASSEMBLY_ROOT && assembly.nameOf(next) === name) return next;
+    queue.push(...assembly.children(next));
+  }
+  return undefined;
 }
 
 function pieceSpecOf(id: string): PieceSpec {
@@ -2711,6 +2722,26 @@ export class Editor implements IEditor, IEditedWorld {
     const added = await this.session.addModelFile(file, "quiet");
     if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
     return added;
+  }
+
+  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const refId = this.catalog.itemIds().indexOf(set);
+    if (refId < 0) return { kind: "refused", reason: `${set} isn't in the catalog` };
+    const file = await this.wholeFileOf(await this.catalog.load(refId));
+    if (typeof file === "string") return { kind: "refused", reason: file };
+    const assembly = this.catalog.assembly(file.whole);
+    const node = shallowestNamed(assembly, submodel);
+    if (node === undefined) {
+      return { kind: "refused", reason: `${file.whole.label} places no ${submodel}` };
+    }
+    const piece = await this.catalog.piece(file.whole, {
+      keep: assembly.tokenOf(node),
+      without: [],
+    });
+    if (piece.kind === "refused") return piece;
+    if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
+    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    return { kind: "added", item: piece.placeable.id };
   }
 
   prepareModelFile(file: ModelFileInput): void {

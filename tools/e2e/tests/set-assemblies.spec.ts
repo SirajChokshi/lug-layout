@@ -7,7 +7,7 @@ import { EditorPage, type LatticePoint } from "./editor-page.ts";
 const PALETTE_FILE = new URL("../../asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../.cache/omr/", import.meta.url);
 const STATION = "2150-1";
-const MINIFIG = `omr:${STATION}/2150 - minifig 1.ldr`;
+const MINIFIG = `omr:${STATION}/2150 - minifig 2.ldr`;
 const ORIGIN: LatticePoint = { x: 0, z: 0 };
 const PLATFORM_BRICKS = 1;
 const PLATFORM_PLATES = 1;
@@ -68,5 +68,9 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
 
   const standing = (await editor.poses()).find((pose) => pose.item === minifig.item);
   expect(standing?.yPlates).toBe(PLATFORM_BRICKS * PLATES_PER_BRICK + PLATFORM_PLATES);
-  await expect(page.locator(".palette [data-shelf='yours']")).not.toContainText("minifig");
+  await page.locator(".palette-search").fill("");
+  await page.locator('.palette [role="tab"][data-filter="sets"]').click();
+  const yours = page.locator('.palette [data-shelf="yours"]');
+  await expect(yours).toContainText("custom-platform");
+  await expect(yours).not.toContainText("minifig");
 });
