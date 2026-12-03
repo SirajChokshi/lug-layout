@@ -94,6 +94,10 @@ export function listedOnItsOwn(view: Pick<CatalogItemView, "listing">): boolean 
   return view.listing === undefined;
 }
 
+export function listedInFind(view: Pick<CatalogItemView, "listing">): boolean {
+  return listedOnItsOwn(view) || view.listing?.kind === "part";
+}
+
 export function catalogView(
   catalog: ReadonlyArray<CatalogItemView>,
   item: string,

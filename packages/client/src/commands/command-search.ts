@@ -1,3 +1,4 @@
+import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
 import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
@@ -7,6 +8,7 @@ import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
 import { workerHitsFor } from "../catalog/palette-results.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
+import type { PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
 
 export interface PaletteCommandSpec extends CommandSpec {
@@ -31,7 +33,14 @@ export interface PartResult {
   readonly recent: boolean;
 }
 
-export type PaletteResult = CommandResult | ItemResult | PartResult;
+export interface PlacedResult {
+  readonly kind: "placed";
+  readonly item: CatalogItemView;
+  readonly key: PlacementKey;
+  readonly label: string;
+}
+
+export type PaletteResult = CommandResult | ItemResult | PartResult | PlacedResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -40,6 +49,7 @@ export interface PaletteSources {
   readonly remote: CatalogSearchView;
   readonly library: Pick<LibrarySearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
+  readonly placed: (items: ReadonlySet<string>) => ReadonlyArray<PlacedCopy>;
 }
 
 const TITLE_START_SCORE = 110;
@@ -94,6 +104,12 @@ function commandExtra(spec: CommandSpec): string {
   return `${spec.group} ${spec.keywords ?? ""}`;
 }
 
+interface Matched {
+  readonly item: CatalogItemView;
+  readonly score: number;
+  readonly fuzzy: boolean;
+}
+
 interface Scored {
   readonly result: PaletteResult;
   readonly score: number;
@@ -118,6 +134,15 @@ function itemsInHitOrder(
 ): ReadonlyArray<CatalogItemView> {
   const preferred = narrowed ? items[0] : index.defaultItem(items, null);
   return preferred ? [preferred, ...items.filter((item) => item !== preferred)] : items;
+}
+
+function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
+  return {
+    kind: "placed",
+    item,
+    key: copy.key,
+    label: placementLabel(LABEL_AT, item.label, copy.x, copy.z),
+  };
 }
 
 function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
@@ -176,23 +201,53 @@ export function searchPalette(
     });
   }
   const parsed = LibraryQuery.parse(query);
+  const parts = partResults(parsed, sources);
+  const partOf = new Map(
+    parts.flatMap(({ hit }) =>
+      hit.colors.map((color) => [libraryPartItem(hit.part.id, color.code), hit.part.id] as const),
+    ),
+  );
+  const matched = new Map<string, Matched>();
   for (const hit of sources.index.search(parsed, "all")) {
     const narrowed = hit.items.length < hit.entry.items.length;
     itemsInHitOrder(sources.index, hit.items, narrowed).forEach((item, variant) => {
       const recent = sources.recent.includes(catalogItemOf(item));
       const score = variant === 0 ? hit.score : hit.score - OTHER_COLOR_PENALTY;
+      const fuzzy = hit.quality === "fuzzy";
+      matched.set(catalogItemOf(item), { item, score, fuzzy });
+      if (partOf.has(catalogItemOf(item))) return;
       scored.push({
         result: { kind: "item", item, recent },
         score: recent ? score + RECENT_BONUS : score,
         order: scored.length,
-        fuzzy: hit.quality === "fuzzy",
+        fuzzy,
       });
     });
+  }
+  const standingFor = new Map(
+    sources.catalog.flatMap((view) => {
+      const item = catalogItemOf(view);
+      return matched.has(item) ? [[view.id, item] as const] : [];
+    }),
+  );
+  const copiesOfPart = new Map<string, PlacedResult[]>();
+  for (const copy of sources.placed(new Set(standingFor.keys()))) {
+    const item = standingFor.get(copy.item) ?? "";
+    const match = matched.get(item);
+    if (!match) continue;
+    const part = partOf.get(item);
+    const placed = placedResult(match.item, copy);
+    if (part !== undefined) {
+      copiesOfPart.set(part, [...(copiesOfPart.get(part) ?? []), placed]);
+      continue;
+    }
+    scored.push({ result: placed, score: match.score, order: scored.length, fuzzy: match.fuzzy });
   }
   const sorted = scored.toSorted(byScore);
   const strong = sorted.filter((entry) => !entry.fuzzy).map((entry) => entry.result);
   const fuzzy = sorted.filter((entry) => entry.fuzzy).map((entry) => entry.result);
-  const ranked = [...strong, ...partResults(parsed, sources), ...fuzzy];
+  const partRows = parts.flatMap((row) => [row, ...(copiesOfPart.get(row.hit.part.id) ?? [])]);
+  const ranked = [...strong, ...partRows, ...fuzzy];
   return [...ranked, ...serverItems(parsed, sources, ranked)].slice(0, RESULT_LIMIT);
 }
 
