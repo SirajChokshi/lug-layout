@@ -14819,6 +14819,28 @@ function sheetPaths(svg: string, kind: string): string[] {
     .map((match) => match[2] ?? "");
 }
 
+it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key", async () => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Show table",
+    widthMm: 1800,
+    depthMm: 760,
+    heightMm: 750,
+    color: "#a0522d",
+    owned: 1,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 4500, maxZ: 1900 }, added.value);
+  plans.drawTable({ minX: 4800, minZ: 0, maxX: 9300, maxZ: 1900 }, added.value);
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  const issues = texts.slice(texts.indexOf("Plan issues") + 1, texts.indexOf("Not checked yet"));
+
+  expect(issues.join(" ").replaceAll(/\s+/gu, " ")).toBe(
+    "· Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get",
+  );
+});
+
 it("prints the event's title, dates, club, venue, author and notes in a plan sheet's title block once they're set, and the title block as before while they aren't", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

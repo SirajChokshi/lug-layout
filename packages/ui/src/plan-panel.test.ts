@@ -311,3 +311,40 @@ it("takes the plan heading's Print sheets button to the Print sheets section, sc
     focused: document.activeElement?.getAttribute("name"),
   }).toEqual({ before: 0, scrolled: ["Print sheets"], focused: "sheet-set" });
 });
+
+function tablesOwnedRow(): Element | null {
+  return document.querySelector('[data-check="tablesOwned"]');
+}
+
+it("warns under Tables owned for a library table placed more often than the club owns it, and reads ok once it owns enough", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Show table",
+    widthMm: 1800,
+    depthMm: 760,
+    heightMm: 750,
+    color: "#a0522d",
+    owned: 2,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  for (const x of [0, 4800, 9600]) {
+    plans.drawTable({ minX: x, minZ: 0, maxX: x + 4500, maxZ: 1900 }, added.value);
+  }
+  renderPanel(container);
+  const over = {
+    warnings: tablesOwnedRow()?.getAttribute("data-check-warnings"),
+    text: tablesOwnedRow()?.textContent,
+  };
+  act(() => {
+    plans.updateTableType(added.value, { owned: 3 });
+  });
+
+  expect({ over, enough: tablesOwnedRow()?.textContent }).toEqual({
+    over: {
+      warnings: "1",
+      text: "1 warning Tables ownedShow table: 3 placed, 2 owned, 1 to get",
+    },
+    enough: "ok Tables owned",
+  });
+});

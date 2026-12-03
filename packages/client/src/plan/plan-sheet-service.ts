@@ -5,11 +5,15 @@ import {
   regionOriginX,
   regionOriginZ,
   rectsOverlap,
+  tableNeeds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
+  type PlanRegion,
+  type TableType,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
+import { tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
@@ -122,6 +126,19 @@ function sheetProblems(
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
+    }));
+}
+
+function tableShortProblems(
+  region: PlanRegion,
+  types: ReadonlyArray<TableType>,
+): ReadonlyArray<SheetProblem> {
+  return tableNeeds(region, types)
+    .types.filter((need) => need.toGet > 0)
+    .map((need) => ({
+      severity: "warning",
+      message: `Tables owned: ${tableShortText(need)}`,
+      numbers: [],
     }));
 }
 
@@ -288,7 +305,10 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf)),
+      verdict: this.verdictOf(planId, unchecked, [
+        ...sheetProblems(issues, numberOf),
+        ...tableShortProblems(region, plans.tableTypes()),
+      ]),
       disclaimer: this.disclaimer,
     };
   }

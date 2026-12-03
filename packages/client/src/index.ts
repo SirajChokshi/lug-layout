@@ -161,8 +161,10 @@ export {
   placedTableCounts,
   roomOriginCentredOn,
   tableName,
+  tableNeeds,
 } from "@brr/domain";
 export type { TableNeeds, TableTypeNeed, UntypedTableNeed } from "@brr/domain";
+export { tableShortText } from "./plan/table-owned.ts";
 export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,

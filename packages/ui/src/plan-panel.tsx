@@ -15,6 +15,8 @@ import {
   placedTableCounts,
   roomOriginCentredOn,
   studsText,
+  tableNeeds,
+  tableShortText,
   tableName,
   type HeldItemView,
   type IEditor,
@@ -1001,6 +1003,29 @@ function IssueRows({
   );
 }
 
+function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return null;
+  const typed = tableNeeds(region, plans.tableTypes()).types;
+  if (typed.length === 0) return null;
+  const short = typed.filter((need) => need.toGet > 0);
+  const counts = { errors: 0, warnings: short.length };
+  return (
+    <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
+      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> Tables owned
+      {short.length > 0 && (
+        <ul className="plan-issues">
+          {short.map((need) => (
+            <li key={need.typeId} data-rule="tablesOwned" data-severity="warning">
+              <span className="plan-issue">{tableShortText(need)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 function SeamsMet({ tally }: { readonly tally: SeamTally }) {
   if (tally.joined + tally.butted === 0) return null;
   return (
@@ -1066,6 +1091,7 @@ function PlanChecks({
             </li>
           );
         })}
+        <TablesOwned plans={plans} planId={planId} />
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
