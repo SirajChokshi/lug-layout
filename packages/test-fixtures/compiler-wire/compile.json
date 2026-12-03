@@ -16,7 +16,7 @@
         "from": "",
         "inline": "corpus-ghost.dat",
         "kind": "unresolved",
-        "message": "unresolved reference parts/corpus-ghost.dat in ",
+        "message": "unresolved reference parts/corpus-ghost.dat",
         "missing": "parts/corpus-ghost.dat",
         "official": "corpus-ghost.dat",
         "status": "failed"
