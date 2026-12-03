@@ -10,12 +10,17 @@ import {
   type PaletteModel,
 } from "@brr/schema/bundle";
 import * as v from "valibot";
+import { byCodePoints } from "../code-point-order.ts";
 import { download, downloadUrl } from "../fetch-ldraw.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
 import { csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
 
 const MODEL_FILE = /^(?<set>\d+-\d+)(?!\d)(?<variant>[^/]*)\.mpd$/u;
 const VARIANT_SEPARATORS = /[\s_.-]+/gu;
+
+export function omrModelSet(file: string): string | null {
+  return MODEL_FILE.exec(file)?.groups?.["set"] ?? null;
+}
 const FETCH_CONCURRENCY = 16;
 
 const MirrorTree = v.object({
@@ -67,7 +72,7 @@ function sameMirror(a: BundleSource, b: BundleSource): boolean {
 }
 
 function byName<T>([a]: readonly [string, T], [b]: readonly [string, T]): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  return byCodePoints(a, b);
 }
 
 export async function fetchOmrLibrary(
