@@ -82,6 +82,7 @@ import {
   STUD_LDU,
   isLatticePose,
   isRot90,
+  composePose16,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -167,7 +168,12 @@ import {
 import type { ITrackPiers, PierPiece } from "./track-piers.ts";
 import type { ITallestTrain } from "../trains/tallest-train.ts";
 import type { TrackSupport } from "./track-support.ts";
-import type { FrameLoopView, FrameTimes, IEditorFrameLoop } from "./editor-frame-loop.ts";
+import type {
+  EditorStats,
+  FrameLoopView,
+  FrameTimes,
+  IEditorFrameLoop,
+} from "./editor-frame-loop.ts";
 import type { IConnectorTables, PartWithoutConnectorRecord } from "../connect/connector-tables.ts";
 import {
   type CatalogItemView,
@@ -188,11 +194,13 @@ import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
-import type {
-  HoverRefusalHit,
-  PlacedModelView,
-  PlacementHover,
-  PlacementMode,
+import {
+  NO_CARRIED_TRACK_JOINS,
+  type CarriedTrackJoins,
+  type HoverRefusalHit,
+  type PlacedModelView,
+  type PlacementHover,
+  type PlacementMode,
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import {
@@ -734,6 +742,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
+  frameStats(): EditorStats | null;
+  subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -1687,7 +1697,6 @@ export class Editor implements IEditor, IEditedWorld {
     lastLatency: null,
     lastUse: null,
     latencies: [],
-    stats: null,
     studs: null,
     tier: null,
     farTier: "loading",
@@ -2060,6 +2069,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   snapshot(): EditorSnapshot {
     return this.state;
+  }
+
+  frameStats(): EditorStats | null {
+    return this.frames.stats();
+  }
+
+  subscribeFrameStats(listener: () => void): () => void {
+    return this.frames.subscribeStats(listener);
   }
 
   private update(patch: Partial<EditorSnapshot>): void {
@@ -3493,6 +3510,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       neighbourhood: () => ({
@@ -4692,6 +4710,20 @@ export class Editor implements IEditor, IEditedWorld {
       lastRefusal: refusal,
       selectionRefusal,
     });
+  }
+
+  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
+    const drawing = this.trackWorld.drawing();
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
+    let trackJoins = 0;
+    for (const end of ends) {
+      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
+        trackJoins++;
+      }
+    }
+    return { trackEnds: ends.length, trackJoins };
   }
 
   private trackPlacementRefusal(
@@ -7640,7 +7672,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
-    this.plans.restore(stored.plans);
+    this.plans.open(stored.plans);
     const allowThirdParty = stored.document.allowThirdParty === true;
     this.update({
       allowThirdParty,

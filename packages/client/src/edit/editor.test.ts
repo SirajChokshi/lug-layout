@@ -3249,6 +3249,35 @@ it("names every export after the world, filesystem-safe: the world file, the pla
   });
 }, 240_000);
 
+it("saves the plan file of the plan it was asked for when plans are deleted before its save starts, and none once that plan itself is deleted", async () => {
+  const { editor, container } = await startImportingEditor();
+  expect(await editor.newWorld("Hall")).toBe(true);
+  const plans = container.get(PLAN_SERVICE);
+  const room = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 0, originChunkZ: 0 };
+  const [yard, , harbour] = ["Yard", "Station", "Harbour"].map((name) =>
+    plans.createPlan({ name, ...room }),
+  );
+  const savingHarbour = editor.exportPlan(harbour ?? "");
+  plans.removePlan(yard ?? "");
+  const harbourFile = await savingHarbour;
+  const harbourArchive =
+    harbourFile && (await container.get(WORLD_REPOSITORY).readPlanArchive(harbourFile.bytes));
+  const stationId = plans.plans().find((plan) => plan.name === "Station")?.id ?? "";
+  const savingStation = editor.exportPlan(stationId);
+  plans.removePlan(stationId);
+  const stationFile = await savingStation;
+
+  expect({
+    harbour: harbourArchive?.ok && harbourArchive.value.manifest.plan.name,
+    station: stationFile,
+    error: editor.snapshot().fileError,
+  }).toEqual({
+    harbour: "Harbour",
+    station: null,
+    error: 'saving the plan failed: "Station" is no longer open',
+  });
+}, 240_000);
+
 function editedWorld(editor: IEditor) {
   return {
     poses: posesOf(editor),
@@ -7144,7 +7173,7 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
-it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts the bridged pair butted again on undo", async () => {
+it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
   const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
@@ -7186,22 +7215,40 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   const bridgedPlan = await settled();
   editor.undo(0);
   const undone = await settled();
+  editor.undo(0);
+  const unpinned = await settled();
+  editor.redo(0);
+  const repinned = await settled();
+  editor.redo(0);
+  const rebridged = await settled();
+  editor.undo(0);
 
-  expect({ pinlessPair, pinnedPair, bridged, bridgedPlan, undone, poses: posesOf(editor) }).toEqual(
-    {
-      pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
-      pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
-      bridged: { placements: 5, refusedClicks: 0, reason: null },
-      bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
-      undone: { seams: { joined: 1, butted: 1 }, issues: [] },
-      poses: [
-        `${pinless} 320,${butted} y0`,
-        `${pinless} 960,${butted} y0`,
-        `${pinned} 320,${pinnedRow} y0`,
-        `${pinned} 960,${pinnedRow} y0`,
-      ].toSorted(),
-    },
-  );
+  expect({
+    pinlessPair,
+    pinnedPair,
+    bridged,
+    bridgedPlan,
+    undone,
+    unpinned,
+    repinned,
+    rebridged,
+    poses: posesOf(editor),
+  }).toEqual({
+    pinlessPair: { seams: { joined: 0, butted: 1 }, issues: [] },
+    pinnedPair: { seams: { joined: 1, butted: 1 }, issues: [] },
+    bridged: { placements: 5, refusedClicks: 0, reason: null },
+    bridgedPlan: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+    undone: { seams: { joined: 1, butted: 1 }, issues: [] },
+    unpinned: { seams: { joined: 0, butted: 1 }, issues: [] },
+    repinned: { seams: { joined: 1, butted: 1 }, issues: [] },
+    rebridged: { seams: { joined: 2, butted: 0 }, issues: ["seam"] },
+    poses: [
+      `${pinless} 320,${butted} y0`,
+      `${pinless} 960,${butted} y0`,
+      `${pinned} 320,${pinnedRow} y0`,
+      `${pinned} 960,${pinnedRow} y0`,
+    ].toSorted(),
+  });
 }, 120_000);
 
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
@@ -8203,7 +8250,10 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
     poses: posesOf(editor),
   }).toEqual({
-    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click replaces 1 plate" },
+    first: {
+      at: [1600, CHAIN_ROW_Z],
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+    },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
       at: [2240, CHAIN_ROW_Z],
@@ -8317,14 +8367,16 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    track: "",
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    track: " · track joins at 0 of 2 ends",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold }) => {
+  async ({ hold, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -8352,8 +8404,8 @@ it.each([
     const clicked = await place(held, 20, 40);
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
-      beyondReach: { at: [100, 0], hint: "Magnetic · 0° · Click replaces 2 plates" },
-      offACell: { at: [0, 0], hint: "Magnetic · 0° · Click replaces 1 plate" },
+      beyondReach: { at: [100, 0], hint: `Magnetic · 0° · Click replaces 2 plates${track}` },
+      offACell: { at: [0, 0], hint: `Magnetic · 0° · Click replaces 1 plate${track}` },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
         `${held} 0,0 y0`,
@@ -8365,6 +8417,53 @@ it.each([
   },
   120_000,
 );
+
+const MY_MILS_PLAIN = "my-mils-plain.ldr";
+const MODULE_LDU = 32 * STUD;
+const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
+
+async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const plain = straight
+    .split("\n")
+    .filter((line) => !TRACK_PIECE_LINE.test(line))
+    .join("\n");
+  return importUserFile(editor, MY_MILS_PLAIN, new TextEncoder().encode(plain));
+}
+
+it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const plain = await milsModuleWithoutTrack(editor);
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const endsAlone = editor.dump().trackEnds.length;
+  const heldAt = async (x: number, z: number) => {
+    await chosen(editor, module);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+  };
+
+  const flush = await heldAt(MODULE_LDU, 0);
+  await place(module, MODULE_LDU, 0);
+  const endsJoined = editor.dump().trackEnds.length;
+  await place(plain, 0, 2 * MODULE_LDU);
+  const besidePlain = await heldAt(MODULE_LDU, 2 * MODULE_LDU);
+
+  expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
+    flush: {
+      at: [MODULE_LDU, 0],
+      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+    },
+    besidePlain: {
+      at: [MODULE_LDU, 2 * MODULE_LDU],
+      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+    },
+    ends: [2, 2],
+  });
+}, 120_000);
 
 const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
 
@@ -8512,13 +8611,13 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends",
         placed: 2,
         moves: [none],
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends",
         placed: 2,
         moves: [none],
       },

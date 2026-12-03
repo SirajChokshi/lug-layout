@@ -132,7 +132,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
           placementMode: snapshot.placementMode,
           placementModeOverride: snapshot.placementModeOverride,
           latencies: snapshot.latencies,
-          stats: snapshot.stats,
+          stats: editor.frameStats(),
           measurement: snapshot.measurement,
           world: editor.dump(),
           routes: editor.trackRoutes(),

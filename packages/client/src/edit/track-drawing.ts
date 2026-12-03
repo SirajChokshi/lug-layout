@@ -1476,6 +1476,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     );
   }
 
+  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
+    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
+      const open = this.ends[index];
+      return open !== undefined && posesJoin16(open, end);
+    });
+  }
+
   private openEndsAt(key: string): ReadonlyArray<number> {
     let keyed = this.openEndKeys;
     if (!keyed) {
