@@ -241,7 +241,7 @@ it("draws every marker in one item after every part, nearer or farther, before t
     marker("open", box(8000, 8000, 8160, 8006)),
   ]);
   markerMesh(edgeMarkers).name = "edge markers";
-  const arrows = new TrackEndArrows(() => 1);
+  const arrows = new TrackEndArrows((_markers, count, out) => out.fill(1, 0, count));
   arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
   arrows.group.children.forEach(
     (child, index) => (child.name = index === 0 ? "arrows" : "arrow rims"),

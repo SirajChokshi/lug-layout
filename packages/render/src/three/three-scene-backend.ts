@@ -120,6 +120,7 @@ import {
   SELECTION_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { hypot3Of } from "./hypot3.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
@@ -783,7 +784,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostBodyShown = true;
   private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
-  private readonly trackEndArrows = new TrackEndArrows((marker) => this.trackEndScale(marker));
+  private readonly trackEndDeltas = new Float64Array(3);
+  private readonly trackEndArrows = new TrackEndArrows((markers, count, out) =>
+    this.scaleTrackEnds(markers, count, out),
+  );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
   private issueObjects: Anchored[] = [];
@@ -1563,15 +1567,27 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.trackEndArrows.place(this.renderOriginX, this.renderOriginZ);
   }
 
-  private trackEndScale(marker: TrackEndMarker): number {
-    const lduPerPx =
-      this.camera === this.orthographic
-        ? (2 * this.orthoHalfHeight) / this.viewHeightPx
-        : (2 *
-            HALF_FOV_TANGENT *
-            Math.hypot(marker.xLdu - this.eyeX, marker.yLdu - this.eyeY, marker.zLdu - this.eyeZ)) /
-          this.viewHeightPx;
-    return Math.max(1, (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU);
+  private scaleTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    count: number,
+    out: Float64Array,
+  ): void {
+    const orthographic = this.camera === this.orthographic;
+    const deltas = this.trackEndDeltas;
+    for (let i = 0; i < count; i++) {
+      const marker = markers[i];
+      if (!marker) continue;
+      if (orthographic) {
+        out[i] = (2 * this.orthoHalfHeight) / this.viewHeightPx;
+      } else {
+        deltas[0] = marker.xLdu - this.eyeX;
+        deltas[1] = marker.yLdu - this.eyeY;
+        deltas[2] = marker.zLdu - this.eyeZ;
+        hypot3Of(deltas, out, i);
+        out[i] = (2 * HALF_FOV_TANGENT * (out[i] ?? 0)) / this.viewHeightPx;
+      }
+      out[i] = Math.max(1, (TRACK_END_LEAST_ARROW_PX * (out[i] ?? 0)) / TRACK_END_ARROW_LENGTH_LDU);
+    }
   }
 
   setGround(ground: GroundSettings | null): void {

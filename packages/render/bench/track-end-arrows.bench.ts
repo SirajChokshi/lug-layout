@@ -91,7 +91,7 @@ const scene = new Scene();
 const rows: string[] = [];
 for (const count of ARROW_COUNTS) {
   const spread = markers(count);
-  const arrows = new TrackEndArrows(() => 1);
+  const arrows = new TrackEndArrows((_markers, arrowCount, out) => out.fill(1, 0, arrowCount));
   arrows.set(spread, 0, 0);
   const mesh = arrows.group.children[0];
   if (
