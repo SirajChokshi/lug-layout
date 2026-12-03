@@ -58,6 +58,7 @@ import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } 
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
+import { planIdAt, tableIdOf, venueItemIdOf, withPlanIds } from "./plan-document.ts";
 import {
   writeFullRebuild,
   writeModelUpdates,
@@ -335,7 +336,6 @@ interface TodaysModel {
 
 class TodaysPlanService {
   private readonly listeners = new Set<() => void>();
-  private nextId = 1;
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
@@ -361,10 +361,6 @@ class TodaysPlanService {
     return this.state;
   }
 
-  private newId(prefix: string): string {
-    return `${prefix}-${this.nextId++}`;
-  }
-
   private plan(planId: string): PlanRegion {
     const plan = this.state.plans.find((p) => p.id === planId);
     if (!plan) throw new Error(`no plan ${planId}`);
@@ -378,7 +374,7 @@ class TodaysPlanService {
   }
 
   createPlan(plan: NewPlan): string {
-    const id = this.newId("plan");
+    const id = planIdAt(this.state.plans.length);
     const region: PlanRegion = {
       id,
       name: plan.name,
@@ -417,11 +413,14 @@ class TodaysPlanService {
 
   removePlan(planId: string): void {
     this.plan(planId);
-    const plans = this.state.plans.filter((p) => p.id !== planId);
+    const kept = this.state.plans.filter((p) => p.id !== planId);
+    const plans = kept.map((plan, i) => withPlanIds(plan, i));
+    const { activePlanId } = this.state;
+    const active = kept.findIndex((plan) => plan.id === activePlanId);
     this.commit({
       plans,
       activePlanId:
-        this.state.activePlanId === planId ? (plans[0]?.id ?? null) : this.state.activePlanId,
+        activePlanId === null ? null : active < 0 ? (plans[0]?.id ?? null) : planIdAt(active),
     });
   }
 
@@ -431,15 +430,13 @@ class TodaysPlanService {
   }
 
   addTable(planId: string, table: TableInput): string {
-    const id = this.newId("table");
+    const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
+    const id = tableIdOf(planId, number);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
-        tables: [
-          ...plan.footprint.tables,
-          { ...table, id, number: lowestFreeTableNumber(plan.footprint.tables) },
-        ],
+        tables: [...plan.footprint.tables, { ...table, id, number }],
       },
     }));
     return id;
@@ -467,7 +464,7 @@ class TodaysPlanService {
 
   drawTable(rect: LduRect): { planId: string; tableId: string } {
     const planId = this.state.activePlanId ?? this.createPlanAround(rect);
-    const tableId = this.newId("table");
+    const tableId = tableIdOf(planId, lowestFreeTableNumber(this.plan(planId).footprint.tables));
     this.replacePlan(planId, (plan) => {
       const grown = regionAround(plan, rect);
       const { tables } = grown.footprint;
@@ -517,7 +514,7 @@ class TodaysPlanService {
   }
 
   addVenueItem(planId: string, _list: "obstacles", obstacle: VenueInput<"obstacles">): string {
-    const id = this.newId("obstacles");
+    const id = venueItemIdOf(planId, "obstacles", this.plan(planId).footprint.obstacles.length);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -550,7 +547,9 @@ class TodaysPlanService {
       ...plan,
       footprint: {
         ...plan.footprint,
-        obstacles: plan.footprint.obstacles.filter((o) => o.id !== obstacleId),
+        obstacles: plan.footprint.obstacles
+          .filter((o) => o.id !== obstacleId)
+          .map((o, i) => ({ ...o, id: venueItemIdOf(planId, "obstacles", i) })),
       },
     }));
   }
