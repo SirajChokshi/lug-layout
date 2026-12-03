@@ -148,11 +148,23 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
+function namedFile(file: string): Subject {
+  return { kind: SUBJECT.file, id: file.slice(0, MAX_SUBJECT_ID_LENGTH), name: file };
+}
+
 function fileSubject(result: ImportedFileResult): Subject {
   if (result.kind === "added" || result.kind === "already") {
     return { kind: SUBJECT.catalogItem, id: result.item, name: result.file };
   }
-  return { kind: SUBJECT.file, id: result.file.slice(0, MAX_SUBJECT_ID_LENGTH), name: result.file };
+  return namedFile(result.file);
+}
+
+function inFile({ skipped, reasons }: ImportSkips, file: string): ImportSkips {
+  const scope = namedFile(file);
+  return {
+    skipped,
+    reasons: reasons.map((reason) => ({ ...reason, subjects: [scope, ...reason.subjects] })),
+  };
 }
 
 export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
@@ -193,13 +205,14 @@ export function importOutcome(
   const several = results.length > 1;
   for (const result of results) {
     const file = fileSubject(result);
+    const scoped = several ? [file] : [];
     switch (result.kind) {
       case "added":
         outcome.changes.push({ kind: "added", subject: file });
         if (result.listedAs !== null) {
           outcome.because({ code: REASON.numberedName, subjects: [file], detail: result.listedAs });
         }
-        outcome.addSkips(result.skips);
+        outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
@@ -207,15 +220,15 @@ export function importOutcome(
       case "refused":
         outcome.skipFile(file, {
           code: REASON.importRefused,
-          subjects: several ? [file] : [],
+          subjects: scoped,
           detail: result.reason,
         });
-        outcome.addSkips(result.skips);
+        outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
         break;
       case "not-a-model":
         outcome.skipFile(file, {
           code: result.world ? REASON.worldFile : REASON.notAModelFile,
-          subjects: [file],
+          subjects: scoped,
         });
         break;
       default: {
