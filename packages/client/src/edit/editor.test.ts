@@ -811,6 +811,9 @@ const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 const NINE_VOLT_BRUSH = "rebrickable-theme:236";
 const PLASTIC_BRUSH = "rebrickable-theme:66";
+const TWELVE_VOLT_SYSTEM = "ldraw:3240bc01";
+const TWELVE_VOLT_TRACK = trackToolId(TWELVE_VOLT_SYSTEM);
+const TWELVE_VOLT_BRUSH = "rebrickable-theme:234";
 const DARK_GREY = 8;
 const DARK_GREY_9V_BRUSH = `${NINE_VOLT_BRUSH}@${DARK_GREY}`;
 const DARK_GREY_9V_TRACK = `${TRACK_ITEM_ID}@${DARK_GREY}`;
@@ -905,9 +908,9 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   expect(bom.ldraw.map(({ part, ldrawColor }) => ({ part, ldrawColor }))).toEqual([
     { part: "ldraw:74746", ldrawColor: DARK_GREY },
   ]);
-  expect(
-    bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label)),
-  ).toEqual(["74746 Train Track 9V Straight, Dark Grey"]);
+  expect(bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label))).toEqual([
+    "74746 Train Track 9V Straight, Dark Grey",
+  ]);
   expect(opened).toBe(true);
   expect(reopened.editor.dump().laidTrack).toEqual(laid);
   expect({
@@ -951,12 +954,13 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     [TRACK_ITEM_ID, "Track: 9V · Dark Bluish Grey straights and R40 curves"],
     [DARK_GREY_9V_TRACK, "Track: 9V · Dark Grey straights and R40 curves"],
     [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
+    [TWELVE_VOLT_TRACK, "Track: 12V straights and R40 curves"],
   ]);
   expect(brushes).toEqual([
     { label: "9V · Dark Bluish Grey", tool: TRACK_ITEM_ID, pieces: 7 },
     { label: "9V · Dark Grey", tool: DARK_GREY_9V_TRACK, pieces: 6 },
     { label: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
-    { label: "12V", tool: null, pieces: 0 },
+    { label: "12V", tool: TWELVE_VOLT_TRACK, pieces: 2 },
     { label: "4.5V", tool: null, pieces: 0 },
     { label: "Fx Bricks", tool: null, pieces: 2 },
   ]);
@@ -971,6 +975,7 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     { item: TRACK_ITEM_ID, status: "certified", active: false },
     { item: DARK_GREY_9V_TRACK, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "unverified", active: true },
+    { item: TWELVE_VOLT_TRACK, status: "unverified", active: false },
   ]);
   expect(warnings).toEqual([
     expect.stringMatching(
@@ -982,6 +987,25 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
   ]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
+}, 120_000);
+
+it("draws a closed oval of 12V track with the 12V brush, from its straight and its curve though they are two systems, every end joined exactly", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseTrackBrush(TWELVE_VOLT_BRUSH);
+  const tool = activeTool(editor);
+  drawOval(editor, backend, tool);
+  const laid = editor.dump().laidTrack;
+  const counts = editor.snapshot().track;
+
+  expect(tool).toBe(TWELVE_VOLT_TRACK);
+  expect(new Set(laid.map((piece) => piece.ref))).toEqual(
+    new Set(["ldraw:3240bc01", "ldraw:3241ac01"]),
+  );
+  expect({ openEnds: counts?.openEnds, joins: counts?.joins }).toEqual({
+    openEnds: 0,
+    joins: laid.length,
+  });
 }, 120_000);
 
 const MY_WAGONS = new URL(

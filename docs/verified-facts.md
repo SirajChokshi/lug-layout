@@ -72,17 +72,24 @@ LDraw facts in this file come from the pin above, not from these downloads. Rows
 
 ## Geometry
 
-All geometry is measured at the bundle's pin, from the `audit` closure that `fetch-ldraw` pins, by `tools/asset-pipeline/src/verify/geometry.ts` (run through `cli.ts facts`). The full output is in `docs/verified-facts/geometry.json`. Values are **as modelled in LDraw**, in the LDraw part frame (−Y up, 1 LDU = 0.4 mm), before any y-up conversion. Rail measurements (`rails[]`) are exact: each vertex is composed from the LDraw decimal literals with exact decimal arithmetic, so rail heads, widths and gauges are written as canonical decimal strings (53401's head is `46.9` to `53.1`, 6.2 LDU wide) and read back with `@brr/math` `parseExactDecimal`. 53401's ±46.9/±53.1 aren't sixteenths, so they're never identified to the 1/16 grid. `rails[]` holds one entry per track part that has an exact rail section, measured from its own geometry by `track/rail-profile.ts` (`measureRailProfile`): the section runs one stud inside the first of its ends that faces a part axis and whose rails run straight in (the top rail pair one and two studs in is exactly the same), and `railHeads` are lateral offsets from that end's centre, to the left of the inward direction. `section` gives the section's centre and the part axis it runs across. At the pin that's 53401, 74746, the four 9V switch files (from their straight exits, the same heads as 74746) and 32087 (7 LDU heads, `46.75` to `53.75`, top at −16.05). Identical profiles repeat as separate entries. The curves 74747 and 53400 and the Fx Bricks curves have no such section: their rails bend within a stud of every end, which sits at an odd multiple of 11.25°, so no lateral offset there is a finite decimal. Until each end's rails are identified to a measured profile, they share their system's rail.
+All geometry is measured at the bundle's pin, from the `audit` closure that `fetch-ldraw` pins, by `tools/asset-pipeline/src/verify/geometry.ts` (run through `cli.ts facts`). The full output is in `docs/verified-facts/geometry.json`. Values are **as modelled in LDraw**, in the LDraw part frame (−Y up, 1 LDU = 0.4 mm), before any y-up conversion. Rail measurements (`rails[]`) are exact: each vertex is composed from the LDraw decimal literals with exact decimal arithmetic, so rail heads, widths and gauges are written as canonical decimal strings (53401's head is `46.9` to `53.1`, 6.2 LDU wide) and read back with `@brr/math` `parseExactDecimal`. 53401's ±46.9/±53.1 aren't sixteenths, so they're never identified to the 1/16 grid. `rails[]` holds one entry per track part that has an exact rail section, measured from its own geometry by `track/rail-profile.ts` (`measureRailProfile`): the section runs one stud inside the first of its ends that faces a part axis and whose rails run straight in (the top rail pair one and two studs in is exactly the same), and `railHeads` are lateral offsets from that end's centre, to the left of the inward direction. `section` gives the section's centre and the part axis it runs across. At the pin that's 53401, 74746, the four 9V switch files (from their straight exits, the same heads as 74746), 32087 (7 LDU heads, `46.75` to `53.75`, top at −16.05) and the 12V straight 3240bc01 (4 LDU heads, `48` to `52`, read across its insert's end; its section's top is the centre conductors' level, 0, with the running rails' teeth 0.001 below it). Identical profiles repeat as separate entries. The curves 74747 and 53400 and the Fx Bricks curves have no such section: their rails bend within a stud of every end, which sits at an odd multiple of 11.25°, so no lateral offset there is a finite decimal. Until each end's rails are identified to a measured profile, they share their system's rail.
 
 Track ends come from each part's own geometry (`crates/brick-compile/src/end_faces.rs`), with no list of parts or sub-files. Rail heads alone can't place an end along the track: official heads end in a half-lap with an expansion gap (9V: the tongue reaches 6.5 LDU past the joint and the other half stops 12.5 short; plastic: 6.5 and 10), so the joint is where the track bodies meet. Every exactly vertical, planar polygon is grouped by its plane, in exact arithmetic, and a plane's faces are a track end facing one way when, from that face alone:
 
 1. One stud out from the middle of its faces' span, nothing rises above the face's lowest edge across that span: the track ends there, though it may stand on a baseplate.
 2. One stud in, the topmost surfaces crossing that span hold exactly two rail heads, at or above the face's top edge and strictly inside the span; one rail, two rail pairs or a face that stops partway across a rail isn't an end.
-3. The face covers the rails' midline.
-4. Two studs in, the same rail-top level holds two heads, each overlapping its one-stud head, so the rails run in from the face.
-5. It's the outermost such face facing that way across that span.
+3. The face covers the rails' midline, or it holds both rails' own end faces: for each head, a polygon of the face spans it and rises above the next surface below the head (the 4.5V straight, whose joint is only its two rails' end faces).
+4. At the face itself, surfaces at or above the rails' level overlap both heads, so the rails reach the face (a sleeper plate a stud past the 12V and 4.5V rail ends doesn't stand in for the end).
+5. Two studs in, the same rail-top level holds two heads, each overlapping its one-stud head, so the rails run in from the face.
+6. It's the outermost such face facing that way across that span.
 
-A face across more than one rail pair, as when parallel tracks in one file end in one plane, is split along the file's placement tree and each part tested again. The end is the midpoint of the face's extreme points across its span, in exact arithmetic, so a face symmetric about the sub-file that holds it lands exactly on that sub-file's printed origin (the 6-decimal origins of 74747's and the switches' curved sleepers). Its outward heading is the face normal pointing away from the rails, taken through the composed matrix of the sub-file that holds the face, and its precision for the field search is propagated from the printed decimals per matrix entry, so a symmetric face carries its holder's translation precision. The report checks every outward direction against the part's bounds (all agree), and the LDCad `traintrk` snaps against the ends (they coincide). Flex track 64022c01 gets no ends; neither do bricks, baseplates or road plates. The rule reads one part's own geometry, so a model's track ends are its parts' ends. Within one part, other geometry in the end face's plane that reaches further to one side, such as an off-centre plate flush with the end, moves the measured midpoint, and a plate edge less than a stud past an end can stand in for it; no pinned track part has either.
+**Rail tops** are read from every surface that isn't vertical (decided Dec 2, 2026, pending owner review). A flat polygon counts at its level. A sloped polygon counts at the level of its highest vertices when it meets that level along an edge, and only where no flat surface is at that level or where it bridges a gap between two flat surfaces at that level. So a toothed head with no flat top (the slotted rails 3228b and 3229b) reads at its tooth tops, a grooved head (3230b) reads as one head, and a bevel along a flat head's edge doesn't widen it. Vendor meshes measured as curves (*Third-party track*) keep reading flat polygons only.
+
+**Running rails.** Where the topmost surfaces at the end hold more than two heads, the running rails are the outermost two whose images under the joint's half-turn meet; rails between them, such as the 12V centre conductors, carry no wheel. Reading down from the topmost level, a level that adds heads only outboard of those found still belongs to the rail top: 3228b's teeth sit 0.001 LDU below the 12V conductors.
+
+**End sections.** When a face that passes is held across sub-files and splitting it along the placement tree leaves one part that passes on its own and covers the midline while every other part is one rail's own end face, the end is that part: the 12V straight's insert end, the same region as the 12V curve's. An end's running rails can then lie beside its face. They're read one stud in across the whole part and belong to the end when they lie outboard of its own rails and at least one of them ends in the end's plane, within the identification residual, by its own end face (a face of the same placed sub-file as its head that doesn't also hold the other rail). The bands of rails that end flush at the joint are read from those end faces; otherwise from the top surfaces on the face line, as before.
+
+A face across more than one rail pair, as when parallel tracks in one file end in one plane, is split along the file's placement tree and each part tested again; that includes a face whose topmost surfaces hold more than two heads and whose rail pair, read further down, isn't strictly inside it. The end is the midpoint of the face's extreme points across its span, in exact arithmetic, so a face symmetric about the sub-file that holds it lands exactly on that sub-file's printed origin (the 6-decimal origins of 74747's and the switches' curved sleepers). Its outward heading is the face normal pointing away from the rails, taken through the composed matrix of the sub-file that holds the face, and its precision for the field search is propagated from the printed decimals per matrix entry, so a symmetric face carries its holder's translation precision. The report checks every outward direction against the part's bounds (all agree), and the LDCad `traintrk` snaps against the ends (they coincide). Flex track 64022c01 gets no ends; neither do bricks, baseplates or road plates. The rule reads one part's own geometry, so a model's track ends are its parts' ends. Within one part, other geometry in the end face's plane that reaches further to one side, such as an off-centre plate flush with the end, moves the measured midpoint, and a plate edge less than a stud past an end can stand in for it; no pinned track part has either.
 
 Relative poses are measured from the end with the least x, rotated so that its inward direction is +x. They're written in studs as ℤ[ζ₁₆] coefficients (c₀…c₇) of Σ cₖζᵏ, with x → Re and z → Im. A pose is **certified** under the project rule (decided by the project, delegated by the owner, 2026-11-16): certified iff residual ≤ 0.0005 LDU per coordinate (read per coordinate, approved 2026-11-18), half the last decimal of 3-decimal LDraw data. The residual is measured against a candidate, which must be the only coefficient vector within one unit of the file's last printed decimal in the search box |c₀|, |c₄| ≤ 64 and |cₖ ± c₈₋ₖ| ≤ 64 (k = 1…3). With no candidate, or more than one, there is nothing to certify. `geometry.json` records coefficients only for certified ends; for the others it records the search result and `null`.
 
@@ -137,7 +144,7 @@ Which parts are track comes from their geometry, never from a role in `palette.j
     - 501ac01, 501bc01 and 501cc01 (12V motors) and 579c03 and 579p01c03 (4.5V motors): the seam between rim and tyre dips under the tread's inboard edge.
     - u9236c02 and u9236c03 (windup motors): qualifying would need bands merged within a residual, which the rules don't allow.
     - Leaving them out classifies nothing less: every end they ride, a railway wheelset rides too.
-  - **12V and 4.5V track:** the face rule reads a sleeper insert's own geometry. On 12V inserts that's the centre conductor rails at ±(8, 16) LDU, and on the 4.5V curves the centre slot. Their running rails are separate parts, such as 3228b with 767 and 4166a joiners. No train wheel rides those bands.
+  - **12V and 4.5V track** (decided Dec 2, 2026, pending owner review): the face rule reads their running rails (*Geometry*, above). All four railway wheelsets of the pool ride both ends of the 12V straight 3240bc01 and the 12V curve 3241ac01, whose bands are ±(48, 52) LDU. The 4.5V straight 3228bc01 also reads at ±160 with bands ±(48, 52), but it isn't in the palette (*Track brushes*). The 4.5V curves 3229bc01 and 3229bc04 have no end: their outer rail 3229b is a two-decimal file whose end face lies 0.0018–0.0044 LDU off the plane the inner rail 3230b ends in, beyond the identification residual, and nothing else spans both rails at the joint. 7722-1's straights are loose 3228b rails, two to a straight, which no part-by-part reading can take as track.
   - **Classification at import:** a model's parts are read as track by their own geometry, palette and imported alike (*Track read from a part's own geometry*, below). Against the bundle's pool none of the nine above derives a piece at import: the pool rides only 37316c01, and the builder refuses it (one end, which matches no piece kind). 42938 is refused twice over: its end 1 has no certified or derivable pose, and no railway wheelset of the pool rides either end.
   - **Train Track coverage:** of the library's 189 Train Track parts, 22 are classified. 88 have face-rule ends, and 101 have none.
 
@@ -226,12 +233,15 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 | `ldraw:74746` | 74746, 74747, 75541-f1, 75541-f2, 75542-f1, 75542-f2 | `s/2867as05.dat` | 752 LDU² |
 | `ldraw:53401` | 53401, 53400 | `s/53401s02.dat`, `s/53400s02.dat` | 736.6345 LDU² |
 | `ldraw:32087` | 32087 | `s/2865s04.dat` | 777.96 LDU² |
+| `ldraw:3240bc01` | 3240bc01 | `s/3240s01.dat` | 391.75 LDU² |
+| `ldraw:3241ac01` | 3241ac01 | `s/3241s01.dat` | 391.75 LDU² |
 
 - **Plastic files:** the two plastic files are different files with exactly the same face region.
 - **Rail bands within each system:** the bands identify within 0.000288 LDU.
 - **Face differences:** 9V against plastic 40.38 LDU², 9V against 32087 25.96 LDU², plastic against 32087 44.33 LDU².
 - **Rail heads:** 9V's are 47.375–53.625 LDU (6.25 wide), plastic's 46.9–53.1 (6.2) and 32087's 46.75–53.75 (7).
 - **9V and plastic don't interlock exactly,** so they stay two systems.
+- **12V straight and curve:** their insert end files are exactly the same face region, but the curve's bands, read from its inner rail's end face, lie 0.000689 and 0.000898 LDU off the straight's: 3241ac01 places its insert 3241a at three decimals, 0.0007–0.0009 LDU off its rails. Beyond the residual, so they're two systems, both in the 12V brush, which draws with both (*Track brushes*).
 
 **Names and the default.**
 - A system is named after its first straight in palette order, or its first piece when it has none, so its id is that piece's bundle id.
@@ -259,6 +269,8 @@ On 74746 that's a 1.75 × 3 LDU strip at the outer edge on one side only, and an
 
 Without a radius the plastic system would have no curve, so no kit and no track tool. So `arc_from_help` (`track_piece.rs`) is kept for this one derivation (coordinator decision 2026-11-28, pending owner review). It reads LDraw data from the part's own file, it's no list, memory or category, and 53400 stays `unverified`.
 
+The 12V curve 3241ac01 is derived the same way (decided Dec 2, 2026, pending owner review): its own file states no rotation point, but its insert 3241a states `!HELP 0 ROTATION CENTER -160 0 -800` in its frame, which the part's placement tree carries to (−0.0006, −799.9994) in 3241ac01's. Both ends lie within their printed precision of 40 studs from it, so its exit is 40ζ⁴ − 40ζ⁵, heading 1, 0.000315 LDU from its marker, and it stays `unverified`.
+
 ## Track brushes
 
 A track brush is the category a builder draws with and filters the library by: a product line such as 9V, in one colour (decided Dec 2, 2026, pending owner review). The track tool draws with the brush picked in its Track system panel. The library's Track section lists no track until a brush is picked, then only that brush's tools, pieces and blueprints; a search spans every brush and names each result's brush. The pick is one choice, remembered per user, and only picking a brush or its track tool changes it. A piece or blueprint of another brush, picked from a search, is held and laid as it is, its brush named while it's held, and the track tool and its extensions keep drawing with the picked brush. Brushes are a tool and library filter only. No join, snap, support or collision rule reads one, so an adapter or an imported file joins across brushes exactly as before, wherever the ends meet exactly.
@@ -275,7 +287,7 @@ A track brush is the category a builder draws with and filters the library by: a
 RC, Power Functions and Powered Up trains all run on the same plastic pieces, so they're one brush. The City > Trains theme holds the RC (2006), Power Functions and Powered Up train sets; Rebrickable's Train > RC Train theme holds no set, and its Power Functions and Powered Up themes hold motors and hubs, not track.
 
 **Derived** by `cli.ts track-brushes <S13 export directory> [--check]` from the S13 export (`themes`, `sets`, `inventories`, `inventory_parts`, `elements`, `colors`, each hash-checked) and the track catalog, never from a title, part number or category in code:
-- **Systems.** A track catalog system (*Track systems*, above) belongs to the brush whose theme, or one of its descendant themes, has a set holding one of the system's pieces, read by each piece's Rebrickable number (its `!KEYWORDS Rebrickable` entry, or its LDraw number). A system that no brush's sets hold, or that two brushes' sets both hold, stops the command and is named. Each system records its pieces and how many of the theme's sets hold each, as evidence.
+- **Systems.** A track catalog system (*Track systems*, above) belongs to the brush whose theme, or one of its descendant themes, has a set holding one of the system's pieces, read by each piece's Rebrickable number (its `!KEYWORDS Rebrickable` entry, or its LDraw number). An LDraw Shortcut that Rebrickable holds nothing for, such as the complete 12V sections, is held by the sets that hold every one of its components, each read by its own Rebrickable number (3240bc01 by 3228b, 767 and 3242), and was produced in the colours those sets hold all its main-colour components in (decided Dec 2, 2026, pending owner review). `cli.ts colors` gives such a palette track part with no display colour its first such colour, with that evidence as its source. A system that no brush's sets hold, or that two brushes' sets both hold, stops the command and is named. Each system records its pieces and how many of the theme's sets hold each, as evidence.
 - **Colours.** A brush's colours are the ones its straight was produced in (every piece's, when it has no straight), with the rule `producedColors` uses for baseplates: a colour counts only when its Rebrickable id and name equal an LDConfig code and name. The straight's `palette.json` display colour comes first, then the rest by code. Each colour lists the brush's pieces produced in it, with their elements.
 - **Third-party sources.** `cli.ts bundle` adds one brush per third-party source in the catalog, named after its vendor, in the colour its parts are drawn in, behind `allowThirdParty` like its pieces.
 
@@ -289,11 +301,13 @@ The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails wh
 |---|---|---|---|
 | 9V | 102 | `ldraw:74746` (74746 in 17 sets, 74747 in 14, 75541 in 2, 75542 in 1), `ldraw:32087` (1) | 72 Dark Bluish Grey: all seven pieces; 8 Dark Grey: all but the crossing 32087, which Rebrickable lists only in Dark Bluish Grey (element 4493794) |
 | RC / Powered Up | 35 | `ldraw:53401` (53401 in 21 sets, 53400 in 16) | 72 Dark Bluish Grey: 53401, 53400 |
-| 12V | 53 | none | none |
+| 12V | 53 | `ldraw:3240bc01` (3228b + 767 + 3242 in 3 sets), `ldraw:3241ac01` (3230b + 3229b + 767 + 3241 in 3) | 7 Light Grey: 3240bc01, 3241ac01 |
 | 4.5V | 88 | none | none |
 | Fx Bricks | | `thirdparty-fxbricks` | its parts' drawn colour: R56, R72 |
 
-12V and 4.5V have no pieces yet: no catalog piece is in any of their sets. The library's complete 12V and 4.5V sections (for example 3240ac01, 3241ac01, 3228bc01, 3229bc01) aren't in the palette, so the track gate has never read them (*Track gate*, 12V and 4.5V track).
+**A brush whose straight and curve are in two systems.** The 12V straight and curve don't interlock within the residual (*Track systems*), so neither system has both a straight and a curve. The track tool then draws with one kit from the brush's systems together, keyed by its straight's system; joins still read only exact poses.
+
+**4.5V has no pieces yet.** Its straight 3228bc01 reads from its rails and passes the gate, but no 4.5V curve has an end (*Track gate*), and by component evidence 12V sets hold 3228bc01's parts too (two 3228b and 767), so the brush rule couldn't give it one brush. It isn't in the palette.
 
 ## Track read from a part's own geometry
 
@@ -316,10 +330,10 @@ For library parts the table comes from the survey (below) and ships as `trackCat
 Such a piece is badged derived at import. It and its connectors are `unverified`, it is never written to any published file, and it joins only by the existing exact rules.
 
 **The survey.** `library-connectors` runs `track_geometry`'s `library-survey` op over every file in the pinned library's `parts/` and `parts/s/`, reading each placement tree once. It writes `tools/asset-pipeline/library-end-faces.json`, which `--check` keeps pinned.
-- At the pin it covers 34,306 files in 75 s on 8 shards.
-- 450 files have end faces, and an import tries those as track (`trackGate.endFaceParts`), along with every custom part.
+- At the pin it covers 34,306 files in about 115 s on 8 shards.
+- 412 files have end faces, and an import tries those as track (`trackGate.endFaceParts`), along with every custom part. Reading rail tops from sloped surfaces (Dec 2) changed which files have them: 203 no longer do, 165 newly do and 140 have different ends, none of them catalog track or the library's 9V bodies and switches; 3229bc01, 3229bc04 and 3230b lost their single-rail ends, and 3228bc01 gained its two.
 - 2 can't be read, and an import tries those too (`trackGate.unsurveyedParts`): 93606dyf and 93606dyg reference 6177973fc01 and 6177973hc01, which the library doesn't hold.
-- 16 place catalog track:
+- 17 place catalog track:
 
 | Parts | Read as |
 |---|---|
@@ -331,6 +345,7 @@ Such a piece is badged derived at import. It and its connectors are `unverified`
 | 2867 | 74747 |
 | 53400c04 | four 53400 |
 | 74747c04 | four 74747 |
+| 3241ac04 | four 3241ac01 |
 
 **Library parts the builder derives.** Over the 385 surveyed parts outside the catalog with the bundle's pool:
 - 2859c00 and 2861c00 derive switches in system 74746.
@@ -347,7 +362,7 @@ Such a piece is badged derived at import. It and its connectors are `unverified`
 | 2878c01 | 9 train models | the gate: no railway wheelset of the pool rides its heads |
 | 2878c02 | 4555-1 | the gate: no railway wheelset of the pool rides its heads |
 | 61780 | 10185-1 | the gate: no railway wheelset of the pool rides its heads |
-| 61485 | 7936-1 | the builder refuses it: no path family keeps both rails on rail heads |
+| 61485 | 7936-1 | no face ends since Dec 2 (it isn't tried) |
 | 6567c01 | 10020-1 and 10264-1 | the builder refuses it: no path family keeps both rails on rail heads |
 
 No palette model derives a piece. `import-bundle-models` fails if one would, since the model bake doesn't carry derived pieces.
