@@ -57,6 +57,7 @@ const CURVE = "ldraw:74747";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_CURVE = "ldraw:53400";
+const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
@@ -411,7 +412,7 @@ it("counts a point where laid track meets without joining only in a room one of 
   expect(at.backend.boxes).toEqual([]);
 });
 
-it("joins a user's model's plastic curves to its straight on their unverified connector poses, warns that they're unverified with the part and count, and lists the run's two open ends", () => {
+it("joins a user's model's plastic curves to its straight, so the run lists only its two open ends", () => {
   const at = room();
   const run = chainedPoses(bundle, studPose(0n, 0n, 0), [
     PLASTIC_STRAIGHT,
@@ -431,10 +432,25 @@ it("joins a user's model's plastic curves to its straight on their unverified co
   ).toEqual([
     ["trackOpenEnd", "error", `Open end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}`],
     ["trackOpenEnd", "error", `Open end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}`],
+  ]);
+});
+
+it("warns that a user's model holds a third-party curve whose connector poses are unverified, with the part and count", () => {
+  const at = room();
+  place(
+    at,
+    userModel("My wide run", chainedPoses(bundle, studPose(0n, 0n, 0), [STRAIGHT, WIDE_CURVE])),
+  );
+
+  expect(
+    at.plans
+      .issues(at.planId)
+      .filter((issue) => issue.rule === "trackUnverified")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
     [
-      "trackUnverified",
       "warning",
-      `My plastic run ${MODEL_LABEL_AT} holds 2 × 53400 Train Track 6 Studs Wide Curved, ${UNVERIFIED_POSES}`,
+      `My wide run ${MODEL_LABEL_AT} holds 1 × FxTrackR56 Fx Bricks Curve R56, ${UNVERIFIED_POSES}`,
     ],
   ]);
 });
