@@ -3794,14 +3794,22 @@ it("lays a piece toward ends that crowd one point without joining any of them, a
       layRun(toward, gap, [{ kind: "straight", count: 1 }]);
     }
     const from = toward.endPoses().indexOf(east);
+    const beyond = toward
+      .endPoses()
+      .findIndex((pose) =>
+        pose.position.every((coefficient, k) => coefficient === gap.position[k]),
+      );
+    const far = toward.openEnds()[beyond];
     return {
       joined: toward.joinedEnd(from, toward.kit.straight) !== null,
       fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
+      closes: beyond >= 0 && toward.closure(from, beyond).kind === "exact",
+      picked: far ? toward.endNear(far.xLdu, far.zLdu, null) !== null : false,
     };
   };
 
   expect({ alone: across(1), crowded: across(2) }).toEqual({
-    alone: { joined: true, fits: true },
-    crowded: { joined: false, fits: false },
+    alone: { joined: true, fits: true, closes: true, picked: true },
+    crowded: { joined: false, fits: false, closes: false, picked: false },
   });
 });

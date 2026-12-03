@@ -1585,7 +1585,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
-      if (index === except) continue;
+      if (index === except || !this.endJoinable[index]) continue;
       const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
@@ -2345,6 +2345,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const start = this.ends[from];
     const goal = this.ends[to];
     if (!start || !goal) throw new RangeError(`no open ends ${from} and ${to} to join`);
+    if (!this.endJoinable[from] || !this.endJoinable[to]) {
+      return { kind: "refused", refusal: "impossible", blocked: null };
+    }
     const startPlates = this.endHeight(from);
     const { field, pending } = this.bands.laying(startPlates, startPlates);
     if (pending) return { kind: "refused", refusal: "pending", blocked: null };
