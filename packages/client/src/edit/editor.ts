@@ -848,6 +848,38 @@ function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean
 }
 const ORIGIN_INTS = 3;
 
+function shiftedTargets(held: HeldGroup, dx: number, dz: number): GroupTargets {
+  return {
+    modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
+    piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
+  };
+}
+
+function latticeOffsetsWithin(reachLdu: number): ReadonlyArray<readonly [number, number]> {
+  const studs = Math.floor(reachLdu / STUD_LDU);
+  const offsets: Array<readonly [number, number]> = [];
+  for (let across = -studs; across <= studs; across++) {
+    for (let along = -studs; along <= studs; along++) {
+      const ox = across * STUD_LDU;
+      const oz = along * STUD_LDU;
+      if ((ox !== 0 || oz !== 0) && ox * ox + oz * oz <= reachLdu * reachLdu)
+        offsets.push([ox, oz]);
+    }
+  }
+  return offsets.toSorted(([ax, az], [bx, bz]) => ax * ax + az * az - (bx * bx + bz * bz));
+}
+
+function grownBox(box: WorldBox, by: number): WorldBox {
+  return {
+    minX: box.minX - by,
+    minY: box.minY - by,
+    minZ: box.minZ - by,
+    maxX: box.maxX + by,
+    maxY: box.maxY + by,
+    maxZ: box.maxZ + by,
+  };
+}
+
 function cellsWithin(reachLdu: number): number {
   return Math.ceil(reachLdu / STUD_LDU);
 }
@@ -1719,6 +1751,7 @@ export class Editor implements IEditor, IEditedWorld {
     worlds: [],
     kits: [],
     fileError: null,
+    fileNote: null,
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
@@ -6200,6 +6233,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+    const refs = new Set(shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)));
+    await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return stored.issues;
     const { models, pieces } = stored.value;
@@ -6214,6 +6249,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.chooseItem(null);
     this.holdCopied({ models, pieces, pivot }, name);
     return [];
+  }
+
+  itemLabel(ref: string, color: number): string | null {
+    const target = this.catalog.resolveRef(ref, color);
+    return target === null ? null : (this.catalogItems[target.refId]?.label ?? null);
   }
 
   private holdCopied(copied: Copied, kitName: string | null): void {
@@ -6469,14 +6509,16 @@ export class Editor implements IEditor, IEditedWorld {
   private aimHeld(held: HeldGroup): GroupPlacement {
     this.pinHeldModels(held);
     const { dx, dz } = this.cursorShift(held);
-    const placement = this.placeGroup(
+    const assist = this.placementMode() === "assist";
+    const atCursor = this.placeGroup(
       held,
-      {
-        modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
-        piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
-      },
-      this.state.snapRoads && this.placementMode() === "assist",
+      shiftedTargets(held, dx, dz),
+      this.state.snapRoads && assist,
     );
+    const placement =
+      atCursor.refusal !== null && assist && held.kind === "paste"
+        ? (this.nearestMatedGroup(held, dx, dz) ?? atCursor)
+        : atCursor;
     this.gesture = { ...held, placement };
     const target =
       held.frameModel === null
@@ -6489,6 +6531,66 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }) });
     return placement;
+  }
+
+  private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
+    const reach = this.replayReachLdu ?? this.assistReachLdu();
+    const joiners = this.joiningMembers(held, shiftedTargets(held, dx, dz), reach);
+    if (joiners.length === 0) return null;
+    let best: GroupTargets | null = null;
+    let bestJoints = -1;
+    let ringSquared = Number.POSITIVE_INFINITY;
+    for (const [ox, oz] of latticeOffsetsWithin(reach)) {
+      const squared = ox * ox + oz * oz;
+      if (squared > ringSquared) break;
+      const targets = shiftedTargets(held, dx + ox, dz + oz);
+      if (this.groupRefusal(held, targets) !== null) continue;
+      const { mates, joints } = this.groupMates(held, joiners, targets);
+      if (mates === 0) continue;
+      ringSquared = squared;
+      if (joints > bestJoints) {
+        best = targets;
+        bestJoints = joints;
+      }
+    }
+    return best ? { ...best, refusal: null } : null;
+  }
+
+  private joiningMembers(
+    held: HeldGroup,
+    targets: GroupTargets,
+    reach: number,
+  ): ReadonlyArray<number> {
+    const others = this.placed.models().filter((model) => !held.exempt.has(model));
+    return held.models.flatMap(({ placeable }, index) => {
+      const pose = targets.modelPoses[index];
+      if (!pose) return [];
+      const box = grownBox(
+        posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
+        reach,
+      );
+      return others.some((model) => boxesTouch(box, model.box)) ? [index] : [];
+    });
+  }
+
+  private groupMates(
+    edit: GroupEdit,
+    members: ReadonlyArray<number>,
+    targets: GroupTargets,
+  ): { readonly mates: number; readonly joints: number } {
+    return this.search.withdrawn(this.searchIdsOf(edit.exempt), () => {
+      let mates = 0;
+      let joints = 0;
+      for (const index of members) {
+        const member = edit.models[index];
+        const pose = targets.modelPoses[index];
+        if (!member || !pose) continue;
+        this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.snapMates);
+        mates += this.snapMates.count;
+        joints += this.snapMates.jointCount;
+      }
+      return { mates, joints };
+    });
   }
 
   private pinHeldModels(held: HeldGroup): void {
@@ -7826,6 +7928,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   openPlan(bytes: Uint8Array): Promise<boolean> {
     return this.session.openPlan(bytes);
+  }
+
+  addToWorld(file: ModelFileInput): Promise<boolean> {
+    return this.session.addToWorld(file);
   }
 
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null> {
