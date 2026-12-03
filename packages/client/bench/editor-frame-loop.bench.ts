@@ -218,8 +218,8 @@ async function startEditor(backend: FrameBackend) {
 }
 
 function pumpUntilStatsPublished(editor: IEditor, camera: IEditorCamera, moving: boolean): void {
-  const before = editor.snapshot().stats;
-  while (editor.snapshot().stats === before) pump(1, camera, moving);
+  const before = editor.frameStats();
+  while (editor.frameStats() === before) pump(1, camera, moving);
 }
 
 async function measureOnce(
@@ -243,14 +243,14 @@ async function measureOnce(
   }
   const windowAllocations = new Float64Array(WINDOWS);
   pumpUntilStatsPublished(editor, camera, row.moving);
-  const statsBefore = editor.snapshot().stats;
+  const statsBefore = editor.frameStats();
   const startMs = realNow();
   const probe = windowBytes(PROBE_FRAMES, camera, row.moving);
   for (let window = 0; window < WINDOWS; window++) {
     windowAllocations[window] = windowBytes(WINDOW_FRAMES, camera, row.moving) - probe;
   }
   const endMs = realNow();
-  const crossedPublication = editor.snapshot().stats !== statsBefore;
+  const crossedPublication = editor.frameStats() !== statsBefore;
   await settle();
   observer.disconnect();
   if (crossedPublication) return null;

@@ -4,6 +4,7 @@ The lug-layout profile of the brick engine: the one list of plugins this app shi
 
 - **`profile()`** lists every plugin the app ships, with the format each reads and writes. A plugin joins the profile behind its own default-on cargo feature. Turning the feature off ejects it, and `cargo check -p lug-engine --no-default-features` proves the engine builds without any plugin.
 - **`seal(&profile, extensions)`** builds one sealed registry for one extension point. It refuses an extension the profile doesn't list, or one whose descriptor differs from the profile's, so a format bump can't reach one binary and miss another.
+- **`layout_plugins()`** seals the layout module's `LayoutPlugin`s (`brick-layout`) from the profile. `brick-layout-wasm` registers nothing itself.
 - **Requirements.** `Profile::new` refuses a plugin whose required plugin isn't in the profile. `brick_plugin::Registry::seal` checks the same within each registry.
 
 The profile is empty until the first plugin lands. A plugin adds its descriptor to `profile()` and its extensions to the registry functions for the extension points it implements, both under its feature:
