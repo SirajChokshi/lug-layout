@@ -57,6 +57,7 @@ import {
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -184,6 +185,8 @@ type WorldArchives = Pick<
   "packArchive" | "readArchive" | "readWorldFiles" | "packPlanArchive" | "readPlanArchive"
 >;
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly files = new Map<string, LibraryImport>();
@@ -205,6 +208,19 @@ class MemoryWorldRepository implements IWorldRepository {
 
   async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.files.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
   }
 
   async create(

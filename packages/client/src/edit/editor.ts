@@ -8158,6 +8158,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.retrySave();
   }
 
+  keepStoredWorld(): Promise<void> {
+    return this.session.keepStoredWorld();
+  }
+
   exportWorld(): Promise<ExportedWorld> {
     return this.session.exportWorld();
   }
