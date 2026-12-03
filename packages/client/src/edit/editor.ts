@@ -2408,8 +2408,9 @@ export class Editor implements IEditor, IEditedWorld {
         if (ours) {
           const { report, studio } = checked;
           const reason = `stud check failed: ${checked.failure}`;
+          const offLattice = report ? this.offLatticeOf(pending, report) : current.offLattice;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio },
+            modelImport: { ...current, status: "check-failed", reason, report, studio, offLattice },
           });
         }
         break;
