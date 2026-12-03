@@ -13907,6 +13907,7 @@ it("offers the gap in a user's own track file as a one-click close naming its pi
   const item = await importUserFile(editor, file, await userRunWithAGap(file));
   await placer(editor, backend)(item, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
+  editor.dropTrackEnd();
   const modelEnds = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu);
   const facing = [modelEnds[1], modelEnds[2]].map((end) => [end?.xLdu, end?.zLdu]);
   const offered = await scannedLoops(editor, frame);

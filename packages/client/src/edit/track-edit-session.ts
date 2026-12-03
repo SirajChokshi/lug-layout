@@ -612,6 +612,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (source !== null && arrangement === null) return false;
     track.cancelDrag();
     if (source !== null) track.extension.drop();
+    else track.extension.stopContinuing();
     this.held =
       source === null || arrangement === null
         ? null

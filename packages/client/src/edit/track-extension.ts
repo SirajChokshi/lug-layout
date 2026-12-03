@@ -164,6 +164,7 @@ function choiceCounts(choice: ExtensionChoice): ChoiceCounts {
 export class TrackExtension {
   private anchor: Pose16 | null = null;
   private anchorEnd: number | null = null;
+  private continuing = false;
   private focus: Focus | null = null;
   private preferred: PreferredKind = "straight";
   private piece: TrackMove | null = null;
@@ -189,16 +190,21 @@ export class TrackExtension {
     this.anchorEnd = lost === null ? null : this.endIndex(lost);
     if (this.anchorEnd === null) {
       this.anchor = null;
+      this.continuing = false;
       if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
     }
     this.changes++;
+  }
+
+  stopContinuing(): void {
+    this.continuing = false;
   }
 
   armNear(xLdu: number, zLdu: number): boolean {
     if (this.anchorEnd !== null) return false;
     const end = this.nearestEnd(xLdu, zLdu, Number.POSITIVE_INFINITY);
     if (end === null) return false;
-    this.continueFrom(this.site.endPoses()[end] ?? null);
+    this.armAt(this.site.endPoses()[end] ?? null);
     return true;
   }
 
@@ -211,7 +217,7 @@ export class TrackExtension {
     const from = order.findIndex(({ index }) => index === this.anchorEnd);
     const next = order[(from + 1) % order.length];
     if (!next || next.index === this.anchorEnd) return false;
-    this.continueFrom(ends[next.index] ?? null);
+    this.armAt(ends[next.index] ?? null);
     return true;
   }
 
@@ -222,6 +228,12 @@ export class TrackExtension {
     if (pose === undefined) return;
     this.anchor = pose;
     this.anchorEnd = end;
+    this.continuing = false;
+  }
+
+  private armAt(end: Pose16 | null): void {
+    this.anchorAt(end);
+    this.continuing = false;
   }
 
   private rearmReachLdu(): number {
@@ -242,6 +254,11 @@ export class TrackExtension {
   }
 
   continueFrom(end: Pose16 | null): void {
+    this.anchorAt(end);
+    this.continuing = this.anchor !== null;
+  }
+
+  private anchorAt(end: Pose16 | null): void {
     this.anchorEnd = end === null ? null : this.endIndex(end);
     this.anchor = this.anchorEnd === null ? null : end;
     this.focus = null;
@@ -257,6 +274,7 @@ export class TrackExtension {
     const anchored = this.anchor !== null;
     this.anchor = null;
     this.anchorEnd = null;
+    this.continuing = false;
     if (this.focus) this.changes++;
     this.focus = null;
     return anchored;
@@ -274,7 +292,7 @@ export class TrackExtension {
   }
 
   append(piece: TrackPieceDef): boolean {
-    const from = this.anchorEnd;
+    const from = this.continuing ? this.anchorEnd : null;
     const move =
       this.piece?.piece.id === piece.id ? this.piece : continuingMove(piece, LIBRARY_ENTRY);
     if (from === null || move === null) return false;

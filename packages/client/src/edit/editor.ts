@@ -2941,6 +2941,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.dropExtension()) this.refreshTrackPreview();
   }
 
+  private activeTrackTool(): string | null {
+    return this.tracks.view().trackTools.find((tool) => tool.active)?.item ?? null;
+  }
+
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
     if (this.tracks.dragging() || this.tracks.piering()) return;
@@ -3050,11 +3054,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     this.cancelGesture();
     if (id !== null && this.appendTrackPiece(id)) return;
+    const toolBefore = this.activeTrackTool();
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
       this.select([]);
-      if (this.state.mode !== "track") this.trackWorld.setObstacles();
-      this.tracks.armNear(this.hitX, this.hitZ);
+      const entering = this.state.mode !== "track";
+      if (entering) this.trackWorld.setObstacles();
+      if (entering || this.activeTrackTool() !== toolBefore) {
+        this.tracks.armNear(this.hitX, this.hitZ);
+      }
       this.update({
         mode: "track",
         activeItem: id,
