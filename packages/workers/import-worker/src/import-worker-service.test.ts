@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -42,7 +43,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
+import { COMPILER_LOADER, IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
@@ -80,14 +81,22 @@ const OFFICIAL_BRICK_ID = "ldraw:3001";
 const runFile = promisify(execFile);
 
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
+const COMPILER_KEY = "this checkout's compiler";
+let compilerModule: WebAssembly.Module;
+
+function workerContainer(): Container {
+  const container = new Container();
+  container.load(...importWorkerModules(idlePort));
+  container.get(COMPILER_LOADER).use({ module: compilerModule, key: COMPILER_KEY });
+  return container;
+}
 
 function importWorker(
   indexedDb?: IDBFactory,
   fetchUrl?: FetchFunction,
   share: ILinkProgressShare = new SharedProgress(),
 ): IImportWorkerService {
-  const container = new Container();
-  container.load(...importWorkerModules(idlePort));
+  const container = workerContainer();
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(share);
   if (indexedDb !== undefined) container.rebind(INDEXED_DB).toConstantValue(indexedDb);
   if (fetchUrl !== undefined) container.rebind(IMPORT_FETCH).toConstantValue(fetchUrl);
@@ -182,6 +191,7 @@ function served(path: string): URL {
 const tampered = new Map<string, unknown>();
 
 beforeAll(async () => {
+  compilerModule = await WebAssembly.compile(await engineModuleBytes("compiler"));
   server = createServer((request, response) => {
     const path = decodeURIComponent(request.url ?? "/");
     const replaced = tampered.get(path);
@@ -237,7 +247,6 @@ it("gives a bundle part the same connector table from the catalog loader as when
   const imported = await importWorker(undefined, undefined, progress).run({
     kind: "import",
     ticket: 1,
-    compilerUrl: new URL(context.compilerPath, base).href,
     bundleBaseUrl: base,
     connectorIndexes: context.connectorIndexes,
     connectorVocabulary: context.sectionVocabulary.sha256,
@@ -399,7 +408,6 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
     const request = (withLibrary: boolean): ImportWorkerRequest => ({
       kind: "import",
       ticket: 1,
-      compilerUrl: new URL(context.compilerPath, base).href,
       bundleBaseUrl: base,
       connectorIndexes: context.connectorIndexes,
       connectorVocabulary: context.sectionVocabulary.sha256,
@@ -508,9 +516,7 @@ async function inferredAtImport(
   shadow: ShadowFiles = "pinned shadow",
 ): Promise<PartOutcome | undefined> {
   const context = await (await bundleLoader()).importContext(LOD);
-  const compiler = new BrickCompiler(
-    await WebAssembly.compile(await readFile(new URL(context.compilerPath, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(compilerModule);
   const absent = new Set<string>();
   const request: CompileRequest = {
     lod: LOD,
@@ -583,7 +589,6 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
     const imported = await importWorker().run({
       kind: "import",
       ticket: 1,
-      compilerUrl: new URL(context.compilerPath, base).href,
       bundleBaseUrl: base,
       connectorIndexes: context.connectorIndexes,
       connectorVocabulary: context.sectionVocabulary.sha256,
@@ -712,7 +717,6 @@ it("reads a custom part's shadow files through the shadow library the request na
   const request: ImportWorkerRequest = {
     kind: "import",
     ticket: 1,
-    compilerUrl: new URL(context.compilerPath, base).href,
     bundleBaseUrl: base,
     connectorIndexes: context.connectorIndexes,
     connectorVocabulary: context.sectionVocabulary.sha256,
@@ -772,7 +776,6 @@ const standardBundleRoot = new URL(
   import.meta.url,
 );
 const probeFile = new URL("../../../import/test-data/critic-gap-3.mpd", import.meta.url);
-const COMPILER_URL = "https://bundle.example/brick-compile.wasm";
 const LIBRARY_URL = "https://library.example/mirror";
 const BUNDLE_URL = "https://bundle.example/standard/";
 const OPAQUE_ALPHA = 255;
@@ -783,7 +786,6 @@ interface Manifest {
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
   readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
   readonly compiler: {
-    readonly file: string;
     readonly vehicles?: CompilerVehicles;
     readonly primitives?: PrimitiveConnectorTable;
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
@@ -804,8 +806,6 @@ function servedFrom(manifest: Manifest, requested: string[]): FetchFunction {
   const libraryPrefix = `${LIBRARY_URL}/${manifest.source.repo}/${manifest.source.commit}/${manifest.source.root}/`;
   return async (url) => {
     requested.push(url);
-    if (url === COMPILER_URL)
-      return new Response(await readFile(new URL(manifest.compiler.file, standardBundleRoot)));
     if (url.startsWith(BUNDLE_URL)) {
       return readFile(new URL(url.slice(BUNDLE_URL.length), standardBundleRoot)).then(
         (bytes) => new Response(bytes),
@@ -821,7 +821,7 @@ function servedFrom(manifest: Manifest, requested: string[]): FetchFunction {
   };
 }
 
-it("imports with the compiler and LDraw library the request names and the worker clock, downloading the compiler once", async () => {
+it("imports with the compiler posted to the worker, the LDraw library the request names and the worker clock, and fetches no compiler", async () => {
   const manifest = await readManifest();
   const partTable = JSON.parse(
     await readFile(new URL(manifest.partTable.file, standardBundleRoot), "utf8"),
@@ -836,8 +836,7 @@ it("imports with the compiler and LDraw library the request names and the worker
   );
   const requested: string[] = [];
   let clockReads = 0;
-  const container = new Container();
-  container.load(...importWorkerModules(idlePort));
+  const container = workerContainer();
   container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
   container.rebind(IMPORT_CLOCK).toConstantValue(() => {
     clockReads++;
@@ -847,7 +846,6 @@ it("imports with the compiler and LDraw library the request names and the worker
   const request = (text: string): ImportWorkerRequest => ({
     kind: "import",
     ticket: 1,
-    compilerUrl: COMPILER_URL,
     bundleBaseUrl: BUNDLE_URL,
     connectorIndexes: {
       connectivity: manifest.connectivity.file,
@@ -885,11 +883,8 @@ it("imports with the compiler and LDraw library the request names and the worker
 
   expect(clockReads).toBeGreaterThan(0);
   expect(first.report.fetched.found).toBeGreaterThan(0);
-  expect(requested.filter((url) => url === COMPILER_URL)).toHaveLength(1);
   expect(
-    requested.filter(
-      (url) =>
-        url !== COMPILER_URL && !url.startsWith(`${LIBRARY_URL}/`) && !url.startsWith(BUNDLE_URL),
-    ),
+    requested.filter((url) => !url.startsWith(`${LIBRARY_URL}/`) && !url.startsWith(BUNDLE_URL)),
   ).toEqual([]);
+  expect(requested.filter((url) => url.endsWith(".wasm"))).toEqual([]);
 });

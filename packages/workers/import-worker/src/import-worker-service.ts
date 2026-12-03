@@ -172,7 +172,7 @@ export class ImportWorkerService implements IImportWorkerService {
   }
 
   async studioSource(request: StudioSourceRequest): Promise<StudioSource> {
-    const compiler = await this.compilers.load(request.compilerUrl);
+    const { compiler } = await this.compilers.load();
     const mirror = this.createMirror(
       request.input.job.source,
       request.ldrawLibraryUrl,
@@ -186,8 +186,8 @@ export class ImportWorkerService implements IImportWorkerService {
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     onProgress: ImportProgressListener = IGNORE_PROGRESS,
   ): Promise<ImportResult> {
-    const compiler = await this.compilers.load(request.compilerUrl);
-    const helpers = this.bakeHelpers.helpers(request.compilerUrl);
+    const { compiler, key } = await this.compilers.load();
+    const helpers = this.bakeHelpers.helpers();
     const connectors = this.partConnectors(request);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
@@ -197,7 +197,7 @@ export class ImportWorkerService implements IImportWorkerService {
       this.libraryListing(request.libraryFiles),
     );
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const glyphs = new PlanGlyphCache(request.compilerUrl, this.assetCache);
+    const glyphs = new PlanGlyphCache(key, this.assetCache);
     const engine = this.createEngine(
       compiler,
       mirror,
