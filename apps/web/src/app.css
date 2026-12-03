@@ -148,17 +148,21 @@ footer {
 }
 
 .toolstrip {
+  position: relative;
   height: var(--toolstrip-height);
   justify-content: space-between;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--border-chrome);
 }
 
 .toolbar,
 .view-controls {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
 }
 
 .toolbar-divider {
