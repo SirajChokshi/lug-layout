@@ -851,8 +851,8 @@ export class PlanDrawing implements IPlanDrawing {
       .filter((marker) => marker.named)
       .toSorted((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)
       .flatMap((marker) => {
-        const spots = this.nameSpots(frame, marker);
-        const label = spots.some((spot) => this.spotFree(besides, spot)) ? placer.place(spots) : [];
+        const spots = this.nameSpots(frame, marker).filter((spot) => this.spotFree(besides, spot));
+        const label = spots.length > 0 ? placer.place(spots) : [];
         if (label.length > 0) named.add(marker.placement.number);
         return label;
       });
@@ -894,17 +894,13 @@ export class PlanDrawing implements IPlanDrawing {
     small: ReadonlyArray<Box>,
   ): ReadonlyArray<Box> {
     const placer = new LabelPlacer(this.bounds, frame.extent, small);
-    const inset = frame.type.mm(TABLE_TEXT_INSET_MM);
     return sheet.tables
       .filter((table) => frame.shows(table.surface))
-      .flatMap((table) => {
-        const box = frame.box(table.surface);
-        const spots = [
-          ...this.insideSpots(frame, box, [table.name], inset, BOTTOM_FIRST),
-          ...this.outsideSpots(frame, box, table.name),
-        ];
-        return placer.place(spots).flatMap((item) => this.bounds.boxOf(item) ?? []);
-      });
+      .flatMap((table) =>
+        placer
+          .place(this.tableSpots(sheet, table, frame.box(table.surface), frame))
+          .flatMap((item) => this.bounds.boxOf(item) ?? []),
+      );
   }
 
   private nameSpots(frame: DrawingFrame, marker: NumberedPlacement): ReadonlyArray<LabelSpot> {

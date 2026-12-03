@@ -18,6 +18,7 @@ import { tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
+import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
 import {
@@ -68,15 +69,19 @@ export interface IPlanSheetSource extends IBomSource {
   worldName(): string;
 }
 
+export type SheetDownload =
+  | { readonly ok: true; readonly file: SheetFile }
+  | { readonly ok: false; readonly refused: ReadonlyArray<string> };
+
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string): string;
-  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetFile>;
+  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
   downloadAll(
     source: IPlanSheetSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile>;
+  ): Promise<SheetDownload>;
 }
 
 function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineRing> {
@@ -109,15 +114,27 @@ function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
   };
 }
 
+function escapedForPattern(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function onSheetNames(message: string, sheetNameOf: ReadonlyMap<string, string>): string {
+  if (sheetNameOf.size === 0) return message;
+  const labels = [...sheetNameOf.keys()].toSorted((a, b) => b.length - a.length);
+  const pattern = new RegExp(labels.map(escapedForPattern).join("|"), "gu");
+  return message.replaceAll(pattern, (label) => sheetNameOf.get(label) ?? label);
+}
+
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
   numberOf: ReadonlyMap<string, number>,
+  sheetNameOf: ReadonlyMap<string, string>,
 ): ReadonlyArray<SheetProblem> {
   return issues
     .filter((issue) => issue.rule !== "unchecked")
     .map((issue) => ({
       severity: issue.severity,
-      message: issue.message,
+      message: onSheetNames(issue.message, sheetNameOf),
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
@@ -189,12 +206,14 @@ export class PlanSheetService implements IPlanSheetService {
     source: IPlanSheetSource,
     planId: string,
     request: SheetRequest,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
     const document = this.composer.compose(sheet, layout, request.selection);
+    const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
+    if (refused.length > 0) return { ok: false, refused };
     const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
-    return this.writer(request.format).write(document, base);
+    return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
   async downloadAll(
@@ -202,18 +221,33 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
-  ): Promise<SheetFile> {
+  ): Promise<SheetDownload> {
     const sheet = this.sheetOf(source, planId);
+    const composed = requests.map((request) => ({
+      request,
+      pages: this.composer.compose(sheet, request.layout, request.selection).pages,
+    }));
+    const refused =
+      format === "pdf"
+        ? composed.flatMap(({ request, pages }) =>
+            pdfPageProblems(pages, requests.length > 1 ? request.selection.name : null),
+          )
+        : [];
+    if (refused.length > 0) return { ok: false, refused };
     const document: SheetDocument = {
       title: sheet.name,
-      pages: requests.flatMap((request) =>
-        this.composer.compose(sheet, request.layout, request.selection).pages.map((page) => ({
+      pages: composed.flatMap(({ request, pages }) =>
+        pages.map((page) => ({
           ...page,
           name: `${pageFilePrefix(request.selection.name)}-${page.name}`,
         })),
       ),
     };
-    return this.writer(format).write(document, sheetSetFileBase(source.worldName(), sheet.name));
+    const file = await this.writer(format).write(
+      document,
+      sheetSetFileBase(source.worldName(), sheet.name),
+    );
+    return { ok: true, file };
   }
 
   private writer(format: SheetFormat): ISheetWriter {
@@ -264,11 +298,13 @@ export class PlanSheetService implements IPlanSheetService {
       }),
     );
     const numberOf = new Map<string, number>();
+    const sheetNameOf = new Map<string, string>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
+      sheetNameOf.set(rows.labelOf(row), `${number} · ${rows.nameOf(row)}`);
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       placements.push({
         number,
@@ -308,7 +344,7 @@ export class PlanSheetService implements IPlanSheetService {
       verdict: this.verdictOf(
         planId,
         unchecked,
-        [...sheetProblems(issues, numberOf), ...shortfallProblems(shortfalls)],
+        [...sheetProblems(issues, numberOf, sheetNameOf), ...shortfallProblems(shortfalls)],
         shortfalls.length,
       ),
       tableShortfalls: shortfalls,

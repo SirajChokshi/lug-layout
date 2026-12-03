@@ -657,6 +657,24 @@ describe("a sheet fitted to one page", () => {
     expect(plan?.items.some((item) => item.role === "key")).toBe(false);
     expect(listed).toEqual(many.map((placement) => placement.number));
   });
+  it("states the check bar's length and scale in full on a portrait page, wrapping the label rather than cutting it off, at 1:20 and at a hall's smaller scale", () => {
+    const club = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const hall: PlanSheet = { ...club, room: at(0, 0, 12000, 8000) };
+    const labels = [club, hall].map((sheet) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "fit", paper: "a4", orientation: "portrait" },
+        selection(ROOM_AREA),
+      ).pages;
+      if (!page) throw new Error("the room has a page");
+      return `1:${scaleOf(page)} ${textsIn(page, "check").join(" ")}`;
+    });
+
+    expect(labels).toEqual([
+      "1:20 this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20",
+      "1:100 this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
+    ]);
+  });
 });
 
 function bottomOf(boxes: ReadonlyArray<Box>): number {
@@ -1773,6 +1791,53 @@ describe("table setup sheets", () => {
       namedOnSeveralTiles: true,
       namingBack: false,
       sizes: [(3.5).toFixed(6)],
+    });
+  });
+
+  it("never name a model in the spot a table's label takes with nothing on the table, at 1:5, and still label the table", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const signalBox: SheetPlacement = {
+      number: 1,
+      name: "my-signal-box.ldr",
+      label: "my-signal-box.ldr at stud 10, 52",
+      parts: 40,
+      segment: "model",
+      top: 0,
+      colours: [],
+      rings: rectangle(surface.minX, surface.maxZ - 200, 500, 200),
+      issue: null,
+    };
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      return walk(
+        drawings
+          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+        return box && item.kind === "text" ? [{ text: item.text, box, roles }] : [];
+      });
+    };
+    const tableNames = (texts: ReturnType<typeof textsAt1to5>) =>
+      texts.filter(
+        ({ text, roles }) =>
+          roles.includes("layer-dimensions") &&
+          (text.startsWith("Front · ") || text.startsWith("from the left wall ")),
+      );
+    const bare = tableNames(textsAt1to5([]));
+    const withModel = textsAt1to5([signalBox]);
+    const modelNames = withModel.filter(({ text }) => text.endsWith(signalBox.name));
+
+    expect({
+      tableLabelled: tableNames(withModel).map(({ text }) => text),
+      modelNameOverTable: clashes(modelNames, bare, false),
+    }).toEqual({
+      tableLabelled: bare.map(({ text }) => text),
+      modelNameOverTable: [],
     });
   });
 

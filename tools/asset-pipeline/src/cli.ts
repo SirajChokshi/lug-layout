@@ -50,6 +50,7 @@ import {
   extractTopLevelParts,
   readElementsAndRelationships,
   readInventoryTables,
+  readPartCategories,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
@@ -488,6 +489,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     sameComponents: native.sameComponents,
     crosswalk,
     ldrawParts: crosswalkInputs.ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
     ...(await readInventoryTables(catalog, catalogRoot)),

@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp(plan: PlanRegion = PLAN) {
+function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -68,12 +68,19 @@ function setUp(plan: PlanRegion = PLAN) {
   const sheets: IPlanSheetService = {
     printable: () => "",
     download: async (_source, _planId, request) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       single.push(request);
-      return file(`${request.selection.name}.${request.format}`, 3, request.format);
+      return {
+        ok: true,
+        file: file(`${request.selection.name}.${request.format}`, 3, request.format),
+      };
     },
     downloadAll: async (_source, _planId, requests, format) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       all.push({ requests, format });
-      return file(`all.${format}`, 9, format);
+      return { ok: true, file: file(`all.${format}`, 9, format) };
     },
   };
   const downloads: string[] = [];
@@ -212,6 +219,26 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
   expect(field("sheet-name").value).toBe("Main plan");
 });
 
+function savedLine(): string | null {
+  return screen.queryByText(/^Saved /u)?.textContent ?? null;
+}
+
+it("clears what the last download saved when a sheet is added or deleted, as it does when another sheet is chosen", async () => {
+  setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Add sheet" }));
+  const afterAdd = savedLine();
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Delete sheet" }));
+  const afterDelete = savedLine();
+
+  expect({ afterAdd, afterDelete }).toEqual({ afterAdd: null, afterDelete: null });
+});
+
 it("keeps a sheet's paper and orientation through a change of layout to Image and back, and its pixels per stud through a change to Fit and back, for one sheet and for all", async () => {
   const { single, all } = setUp();
   const download = screen.getByRole("button", { name: "Download sheet" });
@@ -304,4 +331,31 @@ it("offers the tables, each table, the room and every one of the plan's tables a
   expect(single.map((request) => request.selection.area)).toEqual([
     { kind: "table", tableId: "t2" },
   ]);
+});
+
+it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
+  let refusing = true;
+  const { single, all, downloads } = setUp(PLAN, () => (refusing ? [tooLarge] : []));
+
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  await screen.findByText(tooLarge);
+  const refused = [...document.querySelectorAll("[data-sheet-refused]")].map(
+    (line) => line.textContent,
+  );
+  expect({ refused, single: single.length, all: all.length, downloads }).toEqual({
+    refused: [tooLarge],
+    single: 0,
+    all: 0,
+    downloads: [],
+  });
+
+  refusing = false;
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved /u);
+  expect({
+    refused: document.querySelectorAll("[data-sheet-refused]").length,
+    downloads: downloads.length,
+  }).toEqual({ refused: 0, downloads: 1 });
 });
