@@ -53,6 +53,8 @@ interface ColorText {
   readonly phrase: string;
 }
 
+type ColorWordMatch = "start" | "whole";
+
 const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
@@ -241,14 +243,15 @@ export class LibraryPartIndex {
     }
   }
 
-  private names(color: CatalogColorView, term: QueryTerm): boolean {
+  private names(color: CatalogColorView, term: QueryTerm, match: ColorWordMatch): boolean {
     const text = this.colorText.get(color.code);
     if (text === undefined) return false;
+    const end = match === "whole" ? SPACE : "";
     switch (term.kind) {
       case "word":
-        return text.words.includes(`${SPACE}${term.word}`);
+        return text.words.includes(`${SPACE}${term.word}${end}`);
       case "phrase":
-        return text.phrase.includes(`${SPACE}${term.words.join(SPACE)}`);
+        return text.phrase.includes(`${SPACE}${term.words.join(SPACE)}${end}`);
       case "number":
         return false;
       default: {
@@ -269,15 +272,17 @@ export class LibraryPartIndex {
     let colors = part.colors;
     for (const term of terms) {
       const own = this.ownScore(index, term);
-      const named = colors.filter((color) => this.names(color, term));
+      const named = colors.filter((color) => this.names(color, term, "start"));
+      const namedWhole = named.some((color) => this.names(color, term, "whole"));
       if (term.negated) {
         if (own > 0) return null;
         colors = colors.filter((color) => !named.includes(color));
-      } else if (named.length > 0) {
+      } else if (named.length > 0 && (own === 0 || namedWhole)) {
         colors = named;
         score += Math.max(own, PRODUCED_COLOR);
         if (own > 0) ownMatches++;
       } else if (own > 0) {
+        if (named.length > 0) colors = named;
         const lead = term.kind === "word" && this.leadWord[index] === term.word;
         score += own + (lead ? LEAD_WORD : 0);
         quality = weaker(quality, scoredQuality(own / termLength(term), TAG.exact, TAG.prefix));
