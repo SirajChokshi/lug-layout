@@ -2060,7 +2060,10 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
   ) {
     this.frameSnap = new FrameSnap(mating);
-    this.trackWorld.setTrackOwners((model) => this.searchIds.get(model.id));
+    this.trackWorld.setTrackOwners(
+      (model) => this.searchIds.get(model.id),
+      () => this.search.settleWithdrawn(),
+    );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, (placeable, handle) =>
