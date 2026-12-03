@@ -211,6 +211,7 @@ export {
   buildableAsPlanned,
   issueTally,
   issueTallyText,
+  planTally,
   type IssueTally,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";

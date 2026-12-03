@@ -9,6 +9,7 @@ import {
   cmText,
   issueTally,
   issueTallyText,
+  planTally,
   lduFromMm,
   lowestFreePlanName,
   lowestFreeTableNumber,
@@ -342,7 +343,7 @@ function tallyClass({ errors, warnings }: IssueTally): string {
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
-  return `${active.name} · ${verdictText(plans, active.id, issueTally(plans.issues(active.id)))}`;
+  return `${active.name} · ${verdictText(plans, active.id, planTally(plans, active.id))}`;
 }
 
 function NewPlanForm({
@@ -1051,7 +1052,7 @@ function PlanChecks({
   readonly planId: string;
 }) {
   const issues = plans.issues(planId);
-  const tally = issueTally(issues);
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);

@@ -53,7 +53,7 @@ import type {
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
-import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
+import { buildableAsPlanned, planTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
 
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
@@ -341,12 +341,10 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(
-        planId,
-        unchecked,
-        [...sheetProblems(issues, numberOf, sheetNameOf), ...shortfallProblems(shortfalls)],
-        shortfalls.length,
-      ),
+      verdict: this.verdictOf(planId, unchecked, [
+        ...sheetProblems(issues, numberOf, sheetNameOf),
+        ...shortfallProblems(shortfalls),
+      ]),
       tableShortfalls: shortfalls,
       disclaimer: this.disclaimer,
     };
@@ -356,13 +354,11 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     unchecked: string | null,
     problems: ReadonlyArray<SheetProblem>,
-    shortfalls: number,
   ): SheetVerdict {
     const plans = this.plans;
-    const tally = issueTally(plans.issues(planId));
     return {
       buildable: buildableAsPlanned(plans, planId),
-      issues: { ...tally, warnings: tally.warnings + shortfalls },
+      issues: planTally(plans, planId),
       unmeasured: plans.unmeasuredCount(planId),
       notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
       unchecked,

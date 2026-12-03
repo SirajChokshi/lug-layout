@@ -312,6 +312,28 @@ it("takes the plan heading's Print sheets button to the Print sheets section, sc
   }).toEqual({ before: 0, scrolled: ["Print sheets"], focused: "sheet-set" });
 });
 
+it("counts a table type the club owns too few of among the plan's warnings in the panel's glance and its Plan rules, as the plan's sheet counts it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "My club's trestle",
+    widthMm: 1830,
+    depthMm: 610,
+    heightMm: 720,
+    color: "#8b5a2b",
+    owned: 1,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 4575, maxZ: 1525 }, added.value);
+  plans.drawTable({ minX: 4800, minZ: 0, maxX: 9375, maxZ: 1525 }, added.value);
+  renderPanel(container);
+
+  expect({
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[1],
+    planRules: document.querySelector("[data-plan-warnings]")?.getAttribute("data-plan-warnings"),
+  }).toEqual({ glance: "1 warning", planRules: "1" });
+});
+
 function tablesOwnedRow(): Element | null {
   return document.querySelector('[data-check="tablesOwned"]');
 }
