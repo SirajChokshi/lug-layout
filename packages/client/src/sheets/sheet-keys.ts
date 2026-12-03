@@ -424,13 +424,13 @@ interface ScheduleColumn {
 type ScheduleRow =
   | { readonly kind: "title" }
   | { readonly kind: "header" }
-  | { readonly kind: "table"; readonly index: number }
-  | { readonly kind: "total" };
+  | { readonly kind: "table"; readonly index: number };
 
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
   readonly rowHeightMm: number;
   private readonly keyType: KeyType;
+  private readonly title: string;
   private readonly columns: ReadonlyArray<ScheduleColumn>;
   private readonly lefts: ReadonlyArray<number>;
   private readonly rows: ReadonlyArray<ScheduleRow>;
@@ -480,12 +480,12 @@ export class TableSchedule implements KeyTable {
       if (i === 0) at += type.mm(SWATCH_WIDTH_MM) + typeface.widthMm(" ", size);
     });
     this.lefts = lefts;
-    this.widthMm = Math.min(Math.max(at, typeface.widthMm(TABLE_TITLE, type.textMm)), maxWidthMm);
+    this.title = `${TABLE_TITLE} · ${plural(tables.length, "table", "tables")} at ${plural(heights.heightsMm.length, "height", "heights")}`;
+    this.widthMm = Math.min(Math.max(at, typeface.widthMm(this.title, type.textMm)), maxWidthMm);
     this.rows = [
       { kind: "title" },
       { kind: "header" },
       ...tables.map((_, index): ScheduleRow => ({ kind: "table", index })),
-      { kind: "total" },
     ];
   }
 
@@ -524,7 +524,13 @@ export class TableSchedule implements KeyTable {
     const { keyType } = this;
     switch (row.kind) {
       case "title":
-        return [text([0, y], TABLE_TITLE, keyType.textBold)];
+        return [
+          text(
+            [0, y],
+            this.typeface.fitted(this.title, keyType.type.textMm, this.widthMm),
+            keyType.textBold,
+          ),
+        ];
       case "header":
         return this.columns.map((column, i) => this.cell(i, y, column.header, true));
       case "table": {
@@ -552,15 +558,6 @@ export class TableSchedule implements KeyTable {
           },
         ];
       }
-      case "total":
-        return [
-          keyType.ruleAt(y, this.widthMm),
-          text(
-            [0, y],
-            `${plural(this.sheet.tables.length, "table", "tables")} at ${plural(this.heights.heightsMm.length, "height", "heights")}`,
-            keyType.smallBold,
-          ),
-        ];
       default: {
         const unhandled: never = row;
         throw new Error(`unhandled schedule row ${String(unhandled)}`);

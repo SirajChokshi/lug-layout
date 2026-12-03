@@ -889,7 +889,7 @@ describe("sheet sets", () => {
     );
     expect(textsIn(page, "drawing").filter((t) => /^\d+$/u.test(t))).toEqual(["1", "2", "3"]);
     expect(schedule.slice(0, 7)).toEqual([
-      "Tables: numbers on the plan",
+      "Tables: numbers on the plan · 3 tables at 2 heights",
       "No.",
       "Height",
       "Size",
@@ -905,7 +905,6 @@ describe("sheet sets", () => {
       "20, 20 cm",
       "Front",
     ]);
-    expect(schedule).toContain("3 tables at 2 heights");
     expect(legendLabels(page)).toEqual([
       "Room walls",
       "Dimension in studs and cm",
@@ -915,6 +914,49 @@ describe("sheet sets", () => {
     ]);
     expect(titleLines(page)[0]).toBe("Table plan · Club show");
     expect(drawn.some(({ item }) => item.role === "model" || item.role === "number")).toBe(false);
+  });
+
+  it("keep a table plan's summary in its schedule's title line, so seven club tables in a U fit one page with no page left for the summary alone", () => {
+    const club = { width: 1800, depth: 750, heightMm: 750 };
+    const hall: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 9000,
+        roomDepthMm: 7000,
+        tables: [
+          [1472, 1472, club.width, club.depth],
+          [3272, 1472, club.width, club.depth],
+          [5072, 1472, club.width, club.depth],
+          [1472, 2222, club.depth, club.width],
+          [1472, 4022, club.depth, club.width],
+          [6122, 2222, club.depth, club.width],
+          [6122, 4022, club.depth, club.width],
+        ].map(([x = 0, z = 0, width = 0, depth = 0], i) => ({
+          id: `t${i + 1}`,
+          name: `Table ${i + 1}`,
+          number: i + 1,
+          rect: { x, z, width, depth },
+          heightMm: club.heightMm,
+        })),
+      },
+    };
+    const sheet = {
+      ...sheetWith([]),
+      room: mmRectInWorld(hall, { x: 0, z: 0, width: 9000, depth: 7000 }),
+      tables: tableTops(hall),
+    };
+    const { pages } = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      TABLE_PLAN,
+    );
+    const schedule = pages.map((page) => textsIn(page, "key"));
+
+    expect({ pages: pages.length, title: schedule[0]?.[0] }).toEqual({
+      pages: 1,
+      title: "Tables: numbers on the plan · 7 tables at 1 height",
+    });
   });
 
   it("draw each obstacle by its kind and each aisle by its side: only obstacles that block are hatched, a power point is a filled marker, the public aisle is dashed, every aisle is labelled with its side, and the legend lists the kinds and sides shown", () => {
