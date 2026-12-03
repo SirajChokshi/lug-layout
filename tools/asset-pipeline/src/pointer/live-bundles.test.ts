@@ -100,6 +100,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "rollingDiagnostics",
       "libraryParts",
       "omrSets",
+      "elementExistence",
     ],
     model: [
       "name",
@@ -132,6 +133,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "libraryBake",
       "libraryConnectors",
       "shadowLibrary",
+      "libraryFiles",
     ],
   });
 });

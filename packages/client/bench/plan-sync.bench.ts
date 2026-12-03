@@ -6,6 +6,7 @@ import {
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
   MODEL_SEGMENT,
+  NO_MEETINGS,
   NO_OVERLAP_PARTNER,
   PlanDelta,
   regionContext,
@@ -257,6 +258,7 @@ function brick(i: number, id: number, shiftZ: number): BenchModel {
     shape: BRICK_SHAPE,
     carried: null,
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
     box: {
       minX: x - BRICK_PITCH_X / 2,
       minY: y,
@@ -302,6 +304,7 @@ function road(k: number, id: number): BenchModel {
     shape: ROAD_SHAPE,
     carried: null,
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
     box: {
       minX: x - ROAD_LDU / 2,
       minY: 0,
@@ -904,6 +907,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
     shape: null,
     carried: { outlines, bodyBox: null },
     facts: emptyFacts(),
+    meetings: NO_MEETINGS,
     box: {
       minX: first.minX,
       minY: 0,
@@ -1196,6 +1200,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
       shape: null,
       carried: null,
       facts: emptyFacts(),
+      meetings: NO_MEETINGS,
       box: { minX: origin + 10, minY: 0, minZ: 10, maxX: origin + 20, maxY: 24, maxZ: 20 },
     };
     const box = Float64Array.of(
