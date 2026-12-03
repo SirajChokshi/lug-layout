@@ -53,6 +53,7 @@ export interface SeamInput {
   readonly report: MateReport;
   readonly partner: (owner: number) => SeamPartner | null;
   readonly heldEnds: ReadonlyArray<TrackEnd>;
+  readonly heldEndCount: number;
   readonly openEnds: ReadonlyArray<OwnedEnd>;
   readonly carrier: (placement: number) => PlacedModelView | null;
 }
@@ -218,10 +219,13 @@ function trackOf(
 export function seamFit(input: SeamInput): SeamView {
   const faces = facesOf(input);
   const track = trackOf(input, faces);
-  if (faces.length === 0 && track.trackJoins.length === 0 && track.trackMisses.length === 0) {
-    return NO_SEAM;
-  }
-  return { faces, ...track };
+  const trackEnds = input.heldEndCount;
+  if (faces.length === 0 && trackEnds === 0 && track.trackMisses.length === 0) return NO_SEAM;
+  return { faces, trackEnds, ...track };
+}
+
+export function trackJoinCount(seam: SeamView): number {
+  return seam.trackJoins.reduce((sum, join) => sum + join.ends, 0);
 }
 
 export function partlyJoined(seam: SeamView): boolean {

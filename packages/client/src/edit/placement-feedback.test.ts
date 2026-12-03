@@ -148,8 +148,6 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
-        trackEnds: 0,
-        trackJoins: 0,
         ...placement,
       },
     },
@@ -531,18 +529,24 @@ it.each([
     name: "every pin on the shared side in its hole, and the track ends joined",
     seam: {
       faces: [{ partner: PINNED, mated: 2, possible: 2 }],
+      trackEnds: 2,
       trackJoins: [{ partner: PINNED, ends: 1 }],
       trackMisses: [],
     },
     tone: "mates",
     lines: [
       "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
-      "1 track end joins custom-modular-pinned",
+      "track joins at 1 of 2 ends · custom-modular-pinned",
     ],
   },
   {
     name: "one of the two pins its side could take, staggered along the neighbour",
-    seam: { faces: [{ partner: PINNED, mated: 1, possible: 2 }], trackJoins: [], trackMisses: [] },
+    seam: {
+      faces: [{ partner: PINNED, mated: 1, possible: 2 }],
+      trackEnds: 0,
+      trackJoins: [],
+      trackMisses: [],
+    },
     pins: 1,
     tone: "partial",
     lines: [
@@ -554,26 +558,32 @@ it.each([
     name: "every pin in, but its track ends two studs off the neighbour's",
     seam: {
       faces: [{ partner: PINNED, mated: 2, possible: 2 }],
+      trackEnds: 2,
       trackJoins: [],
       trackMisses: [{ partner: PINNED, gapLdu: 40, plates: 0 }],
     },
     tone: "partial",
     lines: [
       "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+      "track joins at 0 of 2 ends",
       "Track misses custom-modular-pinned's track by 2 studs",
     ],
   },
   {
-    name: "track ends joining laid track on one side and missing a corner module's by a stud on the other",
+    name: "track ends joining laid track and a pinned module, each counted in one line, and missing a corner module's by a stud",
     seam: {
       faces: [],
-      trackJoins: [{ partner: null, ends: 2 }],
+      trackEnds: 4,
+      trackJoins: [
+        { partner: null, ends: 2 },
+        { partner: PINNED, ends: 1 },
+      ],
       trackMisses: [{ partner: CORNER, gapLdu: 20, plates: 0 }],
     },
     tone: "partial",
     lines: [
       "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
-      "2 track ends join the laid track",
+      "track joins at 3 of 4 ends · the laid track (2), custom-modular-pinned (1)",
       "Track misses my-mils-corner.ldr's track by 1 stud",
     ],
   },
@@ -591,21 +601,26 @@ it.each([
 
 it("reads track ends that join with no other connector as a mate, and a near miss alone as a plain fit that says so", () => {
   const joinedOnly = hover({
-    seam: { faces: [], trackJoins: [{ partner: null, ends: 1 }], trackMisses: [] },
+    seam: { faces: [], trackEnds: 2, trackJoins: [{ partner: null, ends: 1 }], trackMisses: [] },
   });
   const missOnly = hover({
-    seam: { faces: [], trackJoins: [], trackMisses: [{ partner: null, gapLdu: 30, plates: 0 }] },
+    seam: {
+      faces: [],
+      trackEnds: 1,
+      trackJoins: [],
+      trackMisses: [{ partner: null, gapLdu: 30, plates: 0 }],
+    },
   });
 
   expect({ joinedOnly: read(joinedOnly), missOnly: read(missOnly) }).toEqual({
     joinedOnly: {
       tone: "mates",
-      lines: ["1 track end joins the laid track"],
+      lines: ["track joins at 1 of 2 ends · the laid track"],
       ghost: { tone: "mates", hit: null, precise: false },
     },
     missOnly: {
       tone: "fits",
-      lines: ["Track misses the laid track by 1.5 studs"],
+      lines: ["track joins at 0 of 1 end", "Track misses the laid track by 1.5 studs"],
       ghost: { tone: "fits", hit: null, precise: false },
     },
   });

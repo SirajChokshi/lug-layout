@@ -205,8 +205,6 @@ import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
-  NO_CARRIED_TRACK_JOINS,
-  type CarriedTrackJoins,
   type HoverRefusalHit,
   type PlacedModelView,
   type PlacementHover,
@@ -3541,7 +3539,6 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
-      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       neighbourhood: () => ({
@@ -3585,24 +3582,26 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     report: MateReport,
   ): SeamView {
-    const track = this.trackWorld.modelTrack(placeable);
+    const drawing = this.trackWorld.drawing();
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
     const frame = latticeFrame(pose.x, pose.z, pose.rot);
-    const heldEnds =
-      track && frame
-        ? track.openEnds
-            .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
-            .map((end) => ({
-              pose: composePose16(frame, end.pose),
-              yPlates: end.yPlates + pose.yPlates,
-              frame: WORLD_TRACK_FRAME,
-            }))
-        : [];
+    const comparable = drawing !== null && frame !== null;
+    const heldEnds = comparable
+      ? ends
+          .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+          .map((end) => ({
+            pose: composePose16(frame, end.pose),
+            yPlates: end.yPlates + pose.yPlates,
+            frame: WORLD_TRACK_FRAME,
+          }))
+      : [];
     return seamFit({
       held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
       report,
       partner: (owner) => this.seamPartner(owner),
       heldEnds,
-      openEnds: this.trackWorld.drawing()?.openWorldEnds() ?? [],
+      heldEndCount: comparable ? ends.length : 0,
+      openEnds: drawing?.openWorldEnds() ?? [],
       carrier: (placement) => this.carrierView(placement),
     });
   }
@@ -4809,20 +4808,6 @@ export class Editor implements IEditor, IEditedWorld {
       lastRefusal: refusal,
       selectionRefusal,
     });
-  }
-
-  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
-    const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
-    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
-    let trackJoins = 0;
-    for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
-    }
-    return { trackEnds: ends.length, trackJoins };
   }
 
   private trackPlacementRefusal(

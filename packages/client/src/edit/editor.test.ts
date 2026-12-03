@@ -8455,7 +8455,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   }).toEqual({
     first: {
       at: [1600, CHAIN_ROW_Z],
-      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · 1 track end joins the laid track",
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
     },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
@@ -8492,9 +8492,7 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: snapshot.hover?.placement?.pose,
       tone: feedback?.tone,
       hud: toolHints(snapshot).tone,
-      seamLines: lines.filter((said) =>
-        /^(Joins at|Track misses|\d+ track ends? joins?)/u.test(said),
-      ),
+      seamLines: lines.filter((said) => /^(Joins at|Track misses|track joins at)/u.test(said)),
     };
   };
 
@@ -8506,13 +8504,14 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
       hud: "place",
-      seamLines: [`1 track end joins ${MY_MILS_STRAIGHT}`],
+      seamLines: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
     trackModule: {
       pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
       tone: "partial",
       hud: "caution",
       seamLines: [
+        "track joins at 0 of 2 ends",
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
         `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
       ],
@@ -8707,7 +8706,7 @@ it("says how many of a held module's track ends join, from the same exact test l
     flush: {
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(
-        /2 pins go in · track joins at 1 of 2 ends · 1 track end joins my-mils-straight\.ldr$/u,
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-straight\.ldr$/u,
       ),
     },
     besidePlain: {
@@ -8864,7 +8863,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends · 1 track end joins my-mils-corner.ldr",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends · my-mils-corner.ldr",
         placed: 2,
         moves: [none],
       },

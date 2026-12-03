@@ -20,7 +20,7 @@ import {
   type SeamView,
   type SectionProfile,
 } from "./placement-hover.ts";
-import { partlyJoined } from "./seam-fit.ts";
+import { partlyJoined, trackJoinCount } from "./seam-fit.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
@@ -412,17 +412,13 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  const mated = joined(placement.mates).length > 0 || placement.seam.trackJoins.length > 0;
+  const mated = joined(placement.mates).length > 0 || trackJoinCount(placement.seam) > 0;
   if (!mated) return "fits";
   return partlyJoined(placement.seam) ? "partial" : "mates";
 }
 
 function partnerName(partner: PlacedModelView | null): string {
   return partner === null ? "the laid track" : partner.label || partner.item;
-}
-
-function trackEnds(count: number): string {
-  return `${count} ${count === 1 ? "track end" : "track ends"}`;
 }
 
 function missText(miss: SeamTrackMiss): string {
@@ -434,6 +430,18 @@ function missText(miss: SeamTrackMiss): string {
   return miss.gapLdu === 0 ? level : `${aside}, ${level}`;
 }
 
+function trackLine(seam: SeamView): PlacementLine | null {
+  if (seam.trackEnds === 0) return null;
+  const joinsAt = trackJoinsText(trackJoinCount(seam), seam.trackEnds);
+  const [only, ...more] = seam.trackJoins;
+  if (!only) return line("track", joinsAt);
+  const partners =
+    more.length === 0
+      ? partnerName(only.partner)
+      : seam.trackJoins.map((join) => `${partnerName(join.partner)} (${join.ends})`).join(", ");
+  return line("track", `${joinsAt} · ${partners}`);
+}
+
 function seamLines(seam: SeamView): PlacementLine[] {
   const lines: PlacementLine[] = [];
   for (const face of seam.faces) {
@@ -442,14 +450,6 @@ function seamLines(seam: SeamView): PlacementLine[] {
       line(
         "partial",
         `Joins at ${face.mated} of ${face.possible} places along ${partnerName(face.partner)}`,
-      ),
-    );
-  }
-  for (const join of seam.trackJoins) {
-    lines.push(
-      line(
-        "track",
-        `${trackEnds(join.ends)} ${verb(join.ends, "joins", "join")} ${partnerName(join.partner)}`,
       ),
     );
   }
@@ -479,9 +479,8 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines);
-    if (placement.trackEnds > 0) {
-      lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
-    }
+    const track = trackLine(placement.seam);
+    if (track) lines.push(track);
     lines.push(...seamLines(placement.seam));
     if (placement.lifted && placement.pose.yPlates > 0) {
       const on = modelNames(placement.restsOn);
