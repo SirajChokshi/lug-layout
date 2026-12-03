@@ -70,7 +70,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
@@ -94,22 +94,68 @@ const HALF_STUD_LDU = STUD_LDU / 2;
 const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
 
-function slab(
-  origin: number,
-  direction: number,
-  lo: number,
-  hi: number,
-  range: Float64Array,
-): boolean {
-  if (direction === 0) return origin >= lo && origin <= hi;
-  const t1 = (lo - origin) / direction;
-  const t2 = (hi - origin) / direction;
-  range[0] = Math.max(range[0] ?? 0, Math.min(t1, t2));
-  range[1] = Math.min(range[1] ?? 0, Math.max(t1, t2));
-  return (range[0] ?? 0) <= (range[1] ?? 0);
+const MIN_X = 0;
+const MIN_Y = 1;
+const MIN_Z = 2;
+const MAX_X = 3;
+const MAX_Y = 4;
+const MAX_Z = 5;
+const rayRange = new Float64Array(2);
+const boxBounds = new Float64Array(6);
+
+function rayEntersBounds(ray: Float64Array, bounds: Float64Array): boolean {
+  let enter = 0;
+  let leave = Number.POSITIVE_INFINITY;
+  for (let axis = 0; axis < AXES; axis++) {
+    const origin = ray[axis] ?? 0;
+    const direction = ray[axis + AXES] ?? 0;
+    const low = bounds[axis] ?? 0;
+    const high = bounds[axis + AXES] ?? 0;
+    if (direction === 0) {
+      if (!(origin >= low && origin <= high)) return false;
+      continue;
+    }
+    const toLow = (low - origin) / direction;
+    const toHigh = (high - origin) / direction;
+    enter = Math.max(enter, Math.min(toLow, toHigh));
+    leave = Math.min(leave, Math.max(toLow, toHigh));
+    if (!(enter <= leave)) return false;
+  }
+  rayRange[0] = enter;
+  rayRange[1] = leave;
+  return true;
 }
 
-const rayRange = new Float64Array(2);
+function rayMeetsTopFace(ray: Float64Array, bounds: Float64Array): boolean {
+  const down = ray[4] ?? 0;
+  if (down >= 0) return false;
+  const t = ((bounds[MAX_Y] ?? 0) - (ray[1] ?? 0)) / down;
+  if (t < 0) return false;
+  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+  if (
+    !(
+      x >= (bounds[MIN_X] ?? 0) &&
+      x <= (bounds[MAX_X] ?? 0) &&
+      z >= (bounds[MIN_Z] ?? 0) &&
+      z <= (bounds[MAX_Z] ?? 0)
+    )
+  ) {
+    return false;
+  }
+  rayRange[0] = t;
+  return true;
+}
+
+function boundsOf(box: WorldBox, bounds: Float64Array): Float64Array {
+  bounds[MIN_X] = box.minX;
+  bounds[MIN_Y] = box.minY;
+  bounds[MIN_Z] = box.minZ;
+  bounds[MAX_X] = box.maxX;
+  bounds[MAX_Y] = box.maxY;
+  bounds[MAX_Z] = box.maxZ;
+  return bounds;
+}
 
 export function rayBoxDistance(
   ray: Float64Array,
@@ -120,30 +166,13 @@ export function rayBoxDistance(
   maxY: number,
   maxZ: number,
 ): number {
-  rayRange[0] = 0;
-  rayRange[1] = Number.POSITIVE_INFINITY;
-  const hit =
-    slab(ray[0] ?? 0, ray[3] ?? 0, minX, maxX, rayRange) &&
-    slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
-    slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
-  return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
-}
-
-export function rayTopFaceDistance(
-  ray: Float64Array,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-  top: number,
-): number {
-  const down = ray[4] ?? 0;
-  if (down >= 0) return Number.POSITIVE_INFINITY;
-  const t = (top - (ray[1] ?? 0)) / down;
-  if (t < 0) return Number.POSITIVE_INFINITY;
-  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
-  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
-  return x >= minX && x <= maxX && z >= minZ && z <= maxZ ? t : Number.POSITIVE_INFINITY;
+  boxBounds[MIN_X] = minX;
+  boxBounds[MIN_Y] = minY;
+  boxBounds[MIN_Z] = minZ;
+  boxBounds[MAX_X] = maxX;
+  boxBounds[MAX_Y] = maxY;
+  boxBounds[MAX_Z] = maxZ;
+  return rayEntersBounds(ray, boxBounds) ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
 }
 
 const FOOTPRINT_FLAG = 1;
@@ -825,14 +854,11 @@ class PlacedEntry implements PlacedModel {
     return nearest;
   }
 
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean {
-    const box = this.box;
-    if (
-      rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
-      Number.POSITIVE_INFINITY
-    ) {
-      return false;
-    }
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean {
+    const bounds = boundsOf(this.box, boxBounds);
+    const groundX = ground[0] ?? 0;
+    const groundZ = ground[1] ?? 0;
+    if (!rayEntersBounds(ray, bounds)) return false;
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
     let found = false;
@@ -851,10 +877,15 @@ class PlacedEntry implements PlacedModel {
       const maxZ = Math.max(az, bz);
       const top = this.yLdu + (boxes[b + 4] ?? 0);
       const overGround = groundX >= minX && groundX <= maxX && groundZ >= minZ && groundZ <= maxZ;
-      const t = overGround
-        ? rayBoxDistance(ray, minX, this.yLdu + (boxes[b + 1] ?? 0), minZ, maxX, top, maxZ)
-        : rayTopFaceDistance(ray, minX, minZ, maxX, maxZ, top);
-      if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
+      bounds[MIN_X] = minX;
+      bounds[MIN_Y] = this.yLdu + (boxes[b + 1] ?? 0);
+      bounds[MIN_Z] = minZ;
+      bounds[MAX_X] = maxX;
+      bounds[MAX_Y] = top;
+      bounds[MAX_Z] = maxZ;
+      if (!(overGround ? rayEntersBounds(ray, bounds) : rayMeetsTopFace(ray, bounds))) continue;
+      const t = rayRange[0] ?? 0;
+      if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
       out[1] = top;
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
@@ -1025,7 +1056,54 @@ class PlacedEntry implements PlacedModel {
 
 export const NO_MODELS: ReadonlySet<PlacedModel> = new Set();
 const NO_ENTRIES: ReadonlyArray<PlacedEntry> = [];
-const PLAN_ROUNDING_LDU = 1e-6;
+const ROUNDING_LDU = 1e-6;
+const RAY_ENTER = 0;
+const RAY_LEAVE = 1;
+
+class OccupiedBox {
+  private readonly bounds = new Float64Array(6);
+
+  constructor() {
+    this.empty();
+  }
+
+  isEmpty(): boolean {
+    return (this.bounds[MIN_Y] ?? 0) > (this.bounds[MAX_Y] ?? 0);
+  }
+
+  empty(): void {
+    this.bounds.fill(Number.POSITIVE_INFINITY, MIN_X, MAX_X);
+    this.bounds.fill(Number.NEGATIVE_INFINITY, MAX_X);
+  }
+
+  widen(box: WorldBox): void {
+    const bounds = this.bounds;
+    bounds[MIN_X] = Math.min(bounds[MIN_X] ?? 0, box.minX);
+    bounds[MIN_Y] = Math.min(bounds[MIN_Y] ?? 0, box.minY);
+    bounds[MIN_Z] = Math.min(bounds[MIN_Z] ?? 0, box.minZ);
+    bounds[MAX_X] = Math.max(bounds[MAX_X] ?? 0, box.maxX);
+    bounds[MAX_Y] = Math.max(bounds[MAX_Y] ?? 0, box.maxY);
+    bounds[MAX_Z] = Math.max(bounds[MAX_Z] ?? 0, box.maxZ);
+  }
+
+  clip(ray: Float64Array, range: Float64Array): boolean {
+    let enter = 0;
+    let leave = Number.POSITIVE_INFINITY;
+    for (let axis = 0; axis < AXES; axis++) {
+      const direction = ray[axis + AXES] ?? 0;
+      if (direction === 0) continue;
+      const origin = ray[axis] ?? 0;
+      const toLow = ((this.bounds[axis] ?? 0) - ROUNDING_LDU - origin) / direction;
+      const toHigh = ((this.bounds[axis + AXES] ?? 0) + ROUNDING_LDU - origin) / direction;
+      enter = Math.max(enter, Math.min(toLow, toHigh));
+      leave = Math.min(leave, Math.max(toLow, toHigh));
+    }
+    const inside = enter <= leave;
+    range[RAY_ENTER] = enter;
+    range[RAY_LEAVE] = leave === Number.POSITIVE_INFINITY ? enter : leave;
+    return inside;
+  }
+}
 const AIMED_T = 0;
 const AIMED_TOP = 1;
 const AIMED_FACE = 2;
@@ -1107,8 +1185,8 @@ export class PlacedChunks {
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private touchEpoch = 0;
-  private lowestY = Number.POSITIVE_INFINITY;
-  private highestY = Number.NEGATIVE_INFINITY;
+  private readonly occupied = new OccupiedBox();
+  private readonly rayRange = new Float64Array(2);
   private readonly farModels = new Map<Placeable, number>();
   private readonly hasAntiStudCovers = (key: number): boolean =>
     (this.byAntiStudChunk.get(key)?.size ?? 0) > 0;
@@ -1233,8 +1311,7 @@ export class PlacedChunks {
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
     this.byBoxChunk.clear();
-    this.lowestY = Number.POSITIVE_INFINITY;
-    this.highestY = Number.NEGATIVE_INFINITY;
+    this.occupied.empty();
     for (const entry of this.entries) this.index(entry);
   }
 
@@ -1268,41 +1345,51 @@ export class PlacedChunks {
 
   aimedTop(
     ray: Float64Array,
-    groundX: number,
-    groundZ: number,
+    ground: Float64Array,
     surface: Float64Array,
     out: Float64Array,
   ): boolean {
-    if (this.lowestY > this.highestY) return false;
-    const down = ray[4] ?? 0;
-    if (down === 0) return this.aimedTopOfAll(ray, groundX, groundZ, surface, out);
-    const originY = ray[1] ?? 0;
-    const enter = Math.max(0, ((down < 0 ? this.highestY : this.lowestY) - originY) / down);
-    const leave = ((down < 0 ? this.lowestY : this.highestY) - originY) / down;
-    if (leave < enter) return false;
-    const x0 = (ray[0] ?? 0) + (ray[3] ?? 0) * enter;
-    const z0 = (ray[2] ?? 0) + (ray[5] ?? 0) * enter;
-    const spanX = (ray[3] ?? 0) * (leave - enter);
-    const spanZ = (ray[5] ?? 0) * (leave - enter);
-    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(spanX), Math.abs(spanZ)) / CHUNK_LDU));
+    const range = this.rayRange;
+    if (this.occupied.isEmpty() || !this.occupied.clip(ray, range)) return false;
+    const enter = range[RAY_ENTER] ?? 0;
+    const leave = range[RAY_LEAVE] ?? 0;
+    const originX = ray[0] ?? 0;
+    const originZ = ray[2] ?? 0;
+    const towardX = ray[3] ?? 0;
+    const towardZ = ray[5] ?? 0;
+    const alongX = Math.abs(towardX) >= Math.abs(towardZ);
+    const origin = alongX ? originX : originZ;
+    const toward = alongX ? towardX : towardZ;
+    const firstChunk = chunkOf(origin + toward * enter);
+    const lastChunk = chunkOf(origin + toward * leave);
+    const stride = Math.sign(lastChunk - firstChunk);
+    const chunks = Math.abs(lastChunk - firstChunk) + 1;
     const epoch = ++this.touchEpoch;
     let found = false;
     let bestId = -1;
-    for (let step = 0; step < steps; step++) {
-      const ax = x0 + (spanX * step) / steps;
-      const az = z0 + (spanZ * step) / steps;
-      const bx = x0 + (spanX * (step + 1)) / steps;
-      const bz = z0 + (spanZ * (step + 1)) / steps;
-      const cx1 = chunkOf(Math.max(ax, bx) + PLAN_ROUNDING_LDU);
-      const cz1 = chunkOf(Math.max(az, bz) + PLAN_ROUNDING_LDU);
-      for (let cz = chunkOf(Math.min(az, bz) - PLAN_ROUNDING_LDU); cz <= cz1; cz++) {
-        for (let cx = chunkOf(Math.min(ax, bx) - PLAN_ROUNDING_LDU); cx <= cx1; cx++) {
+    let previousFrom = enter;
+    for (let step = 0; step < chunks; step++) {
+      const chunk = firstChunk + stride * step;
+      const toLow = toward === 0 ? enter : (chunk * CHUNK_LDU - origin) / toward;
+      const toHigh = toward === 0 ? leave : ((chunk + 1) * CHUNK_LDU - origin) / toward;
+      const from = Math.max(enter, Math.min(toLow, toHigh));
+      const to = Math.min(leave, Math.max(toLow, toHigh));
+      if (found && (out[AIMED_T] ?? 0) <= previousFrom) break;
+      previousFrom = from;
+      const ax = originX + towardX * from;
+      const az = originZ + towardZ * from;
+      const bx = originX + towardX * to;
+      const bz = originZ + towardZ * to;
+      const cx1 = chunkOf(Math.max(ax, bx) + ROUNDING_LDU);
+      const cz1 = chunkOf(Math.max(az, bz) + ROUNDING_LDU);
+      for (let cz = chunkOf(Math.min(az, bz) - ROUNDING_LDU); cz <= cz1; cz++) {
+        for (let cx = chunkOf(Math.min(ax, bx) - ROUNDING_LDU); cx <= cx1; cx++) {
           const entries = this.byBoxChunk.get(cx)?.get(cz) ?? NO_ENTRIES;
           for (let e = 0; e < entries.length; e++) {
             const entry = entries[e];
             if (!entry || entry.touchedIn === epoch) continue;
             entry.touchedIn = epoch;
-            if (!entry.aimedTop(ray, groundX, groundZ, surface)) continue;
+            if (!entry.aimedTop(ray, ground, surface)) continue;
             const t = surface[AIMED_T] ?? Number.POSITIVE_INFINITY;
             const nearest = out[AIMED_T] ?? Number.POSITIVE_INFINITY;
             if (found && (t > nearest || (t === nearest && entry.id > bestId))) continue;
@@ -1314,27 +1401,6 @@ export class PlacedChunks {
           }
         }
       }
-    }
-    return found;
-  }
-
-  private aimedTopOfAll(
-    ray: Float64Array,
-    groundX: number,
-    groundZ: number,
-    surface: Float64Array,
-    out: Float64Array,
-  ): boolean {
-    let found = false;
-    for (let e = 0; e < this.entries.length; e++) {
-      const entry = this.entries[e];
-      if (!entry?.aimedTop(ray, groundX, groundZ, surface)) continue;
-      const t = surface[AIMED_T] ?? Number.POSITIVE_INFINITY;
-      if (found && t >= (out[AIMED_T] ?? Number.POSITIVE_INFINITY)) continue;
-      out[AIMED_T] = t;
-      out[AIMED_TOP] = surface[AIMED_TOP] ?? Number.NaN;
-      out[AIMED_FACE] = surface[AIMED_FACE] ?? THROUGH_SIDE;
-      found = true;
     }
     return found;
   }
@@ -1430,8 +1496,7 @@ export class PlacedChunks {
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
     this.byBoxChunk.clear();
-    this.lowestY = Number.POSITIVE_INFINITY;
-    this.highestY = Number.NEGATIVE_INFINITY;
+    this.occupied.empty();
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
@@ -1463,8 +1528,7 @@ export class PlacedChunks {
 
   private index(entry: PlacedEntry): void {
     this.live.add(entry);
-    this.lowestY = Math.min(this.lowestY, entry.box.minY);
-    this.highestY = Math.max(this.highestY, entry.box.maxY);
+    this.occupied.widen(entry.box);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
       const key = chunks.keyAt(row);

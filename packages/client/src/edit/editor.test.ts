@@ -196,6 +196,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -14825,7 +14826,12 @@ const OPEN_CELLS = [
   [2000, 2000],
   [2900, 300],
 ] as const;
+const GRAZING_SLOPE = 10_000;
 const AIMED_SLOPES = [0, 0.7, 1.6] as const;
+const LEVEL_RAY_HEIGHTS = [4, 30] as const;
+const LEVEL_RAY_FROM_Z = 100_000;
+const BEHIND_FROM_Z = -16_000;
+const BEHIND_TO_Z = -10_000;
 
 const COTTAGES_AT = [
   [480, 480],
@@ -14873,6 +14879,8 @@ async function aimedWorld(far: boolean) {
     dragFill(editor, backend, [FAR_X + 21_000, 0], [FAR_X + 30_900, 9_900]);
     await chosen(editor, wall);
     dragFill(editor, backend, [FAR_X + 21_000, 11_000], [FAR_X + 25_000, 15_000]);
+    await chosen(editor, BASEPLATE);
+    dragFill(editor, backend, [0, BEHIND_FROM_Z], [NEAR_PLATES_TO, BEHIND_TO_Z]);
   }
   const [placed] = capture.mock.contexts;
   capture.mockRestore();
@@ -14881,22 +14889,21 @@ async function aimedWorld(far: boolean) {
 }
 
 interface PlacedTop {
-  aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
+  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean;
 }
 
 function walkedYPlates(
   models: ReadonlyArray<PlacedTop>,
   aimedTop: PlacedTop["aimedTop"],
   ray: Float64Array,
-  groundX: number,
-  groundZ: number,
+  ground: Float64Array,
 ): { yPlates: number; hits: ReadonlySet<PlacedTop> } {
   const surface = new Float64Array(3);
   const hits = new Set<PlacedTop>();
   let nearest = Number.POSITIVE_INFINITY;
   let top = Number.NaN;
   for (const model of models) {
-    if (!aimedTop.call(model, ray, groundX, groundZ, surface)) continue;
+    if (!aimedTop.call(model, ray, ground, surface)) continue;
     hits.add(model);
     const t = surface[0] ?? Number.POSITIVE_INFINITY;
     if (t >= nearest) continue;
@@ -14923,36 +14930,67 @@ async function aimAcross(world: Awaited<ReturnType<typeof aimedWorld>>) {
     walked: number;
     missed: number;
   }> = [];
-  for (const slope of AIMED_SLOPES) {
-    for (const [mx, mz] of [...COTTAGES_AT, ...WALLS_AT, ...OPEN_CELLS]) {
-      for (const [x, z] of [
-        [mx, mz],
-        [mx, mz - BEYOND_THE_NEAR_EDGE],
-      ] as const) {
-        const from = visits.mock.calls.length;
-        backend.aim(x, z, slope);
-        editor.pointerMove(0, 0);
-        await settledHover(editor, frame);
-        const calls = visits.mock.calls.slice(from);
-        const visited = new Set(visits.mock.contexts.slice(from) as PlacedTop[]);
-        const [ray, groundX, groundZ] = calls[0] ?? [];
-        if (!ray || groundX === undefined || groundZ === undefined)
-          throw new Error("nothing aimed");
-        const walk = walkedYPlates(models, aimedTop, Float64Array.from(ray), groundX, groundZ);
-        moves.push({
-          visited: visited.size,
-          yPlates: editor.snapshot().hover?.placement?.pose.yPlates,
-          walked: walk.yPlates,
-          missed: [...walk.hits].filter((hit) => !visited.has(hit)).length,
-        });
-      }
+  const aims = [
+    ...AIMED_SLOPES.flatMap((slope) =>
+      [...COTTAGES_AT, ...WALLS_AT, ...OPEN_CELLS].map((cell) => ({ slope, cell })),
+    ),
+    ...WALLS_AT.map((cell) => ({ slope: GRAZING_SLOPE, cell })),
+  ];
+  for (const {
+    slope,
+    cell: [mx, mz],
+  } of aims) {
+    for (const [x, z] of [
+      [mx, mz],
+      [mx, mz - BEYOND_THE_NEAR_EDGE],
+    ] as const) {
+      const from = visits.mock.calls.length;
+      backend.aim(x, z, slope);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      const calls = visits.mock.calls.slice(from);
+      const visited = new Set(visits.mock.contexts.slice(from) as PlacedTop[]);
+      const [ray, ground] = calls[0] ?? [];
+      if (!ray || !ground) throw new Error("nothing aimed");
+      const walk = walkedYPlates(
+        models,
+        aimedTop,
+        Float64Array.from(ray),
+        Float64Array.from(ground),
+      );
+      moves.push({
+        visited: visited.size,
+        yPlates: editor.snapshot().hover?.placement?.pose.yPlates,
+        walked: walk.yPlates,
+        missed: [...walk.hits].filter((hit) => !visited.has(hit)).length,
+      });
+    }
+  }
+  const level = new Float64Array(6);
+  const levelGround = new Float64Array(2);
+  const aimed = new Float64Array(3);
+  const surface = new Float64Array(3);
+  for (const height of LEVEL_RAY_HEIGHTS) {
+    for (const [x, z] of WALLS_AT) {
+      const from = visits.mock.calls.length;
+      level.set([x, height, LEVEL_RAY_FROM_Z, 0, 0, -1]);
+      levelGround.set([x, z]);
+      const found = placed.aimedTop(level, levelGround, surface, aimed);
+      const visited = new Set(visits.mock.contexts.slice(from) as PlacedTop[]);
+      const walk = walkedYPlates(models, aimedTop, level, levelGround);
+      moves.push({
+        visited: visited.size,
+        yPlates: found ? Math.max(0, Math.floor((aimed[1] ?? 0) / PLATE_LDU)) : 0,
+        walked: walk.yPlates,
+        missed: [...walk.hits].filter((hit) => !visited.has(hit)).length,
+      });
     }
   }
   visits.mockRestore();
   return { moves, placements: models.length };
 }
 
-it("aims at the same height as walking every placed model, over stacked, taller and turned custom models, while visiting only the models along the pointer's ray, as many in a world of 2,000 placements as in one of 200", async () => {
+it("aims at the same height as walking every placed model, over stacked, taller and turned custom models, while visiting only the models along the pointer's ray up to its nearest hit, from steep rays to level ones, as many in a world of 2,000 placements as in one of 200", async () => {
   const near = await aimAcross(await aimedWorld(false));
   const show = await aimAcross(await aimedWorld(true));
 
@@ -14967,6 +15005,57 @@ it("aims at the same height as walking every placed model, over stacked, taller 
   expect(show.moves.map((move) => move.visited)).toEqual(near.moves.map((move) => move.visited));
   expect(Math.max(...near.moves.map((move) => move.visited))).toBeLessThan(near.placements / 2);
 }, 600_000);
+
+const AIM_WINDOWS = 5;
+const AIM_WINDOW_CALLS = 4000;
+const AIM_WARM_CALLS = 4000;
+const probeAlone = () => {};
+
+it("finds the height a held model aims at over a placed custom model without allocating once warm, at the height walking every placed model gives", async () => {
+  const { editor, backend, frame, placed, cottage } = await aimedWorld(false);
+  await chosen(editor, cottage);
+  editor.setPlacementMode("precise");
+  const models = placed.models() as unknown as ReadonlyArray<PlacedTop>;
+  const placedTop = (Object.getPrototypeOf(models[0]) as PlacedTop).aimedTop;
+  const surface = new Float64Array(3);
+  const aimed = new Float64Array(3);
+  const results = [];
+  for (const [x, z] of WALLS_AT) {
+    const editorAim = vi.spyOn(PlacedChunks.prototype, "aimedTop");
+    backend.aim(x, z, AIMED_SLOPES[1]);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const [editorRay, editorGround] = editorAim.mock.calls.at(-1) ?? [];
+    editorAim.mockRestore();
+    if (!editorRay || !editorGround) throw new Error("nothing aimed");
+    const ray = Float64Array.from(editorRay);
+    const ground = Float64Array.from(editorGround);
+    const aimOnce = () => placed.aimedTop(ray, ground, surface, aimed);
+    const unchangedAims = () => {
+      for (let call = 0; call < AIM_WINDOW_CALLS; call++) aimOnce();
+    };
+    const aimWindows: number[] = [];
+    const probeWindows: number[] = [];
+    for (let w = 0; w < AIM_WINDOWS; w++) {
+      for (let call = 0; call < AIM_WARM_CALLS; call++) aimOnce();
+      aimWindows.push(youngAllocatedBy(unchangedAims).bytes);
+      probeWindows.push(youngAllocatedBy(probeAlone).bytes);
+    }
+    const median = (bytes: number[]) =>
+      bytes.toSorted((a, b) => a - b)[Math.floor(AIM_WINDOWS / 2)] ?? 0;
+    results.push({
+      bytesPerAim: Math.round((median(aimWindows) - median(probeWindows)) / AIM_WINDOW_CALLS),
+      yPlates: aimOnce() ? Math.max(0, Math.floor((aimed[1] ?? 0) / PLATE_LDU)) : 0,
+      walked: walkedYPlates(models, placedTop, ray, ground).yPlates,
+      hover: editor.snapshot().hover?.placement?.pose.yPlates,
+    });
+  }
+
+  expect(results.filter((result) => result.walked > 0)).toHaveLength(WALLS_AT.length);
+  expect(results).toEqual(
+    results.map(({ walked }) => ({ bytesPerAim: 0, yPlates: walked, walked, hover: walked })),
+  );
+}, 300_000);
 
 function sheetTexts(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) =>

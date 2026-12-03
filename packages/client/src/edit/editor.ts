@@ -1904,6 +1904,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly aimedSurface = new Float64Array(3);
+  private readonly aimedGround = new Float64Array(2);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -4141,14 +4142,18 @@ export class Editor implements IEditor, IEditedWorld {
     pick.radiusLdu = reach;
     pick.cells = cellsWithin(reach);
     pick.plates = platesWithin(reach);
-    pick.yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ);
+    pick.yPlates = this.aimedYPlates();
     pick.x = this.hoverX + nearestStud(this.topFaceShift[0] ?? 0);
     pick.z = this.hoverZ + nearestStud(this.topFaceShift[1] ?? 0);
   }
 
-  private aimedYPlates(ray: Float64Array, groundX: number, groundZ: number): number {
-    const aimed = this.aimedSurface;
-    const found = this.placed.aimedTop(ray, groundX, groundZ, this.surface, aimed);
+  private aimedYPlates(): number {
+    const { ray, aimedSurface: aimed, aimedGround: ground } = this;
+    const groundX = this.hitX;
+    const groundZ = this.hitZ;
+    ground[0] = groundX;
+    ground[1] = groundZ;
+    const found = this.placed.aimedTop(ray, ground, this.surface, aimed);
     const nearest = found ? (aimed[0] ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
     const top = found ? (aimed[1] ?? Number.NaN) : Number.NaN;
     const onTopFace = found && aimed[2] === ON_TOP_FACE;
