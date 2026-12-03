@@ -1,7 +1,6 @@
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { sha256Hex, type ObjectStore } from "../r2.ts";
@@ -11,9 +10,8 @@ import {
   verifyServedLibrary,
   type ObjectReader,
 } from "./ldraw-library.ts";
+import { tarGz } from "../catalog/tar-gz.test-support.ts";
 
-const TAR_BLOCK = 512;
-const TAR_END_BLOCKS = 2;
 const CA_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const NON_CA_LICENSE = "0 !LICENSE Not redistributable : see NonCAreadme.txt";
 const SOURCE = {
@@ -58,23 +56,6 @@ const PUBLISHED = [
   "parts/3001.dat",
   "parts/s/3001s01.dat",
 ];
-
-function tarGz(files: Readonly<Record<string, string>>): Uint8Array {
-  const blocks: Buffer[] = [];
-  for (const [path, text] of Object.entries(files)) {
-    const body = Buffer.from(text);
-    const header = Buffer.alloc(TAR_BLOCK);
-    header.write(path, 0);
-    header.write("0000644\0", 100);
-    header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write("0", 156);
-    header.write("ustar\0", 257);
-    header.write("00", 263);
-    blocks.push(header, body, Buffer.alloc((TAR_BLOCK - (body.length % TAR_BLOCK)) % TAR_BLOCK));
-  }
-  blocks.push(Buffer.alloc(TAR_BLOCK * TAR_END_BLOCKS));
-  return gzipSync(Buffer.concat(blocks));
-}
 
 function archiveOf(library: Readonly<Record<string, string>>): Uint8Array {
   return tarGz(
@@ -164,6 +145,19 @@ describe("LDraw library publishing", () => {
     });
     expect(new TextDecoder().decode(store.objects.get(`${prefix}p/stud.dat`)?.body)).toBe(STUD);
     expect(await verifyServedLibrary(store.read, lock, "all")).toEqual([]);
+  });
+
+  it("lists the index's files in code-point order, so a capitalised root text precedes p/ and parts/", async () => {
+    const { index } = await published({ ...LIBRARY, "Readme.txt": "LDraw library\n" }, {});
+
+    expect(Object.keys(index.files)).toEqual([
+      "CAlicense4.txt",
+      "Readme.txt",
+      "p/8/stud.dat",
+      "p/stud.dat",
+      "parts/3001.dat",
+      "parts/s/3001s01.dat",
+    ]);
   });
 
   it("uploads nothing again once every object is in the bucket", async () => {
