@@ -1155,7 +1155,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const result = await this.importer.importPiece(
       source.name,
       source.bytes.slice(),
-      { instances, drawn: whole.parts.count },
+      { instances, drawn: whole.parts.count, seat: spec.seat ?? "set" },
       this.lod,
     );
     const { bake } = result;
@@ -1191,7 +1191,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       palette.parts,
       this.colors(),
       null,
-      whole.frameShift,
+      spec.seat === "own" ? null : whole.frameShift,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };

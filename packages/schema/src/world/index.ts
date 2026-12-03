@@ -170,6 +170,7 @@ export {
   PIECE_REF_PREFIX,
   WHOLE_FILE_PIECE,
   type PieceOfFile,
+  type PieceSeat,
   type PieceSpec,
   manifestJson,
   parseImportPath,

@@ -44,6 +44,8 @@ export type WorldArchive = WorldFiles & {
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const PIECE_TOKEN = /^[a-z][a-z0-9]*$/u;
 const PIECE_SPEC_SEPARATOR = "-";
+const PIECE_SEAT_SEPARATOR = "+";
+const OWN_SEAT = "own";
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
 const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
@@ -54,23 +56,28 @@ export function importRef(sha256: string): string {
   return `${IMPORT_REF_PREFIX}${sha256}`;
 }
 
+export type PieceSeat = "set" | "own";
+
 export interface PieceSpec {
   readonly keep: string;
   readonly without: ReadonlyArray<string>;
+  readonly seat?: PieceSeat;
 }
 
 export interface PieceOfFile extends PieceSpec {
   readonly sha256: string;
+  readonly seat: PieceSeat;
 }
 
-function pieceSpecText({ keep, without }: PieceSpec): string {
+function pieceSpecText({ keep, without, seat = "set" }: PieceSpec): string {
   const dropped = [...without];
   dropped.sort();
   const tokens = [keep, ...dropped];
   if (!tokens.every((token) => PIECE_TOKEN.test(token))) {
     throw new RangeError(`${tokens.join(", ")} are not all piece tokens`);
   }
-  return tokens.join(PIECE_SPEC_SEPARATOR);
+  const text = tokens.join(PIECE_SPEC_SEPARATOR);
+  return seat === "own" ? `${text}${PIECE_SEAT_SEPARATOR}${OWN_SEAT}` : text;
 }
 
 export function pieceRef(sha256: string, spec: PieceSpec): string {
@@ -81,12 +88,16 @@ export function pieceRef(sha256: string, spec: PieceSpec): string {
 export function pieceOfRef(ref: string): PieceOfFile | null {
   if (!ref.startsWith(PIECE_REF_PREFIX)) return null;
   const [spec = "", sha256 = "", ...rest] = ref.slice(PIECE_REF_PREFIX.length).split(".");
-  const [keep = "", ...without] = spec.split(PIECE_SPEC_SEPARATOR);
+  const [tokens = "", marker, ...markers] = spec.split(PIECE_SEAT_SEPARATOR);
+  const [keep = "", ...without] = tokens.split(PIECE_SPEC_SEPARATOR);
   const valid =
     rest.length === 0 &&
+    markers.length === 0 &&
+    (marker === undefined || marker === OWN_SEAT) &&
     SHA256_HEX.test(sha256) &&
     [keep, ...without].every((token) => PIECE_TOKEN.test(token));
-  return valid ? { sha256, keep, without } : null;
+  const seat: PieceSeat = marker === OWN_SEAT ? "own" : "set";
+  return valid ? { sha256, keep, without, seat } : null;
 }
 
 export function importedSha256(ref: string): string | null {
