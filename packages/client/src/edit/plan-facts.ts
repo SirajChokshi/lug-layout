@@ -102,11 +102,12 @@ export class PlanFacts {
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
   private readonly near: PlacedModel[] = [];
-  private readonly bridges: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
   private readonly region = new Float64Array(REGION_FLOATS);
   private readonly matedPairs = new Map<number, Map<number, boolean>>();
+  private readonly pairedIds = new Map<number, number>();
+  private readonly meetingsCurrent = new WeakSet<PlacedModel>();
   private readonly partners = new Set<number>();
   private readonly met: number[] = [];
   private readonly stretches: number[] = [];
@@ -156,9 +157,12 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.unsupportedIds.clear();
+    this.matedPairs.clear();
+    this.pairedIds.clear();
     for (const model of models) {
       this.fresh.add(model);
       this.dirty.add(model);
+      this.meetingsCurrent.delete(model);
     }
   }
 
@@ -167,6 +171,7 @@ export class PlanFacts {
       this.unsupportedIds.delete(model.id);
       this.walked.delete(model.id);
       this.removedIds.add(model.id);
+      this.forgetPairs(model);
       this.nearbyOf(model);
     }
   }
@@ -176,6 +181,7 @@ export class PlanFacts {
       const from = removed[i];
       const to = added[i];
       if (!from || !to) continue;
+      this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
     }
@@ -201,7 +207,6 @@ export class PlanFacts {
   flush(out: PlacedModel[]): number {
     out.length = 0;
     this.standing.clear();
-    this.matedPairs.clear();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -229,7 +234,10 @@ export class PlanFacts {
 
   private nearbyOf(model: PlacedModel): void {
     this.placed.touching(model.box, this.near);
-    for (const other of this.near) this.nearby.add(other);
+    for (const other of this.near) {
+      this.nearby.add(other);
+      this.meetingsCurrent.delete(other);
+    }
   }
 
   private addedMayOverlap(): boolean {
@@ -248,7 +256,7 @@ export class PlanFacts {
       rewalk || this.partnerRemoved(model.facts) ? this.writePartner(model, id) : false;
     this.writeHeld(model, id);
     const reconnected = this.writeConnections(model, id);
-    const met = this.writeMeetings(model, id);
+    const met = this.refreshMeetings(model, id);
     return changed || reconnected || met;
   }
 
@@ -258,6 +266,12 @@ export class PlanFacts {
     if (facts[FACT_CONNECTIONS] === connections) return false;
     facts[FACT_CONNECTIONS] = connections;
     return true;
+  }
+
+  private refreshMeetings(model: PlacedModel, id: number): boolean {
+    if (this.meetingsCurrent.has(model)) return false;
+    this.meetingsCurrent.add(model);
+    return this.writeMeetings(model, id);
   }
 
   private writeMeetings(model: PlacedModel, id: number): boolean {
@@ -289,7 +303,7 @@ export class PlanFacts {
       );
       const otherId = this.placedIdOf(other);
       if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(otherId)) continue;
-      const joined = this.joined(model, id, other, otherId) ? 1 : 0;
+      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
       for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
         stretches[k + MEETING_JOINED] = joined;
         for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
@@ -298,10 +312,15 @@ export class PlanFacts {
     return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
   }
 
-  private joined(model: PlacedModel, id: number, other: PlacedModel, otherId: number): boolean {
+  private joined(
+    model: PlacedModel,
+    id: number,
+    other: PlacedModel,
+    otherId: number,
+    touchingModel: ReadonlyArray<PlacedModel>,
+  ): boolean {
     if (this.mated(model, id, other, otherId)) return true;
-    this.placed.touching(model.box, this.bridges);
-    for (const bridge of this.bridges) {
+    for (const bridge of touchingModel) {
       if (bridge === model || bridge === other || !boxesTouch(bridge.box, other.box)) continue;
       const bridgeId = this.placedIdOf(bridge);
       if (bridgeId === NOT_PLACED) continue;
@@ -313,18 +332,31 @@ export class PlanFacts {
   }
 
   private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
-    const low = Math.min(aId, bId);
-    const high = Math.max(aId, bId);
-    let known = this.matedPairs.get(low);
-    if (!known) {
-      known = new Map();
-      this.matedPairs.set(low, known);
-    }
-    const cached = known.get(high);
+    const cached = this.matedPairs.get(aId)?.get(bId);
     if (cached !== undefined) return cached;
     const mated = this.matedWhereBoxesMeet(a, aId, b, bId);
-    known.set(high, mated);
+    this.pairsOf(a, aId).set(bId, mated);
+    this.pairsOf(b, bId).set(aId, mated);
     return mated;
+  }
+
+  private pairsOf(model: PlacedModel, id: number): Map<number, boolean> {
+    const known = this.matedPairs.get(id);
+    if (known) return known;
+    const pairs = new Map<number, boolean>();
+    this.matedPairs.set(id, pairs);
+    this.pairedIds.set(model.id, id);
+    return pairs;
+  }
+
+  private forgetPairs(model: PlacedModel): void {
+    const id = this.pairedIds.get(model.id);
+    if (id === undefined) return;
+    this.pairedIds.delete(model.id);
+    for (const other of this.matedPairs.get(id)?.keys() ?? []) {
+      this.matedPairs.get(other)?.delete(id);
+    }
+    this.matedPairs.delete(id);
   }
 
   private matedWhereBoxesMeet(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
@@ -388,13 +420,14 @@ export class PlanFacts {
       this.writePartner(model, id);
       this.writeHeld(model, id);
       this.writeConnections(model, id);
-      meetingsChanged = this.writeMeetings(model, id);
+      meetingsChanged = this.refreshMeetings(model, id);
     } else {
       this.walked.delete(model.id);
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       facts[FACT_CONNECTIONS] = 0;
       this.unsupportedIds.delete(model.id);
+      this.meetingsCurrent.delete(model);
       meetingsChanged = model.meetings !== NO_MEETINGS;
       model.meetings = NO_MEETINGS;
     }
