@@ -176,7 +176,7 @@ function myModuleOpenEnd(end: { readonly x: number; readonly z: number }): Track
   };
 }
 
-it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the end has moved a stud", () => {
+it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, even with the end moved a stud away; keeps it once checked with the end there, and calls it stale once checked with the end moved", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Club room",
@@ -194,18 +194,17 @@ it("never calls my MILS module's end, marked as continuing, stale while the plan
     };
   };
   const mark = { ...MY_MODULE_END, kind: "continues" };
-  const end = myModuleOpenEnd(MY_MODULE_END);
+  const there = myModuleOpenEnd(MY_MODULE_END);
+  const gone = myModuleOpenEnd({ ...MY_MODULE_END, x: MY_MODULE_END.x + ONE_STUD });
 
   expect({
-    unchecked: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], end)),
-    checked: stateAfter(rebuiltWithTrackRow([], end)),
-    moved: stateAfter(
-      rebuiltWithTrackRow([], myModuleOpenEnd({ ...MY_MODULE_END, x: MY_MODULE_END.x + ONE_STUD })),
-    ),
+    uncheckedEndGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedEndThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedEndGone: stateAfter(rebuiltWithTrackRow([], gone)),
   }).toEqual({
-    unchecked: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
-    checked: { marks: [{ ...mark, stale: false }], rows: [] },
-    moved: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+    uncheckedEndGone: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
+    checkedEndThere: { marks: [{ ...mark, stale: false }], rows: [] },
+    checkedEndGone: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
   });
 });
 
@@ -222,7 +221,7 @@ function myBalloonLoop(balloon: PieceBox): TrackRow {
   };
 }
 
-it("never calls my balloon loop's isolated mark stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the loop has moved a stud", () => {
+it("never calls my balloon loop's isolated mark stale while the plan can't be checked, even with the loop moved a stud away; keeps it once checked with the loop there, and calls it stale once checked with the loop moved", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Spare room",
@@ -247,22 +246,23 @@ it("never calls my balloon loop's isolated mark stale while the plan can't be ch
       rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
     };
   };
-  const loop = myBalloonLoop(MY_BALLOON);
+  const there = myBalloonLoop(MY_BALLOON);
+  const gone = myBalloonLoop(moved);
 
   expect({
-    unchecked: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], loop)),
-    checked: stateAfter(rebuiltWithTrackRow([], loop)),
-    moved: stateAfter(rebuiltWithTrackRow([], myBalloonLoop(moved))),
+    uncheckedLoopGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedLoopThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedLoopGone: stateAfter(rebuiltWithTrackRow([], gone)),
   }).toEqual({
-    unchecked: {
+    uncheckedLoopGone: {
       marks: [{ pieces: [MY_BALLOON], stale: false }],
       rows: [["unchecked", "error"]],
     },
-    checked: {
+    checkedLoopThere: {
       marks: [{ pieces: [MY_BALLOON], stale: false }],
       rows: [["trackReversing", "warning"]],
     },
-    moved: {
+    checkedLoopGone: {
       marks: [{ pieces: [MY_BALLOON], stale: true }],
       rows: [["trackReversing", "error"]],
     },
