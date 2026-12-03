@@ -808,7 +808,7 @@ function drawOval(
 const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 
-it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
+it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again with the 9V tool", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -848,16 +848,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   });
   expect(toolStates).toEqual([
     { item: TRACK_ITEM_ID, status: "certified", active: false },
-    { item: PLASTIC_TRACK, status: "unverified", active: true },
+    { item: PLASTIC_TRACK, status: "certified", active: true },
   ]);
-  expect(warnings).toEqual([
-    expect.stringMatching(
-      new RegExp(
-        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
-        "u",
-      ),
-    ),
-  ]);
+  expect(curves).toBeGreaterThan(0);
+  expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
