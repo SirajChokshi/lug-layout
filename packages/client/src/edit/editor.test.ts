@@ -3770,7 +3770,7 @@ it("keeps an opened plan open, and says so, when its carried model files can't b
 
   expect(opened).toBe(true);
   expect(opening.editor.snapshot().fileError).toMatch(
-    /^the plan opened, but its model files couldn't be stored on this device \(QuotaExceededError\)/u,
+    /^the plan opened, but its model files couldn't be stored on this device \(this browser's storage for the site is full\)/u,
   );
   expect(posesOf(opening.editor)).toEqual(posesOf(saving.editor));
   expect(opening.editor.snapshot().history.undo).toBe("open-plan");
@@ -4653,7 +4653,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
 class FileRefusingRepository extends MemoryRepository {
   override async putImportedFile(): Promise<void> {
-    throw new Error("QuotaExceededError");
+    throw new DOMException("", "QuotaExceededError");
   }
 }
 
@@ -13889,7 +13889,9 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   });
   expect(archive.value.manifest.allowThirdParty).toBe(true);
   expect(reopenedWithout).toBe(false);
-  expect(refusedOpen).toContain("is a third-party part from Fx Bricks");
+  expect(refusedOpen).toContain(
+    "doesn't allow third-party parts, but the world lays Fx Bricks Curve R56 #",
+  );
   expect(reopened).toBe(true);
   expect(editor.snapshot().allowThirdParty).toBe(true);
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
