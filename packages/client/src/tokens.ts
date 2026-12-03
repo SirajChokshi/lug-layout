@@ -143,6 +143,8 @@ export const SHADOW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.
 export const ENGINE_MODULE_SOURCES: ServiceIdentifier<EngineModuleSources> = Symbol.for(
   "brr.client.EngineModuleSources",
 );
+export const ENGINE_MODULE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> =
+  Symbol.for("brr.client.EngineModuleFetch");
 export const ENGINE_MODULES: ServiceIdentifier<IEngineModules> = Symbol.for(
   "brr.client.EngineModules",
 );

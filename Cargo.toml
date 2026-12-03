@@ -28,6 +28,11 @@ num-bigint = { version = "0.4", default-features = false }
 rustc-hash = "2.1.3"
 quick-xml = "0.42.0"
 
+[profile.wasi-test]
+inherits = "test"
+opt-level = 2
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
