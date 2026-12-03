@@ -127,7 +127,9 @@ export class FrameSnap {
         const sz = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
         const distance = rayDistanceLdu(ray, sx, sy, sz);
         if (distance >= best) continue;
-        const wanted = oppositeAxis(rotatedAxis(model.axis[j] ?? 0, placedRot));
+        const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
+        if (facesAwayFrom(ray, facing)) continue;
+        const wanted = oppositeAxis(facing);
         let candidates = 0;
         let candidateEngaged = 0;
         for (let i = 0; i < held.count; i++) {
@@ -252,6 +254,14 @@ export class FrameSnap {
     this.turned[Y] = held.origin[o + Y] ?? 0;
     this.turned[Z] = -sin * x + cos * z;
   }
+}
+
+function facesAwayFrom(ray: Float64Array, axis: number): boolean {
+  const along =
+    stepAlong(axis, X) * (ray[RAY_DIRECTION + X] ?? 0) +
+    stepAlong(axis, Y) * (ray[RAY_DIRECTION + Y] ?? 0) +
+    stepAlong(axis, Z) * (ray[RAY_DIRECTION + Z] ?? 0);
+  return along > 0;
 }
 
 function rayDistanceLdu(ray: Float64Array, x16: number, y16: number, z16: number): number {

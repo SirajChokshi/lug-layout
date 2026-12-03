@@ -18226,6 +18226,104 @@ it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the
   ]);
 }, 180_000);
 
+const MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN = [
+  "0 !BRR FRAME ORIGIN",
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+];
+const STUD_UNDER_A_FOOT_X = FIGURE_X + STUD / 2;
+const STUD_UNDER_A_FOOT_Z = FIGURE_Z - STUD / 2;
+const HIPS_SEAT_PLATES = 4;
+const ASSIST_VIEW_WIDTH_PX = 640;
+const ASSIST_FLOOR_LDU = 20;
+const ASSIST_CAP_LDU = 60;
+const STRAIGHT_DOWN = 0;
+const SLANTED = 0.5;
+
+const STEADY_POLLS = 100;
+const STEADY_POLL_LIMIT = 1_500;
+const STEADY_POLL_MS = 20;
+
+function viewHalfWidthForLduPer32Px(lduPer32Px: number): number {
+  return (lduPer32Px * ASSIST_VIEW_WIDTH_PX) / 2 / 32;
+}
+
+async function steadyHover(editor: IEditor, frame: () => Promise<void>) {
+  let last = "";
+  let steady = 0;
+  for (let poll = 0; steady < STEADY_POLLS; poll++) {
+    if (poll >= STEADY_POLL_LIMIT) throw new Error("the held item and its hover never hold still");
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    await new Promise((resolve) => setTimeout(resolve, STEADY_POLL_MS));
+    const now = JSON.stringify([
+      editor.snapshot().activeItem,
+      hover?.placement?.accepted,
+      hover?.placement?.pose,
+      hover?.refusal,
+    ]);
+    steady = now === last ? steady + 1 : 0;
+    last = now;
+  }
+  return editor.snapshot().hover;
+}
+
+it.each([
+  ["straight down", "the floor", STRAIGHT_DOWN, 5, ASSIST_FLOOR_LDU],
+  ["straight down", "the cap", STRAIGHT_DOWN, 100, ASSIST_CAP_LDU],
+  ["slanted", "the floor", SLANTED, 5, ASSIST_FLOOR_LDU],
+  ["slanted", "the cap", SLANTED, 100, ASSIST_CAP_LDU],
+])(
+  "seats the user's own torso, framed by its origin, on the hip pegs of the user's own legs on a 3811, never on the baseplate stud hidden under a foot that the cursor ray passes through, %s at %s of the assist reach",
+  async (_camera, _reach, slope, lduPer32Px, reachLdu) => {
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+        bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      },
+    );
+    const legs = await importUserFile(
+      editor,
+      "my-minifig-legs.ldr",
+      userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+    );
+    const torso = await importUserFile(
+      editor,
+      "my-torso-from-a-seat.ldr",
+      userRoadFile("my-torso-from-a-seat.ldr", MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+    expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+
+    await chosen(editor, torso);
+    backend.viewHalfWidthLdu = viewHalfWidthForLduPer32Px(lduPer32Px);
+    backend.aim(STUD_UNDER_A_FOOT_X, STUD_UNDER_A_FOOT_Z, slope);
+    const seated = (await steadyHover(editor, frame))?.placement;
+    expect({
+      reach: seated?.assistNeighbourhood?.ldu,
+      accepted: seated?.accepted,
+      yPlates: seated?.pose.yPlates,
+      joints: seated?.joints,
+      partners: [...new Set(seated?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
+    }).toEqual({
+      reach: reachLdu,
+      accepted: true,
+      yPlates: HIPS_SEAT_PLATES,
+      joints: HIP_PEGS_OF_A_FIGURE,
+      partners: [legs],
+    });
+  },
+  120_000,
+);
+
 const OVAL_SEAM_LDU = 96 * STUD;
 const BEFORE_OVAL_SEAM: LduRect = {
   minX: -140 * STUD,
