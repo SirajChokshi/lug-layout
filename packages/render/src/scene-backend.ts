@@ -126,13 +126,14 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "flush" | "mismatch";
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
   joined: 0x1fbf4a,
   open: 0xffb000,
   flush: 0x2f7fe0,
   mismatch: 0xe0202a,
+  ramp: 0xa040e0,
 };
 
 export interface EdgeMarker {

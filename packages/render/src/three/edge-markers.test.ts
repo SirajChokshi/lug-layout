@@ -28,6 +28,7 @@ const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
   open: 0xffb000,
   flush: 0x2f7fe0,
   mismatch: 0xe0202a,
+  ramp: 0xa040e0,
 };
 
 const OVERLAY_SLOT_FLOATS = 28;

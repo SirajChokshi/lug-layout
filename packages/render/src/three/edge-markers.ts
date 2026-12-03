@@ -59,6 +59,7 @@ export class EdgeMarkers {
     open: new Color(MARKER_COLORS.open),
     flush: new Color(MARKER_COLORS.flush),
     mismatch: new Color(MARKER_COLORS.mismatch),
+    ramp: new Color(MARKER_COLORS.ramp),
   };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;
