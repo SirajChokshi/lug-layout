@@ -517,6 +517,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastNoFit: NoFit | null = null;
   private laidPieces: ReadonlySet<number> = NO_LAID;
   private laidVersion = -1;
+  private laidPassable = new WeakMap<ReadonlySet<number>, ReadonlySet<number>>();
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
   private snapTargetsEnd: number | null = null;
@@ -751,10 +752,20 @@ export class TrackEditSession implements ITrackEditSession {
     }
     const under = track.laidPieceUnder(aim.latticeX, aim.latticeZ);
     if (under !== null && this.laidPieces.has(under)) return true;
-    const passable = new Set([...snap.replaces, ...this.laidPieces]);
+    const passable = this.laidPassableWith(snap.replaces);
     return (
       track.arrangementBlock(held.arrangement, snap.placement, snap.yPlates, passable) === null
     );
+  }
+
+  private laidPassableWith(replaces: ReadonlySet<number>): ReadonlySet<number> {
+    if (replaces.size === 0) return this.laidPieces;
+    const known = this.laidPassable.get(replaces);
+    if (known) return known;
+    const passable = new Set(this.laidPieces);
+    for (const piece of replaces) passable.add(piece);
+    this.laidPassable.set(replaces, passable);
+    return passable;
   }
 
   private joinableEnd(
@@ -1176,6 +1187,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         this.laidPieces = laid;
         this.laidVersion = track.version;
+        this.laidPassable = new WeakMap();
         return;
       default: {
         const unhandled: never = origin;

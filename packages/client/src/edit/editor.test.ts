@@ -194,7 +194,11 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import {
+  TYPED_ARRAYS,
+  constructedDuring,
+  typedArraysConstructedDuring,
+} from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -14653,6 +14657,38 @@ it("says why a held crossover or passing siding can't drop from the track's own 
   expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
   expect(rampUnder).toBe(true);
   expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
+}, 120_000);
+
+const SWEEP_HALF_LDU = 10 * STUD;
+
+it("constructs no Set or typed array once warm while a double oval just laid on a user's own table stays held and the pointer sweeps inside it, the held ghost moving a stud at every step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  const seen: EditorSnapshot[] = [];
+  const sweep = () => {
+    for (let x = -SWEEP_HALF_LDU; x <= SWEEP_HALF_LDU; x += STUD) {
+      backend.aim(x, STUD);
+      editor.pointerMove(0, 0);
+      seen.push(editor.snapshot());
+    }
+  };
+  sweep();
+  seen.length = 0;
+
+  const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
+  const steps = new Set(seen.map((snapshot) => snapshot.hover?.x));
+  const details = new Set(seen.map((snapshot) => toolHints(snapshot).detail));
+
+  expect({ constructed, steps: steps.size, details: [...details] }).toEqual({
+    constructed: 0,
+    steps: (2 * SWEEP_HALF_LDU) / STUD + 1,
+    details: ["move off it to lay another"],
+  });
 }, 120_000);
 
 const YARD_BASEPLATES_ACROSS = 6;
