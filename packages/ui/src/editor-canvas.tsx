@@ -132,10 +132,15 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
         event.clientY,
       );
       drag = null;
-      canvas.dataset["drag"] = "pinch";
+      canvas.dataset["drag"] = "two-fingers";
       return true;
     };
+    const decideTwoFingers = (): void => {
+      const gesture = twoFingers.decide(camera.snapshot().mode === "plan");
+      if (gesture !== null) canvas.dataset["drag"] = gesture;
+    };
     const liftTwoFingers = (event: PointerEvent): void => {
+      decideTwoFingers();
       ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
       twoFingers.end();
       delete canvas.dataset["drag"];
@@ -187,7 +192,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (twoFingers.holds(event.pointerId)) {
-        twoFingers.move(event);
+        if (twoFingers.move(event)) requestAnimationFrame(decideTwoFingers);
         return;
       }
       if (ignoredTouches.has(event.pointerId)) return;
