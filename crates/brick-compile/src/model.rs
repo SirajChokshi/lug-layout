@@ -224,6 +224,8 @@ struct Section {
     name: String,
     header: Header,
     lines: Vec<Line>,
+    source_lines: Vec<usize>,
+    first_line: usize,
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
 }
@@ -285,30 +287,77 @@ fn file_meta_name(line: &str) -> Option<String> {
     (!name.is_empty()).then(|| ldraw::normalize_reference(&name))
 }
 
-fn split_sections(source: &str) -> (Vec<String>, Vec<String>) {
+struct SplitSections {
+    names: Vec<String>,
+    bodies: Vec<String>,
+    first_lines: Vec<usize>,
+}
+
+fn split_sections(source: &str) -> SplitSections {
     let mut names = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
-    for line in source.lines() {
+    let mut first_lines = Vec::new();
+    for (index, line) in source.lines().enumerate() {
         if let Some(name) = file_meta_name(line) {
             names.push(name);
             bodies.push(String::new());
+            first_lines.push(index + 1);
             continue;
         }
         if bodies.is_empty() {
             names.push(String::new());
             bodies.push(String::new());
+            first_lines.push(index);
         }
         if let Some(body) = bodies.last_mut() {
             body.push_str(line);
             body.push('\n');
         }
     }
-    (names, bodies)
+    SplitSections {
+        names,
+        bodies,
+        first_lines,
+    }
 }
 
 pub fn mpd_sections(source: &str) -> HashMap<String, String> {
-    let (names, bodies) = split_sections(source);
+    let SplitSections { names, bodies, .. } = split_sections(source);
     names.into_iter().zip(bodies).collect()
+}
+
+fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
+    let SplitSections {
+        names,
+        bodies,
+        first_lines,
+    } = split_sections(source);
+    let sections = names
+        .iter()
+        .zip(&bodies)
+        .zip(first_lines)
+        .map(|((name, body), first_line)| {
+            let file = ldraw::parse(body);
+            Section {
+                name: name.clone(),
+                header: file.header,
+                lines: file.lines,
+                source_lines: file.source_lines,
+                first_line,
+                synth: file.synth,
+                lsynth: file.lsynth,
+            }
+        })
+        .collect();
+    (names, sections)
+}
+
+fn section_index(names: &[String]) -> HashMap<&str, usize> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.as_str(), i))
+        .collect()
 }
 
 pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
@@ -316,29 +365,11 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
-    let (names, bodies) = split_sections(source);
+    let (names, sections) = parsed_sections(source);
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
-    let sections: Vec<Section> = names
-        .iter()
-        .zip(&bodies)
-        .map(|(name, body)| {
-            let file = ldraw::parse(body);
-            Section {
-                name: name.clone(),
-                header: file.header,
-                lines: file.lines,
-                synth: file.synth,
-                lsynth: file.lsynth,
-            }
-        })
-        .collect();
-    let index: HashMap<&str, usize> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.as_str(), i))
-        .collect();
+    let index = section_index(&names);
     let mut out = WalkOutput {
         authored: options
             .omr_authoring_identification
@@ -577,6 +608,113 @@ fn walk(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartUse {
+    pub part: String,
+    pub color: u32,
+    pub quantity: usize,
+    pub lines: Vec<usize>,
+    pub inherited: bool,
+}
+
+#[derive(Default)]
+struct PartUses {
+    uses: Vec<PartUse>,
+    index: HashMap<(String, u32), usize>,
+}
+
+impl PartUses {
+    fn add(&mut self, part: &str, color: u32, line: usize, inherited: bool) {
+        let uses = &mut self.uses;
+        let at = *self
+            .index
+            .entry((part.to_string(), color))
+            .or_insert_with(|| {
+                uses.push(PartUse {
+                    part: part.to_string(),
+                    color,
+                    quantity: 0,
+                    lines: Vec::new(),
+                    inherited: false,
+                });
+                uses.len() - 1
+            });
+        let found = &mut uses[at];
+        found.quantity += 1;
+        if inherited {
+            found.inherited = true;
+        } else if !found.lines.contains(&line) {
+            found.lines.push(line);
+        }
+    }
+}
+
+pub fn model_part_uses(source: &str) -> Result<Vec<PartUse>, ModelError> {
+    let (names, sections) = parsed_sections(source);
+    if names.is_empty() {
+        return Err(ModelError::Empty);
+    }
+    let index = section_index(&names);
+    let mut out = PartUses::default();
+    walk_uses(
+        &Walk {
+            sections: &sections,
+            index: &index,
+            names: &names,
+        },
+        0,
+        INHERIT_COLOR,
+        0,
+        &mut out,
+    )?;
+    let mut uses = out.uses;
+    for found in &mut uses {
+        found.lines.sort_unstable();
+    }
+    Ok(uses)
+}
+
+fn walk_uses(
+    model: &Walk,
+    section: usize,
+    color: u32,
+    depth: usize,
+    out: &mut PartUses,
+) -> Result<(), ModelError> {
+    let Some(current) = model.sections.get(section) else {
+        return Ok(());
+    };
+    if depth > MAX_SUBMODEL_DEPTH {
+        return Err(ModelError::SubmodelCycle {
+            name: current.header.name.clone(),
+        });
+    }
+    for (line, &source_line) in current.lines.iter().zip(&current.source_lines) {
+        let Line::Subfile {
+            color: line_color,
+            reference,
+            ..
+        } = line
+        else {
+            continue;
+        };
+        let inherited = *line_color == INHERIT_COLOR;
+        let child_color = if inherited { color } else { *line_color };
+        let file_line = current.first_line + source_line + 1;
+        match model.index.get(reference.as_str()) {
+            Some(&child) if model.sections[child].is_part() => out.add(
+                &official_reference(&model.names[child]),
+                child_color,
+                file_line,
+                inherited,
+            ),
+            Some(&child) => walk_uses(model, child, child_color, depth + 1, out)?,
+            None => out.add(reference, child_color, file_line, inherited),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,6 +772,43 @@ mod tests {
                 ("mycustom2.dat", Some("mycustom2.dat")),
                 ("3001.dat", Some("9999-1 - 3001.dat")),
             ]
+        );
+    }
+
+    #[test]
+    fn part_uses_count_every_placement_and_name_only_the_lines_that_give_their_own_colour() {
+        let source = "0 FILE main.ldr\r
+0 !LDRAW_ORG Model\r
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\r
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\r
+1 1 40 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\r
+1 14 0 0 80 1 0 0 0 1 0 0 0 1 9999-1 - 3003.dat\r
+0 NOFILE\r
+0 FILE wing.ldr\r
+0 !LDRAW_ORG Unofficial_Model\r
+1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat\r
+1 16 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat\r
+0 NOFILE\r
+0 FILE 9999-1 - 3003.dat\r
+0 Recoloured copy\r
+0 !LDRAW_ORG Unofficial_Part\r
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/3003s01.dat\r
+";
+        let found =
+            |part: &str, color: u32, quantity: usize, lines: Vec<usize>, inherited| PartUse {
+                part: part.into(),
+                color,
+                quantity,
+                lines,
+                inherited,
+            };
+        assert_eq!(
+            model_part_uses(source),
+            Ok(vec![
+                found("3001.dat", 4, 3, vec![3, 10], false),
+                found("3001.dat", 1, 2, vec![], true),
+                found("3003.dat", 14, 1, vec![6], false),
+            ])
         );
     }
 
