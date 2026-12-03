@@ -20,6 +20,7 @@ export const CORE_REASON = {
   connectorsPending: "core:connectors-pending",
   emptyFile: "core:empty-file",
   notLdraw: "core:not-ldraw",
+  damagedLines: "core:damaged-lines",
   noParts: "core:no-parts",
   submodelLoop: "core:submodel-loop",
   submodelTooDeep: "core:submodel-too-deep",

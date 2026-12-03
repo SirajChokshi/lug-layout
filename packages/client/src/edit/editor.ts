@@ -366,6 +366,7 @@ import {
   editAction,
   editChanges,
   placementSubject,
+  placementSubjectId,
   type EditSubjectNames,
 } from "../outcomes/edit-outcome.ts";
 import { planEditOutcome, type PlanBox } from "../outcomes/plan-outcome.ts";
@@ -1620,6 +1621,17 @@ function remedy(action: GroupAction, other: string): string {
     : `Select ${other} too to take it along.`;
 }
 
+const NO_BLOCKER_BOXES: ReadonlyArray<WorldBox> = [];
+const NO_TRACK_VERSION = -1;
+
+function sameSubjects(a: ReadonlyArray<Subject>, b: ReadonlyArray<Subject>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.kind !== b[i]?.kind || a[i]?.id !== b[i]?.id) return false;
+  }
+  return true;
+}
+
 function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): string {
   return [refId, colorId, x, z, yPlates, rot].join(" ");
 }
@@ -1952,7 +1964,10 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
   private boxedCause: Reason | null = null;
-  private boxedBlockers: ReadonlyArray<WorldBox> = [];
+  private boxedPlaced = -1;
+  private boxedTrack = -1;
+  private boxedBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
+  private readonly blockerModels = new Map<string, PlacedModel>();
   private state: EditorSnapshot = {
     status: "loading",
     error: null,
@@ -2018,6 +2033,7 @@ export class Editor implements IEditor, IEditedWorld {
     kits: [],
     fileError: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
     catalogError: null,
@@ -2606,7 +2622,8 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      if (announced) this.reportAlreadyImported(file, id);
+      if (announced && this.studsLanding.has(id)) this.rejoinCheckingImport(file, id);
+      else if (announced) this.reportAlreadyImported(file, id);
       return { kind: "added", item: id };
     }
     const importing = {
@@ -2624,6 +2641,25 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
     }
+  }
+
+  private rejoinCheckingImport(file: LibraryImport, item: string): void {
+    this.announcedImports.set(item, file.name);
+    const refId = this.catalog.itemRefId(item);
+    const pending = refId === null ? null : this.catalog.placeables()[refId];
+    const listed = this.state.catalog.find((entry) => entry.id === item);
+    this.update({
+      modelImport: {
+        file: file.name,
+        status: "checking",
+        item,
+        reason: null,
+        report: null,
+        studio: null,
+        ...(listed ? listedAs(listed) : {}),
+        ...(pending ? this.replaceOffer(pending) : {}),
+      },
+    });
   }
 
   private reportAlreadyImported(file: LibraryImport, item: string): void {
@@ -2975,6 +3011,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!replaced) return;
       const id = this.searchIds.get(replaced.id);
       if (id !== undefined) this.searchModels.set(id, replaced);
+      this.blockerModels.delete(placementSubjectId(model.handle));
+      this.blockerModels.set(placementSubjectId(replaced.handle), replaced);
       if (this.selection.swap(model, replaced)) swapped = true;
     });
     const connected = this.connected.get(checked.id);
@@ -5387,11 +5425,29 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private blockerBoxes(cause: Reason | null): ReadonlyArray<WorldBox> {
-    if (cause !== this.boxedCause) {
-      this.boxedCause = cause;
-      this.boxedBlockers = cause === null ? [] : cause.subjects.flatMap((s) => this.boxOf(s) ?? []);
+    if (cause === null) return NO_BLOCKER_BOXES;
+    const placed = this.placed.version;
+    const track = this.trackWorld.drawing()?.version ?? NO_TRACK_VERSION;
+    const known = this.boxedCause;
+    if (
+      known !== null &&
+      this.boxedPlaced === placed &&
+      this.boxedTrack === track &&
+      sameSubjects(known.subjects, cause.subjects)
+    ) {
+      return this.boxedBlockers;
     }
-    return this.boxedBlockers;
+    const boxes: WorldBox[] = [];
+    for (let i = 0; i < cause.subjects.length; i++) {
+      const subject = cause.subjects[i];
+      const box = subject === undefined ? null : this.boxOf(subject);
+      if (box !== null) boxes.push(box);
+    }
+    this.boxedCause = cause;
+    this.boxedPlaced = placed;
+    this.boxedTrack = track;
+    this.boxedBlockers = boxes;
+    return boxes;
   }
 
   private causeText(cause: Reason | null, shown: HoverView | null): string | null {
@@ -5408,9 +5464,7 @@ export class Editor implements IEditor, IEditedWorld {
   private boxOf(subject: Subject): WorldBox | null {
     switch (subject.kind) {
       case PLACEMENT_SUBJECT:
-        return (
-          this.placed.models().find((model) => modelSubject(model).id === subject.id)?.box ?? null
-        );
+        return this.blockerModels.get(subject.id)?.box ?? null;
       case SUBJECT.trackPiece:
         return this.trackWorld.drawing()?.blockerPiece(Number(subject.id))?.box ?? null;
       default:
@@ -5778,9 +5832,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
     }
-    const endsBefore = trackChanged ? this.trackWorld.openEnds().length : 0;
+    const circuitsBefore = trackChanged ? this.trackWorld.closedCircuits() : 0;
     const track = this.applyTrackChange(edit.track);
-    const closedLoop = trackChanged && endsBefore > 0 && this.trackWorld.openEnds().length === 0;
+    const closedLoop = trackChanged && this.trackWorld.closedCircuits() > circuitsBefore;
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     if (worldChanged) this.session.placementsEdited(edit);
@@ -8400,6 +8454,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.add(id, connectors, volumes, boxes, technic, studs, pose, model.placeable.id);
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
+    this.blockerModels.set(placementSubjectId(model.handle), model);
   }
 
   private searchLaidTrack(): void {
@@ -8415,6 +8470,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.searchIds.delete(model.id);
     this.searchModels.delete(id);
+    this.blockerModels.delete(placementSubjectId(model.handle));
   }
 
   private solidsArrived(): void {
@@ -8662,6 +8718,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchedLaidEnds = null;
     this.searchIds.clear();
     this.searchModels.clear();
+    this.blockerModels.clear();
     this.tracks.clearEnds();
     this.world = world;
     this.consists = new ConsistLayout();

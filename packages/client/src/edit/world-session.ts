@@ -156,6 +156,7 @@ export interface WorldSessionView {
   readonly kits: ReadonlyArray<KitIndexEntry>;
   readonly fileError: string | null;
   readonly storageError: string | null;
+  readonly storageWarnings: ReadonlyArray<string>;
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
 }
@@ -506,6 +507,7 @@ export class WorldSession implements IWorldSession {
     kits: [],
     fileError: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
   };
@@ -1024,8 +1026,13 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.saveFailed = false;
     this.lastSaveError = null;
-    this.update({ fileError: null });
+    this.update({ fileError: null, storageWarnings: [] });
     this.syncUnsaved();
+  }
+
+  private warnWhileOpen(warning: string): void {
+    if (this.state.storageWarnings.includes(warning)) return;
+    this.update({ storageWarnings: [...this.state.storageWarnings, warning] });
   }
 
   private async createWorld(name: string): Promise<void> {
@@ -1138,6 +1145,7 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       const fileError = `"${opened}" opened, but the names of its model files couldn't be stored on this device (${errorText(error)})`;
       this.update({ fileError });
+      this.warnWhileOpen(fileError);
       reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
     }
   }
@@ -1577,7 +1585,9 @@ export class WorldSession implements IWorldSession {
         detail: errorText(error),
         remedies: [{ code: REMEDY.exportWorld, subjects: [] }],
       };
-      this.update({ fileError: `${opened}, but ${reasonText(unstored)}` });
+      const fileError = `${opened}, but ${reasonText(unstored)}`;
+      this.update({ fileError });
+      this.warnWhileOpen(fileError);
       reportRefused(this.outcomes, SAVE, unstored, "document");
     }
   }

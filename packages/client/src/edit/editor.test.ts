@@ -118,6 +118,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
+import { PlacedChunks } from "./placed-chunks.ts";
+import { Editor } from "./editor.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
@@ -140,6 +142,7 @@ import type {
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -3773,7 +3776,7 @@ it.each([
   240_000,
 );
 
-it("keeps an opened plan open, and says so, when its carried model files can't be stored afterwards", async () => {
+it("keeps an opened plan open when its carried model files can't be stored afterwards, and keeps saying so through later results until another world opens", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -3789,14 +3792,26 @@ it("keeps an opened plan open, and says so, when its carried model files can't b
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
   const opening = await startImportingEditor((archives) => new FileRefusingRepository(archives));
+  const outcomes = opening.container.get(OUTCOMES);
   const opened = await opening.editor.openPlan(saved.bytes);
+  const told = opening.editor.snapshot().fileError;
+  const openedPoses = posesOf(opening.editor);
+  const openedUndo = opening.editor.snapshot().history.undo;
+  const { fileName } = await opening.editor.exportWorld();
+  const afterExport = {
+    said: saidLast(outcomes)?.headline,
+    warnings: opening.editor.snapshot().storageWarnings,
+  };
+  await opening.editor.newWorld("Elsewhere");
 
   expect(opened).toBe(true);
-  expect(opening.editor.snapshot().fileError).toMatch(
+  expect(told).toMatch(
     /^the plan opened, but its model files couldn't be stored on this device \(QuotaExceededError\)/u,
   );
-  expect(posesOf(opening.editor)).toEqual(posesOf(saving.editor));
-  expect(opening.editor.snapshot().history.undo).toBe("open-plan");
+  expect(openedPoses).toEqual(posesOf(saving.editor));
+  expect(openedUndo).toBe("open-plan");
+  expect(afterExport).toEqual({ said: `Exported "World 1" to ${fileName}`, warnings: [told] });
+  expect(opening.editor.snapshot().storageWarnings).toEqual([]);
 }, 240_000);
 
 it("keeps the trains on the rails in the one undo history and in the saved world: delete, undo and redo a train, and reopen the world", async () => {
@@ -4006,6 +4021,29 @@ it("says what a gesture did or why it didn't: a table moved out from under a mod
       detail: null,
     },
   });
+}, 120_000);
+
+const LONE_STRAIGHT_Z = 4_800;
+
+it("says it closed the loop only for the edit that closes one, never for deleting a lone straight beside a closed oval", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  drawOval(editor, backend);
+  const closing = saidLast(outcomes)?.headline;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-160, LONE_STRAIGHT_Z], [160, LONE_STRAIGHT_Z]);
+  editor.chooseItem(null);
+  const lone = saidLast(outcomes)?.headline;
+  selectAt(editor, backend, 0, LONE_STRAIGHT_Z);
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+
+  expect({ closing, lone, deleted }).toEqual({
+    closing: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    deleted: { status: "applied", headline: "Deleted 1 track piece", detail: null },
+  });
+  expect(editor.dump().trackEnds).toEqual([]);
 }, 120_000);
 
 function drawnPartCentres(
@@ -7765,6 +7803,38 @@ async function importChecking(editor: IEditor): Promise<string> {
   return editor.snapshot().modelImport?.item ?? "";
 }
 
+it("says a file imported again while its studs are still checked is that same import, told once when the check lands and under the name just chosen, never as already in Your models and then added", async () => {
+  const { editor, importer, container } = await checkingImport(
+    new BundleDirectoryFetcher(),
+    PLAIN_MODULE_MODEL,
+  );
+  const outcomes = container.get(OUTCOMES);
+  const terrain = new TextEncoder().encode("0 My terrain module\n");
+  const told = () =>
+    outcomes
+      .recent()
+      .filter((reported) => reported.surface === "document")
+      .map((reported) => spokenText(reported.text));
+  const importLine = () => {
+    const view = editor.snapshot().modelImport;
+    return { status: view?.status, file: view?.file };
+  };
+
+  await editor.importModelFile({ name: "my-terrain.ldr", bytes: terrain });
+  await editor.importModelFile({ name: "my-terrain-copy.ldr", bytes: terrain });
+  const whileChecking = { told: told(), line: importLine() };
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({ whileChecking, landed: { told: told(), line: importLine() } }).toEqual({
+    whileChecking: { told: [], line: { status: "checking", file: "my-terrain-copy.ldr" } },
+    landed: {
+      told: ["my-terrain-copy.ldr added"],
+      line: { status: "placeable", file: "my-terrain-copy.ldr" },
+    },
+  });
+}, 120_000);
+
 const IMPORTED_GLYPH_COLOR = 4;
 
 it("keeps an imported train's bake and train model through its stud check, and adds the plan glyph the import brings", async () => {
@@ -8471,6 +8541,51 @@ function posesOf(editor: IEditor) {
     .map((ref, i) => `${refs[ref]} ${placements.x[i]},${placements.z[i]} y${placements.yPlates[i]}`)
     .toSorted();
 }
+
+const SPREAD_PLATES = 12;
+const SPREAD_LDU = 1280;
+
+it("outlines the one plate a held 3811 would overlap among many placed plates by looking up only that plate, and looks it up once while the same plate blocks each move", async () => {
+  const { editor, backend, frame } = await startEditor([]);
+  const place = placer(editor, backend);
+  for (let i = 0; i < SPREAD_PLATES; i++) {
+    for (let j = 0; j < SPREAD_PLATES; j++) await place(BASEPLATE, i * SPREAD_LDU, j * SPREAD_LDU);
+  }
+  await chosen(editor, BASEPLATE);
+  const hoverAlong = async (z: number) => {
+    const seen: Array<{ detail: string | null; outlined: number | undefined }> = [];
+    for (let x = 100; x <= 200; x += STUD) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      seen.push({
+        detail: toolHints(editor.snapshot()).detail,
+        outlined: backend.verdict?.blockers.length,
+      });
+    }
+    return seen;
+  };
+  const scans = vi.spyOn(PlacedChunks.prototype, "models");
+  const lookups = vi.spyOn(Editor.prototype as unknown as { boxOf(): unknown }, "boxOf");
+  await hoverAlong(SPREAD_LDU / 2);
+  const freeScans = scans.mock.calls.length;
+  scans.mockClear();
+  lookups.mockClear();
+  const blocked = await hoverAlong(0);
+  const blockedScans = scans.mock.calls.length;
+  const blockedLookups = lookups.mock.calls.length;
+  scans.mockRestore();
+  lookups.mockRestore();
+
+  expect(editor.dump().placements.refId).toHaveLength(SPREAD_PLATES * SPREAD_PLATES);
+  expect(blocked).toEqual(
+    Array.from({ length: 6 }, () => ({
+      detail: "Magnetic · 0° · Overlaps another 3811 Baseplate 32 × 32, Green",
+      outlined: 1,
+    })),
+  );
+  expect({ blockedScans, blockedLookups }).toEqual({ blockedScans: freeScans, blockedLookups: 1 });
+}, 240_000);
 
 function overlapRefused(line: string) {
   return {

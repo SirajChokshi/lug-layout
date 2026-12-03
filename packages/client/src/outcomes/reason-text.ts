@@ -247,6 +247,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   },
   [CORE_REASON.emptyFile]: "the file is empty",
   [CORE_REASON.notLdraw]: "it isn't an LDraw file: none of its lines are LDraw",
+  [CORE_REASON.damagedLines]: ({ count }) =>
+    count === 1
+      ? "one of its part lines is damaged, so it draws nothing"
+      : `${count ?? 0} of its part lines are damaged, so it draws nothing`,
   [CORE_REASON.noParts]: "it has only comments, no parts",
   [CORE_REASON.submodelLoop]: ({ subjects }) => loopText(subjects),
   [CORE_REASON.submodelTooDeep]: ({ subjects, count }) =>
