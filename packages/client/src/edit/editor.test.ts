@@ -8226,12 +8226,15 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
-    meets: ["Flush with 3811 32×32 along 122 studs, at a step"],
+    meets: {
+      beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
+      offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
+    },
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
-    meets: [],
+    meets: { beyondReach: [], offACell: [] },
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
@@ -8265,11 +8268,11 @@ it.each([
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
       beyondReach: {
         at: [100, 0],
-        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets].join(" · "),
+        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets.beyondReach].join(" · "),
       },
       offACell: {
         at: [0, 0],
-        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets].join(" · "),
+        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets.offACell].join(" · "),
       },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [

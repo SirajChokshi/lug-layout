@@ -26,7 +26,13 @@ export class PlacedSurroundings implements RoadSurroundings {
 
   constructor(private readonly placed: () => Pick<PlacedChunks, "over">) {}
 
-  besideAt(cellX: number, cellZ: number, topSixteenths: Float64Array): number {
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
     const x = cellX * STUD_LDU + HALF_STUD_LDU;
     const z = cellZ * STUD_LDU + HALF_STUD_LDU;
     const point = this.point;
@@ -40,10 +46,8 @@ export class PlacedSurroundings implements RoadSurroundings {
     for (let m = 0; m < count; m++) {
       const model = this.found[m];
       if (!model || model.placeable.road !== null) continue;
-      this.highest[0] = Number.NEGATIVE_INFINITY;
-      model.raiseToTopOver(x, z, this.highest);
-      const at = this.highest[0] ?? Number.NEGATIVE_INFINITY;
-      if (at <= top) continue;
+      const at = this.topOf(model, x, z);
+      if (at <= top || this.covers(model, fromX, fromZ)) continue;
       top = at;
       beside = model;
     }
@@ -51,5 +55,20 @@ export class PlacedSurroundings implements RoadSurroundings {
     this.met.set(beside.id, beside);
     topSixteenths[0] = topInSixteenths(top);
     return beside.id;
+  }
+
+  private topOf(model: PlacedModel, x: number, z: number): number {
+    this.highest[0] = Number.NEGATIVE_INFINITY;
+    model.raiseToTopOver(x, z, this.highest);
+    return this.highest[0] ?? Number.NEGATIVE_INFINITY;
+  }
+
+  private covers(model: PlacedModel, cellX: number, cellZ: number): boolean {
+    const top = this.topOf(
+      model,
+      cellX * STUD_LDU + HALF_STUD_LDU,
+      cellZ * STUD_LDU + HALF_STUD_LDU,
+    );
+    return top !== Number.NEGATIVE_INFINITY;
   }
 }

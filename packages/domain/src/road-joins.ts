@@ -966,7 +966,9 @@ export class RoadNetwork implements RoadFitSource {
       const top = (stamp.top[cell] ?? 0) + ySixteenths;
       if (cursor.seek(x, z, top, phase)) continue;
       const lowestRoad = (stamp.road[cell] ?? 0) !== 0 && top === ownLowest;
-      const owner = this.grid.highestAt(x, z, phase, this.besideTop);
+      const ownX = (stamp.column[cell] ?? 0) + offsetX;
+      const ownZ = (stamp.row[cell] ?? 0) + offsetZ;
+      const owner = this.grid.highestBeside(x, z, ownX, ownZ, phase, this.besideTop);
       if (owner !== NO_PARTNER) {
         const rise = (this.besideTop[0] ?? 0) - top;
         const studded = (this.besideTop[1] ?? NO_STUD) !== NO_STUD;
@@ -974,7 +976,7 @@ export class RoadNetwork implements RoadFitSource {
         this.meetStep(into, row, rise, lowestRoad && (rise > 0 || !studded));
         continue;
       }
-      const outside = surroundings?.besideAt(x, z, this.besideTop) ?? NOTHING_BESIDE;
+      const outside = surroundings?.besideAt(x, z, ownX, ownZ, this.besideTop) ?? NOTHING_BESIDE;
       if (outside === NOTHING_BESIDE) continue;
       const row = into.rowOf(outside);
       const rise = (this.besideTop[0] ?? 0) - top;

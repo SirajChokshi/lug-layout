@@ -1176,9 +1176,16 @@ class BlockBeside implements RoadSurroundings {
     private readonly topLdu: number,
   ) {}
 
-  besideAt(cellX: number, cellZ: number, topSixteenths: Float64Array): number {
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number {
     const { minX, minZ, maxX, maxZ } = this.cells;
-    if (cellX < minX || cellX > maxX || cellZ < minZ || cellZ > maxZ) return NOTHING_BESIDE;
+    const holds = (x: number, z: number) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+    if (!holds(cellX, cellZ) || holds(fromX, fromZ)) return NOTHING_BESIDE;
     topSixteenths[0] = this.topLdu * SIXTEENTHS;
     return this.id;
   }
@@ -1236,23 +1243,33 @@ describe("what a held road piece meets", () => {
     ]);
   });
 
-  it("asks its surroundings only where no road surface holds the cell beside it", () => {
-    const everywhere = { minX: -64, minZ: -64, maxX: 64, maxZ: 64 };
-    expect(
-      meetingOf([at(3, sixStud, 0, 0)], at(9, sixStud, 0, 640), new BlockBeside(42, everywhere, 0)),
-    ).toEqual([
-      { ...NOTHING_MET, partner: 3, continues: 20, level: 12 },
-      { ...NOTHING_MET, partner: 42, ends: 20, level: 12 + 2 * 32 },
+  it("asks its surroundings only where no road surface holds the cell beside it, and never about what lies under the held piece", () => {
+    const placed = [at(3, sixStud, 0, 0)];
+    const held = at(9, sixStud, 0, 640);
+    const continued = { ...NOTHING_MET, partner: 3, continues: 20, level: 12 };
+    const under = { minX: -64, minZ: -64, maxX: 64, maxZ: 64 };
+    const south = { minX: -64, minZ: 48, maxX: 64, maxZ: 48 };
+    expect(meetingOf(placed, held, new BlockBeside(42, under, 0))).toEqual([continued]);
+    expect(meetingOf(placed, held, new BlockBeside(42, south, 0))).toEqual([
+      continued,
+      { ...NOTHING_MET, partner: 42, ends: 20, level: 12 },
     ]);
+  });
+
+  it("finds nothing beside a tiled roof standing on a road plate, whose cells reach past the roof on every side", () => {
+    const roof = surfaceOf(2, 4, () => [5 * PLATE, NO_STUD, 1]);
+    expect(meetingOf([at(3, sixStud, 0, 0)], at(9, roof, 0, 0))).toEqual([]);
   });
 });
 
+function planCell(square: string): string {
+  return square.split(" ").slice(0, 2).join(" ");
+}
+
 function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlacement) {
   const own = squaresOf(candidate);
-  const ownCells = new Set(
-    [...own.keys()].map((square) => square.split(" ").slice(0, 2).join(" ")),
-  );
-  const held = new Map(network.flatMap((placement) => [...squaresOf(placement)]));
+  const ownCells = new Set([...own.keys()].map(planCell));
+  const placed = network.map((placement) => squaresOf(placement));
   const lowestRoad = Math.min(
     ...[...own]
       .filter(([, facts]) => facts.startsWith("1 "))
@@ -1265,14 +1282,15 @@ function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlace
     const ownRoad = facts.startsWith("1 ") && top === lowestRoad;
     for (const [dx, dz] of DIRECTIONS) {
       const beside = squareBeside(square, dx, dz);
-      const [x, z] = beside.split(" ");
-      if (ownCells.has(`${x} ${z}`) || held.has(beside)) continue;
+      if (ownCells.has(planCell(beside)) || placed.some((other) => other.has(beside))) continue;
       let highest: readonly [number, string] | null = null;
-      for (const [other, otherFacts] of held) {
-        const [ox, oz, otherTop = 0] = other.split(" ");
-        if (ox !== x || oz !== z) continue;
-        if (highest === null || Number(otherTop) > highest[0])
-          highest = [Number(otherTop), otherFacts];
+      for (const other of placed) {
+        if ([...other.keys()].some((held) => planCell(held) === planCell(square))) continue;
+        for (const [held, heldFacts] of other) {
+          if (planCell(held) !== planCell(beside)) continue;
+          const heldTop = Number(held.split(" ")[2]);
+          if (highest === null || heldTop > highest[0]) highest = [heldTop, heldFacts];
+        }
       }
       if (highest === null) continue;
       const rise = highest[0] - top;

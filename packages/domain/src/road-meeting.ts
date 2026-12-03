@@ -3,7 +3,13 @@ export const UNNAMED_PARTNER = -1;
 export const NOTHING_BESIDE = -1;
 
 export interface RoadSurroundings {
-  besideAt(cellX: number, cellZ: number, topSixteenths: Float64Array): number;
+  besideAt(
+    cellX: number,
+    cellZ: number,
+    fromX: number,
+    fromZ: number,
+    topSixteenths: Float64Array,
+  ): number;
 }
 
 export class RoadMeeting {
