@@ -107,6 +107,7 @@ const SIDE_TO = 1;
 const TONE_INK: Readonly<Record<GhostTone, number>> = {
   fits: INK_SRGB,
   mates: INK_SRGB,
+  warns: WARNED_INK_SRGB,
   refused: REFUSED_SRGB,
 };
 

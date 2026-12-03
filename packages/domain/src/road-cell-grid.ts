@@ -414,6 +414,29 @@ export class RoadCellGrid implements BlockSource {
     return false;
   }
 
+  highestAt(cellX: number, cellZ: number, phase: number, topAndStud: Float64Array): number {
+    const block = this.blockAt(cellX >> BLOCK_SHIFT, cellZ >> BLOCK_SHIFT);
+    let owner = NO_OWNER;
+    let highest = Number.NEGATIVE_INFINITY;
+    let stud = 0;
+    if (block) {
+      for (
+        let r = block.first(slotOf(cellX, cellZ));
+        r !== NO_RECORD;
+        r = block.next[r] ?? NO_RECORD
+      ) {
+        const at = block.top[r] ?? 0;
+        if (block.phase[r] !== phase || at <= highest) continue;
+        highest = at;
+        stud = block.stud[r] ?? 0;
+        owner = block.owner[r] ?? NO_OWNER;
+      }
+    }
+    topAndStud[0] = highest;
+    topAndStud[1] = stud;
+    return owner;
+  }
+
   holds(cellX: number, cellZ: number, top: number, owner: number): boolean {
     const block = this.blockAt(cellX >> BLOCK_SHIFT, cellZ >> BLOCK_SHIFT);
     if (!block) return false;

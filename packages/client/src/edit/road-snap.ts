@@ -5,8 +5,10 @@ import {
   RoadNetwork,
   closesRoadEdge,
   type RoadFitSource,
+  type RoadMeeting,
   type RoadPlacement,
   type RoadSurface,
+  type RoadSurroundings,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, planeHypot, rot90Cos, rot90Sin } from "@brr/math";
 import { quarterTurned, type TurnDirection } from "./turn.ts";
@@ -287,6 +289,14 @@ export class NearbyRoadNetwork implements RoadFitSource {
 
   cleanContact(candidate: RoadPlacement, into: RoadFit): RoadFit | null {
     return this.serving(candidate).cleanContact(candidate, into);
+  }
+
+  describe(
+    candidate: RoadPlacement,
+    surroundings: RoadSurroundings | null,
+    into: RoadMeeting,
+  ): RoadMeeting {
+    return this.serving(candidate).describe(candidate, surroundings, into);
   }
 
   private serving(candidate: RoadPlacement): RoadNetwork {
