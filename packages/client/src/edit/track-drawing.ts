@@ -3136,11 +3136,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.buildSnap(arrangement, connector, end, 0, 0, 0, null);
   }
 
-  nearestEnds(xLdu: number, zLdu: number, into: Int32Array, distances: Float64Array): number {
+  endMayJoin(end: number): boolean {
+    return this.endJoinable[end] === true;
+  }
+
+  nearestJoinableEnds(
+    xLdu: number,
+    zLdu: number,
+    into: Int32Array,
+    distances: Float64Array,
+  ): number {
     const studs = this.endStuds();
     const most = Math.min(into.length, distances.length);
     let count = 0;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
+      if (!this.endJoinable[slot >> 1]) continue;
       const distance = planeHypot(
         xLdu - (studs[slot] ?? 0) * STUD_LDU,
         zLdu - (studs[slot + 1] ?? 0) * STUD_LDU,

@@ -3779,7 +3779,7 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
   }).toEqual({ pieces: 3, unjoined: [2, 3], endRowsAtUnjoinedPoints: 0, endRows: 1 });
 });
 
-it("lays a piece toward ends that crowd one point without joining any of them, as the track network judges that point, and joins the one end that's alone there", async () => {
+it("lays a piece toward ends that crowd one point without joining any of them, as the track network judges that point, and joins, offers a held piece and extends from only the one end that's alone there", async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
@@ -3800,16 +3800,47 @@ it("lays a piece toward ends that crowd one point without joining any of them, a
         pose.position.every((coefficient, k) => coefficient === gap.position[k]),
       );
     const far = toward.openEnds()[beyond];
+    const nearest = new Int32Array(toward.endCount);
+    const offered = far
+      ? nearest.subarray(
+          0,
+          toward.nearestJoinableEnds(
+            far.xLdu,
+            far.zLdu,
+            nearest,
+            new Float64Array(toward.endCount),
+          ),
+        )
+      : nearest.subarray(0, 0);
+    toward.extension.continueFrom(toward.endPoses()[beyond] ?? null);
+    toward.extension.focusOn(null);
+    const extension = toward.extension.chosen();
     return {
       joined: toward.joinedEnd(from, toward.kit.straight) !== null,
       fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
       closes: beyond >= 0 && toward.closure(from, beyond).kind === "exact",
       picked: far ? toward.endNear(far.xLdu, far.zLdu, null) !== null : false,
+      offered: offered.includes(beyond),
+      extendsFrom: extension !== null && extension.choice.blocked === null,
     };
   };
 
   expect({ alone: across(1), crowded: across(2) }).toEqual({
-    alone: { joined: true, fits: true, closes: true, picked: true },
-    crowded: { joined: false, fits: false, closes: false, picked: false },
+    alone: {
+      joined: true,
+      fits: true,
+      closes: true,
+      picked: true,
+      offered: true,
+      extendsFrom: true,
+    },
+    crowded: {
+      joined: false,
+      fits: false,
+      closes: false,
+      picked: false,
+      offered: false,
+      extendsFrom: false,
+    },
   });
 });

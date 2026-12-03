@@ -13777,6 +13777,52 @@ it("marks every open end, a user's own track file's among them, while a straight
   });
 }, 120_000);
 
+it("offers a held straight no end of a user's file that repeats one 9V straight where its ends crowd a laid run's end, and extends nothing from them, as the track network joins none of those ends", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-repeated-straight.ldr",
+    userRoadFile("my-repeated-straight.ldr", [
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  trackDrawer(editor, backend)([3 * ONE_STRAIGHT_LDU, 0], [ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(file, ONE_STRAIGHT_LDU / 2, 0);
+  const crowded: ReadonlyArray<PlanPoint> = [
+    [ONE_STRAIGHT_LDU, 0],
+    [0, 0],
+  ];
+  const endsAt = ([x, z]: PlanPoint) =>
+    editor.dump().trackEnds.filter(({ xLdu, zLdu }) => xLdu === x && zLdu === z).length;
+  const laid = editor.dump().laidTrack.length;
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  const offered = crowded.map(([x, z]) => {
+    backend.aim(x + STUD, z + 2 * STUD);
+    editor.pointerMove(0, 0);
+    return backend.trackEnds
+      .filter(({ kind }) => kind === "joinable")
+      .map(({ xLdu, zLdu }) => [xLdu, zLdu]);
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  const extended = crowded.map(([x, z]) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const offer = editor.snapshot().track?.extend ?? null;
+    editor.extendTrack("straight", 0);
+    return { offer, laid: editor.dump().laidTrack.length - laid };
+  });
+
+  expect(crowded.map(endsAt)).toEqual([3, 2]);
+  expect(offered).toEqual([[[3 * ONE_STRAIGHT_LDU, 0]], [[3 * ONE_STRAIGHT_LDU, 0]]]);
+  expect(extended).toEqual([
+    { offer: null, laid: 0 },
+    { offer: null, laid: 0 },
+  ]);
+}, 120_000);
+
 const TABLE_BASEPLATES_ACROSS = 9;
 const TABLE_BASEPLATES_DEEP = 6;
 const TABLE_BASEPLATE_PITCH_LDU = 640;
