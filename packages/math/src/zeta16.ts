@@ -100,6 +100,40 @@ export function zeta16ToStuds(value: Zeta16): PlaneStuds {
   };
 }
 
+export const ZETA16_EXACT_NUMBER_BOUND = 2 ** 52;
+const EXACT_NUMBER_BOUND = BigInt(ZETA16_EXACT_NUMBER_BOUND);
+
+export function writeZeta16Numbers(value: Zeta16, out: Float64Array, at: number): void {
+  for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
+    const coefficient = coefficientAt(value, power);
+    if (coefficient > EXACT_NUMBER_BOUND || coefficient < -EXACT_NUMBER_BOUND) {
+      throw new RangeError(`ℤ[ζ₁₆] coefficient ${coefficient} is past the exact number bound`);
+    }
+    out[at + power] = Number(coefficient);
+  }
+}
+
+export function writeZeta16NumberStuds(
+  coefficients: ArrayLike<number>,
+  at: number,
+  realShift: number,
+  imaginaryShift: number,
+  out: Float64Array,
+): void {
+  const c0 = (coefficients[at] ?? 0) + realShift;
+  const c1 = coefficients[at + 1] ?? 0;
+  const c2 = coefficients[at + 2] ?? 0;
+  const c3 = coefficients[at + 3] ?? 0;
+  const c4 = (coefficients[at + 4] ?? 0) + imaginaryShift;
+  const c5 = coefficients[at + 5] ?? 0;
+  const c6 = coefficients[at + 6] ?? 0;
+  const c7 = coefficients[at + 7] ?? 0;
+  out[0] =
+    c0 + (c1 - c7) * COS_EIGHTH_TURN + (c2 - c6) * Math.SQRT1_2 + (c3 - c5) * SIN_EIGHTH_TURN;
+  out[1] =
+    c4 + (c3 + c5) * COS_EIGHTH_TURN + (c2 + c6) * Math.SQRT1_2 + (c1 + c7) * SIN_EIGHTH_TURN;
+}
+
 const ZETA16_ONE: Zeta16 = [1n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
 
 const HEADING_DIRECTIONS: ReadonlyArray<PlaneStuds> = Array.from(
