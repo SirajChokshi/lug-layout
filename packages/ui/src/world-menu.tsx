@@ -188,7 +188,7 @@ export function WorldMenu({ editor, snapshot, starters, outcomes }: WorldMenuPro
   const importInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
-  const { world, worlds, storageError, readOnly } = snapshot;
+  const { world, worlds, storageError, storageWarnings, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
@@ -198,7 +198,8 @@ export function WorldMenu({ editor, snapshot, starters, outcomes }: WorldMenuPro
   const importCurrent =
     modelImport !== null &&
     (importOutcome === undefined || importOutcome.serial === latest?.serial);
-  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
+  const needsAttention =
+    storageError !== null || storageWarnings.length > 0 || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
@@ -286,6 +287,11 @@ export function WorldMenu({ editor, snapshot, starters, outcomes }: WorldMenuPro
           Storage unavailable
         </p>
       )}
+      {storageWarnings.map((warning) => (
+        <p key={warning} className="error" data-storage="unstored">
+          {warning}
+        </p>
+      ))}
       {readOnly && (
         <p className="world-warning" data-read-only="1">
           Read-only: open in another tab
