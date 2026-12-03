@@ -36,7 +36,7 @@ import {
   Sphere,
   type TextureNode,
 } from "three/webgpu";
-import { texture } from "three/tsl";
+import { texture, uniform } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -121,8 +121,14 @@ import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts"
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { HATCHED, SOLID } from "./hatch.ts";
 import { PlanSelection } from "./plan-selection.ts";
-import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import {
+  CUE_FITS_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+} from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
   MESH_KIND_BODY,
@@ -206,11 +212,23 @@ const TIER_BY_NAME: Readonly<Record<ChunkTier, number>> = {
 };
 const GHOST_OPACITY = 0.55;
 const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
-  fits: { color: 0xd0ffda, emissive: 0x188a36 },
-  mates: { color: 0xb8ffc6, emissive: 0x26b84e },
-  refused: { color: 0xff7070, emissive: 0xb8141e },
+  fits: UNTINTED,
+  mates: UNTINTED,
+  refused: { color: UNTINTED.color, emissive: CUE_REFUSED_SRGB },
 };
-const GHOST_HIT_COLOR = 0xffc400;
+const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, number>> = {
+  fits: CUE_FITS_SRGB,
+  mates: CUE_FITS_SRGB,
+  refused: CUE_REFUSED_SRGB,
+};
+const GHOST_FOOTPRINT_STROKE: StrokeStyle = {
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  coreSrgb: CUE_FITS_SRGB,
+  haloPx: 5,
+  corePx: 2.5,
+};
+const GHOST_FOOTPRINT_LIFT_LDU = 1;
+const GHOST_HIT_COLOR = CUE_REFUSED_SRGB;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
 const SELECTION_STROKE: StrokeStyle = {
@@ -732,7 +750,20 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private thumbnailStage: Promise<ThumbnailStage> | undefined;
-  private ghostMaterials = new PlasticMaterials(false, GHOST_OPACITY, this.studLookups);
+  private readonly ghostHatch = uniform(SOLID);
+  private ghostMaterials = new PlasticMaterials(
+    false,
+    GHOST_OPACITY,
+    this.studLookups,
+    this.ghostHatch,
+  );
+  private readonly ghostStrokes = new BoxStrokes(
+    GHOST_FOOTPRINT_STROKE,
+    GHOST_OUTLINE_RENDER_ORDER,
+    "footprint",
+  );
+  private ghostFootprint: Group | null = null;
+  private ghostTone: GhostTone | null = null;
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -864,6 +895,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
     this.selectionStrokes.setPixelRatio(config.pixelRatio);
+    this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
     renderer.setOpaqueSort(opaqueSort);
@@ -876,6 +908,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
+      this.ghostHatch,
     );
     this.ghostMaterials.tint = ghostTint;
     this.scene.background = new Color(SKY_COLOR);
@@ -1411,6 +1444,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       this.ghostGroup.clear();
       disposeInstancedChildren(this.ghost);
       this.ghost = undefined;
+      this.ghostFootprint = null;
     }
     const held = this.ghostNeeds;
     const samePage = page !== null && page === this.ghostPage;
@@ -1482,9 +1516,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.changed = true;
-    const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
+    const tone = verdict?.tone ?? null;
+    const tint = tone ? GHOST_TINTS[tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
-    this.plan.setHeldTone(verdict?.tone ?? null);
+    this.ghostHatch.value = tone === "refused" ? HATCHED : SOLID;
+    this.ghostTone = tone;
+    if (tone) this.ghostStrokes.setCoreColor(GHOST_VERDICT_INKS[tone]);
+    this.showGhostFootprint();
+    this.plan.setHeldTone(tone);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
     const box = verdict?.hit ?? null;
@@ -1518,6 +1557,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     outline.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     outline.updateMatrix();
     ghost.add(outline);
+    const footprint = this.ghostStrokes.box();
+    footprint.scale.set(x1 - x0, 1, z1 - z0);
+    footprint.position.set((x0 + x1) / 2, y0 + GHOST_FOOTPRINT_LIFT_LDU, (z0 + z1) / 2);
+    footprint.updateMatrix();
+    ghost.add(footprint);
+    this.ghostFootprint = footprint;
+    this.showGhostFootprint();
+  }
+
+  private showGhostFootprint(): void {
+    const footprint = this.ghostFootprint;
+    if (footprint) footprint.visible = this.ghostTone !== null && this.ghostBodyShown;
   }
 
   private showGhostHit(): void {
@@ -1531,8 +1582,11 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const { children } = ghost;
     for (let c = 0; c < children.length; c++) {
       const child = children[c];
-      if (child && child !== this.ghostOutline) child.visible = shown;
+      if (child && child !== this.ghostOutline && child !== this.ghostFootprint) {
+        child.visible = shown;
+      }
     }
+    this.showGhostFootprint();
   }
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {

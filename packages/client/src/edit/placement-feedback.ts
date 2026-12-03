@@ -429,6 +429,29 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
   return feedback;
 }
 
+export interface PlacementVerdict {
+  readonly word: string;
+  readonly accepted: boolean;
+}
+
+export function placementVerdict(tone: PlacementTone): PlacementVerdict | null {
+  switch (tone) {
+    case "fits":
+      return { word: "Fits", accepted: true };
+    case "mates":
+      return { word: "Joins", accepted: true };
+    case "refused":
+      return { word: "Refused", accepted: false };
+    case "pending":
+    case "waiting":
+      return null;
+    default: {
+      const unhandled: never = tone;
+      throw new Error(`unhandled placement tone ${String(unhandled)}`);
+    }
+  }
+}
+
 export function queuedText({ x, z }: QueuedPlacementView): string {
   return `Queued at ${studsText(x)}, ${studsText(z)}`;
 }

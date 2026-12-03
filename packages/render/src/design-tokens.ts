@@ -9,3 +9,5 @@ export const CUE_END_JOINABLE_SRGB = ACCENT_SRGB;
 export const CUE_SELECTION_SRGB = ACCENT_SRGB;
 export const CUE_SELECTION_HALO_SRGB = 0xffffff;
 export const CUE_INK_SRGB = 0x1e1e1e;
+export const CUE_FITS_SRGB = 0x2e7d32;
+export const CUE_REFUSED_SRGB = 0xc42b2b;

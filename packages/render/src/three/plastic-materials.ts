@@ -19,6 +19,7 @@ import {
   ivec2,
   mat4,
   materialColor,
+  materialOpacity,
   mrt,
   normalLocal,
   positionLocal,
@@ -28,6 +29,7 @@ import {
   varying,
   vec4,
 } from "three/tsl";
+import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
 
@@ -188,6 +190,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly hatch: Node<"float"> | null = null,
   ) {}
 
   get tint(): MaterialTint {
@@ -240,6 +243,7 @@ export class PlasticMaterials {
     let material = cache.get(alpha);
     if (!material) {
       material = create();
+      if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
       this.applyTint(material);
       cache.set(alpha, material);
     }
