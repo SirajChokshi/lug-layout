@@ -10,6 +10,7 @@ import type {
   ImportJob,
   ImportResult,
   LayoutPart,
+  LibraryFilesSource,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -112,12 +113,19 @@ export class WorkerModelImporter implements IModelImporter {
     return this.workers.studioSource({
       compilerUrl: this.compilerUrl(context),
       ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
   }
 
   async warmCompiler(lod: BundleLod = "standard"): Promise<void> {
     this.workers.warmCompiler(this.compilerUrl(await this.loader.importContext(lod)));
+  }
+
+  private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
+    return context.libraryFiles === null
+      ? {}
+      : { libraryFiles: { url: this.bundleBase().href, pin: context.libraryFiles } };
   }
 
   private compilerUrl(context: ImportContext): string {
@@ -176,6 +184,7 @@ export class WorkerModelImporter implements IModelImporter {
         ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
           ? {}
           : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
+        ...this.libraryFiles(context),
         input,
       },
       transfer,
