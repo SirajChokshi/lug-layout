@@ -13,6 +13,7 @@ const TWIST_RADIANS = Math.PI / 6;
 const TILT_PX = 100;
 const ANCHORED_PINCH_PX = { still: -100, from: 20, to: 200 };
 const DIAGONAL_PINCH_PX = { half: 40, out: 40, drift: 30 };
+const LAST_MOVE_SPREAD_PX = 12;
 
 const USER_CABIN = [
   `0 ${CABIN_FILE}, a user's own signal cabin of official parts on a 6 x 8 plate`,
@@ -77,6 +78,11 @@ class Fingers {
 
   async lift(): Promise<void> {
     await this.send("touchEnd", []);
+    await nextFrames(this.page);
+  }
+
+  async moveAndLift(at: ReadonlyArray<Point>): Promise<void> {
+    await Promise.all([this.send("touchMove", at), this.send("touchEnd", [])]);
     await nextFrames(this.page);
   }
 
@@ -349,6 +355,23 @@ test.describe("on a touchscreen", () => {
     });
     expect(after.pitch).toBeCloseTo(before.pitch, 9);
     expect(after.yaw).toBeCloseTo(before.yaw, 9);
+  });
+
+  test("two fingers that spread past the threshold on their last move before lifting still zoom the view by that spread", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const before = await cameraView(editor);
+
+    await fingers.press(apart(centre, PINCH_SPREAD_PX));
+    await fingers.moveAndLift(apart(centre, PINCH_SPREAD_PX + LAST_MOVE_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect(before.distance / after.distance).toBeCloseTo(
+      (PINCH_SPREAD_PX + LAST_MOVE_SPREAD_PX) / PINCH_SPREAD_PX,
+      6,
+    );
   });
 
   test("an iOS pinch zooms the view once: the gesture events WebKit fires alongside a two-finger touch pinch add no zoom of their own", async ({

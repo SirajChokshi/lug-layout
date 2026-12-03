@@ -140,6 +140,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       if (gesture !== null) canvas.dataset["drag"] = gesture;
     };
     const liftTwoFingers = (event: PointerEvent): void => {
+      decideTwoFingers();
       ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
       twoFingers.end();
       delete canvas.dataset["drag"];
