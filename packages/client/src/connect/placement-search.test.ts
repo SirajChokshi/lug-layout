@@ -405,6 +405,7 @@ function choose(
 }
 
 const EVERY_SLICE_OVERDUE = 0;
+const SLICES_TO_SETTLE = 100_000;
 
 function chooseInSlices(
   f: Fixture,
@@ -427,6 +428,9 @@ function chooseInSlices(
   let slices = 1;
   if (ticket !== SETTLED_AT_ONCE) {
     while (f.search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
+      if (slices >= SLICES_TO_SETTLE) {
+        throw new Error(`the sliced search is still running after ${SLICES_TO_SETTLE} slices`);
+      }
       betweenSlices();
       slices++;
     }
@@ -437,6 +441,35 @@ function chooseInSlices(
 interface SlicedChoice {
   readonly choice: PlacementChoice;
   readonly slices: number;
+}
+
+function pausedWalkScene(f: Fixture) {
+  const plate = world(f);
+  place(f, PLATE, plate, { x: 2 * STUD_LDU, z: 2 * STUD_LDU, yPlates: 0, rot: 0 });
+  const far = 40 * STUD_LDU;
+  const wall = 35;
+  const wallBores = Array.from({ length: 80 }, (_, n): Spec => [
+    f.boreEnd,
+    GENDER_FEMALE,
+    LINE_X + (n % 4) * STUD_LDU,
+    LINE_Y + Math.floor(n / 16) * BRICK_LDU,
+    (Math.floor(n / 4) % 4) * STUD_LDU,
+    AXIS_NEG_Z,
+  ]);
+  place(
+    f,
+    wall,
+    {
+      connectors: f.connectors([table(wallBores)]),
+      volumes: columns(5, 4, 0, 5 * BRICK_LDU),
+      parts: partsOf([[0, 0, 0, 5 * STUD_LDU, 5 * BRICK_LDU, 4 * STUD_LDU]]),
+    },
+    { x: far - 6 * STUD_LDU, z: 0, yPlates: 0, rot: 0 },
+  );
+  place(f, BORED, boredBlock(f), { x: far, z: 0, yPlates: 0, rot: 0 });
+  const pin = pinnedBlock(f, STUD_LDU);
+  const windows = [0, 1, 2].map((i) => window(far + i * STUD_LDU, STUD_LDU, 2, 1, 1));
+  return { pin, windows, wall };
 }
 
 function stranded(placement: number) {
@@ -746,31 +779,7 @@ describe("PlacementSearch", () => {
 
   it("answers a placed model's overlap, mates and table footing while a sliced search is paused, and the search still settles on the choice it makes whole", () => {
     const f = fixture();
-    const plate = world(f);
-    place(f, PLATE, plate, { x: 2 * STUD_LDU, z: 2 * STUD_LDU, yPlates: 0, rot: 0 });
-    const far = 40 * STUD_LDU;
-    const wall = 35;
-    const wallBores = Array.from({ length: 80 }, (_, n): Spec => [
-      f.boreEnd,
-      GENDER_FEMALE,
-      LINE_X + (n % 4) * STUD_LDU,
-      LINE_Y + Math.floor(n / 16) * BRICK_LDU,
-      (Math.floor(n / 4) % 4) * STUD_LDU,
-      AXIS_NEG_Z,
-    ]);
-    place(
-      f,
-      wall,
-      {
-        connectors: f.connectors([table(wallBores)]),
-        volumes: columns(5, 4, 0, 5 * BRICK_LDU),
-        parts: partsOf([[0, 0, 0, 5 * STUD_LDU, 5 * BRICK_LDU, 4 * STUD_LDU]]),
-      },
-      { x: far - 6 * STUD_LDU, z: 0, yPlates: 0, rot: 0 },
-    );
-    place(f, BORED, boredBlock(f), { x: far, z: 0, yPlates: 0, rot: 0 });
-    const pin = pinnedBlock(f, STUD_LDU);
-    const windows = [0, 1, 2].map((i) => window(far + i * STUD_LDU, STUD_LDU, 2, 1, 1));
+    const { pin, windows, wall } = pausedWalkScene(f);
     const whole = windows.map((at) => fullVerdict(choose(f, pin, at)));
     const measure = () =>
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
@@ -787,6 +796,52 @@ describe("PlacementSearch", () => {
     expect(new Set(paused.map((answers) => JSON.stringify(answers)))).toEqual(
       new Set([JSON.stringify(idle)]),
     );
+  });
+
+  it.each<readonly [string, (f: Fixture, wall: number) => unknown]>([
+    [
+      "placements are withdrawn and restored",
+      (f, wall) => f.search.withdrawn(new Set([wall, BORED]), () => f.search.holdingMates(PLATE)),
+    ],
+    [
+      "a placed model's connections are weighed as if moved",
+      (f) => f.search.keepsConnectionsMoved(BORED, STUD_LDU, 0),
+    ],
+  ])(
+    "settles a sliced search on the choice it makes whole when %s between its slices",
+    (_, betweenSlices) => {
+      const f = fixture();
+      const { pin, windows, wall } = pausedWalkScene(f);
+      const whole = windows.map((at) => fullVerdict(choose(f, pin, at)));
+      const sliced = windows.map((at) => chooseInSlices(f, pin, at, () => betweenSlices(f, wall)));
+
+      expect(sliced.map(({ choice }) => fullVerdict(choice))).toEqual(whole);
+      expect(Math.max(...sliced.map(({ slices }) => slices))).toBeGreaterThan(1);
+    },
+  );
+
+  it("keeps slicing a walk restarted once by a withdrawal between slices, so it takes more slices than uninterrupted and never fewer", () => {
+    const f = fixture();
+    const { pin, windows, wall } = pausedWalkScene(f);
+    const whole = windows.map((at) => fullVerdict(choose(f, pin, at)));
+    const uninterrupted = windows.map((at) => chooseInSlices(f, pin, at).slices);
+    const restartedOnce = windows.map((at) => {
+      let betweenSlices = 0;
+      return chooseInSlices(f, pin, at, () => {
+        betweenSlices++;
+        if (betweenSlices === 1) {
+          f.search.withdrawn(new Set([wall, BORED]), () => f.search.holdingMates(PLATE));
+        }
+      });
+    });
+
+    const extraSlices = restartedOnce.map(
+      ({ slices }, index) => slices - (uninterrupted[index] ?? 0),
+    );
+
+    expect(restartedOnce.map(({ choice }) => fullVerdict(choice))).toEqual(whole);
+    expect(extraSlices.filter((extra) => extra < 0)).toEqual([]);
+    expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
   });
 
   it("gives exactly precise's verdict wherever assist ends at the cursor pose: nothing mated in reach, or the cursor pose itself mated and free", () => {
@@ -3440,7 +3495,7 @@ class NamingOracle {
     const zones = new MateZones();
     if (solver.votes(piece.connectors, pose) > 0) {
       const report = new MateReport();
-      solver.partneredMates(piece.connectors, pose, report);
+      solver.partMates(piece.connectors, pose, report);
       const placed = new Map<number, PlacedParts>(
         this.history.linked.map((name) => {
           const entry = this.history.entry(name);

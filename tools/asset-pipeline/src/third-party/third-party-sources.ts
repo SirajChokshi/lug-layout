@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ThirdPartySourceId } from "@brr/schema/bundle";
 import * as v from "valibot";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
+import { byCodePoints } from "../code-point-order.ts";
 import { restoreFiles, type RestoreResult } from "../fetch-ldraw.ts";
 import { LdrawLibrary } from "../ldraw/library.ts";
 import type { MeasuredCurveSource } from "../track/track-catalog.ts";
@@ -132,7 +133,7 @@ export async function pinThirdPartyFiles(
     files[path] = sha256(bytes);
     pending.push(...referencedFiles(new TextDecoder().decode(bytes)));
   }
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
 export async function restoreThirdParty(
