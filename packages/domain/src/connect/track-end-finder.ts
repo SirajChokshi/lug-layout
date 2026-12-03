@@ -26,7 +26,6 @@ import { WORLD_TRACK_RUN, type ModelConnectors } from "./model-connectors.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const AT_THE_END: ReadonlyArray<NetworkPieceEnd> = [{ pose: POSE16_IDENTITY, risePlates: 0 }];
-const PLACED_INTS = 5;
 const FIRST_RUN_FRAME = 0x40000000;
 
 function pieceEnds(model: ModelConnectors, k: number): ReadonlyArray<NetworkPieceEnd> {
@@ -44,17 +43,36 @@ function pieceEnds(model: ModelConnectors, k: number): ReadonlyArray<NetworkPiec
 
 type MemberRecord = { -readonly [K in keyof NetworkMember]: NetworkMember[K] };
 
-interface PlacedPieces {
+interface MemberTemplate {
+  readonly piece: number;
+  readonly instance: number;
+  readonly run: number;
+  readonly yPlates: number;
+  readonly placement: Pose16;
+  readonly ends: ReadonlyArray<NetworkPieceEnd>;
+}
+
+interface Placement {
   readonly model: ModelConnectors;
   readonly firstRun: number;
   readonly members: ReadonlyArray<MemberRecord>;
+  owner: number;
   x: number;
   z: number;
+  yPlates: number;
   rot: number;
   frame: Pose16;
+  previousLive: Placement | null;
+  nextLive: Placement | null;
+  previousOfModel: Placement | null;
+  nextOfModel: Placement | null;
+  nextSpare: Placement | null;
 }
 
-const NO_PIECE_ENDS: ReadonlyArray<NetworkPieceEnd> = [];
+interface ModelPlacements {
+  placed: Placement | null;
+  spare: Placement | null;
+}
 
 function onNetworkLattice(pose: LatticePose): boolean {
   return pose.x % STUD_LDU === 0 && pose.z % STUD_LDU === 0;
@@ -76,6 +94,32 @@ function instanceOf(model: ModelConnectors, e: number): number {
   return (model.trackInstance[e] ?? -1) >>> 0;
 }
 
+function memberTemplates(model: ModelConnectors): ReadonlyArray<MemberTemplate> {
+  const pieces = model.trackPieces;
+  if (pieces.count > 0) {
+    return Array.from({ length: pieces.count }, (_, k) => ({
+      piece: k,
+      instance: (pieces.instance[k] ?? -1) >>> 0,
+      run: pieces.run[k] ?? WORLD_TRACK_RUN,
+      yPlates: pieces.yPlates[k] ?? 0,
+      placement: POSE16_IDENTITY,
+      ends: pieceEnds(model, k),
+    }));
+  }
+  return Array.from({ length: model.trackEndCount }, (_, e) => ({
+    piece: e,
+    instance: instanceOf(model, e),
+    run: WORLD_TRACK_RUN,
+    yPlates: model.trackYPlates[e] ?? 0,
+    placement: endPose(model, e),
+    ends: AT_THE_END,
+  }));
+}
+
+function runsOf(model: ModelConnectors): number {
+  return model.trackPieces.count > 0 ? model.trackPieces.runCount : 0;
+}
+
 function heldEndsOf(model: ModelConnectors): ReadonlyArray<NetworkHeldEnd> {
   const ends: NetworkHeldEnd[] = [];
   for (let e = 0; e < model.trackEndCount; e++) {
@@ -91,45 +135,32 @@ function heldEndsOf(model: ModelConnectors): ReadonlyArray<NetworkHeldEnd> {
 export class TrackEndFinder implements PartnerNamingFinder {
   readonly namesPartners = true;
   readonly proposesEveryPose = false;
-  private readonly owners = new Set<number>();
-  private readonly placedAt = new Map<ModelConnectors, number[]>();
   private readonly heldEnds = new WeakMap<ModelConnectors, ReadonlyArray<NetworkHeldEnd>>();
   private readonly mated = new NetworkMates();
   private held: ModelConnectors | null = null;
   private heldBy: TrackNetworkIndex | null = null;
   private nextRunFrame = FIRST_RUN_FRAME;
-  private readonly piecesEnds = new WeakMap<
-    ModelConnectors,
-    ReadonlyArray<ReadonlyArray<NetworkPieceEnd>>
-  >();
-  private readonly placedPieces = new Map<number, PlacedPieces>();
+  private readonly templates = new WeakMap<ModelConnectors, ReadonlyArray<MemberTemplate>>();
+  private firstLive: Placement | null = null;
+  private byModel = new WeakMap<ModelConnectors, ModelPlacements>();
 
   constructor(private readonly network: TrackNetworkIndex) {}
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
     if (!onNetworkLattice(pose) || membersOf(model) === 0) return;
-    if (model.trackPieces.count > 0) this.insertPieces(model, pose, owner);
-    else {
-      const frame = latticeNetworkFrame(pose);
-      if (!frame) return;
-      for (let e = 0; e < model.trackEndCount; e++) {
-        this.network.insert({
-          owner,
-          piece: e,
-          instance: instanceOf(model, e),
-          frame: WORLD_NETWORK_FRAME,
-          yPlates: pose.yPlates + (model.trackYPlates[e] ?? 0),
-          ownerFrame: frame,
-          placement: endPose(model, e),
-          ends: AT_THE_END,
-        });
-      }
+    const placement = this.placementAt(model, pose, owner);
+    const templates = this.templatesOf(model);
+    for (let k = 0; k < placement.members.length; k++) {
+      const member = placement.members[k];
+      const template = templates[k];
+      if (!member || !template) continue;
+      member.owner = owner;
+      member.yPlates = pose.yPlates + template.yPlates;
+      member.ownerFrame = template.run === WORLD_TRACK_RUN ? placement.frame : POSE16_IDENTITY;
+      this.network.insert(member);
     }
-    this.owners.add(owner);
-    const placed = this.placedAt.get(model);
-    if (placed) placed.push(owner, pose.x, pose.z, pose.yPlates, pose.rot);
-    else this.placedAt.set(model, [owner, pose.x, pose.z, pose.yPlates, pose.rot]);
+    this.enlist(placement);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
@@ -138,18 +169,20 @@ export class TrackEndFinder implements PartnerNamingFinder {
     if (this.network.removeOwner(owner) !== membersOf(model)) {
       throw new RangeError(`placement ${owner} has no placed track ends to remove`);
     }
-    this.owners.delete(owner);
-    const placed = this.placedAt.get(model) ?? [];
-    for (let k = 0; k < placed.length; k += PLACED_INTS) {
-      if (placed[k] === owner) placed.splice(k, PLACED_INTS);
-    }
-    if (placed.length === 0) this.placedAt.delete(model);
+    const mine = this.byModel.get(model);
+    const placement = mine ? this.placedBy(mine, owner) : null;
+    if (!mine || !placement) return;
+    this.delist(mine, placement);
+    placement.nextSpare = mine.spare;
+    mine.spare = placement;
   }
 
   clear(): void {
-    for (const owner of this.owners) this.network.removeOwner(owner);
-    this.owners.clear();
-    this.placedAt.clear();
+    for (let placement = this.firstLive; placement; placement = placement.nextLive) {
+      this.network.removeOwner(placement.owner);
+    }
+    this.firstLive = null;
+    this.byModel = new WeakMap();
   }
 
   placedChanged(): void {}
@@ -223,77 +256,112 @@ export class TrackEndFinder implements PartnerNamingFinder {
     );
   }
 
-  private insertPieces(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    const pieces = model.trackPieces;
-    const placed = this.piecesPlaced(model, pose, owner);
-    for (let k = 0; k < pieces.count; k++) {
-      const member = placed.members[k];
-      if (!member) continue;
-      const run = pieces.run[k] ?? WORLD_TRACK_RUN;
-      const inWorld = run === WORLD_TRACK_RUN;
-      member.frame = inWorld ? WORLD_NETWORK_FRAME : placed.firstRun + run;
-      member.yPlates = pose.yPlates + (pieces.yPlates[k] ?? 0);
-      member.ownerFrame = inWorld ? placed.frame : POSE16_IDENTITY;
-      this.network.insert(member);
+  private placementAt(model: ModelConnectors, pose: LatticePose, owner: number): Placement {
+    const mine = this.placementsOf(model);
+    const spare = mine.spare;
+    if (spare) mine.spare = spare.nextSpare;
+    const placement = spare ?? this.newPlacement(model, pose);
+    placement.nextSpare = null;
+    if (placement.x !== pose.x || placement.z !== pose.z || placement.rot !== pose.rot) {
+      placement.frame = latticeNetworkFrame(pose) ?? placement.frame;
+      placement.x = pose.x;
+      placement.z = pose.z;
+      placement.rot = pose.rot;
     }
+    placement.owner = owner;
+    placement.yPlates = pose.yPlates;
+    return placement;
   }
 
-  private piecesPlaced(model: ModelConnectors, pose: LatticePose, owner: number): PlacedPieces {
-    const known = this.placedPieces.get(owner);
-    if (known && known.model === model) {
-      if (known.x !== pose.x || known.z !== pose.z || known.rot !== pose.rot) {
-        known.frame = latticeNetworkFrame(pose) ?? known.frame;
-        known.x = pose.x;
-        known.z = pose.z;
-        known.rot = pose.rot;
-      }
-      return known;
-    }
-    const pieces = model.trackPieces;
-    const ends = this.piecesEndsOf(model);
+  private newPlacement(model: ModelConnectors, pose: LatticePose): Placement {
     const firstRun = this.nextRunFrame;
-    this.nextRunFrame += pieces.runCount;
-    const placed: PlacedPieces = {
+    this.nextRunFrame += runsOf(model);
+    return {
       model,
       firstRun,
-      members: Array.from({ length: pieces.count }, (_, k) => ({
-        owner,
-        piece: k,
-        instance: (pieces.instance[k] ?? -1) >>> 0,
-        frame: WORLD_NETWORK_FRAME,
+      members: this.templatesOf(model).map((template) => ({
+        owner: 0,
+        piece: template.piece,
+        instance: template.instance,
+        frame: template.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : firstRun + template.run,
         yPlates: 0,
         ownerFrame: POSE16_IDENTITY,
-        placement: POSE16_IDENTITY,
-        ends: ends[k] ?? NO_PIECE_ENDS,
+        placement: template.placement,
+        ends: template.ends,
       })),
+      owner: 0,
       x: pose.x,
       z: pose.z,
+      yPlates: pose.yPlates,
       rot: pose.rot,
       frame: latticeNetworkFrame(pose) ?? POSE16_IDENTITY,
+      previousLive: null,
+      nextLive: null,
+      previousOfModel: null,
+      nextOfModel: null,
+      nextSpare: null,
     };
-    this.placedPieces.set(owner, placed);
-    return placed;
   }
 
-  private piecesEndsOf(model: ModelConnectors): ReadonlyArray<ReadonlyArray<NetworkPieceEnd>> {
-    const known = this.piecesEnds.get(model);
+  private placementsOf(model: ModelConnectors): ModelPlacements {
+    const known = this.byModel.get(model);
     if (known) return known;
-    const ends = Array.from({ length: model.trackPieces.count }, (_, k) => pieceEnds(model, k));
-    this.piecesEnds.set(model, ends);
-    return ends;
+    const placements: ModelPlacements = { placed: null, spare: null };
+    this.byModel.set(model, placements);
+    return placements;
+  }
+
+  private templatesOf(model: ModelConnectors): ReadonlyArray<MemberTemplate> {
+    const known = this.templates.get(model);
+    if (known) return known;
+    const templates = memberTemplates(model);
+    this.templates.set(model, templates);
+    return templates;
+  }
+
+  private enlist(placement: Placement): void {
+    placement.previousLive = null;
+    placement.nextLive = this.firstLive;
+    if (this.firstLive) this.firstLive.previousLive = placement;
+    this.firstLive = placement;
+    const mine = this.placementsOf(placement.model);
+    placement.previousOfModel = null;
+    placement.nextOfModel = mine.placed;
+    if (mine.placed) mine.placed.previousOfModel = placement;
+    mine.placed = placement;
+  }
+
+  private delist(mine: ModelPlacements, placement: Placement): void {
+    const { previousLive, nextLive, previousOfModel, nextOfModel } = placement;
+    if (previousLive) previousLive.nextLive = nextLive;
+    else this.firstLive = nextLive;
+    if (nextLive) nextLive.previousLive = previousLive;
+    if (previousOfModel) previousOfModel.nextOfModel = nextOfModel;
+    else mine.placed = nextOfModel;
+    if (nextOfModel) nextOfModel.previousOfModel = previousOfModel;
+    placement.previousLive = null;
+    placement.nextLive = null;
+    placement.previousOfModel = null;
+    placement.nextOfModel = null;
+  }
+
+  private placedBy(mine: ModelPlacements, owner: number): Placement | null {
+    for (let placement = mine.placed; placement; placement = placement.nextOfModel) {
+      if (placement.owner === owner) return placement;
+    }
+    return null;
   }
 
   private placedOwner(model: ModelConnectors, pose: LatticePose): number {
-    const placed = this.placedAt.get(model);
-    if (!placed) return NO_EXCEPT;
-    for (let k = 0; k < placed.length; k += PLACED_INTS) {
+    const mine = this.byModel.get(model);
+    for (let placement = mine?.placed ?? null; placement; placement = placement.nextOfModel) {
       if (
-        placed[k + 1] === pose.x &&
-        placed[k + 2] === pose.z &&
-        placed[k + 3] === pose.yPlates &&
-        placed[k + 4] === pose.rot
+        placement.x === pose.x &&
+        placement.z === pose.z &&
+        placement.yPlates === pose.yPlates &&
+        placement.rot === pose.rot
       ) {
-        return placed[k] ?? NO_EXCEPT;
+        return placement.owner;
       }
     }
     return NO_EXCEPT;

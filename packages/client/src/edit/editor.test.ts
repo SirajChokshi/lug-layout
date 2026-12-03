@@ -60,9 +60,12 @@ import {
   modelEnd,
   ProposalProgress,
   RoadNetwork,
+  TrackEndFinder,
   levelCrossings,
   type CrossingTrack,
+  type LatticePose,
   type LduRect,
+  type ModelConnectors,
   type RampPart,
   type RoadPlacement,
   type TrackNetworkIndex,
@@ -192,6 +195,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -12630,31 +12634,68 @@ it("makes each of a user's crane yard's own track pieces a whole member of the o
   expect(pieces).toBeGreaterThan(1);
 }, 120_000);
 
-it("withdraws and reinserts a user's crane yard's own track pieces on every drag of it without constructing a member, an end, a frame or a typed array once warm, each reinsert answering as the placed yard did", async () => {
+const REINSERT_WARM_WINDOWS = 5;
+const REINSERT_WINDOWS = 5;
+const REINSERTS_PER_WINDOW = 1000;
+
+function medianOf(values: ReadonlyArray<number>): number {
+  return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+}
+
+interface FinderPlacing {
+  readonly finder: TrackEndFinder;
+  readonly model: ModelConnectors;
+  readonly pose: LatticePose;
+  readonly owner: number;
+}
+
+function reinsertingIn(placing: FinderPlacing): () => void {
+  const { finder, model, pose, owner } = placing;
+  return () => {
+    for (let reinsert = 0; reinsert < REINSERTS_PER_WINDOW; reinsert++) {
+      finder.remove(model, pose, owner);
+      finder.insert(model, pose, owner);
+    }
+  };
+}
+
+it("withdraws and reinserts a user's crane yard's own track pieces, as every drag of it does, without allocating once warm, against a user's brick that carries no track, each reinsert answering as the placed yard did", async () => {
   const captured: { network: TrackNetworkIndex | null } = { network: null };
-  const { editor, backend, frame } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-      captured.network = bound.get(TRACK_NETWORK);
-    },
-  );
-  const file = await importUserFile(
+  const placings: FinderPlacing[] = [];
+  const insert = TrackEndFinder.prototype.insert;
+  const watched = vi.spyOn(TrackEndFinder.prototype, "insert").mockImplementation(function placing(
+    this: TrackEndFinder,
+    model,
+    pose,
+    owner,
+  ) {
+    placings.push({ finder: this, model, pose: { ...pose }, owner });
+    insert.call(this, model, pose, owner);
+  });
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    captured.network = bound.get(TRACK_NETWORK);
+  });
+  const yardFile = await importUserFile(
     editor,
     "my-wagon-in-a-crane-yard.ldr",
     new Uint8Array(await readFile(MY_CRANE_YARD)),
   );
-  await placer(editor, backend)(file, 0, 0);
+  const brickFile = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(yardFile, 0, 0);
+  await place(brickFile, 2000, 2000);
+  watched.mockRestore();
   const index = captured.network;
-  if (!index) throw new Error("the editor has no track network");
-  editor.chooseItem(null);
-  const placedAt = editor.dump().placements;
-  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
-  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  const yard = placings.findLast(({ model }) => model.trackPieces.count > 0);
+  const brick = placings.findLast(({ model }) => model.trackEndCount === 0);
+  if (!index || !yard || !brick) throw new Error("the crane yard and the brick weren't placed");
   const answers = () =>
     [
       index.openEnds().map(({ owner, piece, end }) => `${owner}:${piece}:${end}`),
@@ -12662,74 +12703,25 @@ it("withdraws and reinserts a user's crane yard's own track pieces on every drag
       index.memberCount,
     ].join(" ");
   const placedAnswers = answers();
-  let handed: object[] = [];
-  let reinsertedAnswers: string[] = [];
-  let inNetwork = 0;
-  const insert = index.insert.bind(index);
-  const removeOwner = index.removeOwner.bind(index);
-  index.insert = (member) => {
-    handed.push(member, member.ownerFrame, member.placement, member.ends);
-    for (const end of member.ends) handed.push(end, end.pose, end.pose.position);
-    inNetwork++;
-    try {
-      insert(member);
-    } finally {
-      inNetwork--;
-    }
-  };
-  index.removeOwner = (owner) => {
-    reinsertedAnswers.push(answers());
-    inNetwork++;
-    try {
-      return removeOwner(owner);
-    } finally {
-      inNetwork--;
-    }
-  };
-  const dragAndDropBack = async () => {
-    backend.aim(placed.x, placed.z);
-    editor.pointerMove(0, 0);
-    const kind = editor.selectDragStart(0, 0, false);
-    backend.aim(placed.x + 4 * STUD, placed.z);
-    editor.selectDragMove(0, 0);
-    await settledHover(editor, frame);
-    editor.cancelGesture();
-    editor.selectDragEnd(0, 0, 0);
-    return kind;
-  };
-  await dragAndDropBack();
-  const cycles = [];
-  for (let cycle = 0; cycle < 3; cycle++) {
-    const seen = new Set(handed);
-    handed = [];
-    reinsertedAnswers = [];
-    let kind = null;
-    const typedArrays = await typedArraysConstructedDuring(
-      async () => {
-        kind = await dragAndDropBack();
-      },
-      () => inNetwork > 0,
-    );
-    cycles.push({
-      kind,
-      withdrawn: reinsertedAnswers.length > 0,
-      reinserted: handed.length > 0,
-      typedArrays,
-      objects: handed.filter((object) => !seen.has(object)).length,
-      unlikePlaced: reinsertedAnswers.filter((answer) => answer !== placedAnswers).length,
-    });
+  const yardReinserts = reinsertingIn(yard);
+  const brickReinserts = reinsertingIn(brick);
+  for (let warm = 0; warm < REINSERT_WARM_WINDOWS; warm++) {
+    yardReinserts();
+    brickReinserts();
   }
+  const windows = Array.from({ length: REINSERT_WINDOWS }, () => ({
+    yard: youngAllocatedBy(yardReinserts).bytes,
+    brick: youngAllocatedBy(brickReinserts).bytes,
+    answers: answers(),
+  }));
+  const apart =
+    medianOf(windows.map((window) => window.yard)) -
+    medianOf(windows.map((window) => window.brick));
 
-  expect(cycles).toEqual(
-    Array.from({ length: 3 }, () => ({
-      kind: "move",
-      withdrawn: true,
-      reinserted: true,
-      typedArrays: 0,
-      objects: 0,
-      unlikePlaced: 0,
-    })),
-  );
+  expect({
+    bytesPerReinsertApart: Math.abs(Math.round(apart / REINSERTS_PER_WINDOW)),
+    unlikePlaced: windows.filter((window) => window.answers !== placedAnswers).length,
+  }).toEqual({ bytesPerReinsertApart: 0, unlikePlaced: 0 });
   expect(placedAnswers).toMatch(/ 1 2$/);
 }, 120_000);
 
