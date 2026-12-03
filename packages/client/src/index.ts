@@ -203,6 +203,17 @@ export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export {
+  LAYER_KIND_LABELS,
+  LAYER_NAME_MAX_LENGTH,
+  NEW_LAYER_KINDS,
+  layerIssueText,
+  layerRows,
+  layersGlance,
+  newLayerName,
+  type LayerRow,
+  type NewLayerKind,
+} from "./layers/layer-rows.ts";
 export type { LayerTable } from "@brr/domain";
 export {
   NOT_YET_ASSIGNED,
@@ -217,6 +228,7 @@ export type {
   IPlanSheetService,
   IPlanSheetSource,
   PlanSheetShapes,
+  SheetDownload,
 } from "./plan/plan-sheet-service.ts";
 export {
   DEFAULT_OVERLAP_MM,
@@ -556,6 +568,7 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  UnloadedLine,
 } from "./bom/bom-service.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {

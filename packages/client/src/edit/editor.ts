@@ -11,6 +11,8 @@ import {
 } from "@brr/catalog";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
+  pointInRoom,
+  regionHolds,
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
@@ -79,6 +81,7 @@ import {
   CandidatePoses,
   type ModelConnectors,
   type TrackEnd,
+  type UnloadedPoint,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -141,6 +144,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   notDrawnItems,
+  type UnloadedLine,
   type BomInput,
   type BomScope,
   type IBomSource,
@@ -1929,6 +1933,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageError: null,
     readOnly: false,
     unsavedEdits: false,
+    importCompaction: { status: "waiting" },
     catalogError: null,
     frameRefusal: null,
     loadNote: null,
@@ -2257,7 +2262,14 @@ export class Editor implements IEditor, IEditedWorld {
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
+    layers.subscribe(() => this.showLayers());
     notes.subscribe(() => this.noteToolChanged());
+  }
+
+  private showLayers(): void {
+    const table = this.layers.table();
+    this.placed.showLayers(table);
+    this.trackWorld.showLayers(table);
   }
 
   private noteToolChanged(): void {
@@ -6274,8 +6286,56 @@ export class Editor implements IEditor, IEditedWorld {
         if (!placeable) return [];
         return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
       }),
+      unloaded: this.unloadedLines(scope),
       shopping: this.shoppingList(colors, placedCounts, stockCounts, pieceCounts),
     };
+  }
+
+  private unloadedLines(scope: BomScope): ReadonlyArray<UnloadedLine> {
+    const lines = new Map<string, UnloadedLine>();
+    for (const record of this.unresolved) {
+      if (!this.scopeHolds(scope, record.x, record.z)) continue;
+      const key = `${record.ref} ${record.color}`;
+      const known = lines.get(key);
+      lines.set(key, {
+        ref: record.ref,
+        ldrawColor: record.color,
+        label: this.unloadedWhat(record),
+        quantity: (known?.quantity ?? 0) + 1,
+      });
+    }
+    return [...lines.values()].toSorted((a, b) =>
+      a.label < b.label ? -1 : a.label > b.label ? 1 : 0,
+    );
+  }
+
+  private scopeHolds(scope: BomScope, x: number, z: number): boolean {
+    switch (scope.kind) {
+      case "world":
+        return true;
+      case "region":
+        return regionHolds(scope.region, x, z);
+      case "selection":
+        return false;
+      case "plan":
+        return pointInRoom(this.plans.regionView(scope.planId).room, x, z);
+      default: {
+        const unhandled: never = scope;
+        throw new Error(`unhandled scope ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
+    return `${partNumber(ref)} in ${this.colorName(color)}`;
+  }
+
+  private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
+    return this.unresolved.map((record) => ({
+      x: record.x,
+      z: record.z,
+      label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
+    }));
   }
 
   private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
@@ -8150,6 +8210,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
     this.unresolvedConsists = restored.value.unresolvedConsists;
+    this.plans.setUnloaded(this.unloadedPoints());
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: stored.notes,
@@ -8359,11 +8420,8 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       unloaded: this.unloadedViews(),
     });
+    this.plans.setUnloaded(this.unloadedPoints());
     this.session.unloadedRemoved(removedPlacement ? [removedPlacement] : [], removedTrackRecords);
-  }
-
-  private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
-    return `${partNumber(ref)} in ${this.colorName(color)}`;
   }
 
   private unloadedTrain(record: ConsistRecordV1): string {
