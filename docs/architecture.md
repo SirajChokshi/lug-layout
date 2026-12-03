@@ -107,7 +107,29 @@ The browser import worker and the OMR ingest share the same code.
 ### 3.4 Attribution and licenses in shipped assets
 - Part GLBs carry `extras.ldraw = {name, authors, license}`.
 - The credits page covers LDraw, the OMR authors of each model, Rebrickable and LDCad.
-- **OMR errata.** An OMR file with a provable typo is baked with a line erratum from `tools/asset-pipeline/omr-errata.json`. Each entry names the model, the file's pinned SHA-256, the line, its exact text before and after, and its evidence: the line's mirror twin or the wall course it belongs to, quoted from the same file. The pinned file stays unmodified in `.cache/omr`; only the bundle bake applies the erratum. `verify-ldraw` (which every bundle build runs first) fails when a pin, the line or an evidence line no longer reads as recorded, or when an erratum names no palette OMR model, and the bake refuses a re-pinned erratum or a line that reads otherwise. The manifest lists each model's errata, and the credits page and the credits download show them as "Modified from OMR". Errata come only from the model's own symmetry or structure; sub-LDU drift with no single intended value is left alone. Imported files are never patched: they connect as their own bricks are placed.
+- **OMR errata.** An OMR file with a provable typo is baked with a line erratum from `tools/asset-pipeline/omr-errata.json`. Each entry names the model, the file's pinned SHA-256, the line, its exact text before and after, and its evidence: the line's mirror twin or the wall course it belongs to, quoted from the same file. The pinned file stays unmodified in `.cache/omr`; only the bundle bake applies the erratum. `verify-ldraw` (which every bundle build runs first) fails when a pin, the line or an evidence line no longer reads as recorded, or when an erratum names no palette OMR model, and the bake refuses a re-pinned erratum or a line that reads otherwise. The manifest lists each model's errata, and the credits page and the credits download show them as "Modified from OMR". Geometry errata come only from the model's own symmetry or structure; sub-LDU drift with no single intended value is left alone. Imported files are never patched: they connect as their own bricks are placed.
+- **Inventory errata** (coordinator decisions G, H and J, Dec 1, pending owner review). Sometimes a palette OMR file places a part in a colour Rebrickable lists in no set or element, so badge L1 (§7.1) would call it never produced. Such a line gets one of two errata, proved from the set's own Rebrickable inventory: the first version, with minifigs counted through their fig inventories and spares left out.
+
+  Both kinds apply only when the line gives the colour itself, not through a submodel reference, and the part isn't a component of an assembly the line places.
+
+  - **`inventory-colour` recolours the line.** It applies when the inventory lists the same part in exactly one other colour that maps to a single LDraw colour, and either:
+    - that colour holds as many of the part beyond what the file already has in it, or
+    - it's the one other colour the inventory lists the part in that the file has none in, whatever the quantities. Quantity differences are L2's to report.
+  - **`inventory-part` replaces the part and keeps the colour.** It applies when no recolouring qualifies, and the inventory lists, in the same colour and as many times beyond the file, exactly one part provably related to it. The provable relations are:
+    - a letter revision in Rebrickable;
+    - an alternate in Rebrickable's part relationships;
+    - a sibling variant of the same LDraw assembly;
+    - an LDraw shortcut of the same component parts at the same placements in other colours. That's how a door with smoke glass becomes the same door with clear glass, and not its mirrored twin.
+
+  A print standing in for a plain part, which would change part and colour together, gets no erratum.
+
+  **Provenance and checks.** Each entry names the inventory's id and version and the `inventory_parts` rows it reads. `pnpm --filter @brr/asset-pipeline inventory-errata` generates the entries from the pinned inventories, the crosswalk, the LDraw part headers and the element-existence table. They're committed as reviewed entries like the geometry errata, never applied as a rule at load. `--check` fails when the committed file differs from what the inventories give, and CI and `pnpm check` run it. The command prints each never-produced pair it leaves without an erratum, and why.
+
+  Everything that reads LDraw runs in two native bins in `crates/brick-compile-cli`, and the TypeScript command keeps only the Rebrickable side:
+  - **`omr-errata`** writes each palette model's text with an errata file applied through the bake's own `apply_omr_errata`. The generator hands it only the errata it keeps, the geometry ones, so it analyses each file without its own earlier output.
+  - **`omr-part-uses`** walks those texts with the bake's submodel resolution (`brick_compile::model::model_part_uses`). It reports every part and colour each model places, with the lines that give their own colour and whether any instance inherits colour 16. It groups the pinned library's top-level parts whose component parts sit at exactly the same placements (`brick_compile::shortcut`, comparing the parsed decimals exactly). It also writes each entry's replacement line, changing only the colour or the part token.
+
+  `fetch-ldraw` pins the closure of the model sources with all their errata applied, as the bake compiles them, from `omr-errata`'s output.
 - The connectivity package carries its own CC BY-SA 4.0 notice and an attribution to Roland Melkert.
 - The trademark disclaimer appears in the footer, the about page and every export.
 
