@@ -48,6 +48,7 @@ import {
   type KitLibrary,
   type NoteShardV2,
   type PlacementRecordV1,
+  type PlacementRecordV2,
   type SavedViewV1,
   type TrackRecordV1,
   type TrackRecordV2,
@@ -152,6 +153,7 @@ export interface WorldContents {
   readonly consists: ReadonlyArray<ConsistRecordV1>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
 }
 
 export interface StoredContents {
@@ -640,7 +642,12 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     const contents = this.editedWorld().contents();
-    const change = this.dirty.take(contents.world, contents.refs, contents.track);
+    const change = this.dirty.take(
+      contents.world,
+      contents.refs,
+      contents.track,
+      contents.unresolved,
+    );
     const notesWereDirty = this.notesDirty;
     const noteChange = notesWereDirty
       ? this.savedNotes.change(contents.notes)
@@ -1060,7 +1067,10 @@ export class WorldSession implements IWorldSession {
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
       const contents = edited.contents();
-      const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
+      const shards = worldShards(
+        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+        contents.track,
+      );
       const notes = noteShards(contents.notes);
       const manifest = worldManifest(
         this.header(current),

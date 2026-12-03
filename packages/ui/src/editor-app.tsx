@@ -129,6 +129,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
         {
           held,
           hover: snapshot.hover,
+          engine: snapshot.engine,
           placementMode: snapshot.placementMode,
           placementModeOverride: snapshot.placementModeOverride,
           latencies: snapshot.latencies,
