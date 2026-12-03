@@ -46,6 +46,7 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
+import { EDGE_OUTPUT } from "./plastic-materials.ts";
 import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
 
@@ -73,7 +74,10 @@ interface GBuffer {
   readonly normalAt: (uv: Node<"vec2">) => Node<"vec3">;
   readonly surfaceAt: (uv: Node<"vec2">) => Node<"float">;
   readonly id: TextureNode;
+  readonly edge: TextureNode;
 }
+
+const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
 
 const SINGLE_SAMPLE = { samples: 0 };
 
@@ -145,6 +149,7 @@ export class LookPipeline {
           output,
           normal: vec4(packNormalToRGB(normalView), surface),
           id: unpackEdgeId(edgeId, instanceIndex.toFloat()),
+          [EDGE_OUTPUT]: UNCOLOURED_EDGE,
         }),
       );
       const normalTexture = scenePass.getTexture("normal");
@@ -152,12 +157,14 @@ export class LookPipeline {
       const idTexture = scenePass.getTexture("id");
       idTexture.type = HalfFloatType;
       idTexture.format = RGFormat;
+      scenePass.getTexture(EDGE_OUTPUT).type = UnsignedByteType;
       const encodedNormal = scenePass.getTextureNode("normal");
       const gbuffer: GBuffer = {
         depth: scenePass.getTextureNode("depth"),
         normalAt: (uv) => normalize(unpackRGBToNormal(encodedNormal.sample(uv).xyz)),
         surfaceAt: (uv) => encodedNormal.sample(uv).a,
         id: scenePass.getTextureNode("id"),
+        edge: scenePass.getTextureNode(EDGE_OUTPUT),
       };
       if (look.gtao) color = this.withAmbientOcclusion(color, gbuffer);
       if (look.outlines || look.bevel) color = this.withEdges(color, gbuffer, look);
@@ -264,7 +271,7 @@ export class LookPipeline {
         max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK)).mul(outlineFade),
         crease.mul(CREASE_INK).mul(creaseFade),
       );
-      rgb = rgb.mul(float(1).sub(ink));
+      rgb = mix(rgb, gbuffer.edge.sample(uvC).rgb, ink);
     }
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));

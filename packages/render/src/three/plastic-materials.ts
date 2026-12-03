@@ -1,8 +1,13 @@
 import {
+  InstancedMesh,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
+  type BufferGeometry,
+  type InstancedBufferAttribute,
+  type Material,
   type MeshPhysicalNodeMaterialParameters,
   type MeshStandardNodeMaterialParameters,
+  type MRTNode,
   type Node,
   type NodeBuilder,
   type TextureNode,
@@ -18,10 +23,13 @@ import {
   materialColor,
   mix,
   modelViewMatrix,
+  mrt,
   normalize,
   normalLocal,
   positionLocal,
+  referenceAttribute,
   uint,
+  varying,
   vec3,
   vec4,
 } from "three/tsl";
@@ -40,7 +48,25 @@ export const LOOKUP_TEXELS_PER_ROW = 1536;
 export interface StudLookups {
   readonly studBasisTexture: TextureNode;
   readonly linearColorTexture: TextureNode;
+  readonly linearEdgeTexture: TextureNode;
   readonly studPitchPxAtUnitDistance: UniformNode<"float">;
+}
+
+export const EDGE_OUTPUT = "edge";
+const INSTANCE_COLOR_INDEX = "instanceColorIndex";
+
+export class ColorIndexedMesh extends InstancedMesh {
+  readonly [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
+
+  constructor(
+    geometry: BufferGeometry,
+    material: Material,
+    count: number,
+    colorIndices: InstancedBufferAttribute,
+  ) {
+    super(geometry, material, count);
+    this[INSTANCE_COLOR_INDEX] = colorIndices;
+  }
 }
 
 function lookupTexel(index: Node<"uint">): Node {
@@ -48,6 +74,26 @@ function lookupTexel(index: Node<"uint">): Node {
     int(index.mod(uint(LOOKUP_TEXELS_PER_ROW))),
     int(index.div(uint(LOOKUP_TEXELS_PER_ROW))),
   );
+}
+
+function edgeOutputOf(lookups: StudLookups, colorIndex: Node<"uint">): MRTNode {
+  return mrt({
+    [EDGE_OUTPUT]: vec4(varying(lookups.linearEdgeTexture.load(lookupTexel(colorIndex)).rgb), 1),
+  });
+}
+
+function isUintNode(node: Node): node is Node<"uint"> {
+  return node.nodeType === "uint";
+}
+
+function instanceColorIndex(): Node<"uint"> {
+  const node = referenceAttribute(INSTANCE_COLOR_INDEX, "uint");
+  if (!isUintNode(node)) throw new Error(`${INSTANCE_COLOR_INDEX} must read as a uint attribute`);
+  return node;
+}
+
+function studColorIndex(): Node<"uint"> {
+  return attribute("studBasisAndColorIndex", "uint").shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
 }
 
 function applyStudBasis(lookups: StudLookups): void {
@@ -177,9 +223,11 @@ export class PlasticMaterials {
   }
 
   instanceColored(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.instanced, alpha, () =>
-      plasticMaterial(this.plastic, false, this.opacityOf(alpha)),
-    );
+    return this.cached(this.instanced, alpha, () => {
+      const material = plasticMaterial(this.plastic, false, this.opacityOf(alpha));
+      material.mrtNode = edgeOutputOf(this.lookups, instanceColorIndex());
+      return material;
+    });
   }
 
   vertexColored(alpha: number): MeshStandardNodeMaterial {
@@ -189,9 +237,11 @@ export class PlasticMaterials {
   }
 
   basisInstanced(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.basis, alpha, () =>
-      basisInstancedMaterial(this.plastic, this.opacityOf(alpha), this.lookups),
-    );
+    return this.cached(this.basis, alpha, () => {
+      const material = basisInstancedMaterial(this.plastic, this.opacityOf(alpha), this.lookups);
+      material.mrtNode = edgeOutputOf(this.lookups, studColorIndex());
+      return material;
+    });
   }
 
   private opacityOf(alpha: number): number {
