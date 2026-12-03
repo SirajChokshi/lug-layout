@@ -68,15 +68,13 @@ const REFUSED: PlacementHover = {
   turnMates: [],
   turnJoints: 0,
   turnRot: 1,
-  seam: { faces: [], trackJoins: [], trackMisses: [] },
+  seam: { faces: [], trackEnds: 0, trackJoins: [], trackMisses: [] },
   mode: "assist",
   magnetised: false,
   magnet: { dxLdu: 0, dzLdu: 0, dyPlates: 0, distanceLdu: 0 },
   assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
   settled: true,
   turnSettled: true,
-  trackEnds: 0,
-  trackJoins: 0,
 };
 
 function services() {

@@ -79,11 +79,12 @@ export interface SeamTrackMiss {
 
 export interface SeamView {
   readonly faces: ReadonlyArray<SeamFace>;
+  readonly trackEnds: number;
   readonly trackJoins: ReadonlyArray<SeamTrackJoin>;
   readonly trackMisses: ReadonlyArray<SeamTrackMiss>;
 }
 
-export const NO_SEAM: SeamView = { faces: [], trackJoins: [], trackMisses: [] };
+export const NO_SEAM: SeamView = { faces: [], trackEnds: 0, trackJoins: [], trackMisses: [] };
 
 export interface PlacementHover {
   readonly pose: LatticePose;
@@ -105,13 +106,7 @@ export interface PlacementHover {
   readonly assistNeighbourhood: AssistNeighbourhood;
   readonly settled: boolean;
   readonly turnSettled: boolean;
-  readonly trackEnds: number;
-  readonly trackJoins: number;
 }
-
-export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
-
-export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,

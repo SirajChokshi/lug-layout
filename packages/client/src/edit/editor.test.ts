@@ -8455,7 +8455,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   }).toEqual({
     first: {
       at: [1600, CHAIN_ROW_Z],
-      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · 1 track end joins the laid track",
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
     },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
@@ -8477,7 +8477,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
-it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, and my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam", async () => {
+it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam, and a copy held between two straights joins both ends, named once", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
   const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
@@ -8492,30 +8492,37 @@ it("grades my MILS modules held beside a placed straight by what meets at the se
       pose: snapshot.hover?.placement?.pose,
       tone: feedback?.tone,
       hud: toolHints(snapshot).tone,
-      seamLines: lines.filter((said) =>
-        /^(Joins at|Track misses|\d+ track ends? joins?)/u.test(said),
-      ),
+      seamLines: lines.filter((said) => /^(Joins at|Track misses|track joins at)/u.test(said)),
     };
   };
 
-  expect({
-    flushCopy: await graded(straight, 960, 320),
-    trackModule: await graded(trackModule, 960, 360),
-  }).toEqual({
+  const flushCopy = await graded(straight, 960, 320);
+  const pinnedTrackModule = await graded(trackModule, 960, 360);
+  await placer(editor, backend)(straight, 1600, 320);
+  const betweenTwo = await graded(straight, 960, 320);
+
+  expect({ flushCopy, trackModule: pinnedTrackModule, betweenTwo }).toEqual({
     flushCopy: {
       pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
       tone: "mates",
       hud: "place",
-      seamLines: [`1 track end joins ${MY_MILS_STRAIGHT}`],
+      seamLines: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
     trackModule: {
       pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
       tone: "partial",
       hud: "caution",
       seamLines: [
+        "track joins at 0 of 2 ends",
         `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
         `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
       ],
+    },
+    betweenTwo: {
+      pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
+      tone: "mates",
+      hud: "place",
+      seamLines: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
     },
   });
 }, 120_000);
@@ -8553,19 +8560,24 @@ it("says what a selected model is joined to, from the same mates the ghost reads
   const copy = selectedJoins(editor);
   selectAt(editor, backend, -320, 1640);
   const pinnedTrackModule = selectedJoins(editor);
+  await place(straight, 1600, 1600);
+  selectAt(editor, backend, 960, 1600);
+  const copyBetweenTwo = selectedJoins(editor).filter((said) => said.startsWith("track joins"));
 
-  expect({ marketAlone, marketPinned, copy, pinnedTrackModule }).toEqual({
+  expect({ marketAlone, marketPinned, copy, pinnedTrackModule, copyBetweenTwo }).toEqual({
     marketAlone: ["Not joined to anything beside it"],
     marketPinned: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
     copy: [
       `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
-      `1 track end joins ${MY_MILS_STRAIGHT}`,
+      `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
     ],
     pinnedTrackModule: [
       `1 pin hole on ${MY_MILS_STRAIGHT} lines up flush, 1 pin goes in`,
+      "track joins at 0 of 2 ends",
       `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
       `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
     ],
+    copyBetweenTwo: [`track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`],
   });
 }, 180_000);
 
@@ -8756,7 +8768,7 @@ it("says how many of a held module's track ends join, from the same exact test l
     flush: {
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(
-        /2 pins go in · track joins at 1 of 2 ends · 1 track end joins my-mils-straight\.ldr$/u,
+        /2 pins go in · track joins at 1 of 2 ends · my-mils-straight\.ldr$/u,
       ),
     },
     besidePlain: {
@@ -8913,7 +8925,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends · 1 track end joins my-mils-corner.ldr",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends · my-mils-corner.ldr",
         placed: 2,
         moves: [none],
       },

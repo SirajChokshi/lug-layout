@@ -206,8 +206,6 @@ import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
-  NO_CARRIED_TRACK_JOINS,
-  type CarriedTrackJoins,
   type HoverRefusalHit,
   type PlacedModelView,
   type PlacementHover,
@@ -582,6 +580,13 @@ export interface HoverView {
   readonly streetFacing: StreetFacing | null;
   readonly turnOnR: boolean;
 }
+
+interface OwnTrackEnds {
+  readonly count: number;
+  readonly ends: ReadonlyArray<TrackEnd>;
+}
+
+const NO_OWN_TRACK_ENDS: OwnTrackEnds = { count: 0, ends: [] };
 
 export interface PlaceableCoverView {
   readonly id: string;
@@ -3551,7 +3556,6 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
-      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       neighbourhood: () => ({
@@ -3595,26 +3599,32 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     report: MateReport,
   ): SeamView {
-    const track = this.trackWorld.modelTrack(placeable);
-    const frame = latticeFrame(pose.x, pose.z, pose.rot);
-    const heldEnds =
-      track && frame
-        ? track.openEnds
-            .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
-            .map((end) => ({
-              pose: composePose16(frame, end.pose),
-              yPlates: end.yPlates + pose.yPlates,
-              frame: WORLD_TRACK_FRAME,
-            }))
-        : [];
+    const own = this.ownTrackEndsAt(placeable, pose);
     return seamFit({
       held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
       report,
       partner: (owner) => this.seamPartner(owner),
-      heldEnds,
+      heldEnds: own.ends,
+      heldEndCount: own.count,
       openEnds: this.trackWorld.drawing()?.openWorldEnds() ?? [],
       carrier: (placement) => this.carrierView(placement),
     });
+  }
+
+  private ownTrackEndsAt(placeable: Placeable, pose: LatticePose): OwnTrackEnds {
+    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (this.trackWorld.drawing() === null || frame === null) return NO_OWN_TRACK_ENDS;
+    return {
+      count: ends.length,
+      ends: ends
+        .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+        .map((end) => ({
+          pose: composePose16(frame, end.pose),
+          yPlates: end.yPlates + pose.yPlates,
+          frame: WORLD_TRACK_FRAME,
+        })),
+    };
   }
 
   private heldPoseRefusal(
@@ -4819,20 +4829,6 @@ export class Editor implements IEditor, IEditedWorld {
       lastRefusal: refusal,
       selectionRefusal,
     });
-  }
-
-  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
-    const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
-    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
-    let trackJoins = 0;
-    for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
-    }
-    return { trackEnds: ends.length, trackJoins };
   }
 
   private trackPlacementRefusal(
@@ -6156,12 +6152,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.withdrawn(new Set([owner]), () =>
       this.search.evaluate(connected.model, pose, report),
     );
-    const ownEnds: TrackEnd[] = [];
-    const openEnds: OwnedTrackEnd[] = [];
-    for (const owned of this.trackWorld.drawing()?.openWorldEnds() ?? []) {
-      if (this.trackWorld.carrierOf(owned.placement) === model) ownEnds.push(owned.end);
-      else openEnds.push(owned);
-    }
+    const drawing = this.trackWorld.drawing();
+    const others = (owned: OwnedTrackEnd) => this.trackWorld.carrierOf(owned.placement) !== model;
+    const own = this.ownTrackEndsAt(model.placeable, pose);
     return {
       mates: mateCounts(report, this.shapes, this.studShapes, (partner) =>
         this.placedViewOf(partner),
@@ -6171,9 +6164,10 @@ export class Editor implements IEditor, IEditedWorld {
         placed: { sides: this.heldSides.connectorsOf(model.placeable, connected.model), pose },
         report,
         partner: (partner) => this.seamPartner(partner),
-        view: (partner) => this.placedViewOf(partner),
-        ownEnds,
-        openEnds,
+        ownEnds: own.ends,
+        ownEndCount: own.count,
+        pieceEnds: drawing?.worldPieceEnds().filter(others) ?? [],
+        openEnds: drawing?.openWorldEnds().filter(others) ?? [],
         carrier: (placement) => this.carrierView(placement),
       }),
     };

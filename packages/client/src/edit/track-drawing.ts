@@ -94,6 +94,7 @@ import {
   type PlacementRegion,
   type PlanRegionContext,
   type TrackChange,
+  type PieceEnds,
   type TrackEnd,
   type TrackFrame,
   type TrackMove,
@@ -1049,6 +1050,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private ownedEndList: ReadonlyArray<OwnedTrackEnd> | null = null;
+  private pieceEndList: ReadonlyArray<PieceEnds> = [];
+  private pieceEndViews: ReadonlyArray<OwnedTrackEnd> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1413,6 +1416,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndViews;
   }
 
+  worldPieceEnds(): ReadonlyArray<OwnedTrackEnd> {
+    this.pieceEndViews ??= this.pieceEndList.flatMap((piece, placement) =>
+      piece.placement.frame.id === WORLD_TRACK_FRAME.id
+        ? piece.ends.map((at) => ({
+            end: { pose: at.pose, yPlates: at.yPlates, frame: WORLD_TRACK_FRAME },
+            placement,
+          }))
+        : [],
+    );
+    return this.pieceEndViews;
+  }
+
   openWorldEnds(): ReadonlyArray<OwnedTrackEnd> {
     this.ownedEndList ??= this.ends.map((pose, index) => ({
       end: { pose, yPlates: this.endPlates[index] ?? 0, frame: WORLD_TRACK_FRAME },
@@ -1513,13 +1528,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...lines.values()].filter(
       (line) => line.count > 0 || this.kitParts().some((k) => k.piece.part === line.piece),
     );
-  }
-
-  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
-    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
-      const open = this.ends[index];
-      return open !== undefined && posesJoin16(open, end);
-    });
   }
 
   private openEndsAt(key: string): ReadonlyArray<number> {
@@ -3840,6 +3848,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = TrackGraph.fromEnds(this.combined, ends);
+    this.pieceEndList = ends;
+    this.pieceEndViews = null;
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];

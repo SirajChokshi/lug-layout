@@ -27,7 +27,6 @@ import {
   NO_SEAM,
   type PlacedModelView,
   type SeamFace,
-  type SeamTrackJoin,
   type SeamTrackMiss,
   type SeamView,
 } from "./placement-hover.ts";
@@ -54,6 +53,7 @@ export interface SeamInput {
   readonly report: MateReport;
   readonly partner: (owner: number) => SeamPartner | null;
   readonly heldEnds: ReadonlyArray<TrackEnd>;
+  readonly heldEndCount: number;
   readonly openEnds: ReadonlyArray<OwnedEnd>;
   readonly carrier: (placement: number) => PlacedModelView | null;
 }
@@ -215,23 +215,28 @@ function missOf(
   };
 }
 
+interface TrackPass extends TrackSide {
+  readonly ends: ReadonlyArray<TrackEnd>;
+  readonly joinable: ReadonlyArray<OwnedEnd>;
+}
+
 function trackOf(
-  input: SeamInput,
+  pass: TrackPass,
   faces: ReadonlyArray<SeamFace>,
 ): Pick<SeamView, "trackJoins" | "trackMisses"> {
-  const across = pinnedTo(input, faces);
+  const across = pinnedTo(pass, faces);
   const joins = new Map<string, { partner: PlacedModelView | null; ends: number }>();
   const misses: SeamTrackMiss[] = [];
-  for (const end of input.heldEnds) {
-    const joined = input.openEnds.find((open) => trackEndsJoin(end, open.end));
+  for (const end of pass.ends) {
+    const joined = pass.joinable.find((other) => trackEndsJoin(end, other.end));
     if (joined) {
-      const partner = input.carrier(joined.placement);
+      const partner = pass.carrier(joined.placement);
       const key = viewKey(partner);
       const known = joins.get(key);
       joins.set(key, { partner, ends: (known?.ends ?? 0) + 1 });
       continue;
     }
-    const miss = missOf(end, input, across);
+    const miss = missOf(end, pass, across);
     if (miss) misses.push(miss);
   }
   return { trackJoins: [...joins.values()], trackMisses: misses };
@@ -239,47 +244,48 @@ function trackOf(
 
 function seamOf(
   faces: ReadonlyArray<SeamFace>,
+  trackEnds: number,
   track: Pick<SeamView, "trackJoins" | "trackMisses">,
-) {
-  if (faces.length === 0 && track.trackJoins.length === 0 && track.trackMisses.length === 0) {
-    return NO_SEAM;
-  }
-  return { faces, ...track };
+): SeamView {
+  if (faces.length === 0 && trackEnds === 0 && track.trackMisses.length === 0) return NO_SEAM;
+  return { faces, trackEnds, ...track };
 }
 
 export function seamFit(input: SeamInput): SeamView {
   const faces = facesOf(input.held, input.report, input.partner);
-  return seamOf(faces, trackOf(input, faces));
+  const pass = {
+    ends: input.heldEnds,
+    joinable: input.openEnds,
+    openEnds: input.openEnds,
+    carrier: input.carrier,
+  };
+  return seamOf(faces, input.heldEndCount, trackOf(pass, faces));
 }
 
-export interface PlacedSeamInput extends TrackSide {
+export interface PlacedSeamInput {
   readonly placed: SidedModel;
   readonly report: MateReport;
   readonly partner: (owner: number) => SeamPartner | null;
-  readonly view: (owner: number) => PlacedModelView | null;
   readonly ownEnds: ReadonlyArray<TrackEnd>;
-}
-
-function joinsInReport(input: PlacedSeamInput): ReadonlyArray<SeamTrackJoin> {
-  const ends = new Map<number, Set<number>>();
-  for (let row = 0; row < input.report.count; row++) {
-    if (input.report.shape[row] !== NO_SHAPE) continue;
-    const owner = input.report.partner[row] ?? 0;
-    const joined = ends.get(owner) ?? new Set<number>();
-    joined.add(input.report.connector[row] ?? 0);
-    ends.set(owner, joined);
-  }
-  return [...ends].flatMap(([owner, joined]) => {
-    const partner = input.view(owner);
-    return partner ? [{ partner, ends: joined.size }] : [];
-  });
+  readonly ownEndCount: number;
+  readonly pieceEnds: ReadonlyArray<OwnedEnd>;
+  readonly openEnds: ReadonlyArray<OwnedEnd>;
+  readonly carrier: (placement: number) => PlacedModelView | null;
 }
 
 export function placedSeam(input: PlacedSeamInput): SeamView {
   const faces = facesOf(input.placed, input.report, input.partner);
-  const across = pinnedTo(input, faces);
-  const misses = input.ownEnds.flatMap((end) => missOf(end, input, across) ?? []);
-  return seamOf(faces, { trackJoins: joinsInReport(input), trackMisses: misses });
+  const pass = {
+    ends: input.ownEnds,
+    joinable: input.pieceEnds,
+    openEnds: input.openEnds,
+    carrier: input.carrier,
+  };
+  return seamOf(faces, input.ownEndCount, trackOf(pass, faces));
+}
+
+export function trackJoinCount(seam: SeamView): number {
+  return seam.trackJoins.reduce((sum, join) => sum + join.ends, 0);
 }
 
 export function partlyJoined(seam: SeamView): boolean {
