@@ -104,6 +104,14 @@ body {
   outline-offset: var(--focus-visible-offset);
 }
 
+:where(
+  select:focus-visible,
+  input:is([type="checkbox"], [type="radio"], [type="range"]):focus-visible
+) {
+  outline: var(--focus-visible-outline);
+  outline-offset: var(--focus-visible-offset);
+}
+
 :where(summary) {
   cursor: pointer;
 }

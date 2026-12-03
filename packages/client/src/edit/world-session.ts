@@ -99,7 +99,7 @@ import {
   PLAN_SHEET_SERVICE,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import { errorText } from "./error-text.ts";
+import { errorText, storageIsFull } from "./error-text.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
@@ -107,12 +107,6 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
-const STORAGE_FULL = "QuotaExceededError";
-
-function storageIsFull(error: unknown): boolean {
-  return error instanceof Error && error.name === STORAGE_FULL;
-}
-
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
@@ -358,11 +352,11 @@ function owned(record: { readonly owner?: number }): boolean {
   return record.owner !== undefined;
 }
 
-function layerTable(document: WorldDocument): LayerTable {
+function openedLayers(document: WorldDocument): LayerTable {
   const table = LayerTable.of(document.layers, "layers");
   if (!table.ok)
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
-  return table.value;
+  return table.value.withDefaultLayers();
 }
 
 function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
@@ -846,7 +840,8 @@ export class WorldSession implements IWorldSession {
 
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
-    const summary = await this.repository.create(this.freshHeader(name), [], []);
+    const header = { ...this.freshHeader(name), layers: [...LayerTable.defaults.layers] };
+    const summary = await this.repository.create(header, [], []);
     await this.takeLease(summary.id);
     const current: OpenWorld = {
       id: summary.id,
@@ -867,7 +862,7 @@ export class WorldSession implements IWorldSession {
     if (issues.length > 0) {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
     }
-    this.layers.reset(layerTable(stored.document));
+    this.layers.reset(openedLayers(stored.document));
   }
 
   private async loadShards(
