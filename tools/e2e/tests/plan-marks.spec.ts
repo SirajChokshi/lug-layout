@@ -93,7 +93,7 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
   await editor.escape();
   const nudged = await editor.planRows();
   const nudgedCount = await counts.getAttribute("data-ends-continue");
-  const stale = await page.locator('.plan-marked-list li[data-matched="false"]').count();
+  const stale = await page.locator('.plan-marked-list li[data-stale="true"]').count();
   await shot(page, "mils-chain-nudged");
 
   expect({

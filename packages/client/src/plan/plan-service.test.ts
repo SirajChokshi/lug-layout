@@ -8,9 +8,9 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
+import { emptyFacts, LABEL_AT, NO_MEETINGS, PlanDelta, TRACK_OPEN_END } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
-import { writeFullRebuild } from "./plan-producer.ts";
+import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 
 class IssueBoxBackend implements ISceneBackend {
@@ -73,6 +73,31 @@ function planService() {
   return { plans: container.get(PLAN_SERVICE), backend };
 }
 
+function unreadableBox(): WorldBox {
+  return Object.defineProperty(
+    { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+    "minX",
+    {
+      get(): number {
+        throw new Error("box is gone");
+      },
+    },
+  );
+}
+
+function baseplateWithBox(box: WorldBox): PlanModelSource {
+  return {
+    id: 1,
+    handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
+    placeable: { id: "ldraw:3811", label: "3811" },
+    box,
+    shape: null,
+    carried: null,
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
 it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
   const { plans, backend } = planService();
   const planId = plans.createPlan({
@@ -87,32 +112,9 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     rect: { x: 800, z: 800, width: 2400, depth: 1200 },
     heightMm: 750,
   });
-  const unreadable: WorldBox = Object.defineProperty(
-    { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
-    "minX",
-    {
-      get(): number {
-        throw new Error("box is gone");
-      },
-    },
-  );
+  const unreadable = unreadableBox();
   const delta = new PlanDelta();
-  writeFullRebuild(
-    delta,
-    [
-      {
-        id: 1,
-        handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
-        placeable: { id: "ldraw:3811", label: "3811" },
-        box: unreadable,
-        shape: null,
-        carried: null,
-        facts: emptyFacts(),
-        meetings: NO_MEETINGS,
-      },
-    ],
-    null,
-  );
+  writeFullRebuild(delta, [baseplateWithBox(unreadable)], null);
   plans.apply(delta);
   const placement = {
     key: { chunkKey: 5, slot: 2 },
@@ -128,6 +130,57 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+const MY_MODULE_END = { x: 1280, z: 960.2843137254902 } as const;
+const MY_MODULE_BOX = Float64Array.of(640, 0, 640, 1280, 56, 1280);
+const A_STUD = 20;
+
+function rebuiltWithOpenEnd(
+  models: ReadonlyArray<PlanModelSource>,
+  end: { readonly x: number; readonly z: number },
+): PlanDelta {
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, models, null);
+  const rows = delta.writeTrackIssues();
+  const open = rows.add(TRACK_OPEN_END, "", "");
+  rows.x[open] = end.x;
+  rows.z[open] = end.z;
+  const owner = rows.addOwner(open, LABEL_AT, "my-mils-straight.ldr", 0);
+  rows.setOwnerBox(owner, MY_MODULE_BOX, 0);
+  rows.ownerLabelA[owner] = 48;
+  rows.ownerLabelB[owner] = 48;
+  return delta;
+}
+
+it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, keeps it once the check runs, and calls it stale once the end has moved a stud", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Club room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.markEnd(planId, MY_MODULE_END, "continues");
+  const stateAfter = (delta: PlanDelta) => {
+    plans.apply(delta);
+    return {
+      marks: plans.markedEnds(planId),
+      rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
+    };
+  };
+  const mark = { ...MY_MODULE_END, kind: "continues" };
+
+  expect({
+    unchecked: stateAfter(rebuiltWithOpenEnd([baseplateWithBox(unreadableBox())], MY_MODULE_END)),
+    checked: stateAfter(rebuiltWithOpenEnd([], MY_MODULE_END)),
+    moved: stateAfter(rebuiltWithOpenEnd([], { ...MY_MODULE_END, x: MY_MODULE_END.x + A_STUD })),
+  }).toEqual({
+    unchecked: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
+    checked: { marks: [{ ...mark, stale: false }], rows: [] },
+    moved: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+  });
 });
 
 it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
