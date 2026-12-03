@@ -59,10 +59,12 @@ import {
   outlineContains,
   prepareInsertions,
   prepareTurnSequences,
+  straightStudsThrough,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
   arranged,
+  arrangementSpan,
   pieceArrangement,
   pieceEnds,
   ovalBlueprint,
@@ -76,6 +78,7 @@ import {
   type RouteEnds,
   CLOSURE_BUDGET,
   type PlacedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
   type Turnout,
   placedOutline,
@@ -142,6 +145,7 @@ import {
   subtractZeta16,
 } from "@brr/math";
 import {
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -257,6 +261,9 @@ function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): Lay
 export const RAMP_RATES: ReadonlyArray<number> = [1, 2];
 const REFUSED_PIECE_LDRAW_COLOR = 4;
 const OVERHANG_PIECE_LDRAW_COLOR = 14;
+const FITTING_PIECE_LDRAW_COLOR = 10;
+const LIFTED_PIECE_LDRAW_COLOR = 26;
+const LIFTED_MARK_LIFT_LDU = 0.5;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
@@ -624,7 +631,13 @@ export interface PieceSnap {
   readonly ends: InsertionEnds | null;
   readonly offJointStuds: number | null;
   readonly newOpenEnds: number;
+  readonly shortfall: HeldShortfall | null;
 }
+
+export type HeldShortfall =
+  | { readonly kind: "short"; readonly straightStuds: number; readonly spanStuds: number }
+  | { readonly kind: "beside"; readonly spanStuds: number }
+  | { readonly kind: "curved" };
 
 export interface SwitchThrow {
   readonly change: TrackChange;
@@ -1026,6 +1039,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
   private readonly overhangColor: number;
+  private readonly fittingColor: number;
+  private readonly liftedColor: number;
   private readonly overhang = new TableOverhang((catalogIndex, pose) =>
     this.outlineAt(catalogIndex, pose),
   );
@@ -1075,6 +1090,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private pieceGhostPlacement: Pose16 | null = null;
   private pieceGhostPlates = GROUND_PLATES;
   private pieceGhostRefused = false;
+  private pieceGhostLifted: ReadonlySet<number> = NO_PLACEMENTS;
+  private spannedArrangement: TrackArrangement | null = null;
+  private arrangedSpan: ArrangementSpan | null = null;
   private pieceGhostTables = -1;
   private bandsChanges = 0;
   private readonly seatedRampOwners: number[] = [];
@@ -1177,6 +1195,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.active = active;
     this.refusedColor = colors.indexOfCode(REFUSED_PIECE_LDRAW_COLOR);
     this.overhangColor = colors.indexOfCode(OVERHANG_PIECE_LDRAW_COLOR);
+    this.fittingColor = colors.indexOfCode(FITTING_PIECE_LDRAW_COLOR);
+    this.liftedColor = colors.indexOfCode(LIFTED_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
       outline: (p) => this.framed[p] ?? null,
@@ -3348,6 +3368,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ? null
       : this.insertionAt(arrangement, connector, latticeX, latticeZ, preferredEnds);
     if (insertion) return insertion;
+    const shortfall = target ? null : this.shortfallNear(arrangement, latticeX, latticeZ, null);
     const free = latticePose(latticeX, latticeZ, heading);
     const placement =
       target && local
@@ -3392,6 +3413,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ends: null,
       offJointStuds: null,
       newOpenEnds: Math.max(connectors.length - joins, 0),
+      shortfall,
     };
   }
 
@@ -3418,7 +3440,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           a.distance - b.distance,
       );
     if (ranked.length === 0) return null;
-    const chosen = ranked[normalizeConnector(choice, ranked.length)]?.insertion;
+    const pick = ranked[normalizeConnector(choice, ranked.length)];
+    const chosen = pick?.insertion;
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
     const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
@@ -3435,7 +3458,55 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       ends,
       offJointStuds,
       newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
+      shortfall:
+        pick.blocked && offJointStuds === null
+          ? this.shortfallNear(arrangement, xLdu, zLdu, chosen)
+          : null,
     };
+  }
+
+  private shortfallNear(
+    arrangement: TrackArrangement,
+    xLdu: number,
+    zLdu: number,
+    chosen: TrackInsertion | null,
+  ): HeldShortfall | null {
+    if (arrangement.ends.length < ENDS_PER_RUN) return null;
+    const span = this.spanOf(arrangement);
+    if (span === null) return null;
+    const under =
+      this.laidPieceAt(xLdu, zLdu, this.heightPlates) ?? this.nearestLaid(arrangement, xLdu, zLdu);
+    if (under === null) return null;
+    const ends = (this.graph.endStart[under + 1] ?? 0) - (this.graph.endStart[under] ?? 0);
+    if (ends !== ENDS_PER_RUN) return null;
+    const straight = straightStudsThrough(this.graph, this.combined, this.layout.count, under);
+    if (straight === null) return { kind: "curved" };
+    const straightStuds = Math.round(straight);
+    const firstLine = Math.round(span.firstLine);
+    if (straightStuds < firstLine) return { kind: "short", straightStuds, spanStuds: firstLine };
+    if (span.lines > 1 && (chosen === null || chosen.otherRuns === 0)) {
+      return { kind: "beside", spanStuds: Math.round(span.whole) };
+    }
+    return null;
+  }
+
+  private spanOf(arrangement: TrackArrangement): ArrangementSpan | null {
+    if (this.spannedArrangement !== arrangement) {
+      this.spannedArrangement = arrangement;
+      this.arrangedSpan = arrangementSpan(arrangement);
+    }
+    return this.arrangedSpan;
+  }
+
+  private nearestLaid(arrangement: TrackArrangement, xLdu: number, zLdu: number): number | null {
+    const count = this.laidPiecesNear(
+      xLdu,
+      zLdu,
+      this.reachOf(arrangement),
+      this.nearPieces,
+      this.nearPieceDistances,
+    );
+    return count > 0 ? (this.nearPieces[0] ?? null) : null;
   }
 
   private newOpenEndsOf(arrangement: TrackArrangement, insertion: TrackInsertion): number {
@@ -3619,6 +3690,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return { x, z };
   }
 
+  laidPieceUnder(xLdu: number, zLdu: number): number | null {
+    return this.laidPieceAt(xLdu, zLdu, this.heightPlates);
+  }
+
   private laidPieceAt(xLdu: number, zLdu: number, yPlates: number): number | null {
     const boxes = this.pieceBoxes;
     let best: number | null = null;
@@ -3654,6 +3729,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     placement: Pose16,
     yPlates: number,
     refused: boolean,
+    lifted: ReadonlySet<number> = NO_PLACEMENTS,
   ): PreviewGhost {
     const last = this.lastPieceGhost;
     const tables = this.overhang.version;
@@ -3663,18 +3739,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       placement === this.pieceGhostPlacement &&
       yPlates === this.pieceGhostPlates &&
       refused === this.pieceGhostRefused &&
+      lifted === this.pieceGhostLifted &&
       tables === this.pieceGhostTables
     ) {
       return last;
     }
     const { pieces } = arrangement;
+    const shownLifted = refused ? NO_PLACEMENTS : lifted;
+    const count = pieces.length + shownLifted.size;
     const origin = zeta16ToStuds(placement.position);
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
-    const partIndex = new Uint16Array(pieces.length);
-    const colorIndex = new Uint16Array(pieces.length);
-    const marks = new Uint8Array(pieces.length);
-    const matrices = new Float32Array(pieces.length * INSTANCE_MATRIX_FLOATS);
+    const partIndex = new Uint16Array(count);
+    const colorIndex = new Uint16Array(count);
+    const marks = new Uint8Array(count);
+    const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     let overhangs = 0;
     pieces.forEach(({ piece, placement: local }, slot) => {
       const part = this.pieceByIndex(piece);
@@ -3686,14 +3765,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         this.overhang.active &&
         this.overhang.overhangs(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose);
       if (over) overhangs++;
-      colorIndex[slot] = refused ? this.refusedColor : over ? this.overhangColor : part.color;
+      colorIndex[slot] = refused
+        ? this.refusedColor
+        : over
+          ? this.overhangColor
+          : this.fittingColor;
       marks[slot] = refused ? GHOST_PART_REFUSED : over ? GHOST_PART_WARNED : GHOST_PART_PLAIN;
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
     });
+    let slot = pieces.length;
+    for (const laid of shownLifted) {
+      const { part, placement: pose, yPlates: laidPlates } = this.placedAt(laid);
+      partIndex[slot] = part.partIndex;
+      colorIndex[slot] = this.liftedColor;
+      marks[slot] = GHOST_PART_LIFTED;
+      const yLdu = part.yLdu + laidPlates * PLATE_LDU + LIFTED_MARK_LIFT_LDU;
+      writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
+      slot++;
+    }
     const base: ChunkPartInstances = {
       originX,
       originZ,
-      count: pieces.length,
+      count,
       partIndex,
       colorIndex,
       matrices,
@@ -3710,6 +3803,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.pieceGhostPlacement = placement;
     this.pieceGhostPlates = yPlates;
     this.pieceGhostRefused = refused;
+    this.pieceGhostLifted = lifted;
     this.pieceGhostTables = tables;
     return ghost;
   }

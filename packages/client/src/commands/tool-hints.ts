@@ -7,7 +7,7 @@ import type {
   GestureView,
   SelectionTally,
 } from "../edit/editor.ts";
-import type { TrackView } from "../edit/track-edit-session.ts";
+import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
 import {
@@ -23,6 +23,7 @@ import {
 import { effectivePlacementMode, otherPlacementMode } from "../edit/placement-mode.ts";
 import { cmText, studsText } from "../edit/size-labels.ts";
 import type {
+  HeldShortfall,
   JoinWithheld,
   TrackBlockView,
   TrackDragView,
@@ -416,27 +417,51 @@ function extendView(
   };
 }
 
+const LAID_HERE = "move off it to lay another";
+
 function outOfStepText(offJointStuds: number): string {
   const studs = studsText(offJointStuds * STUD_LDU);
   return `the other track is ${studs} ${studs === "1" ? "stud" : "studs"} out of step, so it can't join both`;
 }
 
+function shortfallText(held: TrackPieceView, shortfall: HeldShortfall): string {
+  switch (shortfall.kind) {
+    case "short":
+      return held.shorter
+        ? `too long for this straight: it's ${shortfall.straightStuds} studs and this ${held.noun} spans ${shortfall.spanStuds}; press , for a shorter one`
+        : `this straight is ${shortfall.straightStuds} studs, too short for a ${held.noun} that spans ${shortfall.spanStuds}`;
+    case "beside":
+      return `would cross the other line: a ${held.noun} needs ${shortfall.spanStuds} studs of straight along both lines`;
+    case "curved":
+      return noFitText("curved");
+    default: {
+      const unhandled: never = shortfall;
+      throw new Error(`unhandled shortfall ${String(unhandled)}`);
+    }
+  }
+}
+
+function heldFitText(held: TrackPieceView): string | null {
+  const { blocked, shortfall } = held;
+  if (blocked) {
+    return blocked.kind === "track" && shortfall
+      ? shortfallText(held, shortfall)
+      : `would ${trackBlockText(blocked)}`;
+  }
+  if (held.replaces > 0) return replacedText(held.replaces, held.newOpenEnds);
+  return held.snapped ? "attaches exactly" : null;
+}
+
 function heldPieceView(track: TrackView): HintView | null {
   const held = track.held;
   if (!held) return null;
-  const { blocked } = held;
-  const fit = blocked
-    ? `would ${trackBlockText(blocked)}`
-    : held.replaces > 0
-      ? replacedText(held.replaces, held.newOpenEnds)
-      : held.snapped
-        ? "attaches exactly"
-        : null;
+  const blocked = held.onLaid ? null : held.blocked;
+  const fit = held.onLaid ? LAID_HERE : heldFitText(held);
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
   const shown = withOverhangs(
     {
       tone: blocked || outOfStep !== null ? "warn" : "place",
-      title: `Holding ${held.label}`,
+      title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
       detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
     },
     track.overhangs,
@@ -444,9 +469,9 @@ function heldPieceView(track: TrackView): HintView | null {
   return {
     ...shown,
     hints: [
-      gesture("Click", blocked ? "refused here" : "lay it"),
+      gesture("Click", held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it"),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
-      key("flip-switch", "other hand"),
+      key("flip-switch", "mirror"),
       key("rotate", "turn"),
       ...(held.resizable
         ? [key("next-track-choice", "longer"), key("previous-track-choice", "shorter")]

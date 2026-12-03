@@ -247,6 +247,37 @@ function offJointOf(
   return null;
 }
 
+export function straightStudsThrough(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  through: number,
+): number | null {
+  const links = runThrough(graph, layout, liftable, through);
+  const at = links.findIndex((link) => link.placement === through);
+  const { poses } = exactIndex(graph, layout);
+  const line = straightLineOf(poses, links[at]);
+  if (line === null) return null;
+  let first = at;
+  while (first > 0 && straightLineOf(poses, links[first - 1]) === line) first--;
+  let last = at;
+  while (last + 1 < links.length && straightLineOf(poses, links[last + 1]) === line) last++;
+  const from = poses[links[first]?.entry ?? NO_END];
+  const to = poses[links[last]?.exit ?? NO_END];
+  if (!from || !to) return null;
+  return zeta16ToStuds(rotateZeta16(subtractZeta16(to.position, from.position), -to.heading)).x;
+}
+
+function straightLineOf(poses: ReadonlyArray<Pose16>, link: RunLink | undefined): string | null {
+  const entry = link ? poses[link.entry] : undefined;
+  const exit = link ? poses[link.exit] : undefined;
+  if (!entry || !exit) return null;
+  if (normalizeHeading16(exit.heading - entry.heading) !== HALF_TURN_16) return null;
+  const span = rotateZeta16(subtractZeta16(exit.position, entry.position), -exit.heading);
+  if (zeta16ImaginarySign(span) !== 0 || zeta16RealSign(span) <= 0) return null;
+  return lineKey(exit.heading, entry.position);
+}
+
 function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | null {
   if (normalizeHeading16(far.heading - near.heading) !== HALF_TURN_16) return null;
   if (normalizeHeading16(pose.heading - far.heading) % HALF_TURN_16 !== 0) return null;
