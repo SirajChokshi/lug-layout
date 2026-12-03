@@ -1239,7 +1239,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   private brushView(brush: TrackBrush, pieces: ReadonlyArray<TrackPiece>): TrackBrushView {
     const [shown] = brush.colors;
-    const offered = new Set(shown?.pieces ?? []);
+    const offered = new Set(brush.colors.flatMap((color) => color.pieces));
     const indexes = pieces.flatMap((piece, index) => (offered.has(piece.id) ? [index] : []));
     const draws = brush.systems.find((system) => {
       const kit = this.systemKits.get(system);
