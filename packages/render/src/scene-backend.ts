@@ -28,6 +28,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly webGpuFailure?: string;
 }
 
 export interface GeometrySet {
@@ -41,6 +42,7 @@ export interface PartPalette {
   readonly farModels?: ReadonlyArray<PartMesh>;
   readonly colorsSrgb: Uint8Array;
   readonly colorsAlpha: Uint8Array;
+  readonly colorsEdgeSrgb: Uint8Array;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
 
@@ -261,7 +263,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void;
+  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;

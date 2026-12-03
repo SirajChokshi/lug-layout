@@ -22,6 +22,20 @@ function customModule(): string {
   ].join("\n");
 }
 
+const GLOW_IN_DARK_OPAQUE = 21;
+
+function glowingWall(): string {
+  return [
+    "0 A wall with one brick in a colour LEGO never made it in",
+    "0 Name: my-glowing-wall.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    "",
+  ].join("\n");
+}
+
 function layoutExportedByLayer(): string {
   return [
     "0 FILE layers-export.ldr",
@@ -197,6 +211,33 @@ test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice list
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
     "4 of 4",
   );
+});
+
+test("a custom model with a brick in a colour it was never produced in is still placed, and its Import report names that part and colour as never produced", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-glowing-wall.ldr");
+  await writeFile(file, glowingWall());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator(
+    '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
+  );
+  await report.locator("summary").click();
+  const row = report.locator('[data-kind="realElements"]');
+
+  await expect(row).toHaveAttribute("data-level", "never-produced");
+  await expect(row.locator('[data-kind="neverProduced"]')).toHaveCount(1);
+  await expect(
+    row.locator(
+      `[data-kind="neverProduced"][data-part="ldraw:3001"][data-color="${GLOW_IN_DARK_OPAQUE}"]`,
+    ),
+  ).toBeVisible();
 });
 
 test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offset most of its upright studs share, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
