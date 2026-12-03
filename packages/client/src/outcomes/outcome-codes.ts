@@ -103,6 +103,7 @@ export const REASON = {
   studioLayout: "lug:studio-layout",
   libraryUnanswered: "lug:library-unanswered",
   libraryUnserved: "lug:library-unserved",
+  libraryBusy: "lug:library-busy",
   layoutOffPlates: "lug:layout-off-plates",
   unsavedEdits: "lug:unsaved-edits",
   importsNotStored: "lug:imports-not-stored",
@@ -113,6 +114,7 @@ export const REMEDY = {
   tryAgain: "lug:try-again",
   retrySave: "lug:retry-save",
   exportWorld: "lug:export-world",
+  tryInAMinute: "lug:try-in-a-minute",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];
