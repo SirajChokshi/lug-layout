@@ -62,6 +62,10 @@ export function translated<P extends PlacementPose>(pose: P, dx: number, dz: num
   return { ...pose, x: pose.x + dx + 0, z: pose.z + dz + 0 };
 }
 
+export function liftedBy<P extends PlacementPose>(pose: P, dyPlates: number): P {
+  return dyPlates === 0 ? pose : { ...pose, yPlates: pose.yPlates + dyPlates };
+}
+
 export function turnedAbout<P extends PlacementPose>(
   pose: P,
   pivot: LatticePoint,

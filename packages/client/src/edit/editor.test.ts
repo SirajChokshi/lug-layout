@@ -3541,6 +3541,36 @@ it("selects a train rather than the track it stands on wherever its parts are dr
   expect(editor.snapshot().track?.pieces).toBe(laid);
 }, 120_000);
 
+it("a press and drag with a builder's own wagons held follows the rails and sets them where it's released, as a click there does, and never starts an area fill", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await chosen(editor, wagons);
+  backend.aim(-500, 0);
+  editor.pointerMove(0, 0);
+  const claimed = editor.dragStart(0, 0);
+  backend.aim(-300, 0);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  const held = {
+    fillDraft: editor.snapshot().fillDraft,
+    onRails: editor.snapshot().hover?.onRails,
+  };
+  editor.dragEnd(0, 0, 0);
+  const dragged = { trains: editor.snapshot().trains.length, poses: standingPoses(backend) };
+  editor.undo(0);
+  await chosen(editor, wagons);
+  backend.aim(-300, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const clicked = { trains: editor.snapshot().trains.length, poses: standingPoses(backend) };
+
+  expect({ claimed, held, dragged }).toEqual({
+    claimed: true,
+    held: { fillDraft: null, onRails: true },
+    dragged: clicked,
+  });
+  expect(clicked.trains).toBe(1);
+}, 120_000);
+
 function dragTrain(
   editor: IEditor,
   backend: HeadlessBackend,
@@ -9269,6 +9299,155 @@ it("assist moves a held set that would cut two studs into a placed set to a mate
   });
 }, 120_000);
 
+async function settledGesture(editor: IEditor, frame: () => Promise<void>) {
+  for (let frames = 0; ; frames++) {
+    const gesture = editor.snapshot().gesture;
+    const placement =
+      gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
+    if (!unsettled(placement)) return gesture;
+    if (frames >= SETTLE_FRAMES) {
+      throw new Error(`the held group is still unsettled after ${SETTLE_FRAMES} frames`);
+    }
+    await frame();
+  }
+}
+
+function verdictOf(placement: PlacementHover | null | undefined, refusal: string | null) {
+  return {
+    pose: placement ? [placement.pose.x, placement.pose.z, placement.pose.yPlates] : null,
+    accepted: placement?.accepted ?? null,
+    magnetised: placement?.magnetised ?? null,
+    refusal,
+  };
+}
+
+const SET_AWAY_X = 2560;
+
+it("a set placed from the library, dragged or pasted to the same cursor on a user's own module gets one verdict: two studs into another set, assist moves each to the same mated pose and the drop lands there, and precise refuses each at the cursor in the same words", async () => {
+  const { editor, backend, catalog, frame } = await startEditor([
+    PLAIN_MODULE_MODEL,
+    PLACEABLE_SET,
+  ]);
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  await loadCatalogItem(catalog, SET);
+  const place = placer(editor, backend);
+  await place(PLAIN_MODULE, 320, 320);
+  await place(PLAIN_MODULE, 960, 320);
+  await place(PLAIN_MODULE, SET_AWAY_X, 320);
+  await place(SET, 320, 320);
+  await place(SET, SET_AWAY_X, 320);
+  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const twoStudsIn = 320 + wide * STUD_LDU - 2 * STUD_LDU;
+  const picked = async () => {
+    await chosen(editor, SET);
+    backend.aim(twoStudsIn, 320);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    editor.chooseItem(null);
+    return verdictOf(hover?.placement, hover?.refusal ?? null);
+  };
+  const held = async () => {
+    backend.aim(twoStudsIn, 320);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    return gesture?.kind === "move" || gesture?.kind === "paste"
+      ? verdictOf(gesture.placement, gesture.refusal)
+      : null;
+  };
+  const dragged = async () => {
+    selectAt(editor, backend, SET_AWAY_X, 320);
+    backend.aim(SET_AWAY_X, 320);
+    editor.selectDragStart(0, 0, false);
+    return held();
+  };
+  const pasted = async () => {
+    selectAt(editor, backend, SET_AWAY_X, 320);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const verdict = await held();
+    editor.cancelGesture();
+    return verdict;
+  };
+
+  const assistPicked = await picked();
+  const assistDragged = await dragged();
+  editor.selectDragEnd(0, 0, 0);
+  const dropped = posesOf(editor).filter((pose) => pose.startsWith(SET));
+  editor.undo(0);
+  const assist = { picked: assistPicked, dragged: assistDragged, pasted: await pasted() };
+  editor.setPlacementMode("precise");
+  const precisePicked = await picked();
+  const preciseDragged = await dragged();
+  editor.cancelGesture();
+  const precise = { picked: precisePicked, dragged: preciseDragged, pasted: await pasted() };
+
+  const [x = 0, z = 0, yPlates = 0] = assist.picked.pose ?? [];
+  expect(assist.picked).toEqual({
+    pose: [x, z, yPlates],
+    accepted: true,
+    magnetised: true,
+    refusal: null,
+  });
+  expect({ assist, dropped, precise }).toEqual({
+    assist: { picked: assist.picked, dragged: assist.picked, pasted: assist.picked },
+    dropped: [`${SET} 320,320 y${yPlates}`, `${SET} ${x},${z} y${yPlates}`].toSorted(),
+    precise: {
+      picked: {
+        pose: [twoStudsIn, 320, precise.picked.pose?.[2]],
+        accepted: false,
+        magnetised: false,
+        refusal: expect.stringContaining(OVERLAP),
+      },
+      dragged: precise.picked,
+      pasted: precise.picked,
+    },
+  });
+}, 120_000);
+
+it("a drag that pulls a set off a user's own module names the module it unjoins from while held, and one back onto its studs unjoins nothing", async () => {
+  const { editor, backend, catalog, frame } = await startEditor([
+    PLAIN_MODULE_MODEL,
+    PLACEABLE_SET,
+  ]);
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  await loadCatalogItem(catalog, SET);
+  const place = placer(editor, backend);
+  await place(PLAIN_MODULE, 320, 320);
+  await place(SET, 320, 320);
+  const setPose = posesOf(editor).find((pose) => pose.startsWith(SET));
+  selectAt(editor, backend, 320, 320);
+  backend.aim(320, 320);
+  editor.selectDragStart(0, 0, false);
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    const { detail } = toolHints(editor.snapshot());
+    return {
+      leaves:
+        gesture?.kind === "move"
+          ? gesture.leaves.map(({ placed, joints }) => ({ item: placed.item, joined: joints > 0 }))
+          : null,
+      detail,
+    };
+  };
+
+  const off = await heldAt(2560, 320);
+  const back = await heldAt(320, 320);
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({ off, back, setPose: posesOf(editor).find((pose) => pose.startsWith(SET)) }).toEqual({
+    off: {
+      leaves: [{ item: PLAIN_MODULE, joined: true }],
+      detail: expect.stringContaining(`unjoins from ${PLAIN_MODULE_MODEL}`),
+    },
+    back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
+    setPose,
+  });
+}, 120_000);
+
 const SLOW_CLOCK_STEP_MS = 1;
 const FRAMES_FOR_AN_ABANDONED_SEARCH = 200;
 
@@ -10114,6 +10293,12 @@ describe("selection groups", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          placement: expect.objectContaining({
+            pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
+            accepted: true,
+            magnetised: false,
+          }),
+          leaves: [],
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -10795,6 +10980,8 @@ describe("selection groups with laid track", () => {
           dz: 0,
           refusal: null,
           opensJoins: 0,
+          placement: null,
+          leaves: [],
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -16578,6 +16765,11 @@ describe("the model a refusal names, for a given world however it was reached", 
     expect(shown).toEqual([expected, expected]);
   }, 180_000);
 
+  const GRAB_AT_EAST_EDGE_X = 235;
+  const DROP_BETWEEN_BRICKS_X = 255;
+  const GRAB_AT_WEST_EDGE_X = 161;
+  const MODULE_EAST_EDGE_X = 639;
+
   it("names the same member and marker when a carried group lands on two models that each refuse a member, whichever member was selected first: the member first by its target height, then x, z and turn", async () => {
     const shown = [];
     for (const leftFirst of [true, false]) {
@@ -16593,14 +16785,14 @@ describe("the model a refusal names, for a given world however it was reached", 
       const right: Ground = [400, 1200];
       selectAt(editor, backend, ...(leftFirst ? left : right));
       toggleAt(editor, backend, leftFirst ? right : left);
-      dragGroup(editor, backend, left, [200, 1600]);
+      dragGroup(editor, backend, [GRAB_AT_EAST_EDGE_X, 1200], [DROP_BETWEEN_BRICKS_X, 1600]);
       shown.push({ poses: posesOf(editor), refusal: refusalShown(editor) });
     }
     const expected = {
       poses: shown[0]?.poses,
       refusal: {
         item: NAMING_BRICK,
-        x: 200,
+        x: 200 + DROP_BETWEEN_BRICKS_X - GRAB_AT_EAST_EDGE_X,
         z: 1600,
         rot: 0,
         reason: "brick-2x4 overlaps Brick 2 x 4 in brick-2x4",
@@ -16628,15 +16820,15 @@ describe("the model a refusal names, for a given world however it was reached", 
       selectAt(editor, backend, ...(westFirst ? west : east));
       toggleAt(editor, backend, westFirst ? east : west);
       toggleAt(editor, backend, [240, 320]);
-      dragGroup(editor, backend, west, [970, 1120]);
+      dragGroup(editor, backend, [GRAB_AT_WEST_EDGE_X, 320], [MODULE_EAST_EDGE_X, 320]);
       shown.push({ poses: posesOf(editor), refusal: refusalShown(editor) });
     }
     const expected = {
       poses: shown[0]?.poses,
       refusal: {
         item: NAMING_BRICK,
-        x: 1000,
-        z: 1120,
+        x: 680,
+        z: 320,
         rot: 0,
         reason: "brick-2x4: nothing to rest on",
       },

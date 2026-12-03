@@ -80,6 +80,11 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
 }
 
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
+}
+
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,
 ): number {
