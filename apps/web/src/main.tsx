@@ -17,6 +17,7 @@ import {
   PANEL_LAYOUT,
   RUNNING_GEAR,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
   TRACK_SCENE,
   TRAIN_PLAY,
@@ -169,6 +170,7 @@ function root(): ReactNode {
         notices={container.get(NOTICES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
+        showcase={container.get(SHOWCASE)}
         options={{
           api: params.api,
           pixelRatio: window.devicePixelRatio,

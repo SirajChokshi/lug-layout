@@ -1,4 +1,11 @@
-import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
+import type {
+  EditorOptions,
+  IEditor,
+  IEditorCamera,
+  IPaletteDrag,
+  IShowcase,
+  ITrainPlay,
+} from "@brr/client";
 import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
@@ -65,11 +72,19 @@ interface EditorCanvasProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly play: ITrainPlay;
+  readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
 }
 
-export function EditorCanvas({ editor, camera, play, paletteDrag, options }: EditorCanvasProps) {
+export function EditorCanvas({
+  editor,
+  camera,
+  play,
+  showcase,
+  paletteDrag,
+  options,
+}: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -95,6 +110,11 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       canvas.dataset["drag"] = kind;
     };
     const startDragging = (active: Drag, event: PointerEvent, x: number, y: number): void => {
+      if (showcase.snapshot().on) {
+        const panning = active.kind === "extend" || camera.snapshot().mode === "plan";
+        setKind(active, panning ? "pan" : "orbit");
+        return;
+      }
       if (active.kind === "extend") {
         setKind(active, "pan");
         camera.pan(active.startNdcX, active.startNdcY, x, y);
@@ -119,8 +139,9 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       const kind = dragKind(event, camera, pointer.current.spaceHeld);
       const [x, y] = ndc(canvas, event);
       const playing = play.snapshot().status === "running";
+      const viewing = showcase.snapshot().on;
       drag = {
-        kind: kind === "click" && !playing && editor.dragStart(x, y) ? "tool" : kind,
+        kind: kind === "click" && !playing && !viewing && editor.dragStart(x, y) ? "tool" : kind,
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
@@ -183,6 +204,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
           play.click(x, y);
           return;
         }
+        if (showcase.snapshot().on) return;
         if (finished.kind === "extend") editor.toggleSelected(x, y);
         else editor.click(x, y, event.timeStamp);
       }
@@ -217,7 +239,9 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     const onDoubleClick = (event: MouseEvent): void => {
       const [x, y] = ndc(canvas, event);
       const scope = event.shiftKey ? "network" : "run";
-      if (play.snapshot().status !== "running") editor.selectTrackPath(x, y, scope);
+      if (play.snapshot().status !== "running" && !showcase.snapshot().on) {
+        editor.selectTrackPath(x, y, scope);
+      }
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
     const onLeave = (): void => editor.pointerLeave();
@@ -238,6 +262,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
     const onDrop = (event: DragEvent): void => {
       if (carriesFiles(event)) {
         event.preventDefault();
+        showcase.setOn(false);
         const [x, y] = ndc(canvas, event);
         void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
           if (!imported) return;
@@ -248,6 +273,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       }
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
+      showcase.setOn(false);
       const [x, y] = ndc(canvas, event);
       paletteDrag.drop(x, y, event.timeStamp);
     };
@@ -279,7 +305,7 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
       canvas.removeEventListener("dragleave", onLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, camera, play, paletteDrag]);
+  }, [editor, camera, play, showcase, paletteDrag]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

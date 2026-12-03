@@ -309,8 +309,16 @@ export {
   HOTBAR,
   NOTICES,
   SCALE_BAR,
+  SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
+export type {
+  IShowcase,
+  PictureScale,
+  PictureStatus,
+  SavedPicture,
+  ShowcaseSnapshot,
+} from "./showcase/showcase.ts";
 export type {
   ITrainPlay,
   PlaySnapshot,
@@ -384,8 +392,10 @@ export {
   isHotbarCommand,
   isPlayCommand,
   isShellCommand,
+  isShowcaseCommand,
   playCommandEnabled,
   runsDuringPlay,
+  runsDuringShowcase,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   runEditorAction,
   runPlayAction,
@@ -398,6 +408,7 @@ export {
   type PlayCommandId,
   type PointerGesture,
   type ShellCommandId,
+  type ShowcaseCommandId,
 } from "./commands/editor-commands.ts";
 export {
   SHELL_MODES,

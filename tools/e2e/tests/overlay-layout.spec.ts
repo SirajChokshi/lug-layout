@@ -281,6 +281,26 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
+    test("the showcase view leaves only its own bar and the status bar over the layout, apart and on screen, in Build and while the Station stop train runs", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-stop");
+      const editor = page.locator(".editor");
+      await page.locator('.view-controls [data-action="toggle-showcase"]').click();
+      await expect(editor).toHaveAttribute("data-showcase", "on");
+      await expectOverlaysApart(page, viewport);
+      await page.keyboard.press("Escape");
+      await expect(editor).toHaveAttribute("data-showcase", "off");
+      await chooseShellMode(page, "play");
+      const cab = page.locator("section.play-panel");
+      await cab.locator('[data-action="play"]').click();
+      await expect(cab).toHaveAttribute("data-play-status", "running");
+      await page.keyboard.press("h");
+      await expect(editor).toHaveAttribute("data-showcase", "on");
+      await expectOverlaysApart(page, viewport);
+      await expect(cab).toHaveAttribute("data-play-status", "running");
+    });
+
     test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
       page,
     }) => {

@@ -1,7 +1,14 @@
 import { safeInsets, type IEditorCamera } from "@brr/client";
 import { useEffect } from "react";
 
-const OVERLAY_PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", "footer"].join(", ");
+const OVERLAY_PANELS = [
+  ".chrome",
+  ".library",
+  ".side-panel",
+  ".tool-hud",
+  ".showcase-bar",
+  "footer",
+].join(", ");
 
 export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): void {
   useEffect(() => {

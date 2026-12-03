@@ -255,6 +255,16 @@ export interface IThumbnailRenderer {
   renderThumbnail(request: ThumbnailRequest): Promise<string>;
 }
 
+export interface CapturedPicture {
+  readonly canvas: OffscreenCanvas;
+  readonly pixelsPerCssPx: number;
+}
+
+export interface IShowcaseRenderer {
+  setOverlaysShown(shown: boolean): void;
+  capturePicture(scale: number): CapturedPicture;
+}
+
 export interface ISceneBackend {
   init(config: SceneBackendConfig): Promise<BackendInfo>;
   setPalette(palette: PartPalette): void;

@@ -228,7 +228,8 @@ describe("the plan scene", () => {
       { box: markerBox(20), kind: "open" },
       { box: markerBox(40), kind: "mismatch" },
     ]);
-    const [markers] = backend.plan.root.children;
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
     backend.plan.prepare(1, 1);
     const hiddenWhileSmall = markers?.visible;
     backend.plan.prepare(ZOOMED_IN_PX, 1);

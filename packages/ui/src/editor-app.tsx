@@ -27,12 +27,14 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IShowcase,
   type IStarterWorlds,
   type ITrainPlay,
   tallyText,
   type SelectionView,
   type ShellCommandId,
   type ShellMode,
+  type ShowcaseCommandId,
 } from "@brr/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BomPanel } from "./bom-panel.tsx";
@@ -53,6 +55,7 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { ShowcaseBar, runShowcaseCommand, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
@@ -102,6 +105,7 @@ interface EditorAppProps {
   readonly notices: INotices;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
+  readonly showcase: IShowcase;
   readonly options: EditorOptions;
   readonly disclaimer: string;
   readonly showState: boolean;
@@ -202,6 +206,7 @@ export function EditorApp({
   notices,
   runningGear,
   starters,
+  showcase,
   options,
   disclaimer,
   showState,
@@ -209,6 +214,7 @@ export function EditorApp({
 }: EditorAppProps) {
   const snapshot = useEditorSnapshot(editor);
   const playSnapshot = usePlaySnapshot(play);
+  const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
   const [overlay, setOverlay] = useState<ShellCommandId | null>(null);
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
@@ -249,9 +255,15 @@ export function EditorApp({
     (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
     [editor, camera],
   );
+  const runShowcase = useCallback(
+    (id: ShowcaseCommandId) => runShowcaseCommand(showcase, id),
+    [showcase],
+  );
   useEditorKeys(editor, camera, {
     play,
+    showcase,
     onShellCommand: runShellCommand,
+    onShowcaseCommand: runShowcase,
     hotbar,
     overlayOpen: overlay !== null || welcome.open,
     closeOverlay: closeTopOverlay,
@@ -286,13 +298,15 @@ export function EditorApp({
       data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
       data-shell-mode={mode}
+      data-showcase={showcaseOn ? "on" : "off"}
       data-latency-samples={snapshot.latencies.length}
     >
-      <SkipLinks libraryShown={mode !== "play"} />
+      <SkipLinks libraryShown={mode !== "play" && !showcaseOn} />
       <EditorCanvas
         editor={editor}
         camera={camera}
         play={play}
+        showcase={showcase}
         paletteDrag={palette.drag}
         options={options}
       />
@@ -320,9 +334,16 @@ export function EditorApp({
             onEditorAction={runAction}
             onShellCommand={runShellCommand}
           />
-          <ViewControls camera={camera} snapshot={snapshot} compact={compact} />
+          <ViewControls
+            camera={camera}
+            snapshot={snapshot}
+            compact={compact}
+            showcaseOn={showcaseOn}
+            onShowcaseCommand={runShowcase}
+          />
         </div>
       </div>
+      <ShowcaseBar showcase={showcase} />
       <LibraryColumn panels={panels} hidden={mode === "play"}>
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
@@ -330,7 +351,7 @@ export function EditorApp({
       <PlanScaleBar scaleBar={scaleBar} />
       <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
@@ -405,8 +426,10 @@ export function EditorApp({
           play={play}
           search={palette.commandSearch}
           snapshot={snapshot}
+          showcaseOn={showcaseOn}
           onClose={closeOverlay}
           onShellCommand={runShellCommand}
+          onShowcaseCommand={runShowcase}
         />
       )}
     </div>
