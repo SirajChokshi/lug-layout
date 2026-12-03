@@ -1,5 +1,6 @@
 import { POSE16_IDENTITY, ZETA16_COEFFICIENT_COUNT, pose16, zeta16, type Pose16 } from "@brr/math";
 import {
+  NO_EXCEPT,
   NetworkMates,
   WORLD_NETWORK_FRAME,
   latticeNetworkFrame,
@@ -17,6 +18,7 @@ import type { ModelConnectors } from "./model-connectors.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const AT_THE_END: ReadonlyArray<NetworkPieceEnd> = [{ pose: POSE16_IDENTITY, risePlates: 0 }];
+const PLACED_INTS = 5;
 
 function endPose(model: ModelConnectors, e: number): Pose16 {
   const coefficients: bigint[] = [];
@@ -46,6 +48,7 @@ export class TrackEndFinder implements PartnerNamingFinder {
   readonly namesPartners = true;
   readonly proposesEveryPose = false;
   private readonly owners = new Set<number>();
+  private readonly placedAt = new Map<ModelConnectors, number[]>();
   private readonly heldEnds = new WeakMap<ModelConnectors, ReadonlyArray<NetworkHeldEnd>>();
   private readonly mated = new NetworkMates();
   private held: ModelConnectors | null = null;
@@ -70,6 +73,9 @@ export class TrackEndFinder implements PartnerNamingFinder {
       });
     }
     this.owners.add(owner);
+    const placed = this.placedAt.get(model);
+    if (placed) placed.push(owner, pose.x, pose.z, pose.yPlates, pose.rot);
+    else this.placedAt.set(model, [owner, pose.x, pose.z, pose.yPlates, pose.rot]);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
@@ -79,11 +85,17 @@ export class TrackEndFinder implements PartnerNamingFinder {
       throw new RangeError(`placement ${owner} has no placed track ends to remove`);
     }
     this.owners.delete(owner);
+    const placed = this.placedAt.get(model) ?? [];
+    for (let k = 0; k < placed.length; k += PLACED_INTS) {
+      if (placed[k] === owner) placed.splice(k, PLACED_INTS);
+    }
+    if (placed.length === 0) this.placedAt.delete(model);
   }
 
   clear(): void {
     for (const owner of this.owners) this.network.removeOwner(owner);
     this.owners.clear();
+    this.placedAt.clear();
   }
 
   placedChanged(): void {}
@@ -105,14 +117,14 @@ export class TrackEndFinder implements PartnerNamingFinder {
     checkPose(window);
     if (model.trackEndCount === 0) return;
     this.hold(model);
-    this.network.propose(window, out);
+    this.network.propose(window, this.placedOwner(model, window), out);
   }
 
   count(model: ModelConnectors, pose: LatticePose): number {
     checkPose(pose);
     if (model.trackEndCount === 0) return 0;
     this.hold(model);
-    return this.network.count(pose);
+    return this.network.count(pose, this.placedOwner(model, pose));
   }
 
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
@@ -120,7 +132,7 @@ export class TrackEndFinder implements PartnerNamingFinder {
     if (model.trackEndCount === 0) return;
     this.hold(model);
     const mated = this.mated;
-    this.network.mates(pose, mated);
+    this.network.mates(pose, this.placedOwner(model, pose), mated);
     for (let k = 0; k < mated.count; k++) {
       out.push(
         mated.heldEnd[k] ?? 0,
@@ -148,7 +160,29 @@ export class TrackEndFinder implements PartnerNamingFinder {
     checkPose(pose);
     if (model.trackEndCount === 0) return false;
     this.hold(model);
-    return this.network.joinsPart(pose, instance >>> 0, partner >>> 0, partnerInstance >>> 0);
+    return this.network.joinsPart(
+      pose,
+      this.placedOwner(model, pose),
+      instance >>> 0,
+      partner >>> 0,
+      partnerInstance >>> 0,
+    );
+  }
+
+  private placedOwner(model: ModelConnectors, pose: LatticePose): number {
+    const placed = this.placedAt.get(model);
+    if (!placed) return NO_EXCEPT;
+    for (let k = 0; k < placed.length; k += PLACED_INTS) {
+      if (
+        placed[k + 1] === pose.x &&
+        placed[k + 2] === pose.z &&
+        placed[k + 3] === pose.yPlates &&
+        placed[k + 4] === pose.rot
+      ) {
+        return placed[k] ?? NO_EXCEPT;
+      }
+    }
+    return NO_EXCEPT;
   }
 
   private hold(model: ModelConnectors): void {

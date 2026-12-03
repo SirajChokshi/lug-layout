@@ -11,6 +11,7 @@ import {
   type NetworkMember,
   type NetworkWindow,
   type TrackNetworkIndex,
+  NO_EXCEPT,
 } from "./track-network.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
@@ -20,12 +21,17 @@ const HELD_END_WORDS = POSE_WORDS + 2;
 const POSE_OUT_WORDS = 4;
 const MATE_OUT_WORDS = 4;
 const END_OUT_WORDS = 3;
+const NO_EXCEPT_WORDS = [0, 0] as const;
 
 function writePose(words: Uint32Array, at: number, pose: Pose16): void {
   for (let k = 0; k < COEFFICIENTS; k++) {
     words[at + k] = coefficientWord(pose.position[k] ?? 0n, "track coefficient") >>> 0;
   }
   words[at + COEFFICIENTS] = pose.heading;
+}
+
+function exceptWords(except: number): readonly [owner: number, has: number] {
+  return except === NO_EXCEPT ? NO_EXCEPT_WORDS : [checkNetworkId(except, "owner"), 1];
 }
 
 export class KernelTrackNetwork implements TrackNetworkIndex {
@@ -85,20 +91,23 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     this.kernel.networkHold(words);
   }
 
-  propose(window: NetworkWindow, out: CandidatePoses): void {
-    const poses = this.kernel.networkPropose(window, window.turns, window.cells);
+  propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
+    const [owner, has] = exceptWords(except);
+    const poses = this.kernel.networkPropose(window, window.turns, window.cells, owner, has);
     for (let at = 0; at < poses.length; at += POSE_OUT_WORDS) {
       out.add(poses[at] ?? 0, poses[at + 1] ?? 0, poses[at + 2] ?? 0, poses[at + 3] ?? 0);
     }
   }
 
-  count(pose: LatticePose): number {
-    return this.kernel.networkCount(pose);
+  count(pose: LatticePose, except: number): number {
+    const [owner, has] = exceptWords(except);
+    return this.kernel.networkCount(pose, owner, has);
   }
 
-  mates(pose: LatticePose, out: NetworkMates): void {
+  mates(pose: LatticePose, except: number, out: NetworkMates): void {
     out.clear();
-    const rows = this.kernel.networkMates(pose);
+    const [owner, has] = exceptWords(except);
+    const rows = this.kernel.networkMates(pose, owner, has);
     for (let at = 0; at < rows.length; at += MATE_OUT_WORDS) {
       out.push(rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0, rows[at + 3] ?? 0);
     }
@@ -106,11 +115,13 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
 
   joinsPart(
     pose: LatticePose,
+    except: number,
     instance: number,
     partner: number,
     partnerInstance: number,
   ): boolean {
-    return this.kernel.networkJoinsPart(pose, instance, partner, partnerInstance);
+    const [owner, has] = exceptWords(except);
+    return this.kernel.networkJoinsPart(pose, owner, has, instance, partner, partnerInstance);
   }
 
   openEnds(): ReadonlyArray<NetworkEndRef> {

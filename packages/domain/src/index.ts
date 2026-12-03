@@ -575,6 +575,7 @@ export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
   LAID_TRACK_OWNER,
+  NO_EXCEPT,
   NO_TRACK_INSTANCE,
   NetworkMates,
   TrackNetwork,

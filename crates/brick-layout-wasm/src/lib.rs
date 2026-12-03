@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use brick_layout::LayoutPlugins;
 use brick_layout::Region;
-use network::Insert;
+use network::{except_owner, Insert};
 use state::{lattice_pose, part_key, State};
 use track::Begin;
 
@@ -376,22 +376,53 @@ pub extern "C" fn brr_layout_network_propose(
     turn: u32,
     turns: u32,
     cells: i32,
+    except: u32,
+    has_except: u32,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
-        state.network_propose(lattice_pose(x, z, y_plates, turn), turns, cells)
+        state.network_propose(
+            lattice_pose(x, z, y_plates, turn),
+            turns,
+            cells,
+            except_owner(except, has_except),
+        )
     })
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_network_count(x: i32, z: i32, y_plates: i32, turn: u32) -> i32 {
-    STATE.with_borrow(|state| state.network_count(lattice_pose(x, z, y_plates, turn)))
+pub extern "C" fn brr_layout_network_count(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    except: u32,
+    has_except: u32,
+) -> i32 {
+    STATE.with_borrow(|state| {
+        state.network_count(
+            lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
+        )
+    })
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_network_mates(x: i32, z: i32, y_plates: i32, turn: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.network_mates(lattice_pose(x, z, y_plates, turn)))
+pub extern "C" fn brr_layout_network_mates(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    except: u32,
+    has_except: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.network_mates(
+            lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
+        )
+    })
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -401,6 +432,8 @@ pub extern "C" fn brr_layout_network_joins_part(
     z: i32,
     y_plates: i32,
     turn: u32,
+    except: u32,
+    has_except: u32,
     instance: u32,
     partner: u32,
     partner_instance: u32,
@@ -408,6 +441,7 @@ pub extern "C" fn brr_layout_network_joins_part(
     STATE.with_borrow(|state| {
         state.network_joins_part(
             lattice_pose(x, z, y_plates, turn),
+            except_owner(except, has_except),
             instance,
             partner,
             partner_instance,
