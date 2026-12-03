@@ -4,6 +4,11 @@ import { writeFile } from "node:fs/promises";
 import { EditorPage, byPosition } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const APP_COMPILER = /^\/assets\/brick-compile-[\w-]+\.wasm$/u;
+const APP_WASM_MODULE = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
+const BUNDLE_PATH = /^\/bundle\//u;
+const MISSING_BUNDLE_COMPILER = "brick-compile.0000000000000000.wasm";
+const HTTP_NOT_FOUND = 404;
 
 function customModule(): string {
   return [
@@ -120,6 +125,36 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await expect
     .poll(() => reopened.poses(), { timeout: 180_000, message: "the import comes back" })
     .toEqual(placed);
+});
+
+test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
+  page,
+}) => {
+  const wasmRequests: string[] = [];
+  await page.context().route("**/*.wasm", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    wasmRequests.push(pathname);
+    if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
+    else await route.continue();
+  });
+  await page.context().route("**/bundle/*/manifest.json", async (route) => {
+    const response = await route.fetch();
+    const manifest: { readonly compiler: object } = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+    });
+  });
+  const file = test.info().outputPath("custom-module.ldr");
+  await writeFile(file, customModule());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+
+  expect(imported.status, imported.text).toBe("placeable");
+  expect(wasmRequests.filter((path) => !APP_WASM_MODULE.test(path))).toEqual([]);
+  expect(wasmRequests).toContainEqual(expect.stringMatching(APP_COMPILER));
 });
 
 test("a custom model's Import report keeps what a builder reads, its authors, licence, instances and parts, and the import's pipeline figures are in the Stats drawer instead", async ({

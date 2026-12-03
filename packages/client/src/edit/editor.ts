@@ -1,4 +1,8 @@
 import type { BundleColor, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import type {
+  ILayoutKernelInstaller,
+  LayoutModuleStatus,
+} from "../layout/layout-kernel-installer.ts";
 import {
   PART_BUNDLE_LOADER,
   type IPartBundleLoader,
@@ -20,6 +24,7 @@ import {
   RoadFit,
   World,
   addShards,
+  withoutUnresolved,
   shardPoses,
   ConsistLayout,
   consistPoseProblem,
@@ -71,7 +76,9 @@ import {
   outlinesOverlap,
   GENDER_MALE,
   NO_SHAPE,
+  CandidatePoses,
   type ModelConnectors,
+  type TrackEnd,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -84,6 +91,10 @@ import {
   isRot90,
   composePose16,
   pose16Equals,
+  posesJoin16,
+  rot90Cos,
+  rot90Sin,
+  subtractZeta16,
   zeta16ToStuds,
   type Pose16,
   planeHypot,
@@ -119,6 +130,7 @@ import {
   type GroupRecordV2,
   type ImportedFile,
   type KitLibrary,
+  type PlacementRecordV2,
   type TrackRecordV1,
   type TrackRecordV2,
   type WorldShardV2,
@@ -141,6 +153,7 @@ import {
   EDITOR_FRAME_LOOP,
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
+  LAYOUT_KERNEL_INSTALLER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -182,6 +195,7 @@ import {
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
 import {
+  heldOpenEnds,
   heldPieces,
   heldRuns,
   latticeFrame,
@@ -360,6 +374,7 @@ import type {
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { consistLabel } from "../catalog/model-label.ts";
+import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
@@ -437,12 +452,20 @@ export type GestureView =
       readonly dz: number;
       readonly refusal: string | null;
       readonly opensJoins: number;
+      readonly trackJoins: number;
     } & SelectionTally)
   | ({
       readonly kind: "train";
       readonly onRails: boolean;
       readonly refusal: string | null;
     } & SelectionTally);
+
+export interface PlacedCopy {
+  readonly item: string;
+  readonly key: PlacementKey;
+  readonly x: number;
+  readonly z: number;
+}
 
 export interface ItemUse {
   readonly item: string;
@@ -588,6 +611,25 @@ export interface NotRunningModelView {
   readonly placed: number;
 }
 
+export interface ReplaceOfferView {
+  readonly name: string;
+  readonly copies: number;
+  readonly authorStated: boolean;
+}
+
+export interface KeptCopyView {
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly reason: string;
+}
+
+export interface ReplacedCopiesView {
+  readonly name: string;
+  readonly replaced: number;
+  readonly kept: ReadonlyArray<KeptCopyView>;
+}
+
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
@@ -597,12 +639,19 @@ export interface ModelImportView {
   readonly studio: StudioReport | null;
   readonly offLattice: ReadonlyArray<OffLatticePart>;
   readonly numbered?: NumberedName;
+  readonly replaces?: ReplaceOfferView;
+  readonly replaced?: ReplacedCopiesView;
   readonly realElements?: RealElementsView;
+}
+
+export interface EngineView {
+  readonly layout: LayoutModuleStatus;
 }
 
 export interface EditorSnapshot
   extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
+  readonly engine: EngineView;
   readonly error: string | null;
   readonly loadMs: number | null;
   readonly backend: BackendInfo | null;
@@ -642,6 +691,7 @@ export interface EditorSnapshot
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
   readonly loadNote: string | null;
+  readonly unloadedNote: string | null;
   readonly modelImport: ModelImportView | null;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -753,6 +803,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -810,6 +861,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   clearRulers(): void;
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
+  replacePlacedCopies(item: string, eventTimeMs: number): void;
   dump(): EditorDump;
 }
 
@@ -827,6 +879,43 @@ const RAY_DIRECTION = 3;
 
 function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
   return item.numbered ? { numbered: item.numbered } : {};
+}
+
+function mainAuthor(credit: ModelCredit): string {
+  const main = credit.sections.find((section) => section.name === credit.name);
+  return (main ?? credit.sections[0])?.author.trim() ?? "";
+}
+
+function sameFile(a: ModelCredit, b: ModelCredit): boolean {
+  return a.name === b.name && mainAuthor(a) === mainAuthor(b);
+}
+
+function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): TaggedPose | null {
+  const [oldX, oldY, oldZ] = copy.placeable.frameShift;
+  const [newX, newY, newZ] = fresh.frameShift;
+  const dx = oldX - newX;
+  const dz = oldZ - newZ;
+  const plates = (oldY - newY) / PLATE_LDU;
+  const yPlates = Math.round(plates);
+  const { handle } = copy;
+  if (
+    !Number.isInteger(dx) ||
+    !Number.isInteger(dz) ||
+    Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU ||
+    !isRot90(handle.rot)
+  ) {
+    return null;
+  }
+  const cos = rot90Cos(handle.rot);
+  const sin = rot90Sin(handle.rot);
+  return {
+    ...poseOf(copy),
+    refId,
+    colorId: fresh.worldColor,
+    x: handle.x + cos * dx + sin * dz + 0,
+    z: handle.z - sin * dx + cos * dz + 0,
+    yPlates: handle.yPlates + yPlates,
+  };
 }
 
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
@@ -1082,6 +1171,12 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_HELD_TRACK: ReadonlyArray<FramedTrackPiece> = [];
+const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
+const NO_END_TARGETS: ReadonlyArray<number> = [];
+
+function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 interface SolidProbe {
   placeable: Placeable | null;
@@ -1118,7 +1213,7 @@ interface GroupPlacement extends GroupTargets {
   readonly refusal: RefusedClick | null;
 }
 
-type GroupAction = "turn" | "move" | "delete";
+type GroupAction = "turn" | "move" | "delete" | "replace";
 
 const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>(["place", "rotate", "move", "remove"]);
 const ITEM_USES: ReadonlySet<EditKind> = new Set<EditKind>(["place", "fill", "lay-track"]);
@@ -1151,6 +1246,56 @@ interface TrackSkip {
 }
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
+const GROUP_JOIN_TRIES = 2;
+
+interface HeldGroupTrack {
+  readonly models: ReadonlyArray<ModelMember>;
+  readonly pieces: ReadonlyArray<PieceMember>;
+  readonly ends: ReadonlyArray<TrackEnd>;
+  readonly connectors: ModelConnectors | null;
+}
+
+interface GroupShift {
+  readonly dx: number;
+  readonly dz: number;
+}
+
+function shiftedTargets(edit: GroupEdit, dx: number, dz: number): GroupTargets {
+  return {
+    modelPoses: edit.models.map((member) => translated(member.pose, dx, dz)),
+    piecePoses: edit.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
+  };
+}
+
+function groupShift(edit: GroupEdit, placement: GroupTargets): GroupShift | null {
+  const model = edit.models[0];
+  const to = placement.modelPoses[0];
+  if (model && to) return { dx: to.x - model.pose.x, dz: to.z - model.pose.z };
+  const piece = edit.pieces[0];
+  const toPiece = placement.piecePoses[0];
+  if (!piece || !toPiece) return null;
+  const studs = zeta16ToStuds(subtractZeta16(toPiece.position, piece.pose.position));
+  return { dx: Math.round(studs.x) * STUD_LDU, dz: Math.round(studs.z) * STUD_LDU };
+}
+
+function trackEndKey(end: TrackEnd): string {
+  return `${end.yPlates}@${end.pose.position.join(",")}`;
+}
+
+function unjoinedEnds(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
+  const atPoint = new Map<string, TrackEnd[]>();
+  for (const end of ends) {
+    const sharing = atPoint.get(trackEndKey(end));
+    if (sharing) sharing.push(end);
+    else atPoint.set(trackEndKey(end), [end]);
+  }
+  return ends.filter(
+    (end) =>
+      !(atPoint.get(trackEndKey(end)) ?? []).some(
+        (other) => other !== end && posesJoin16(other.pose, end.pose),
+      ),
+  );
+}
 
 interface HeldGroup extends GroupEdit {
   readonly kind: "move" | "paste";
@@ -1187,6 +1332,7 @@ const ACTION_VERBS: Readonly<Record<GroupAction, string>> = {
   turn: "turning",
   move: "moving",
   delete: "deleting",
+  replace: "replacing",
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
@@ -1533,6 +1679,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "delete";
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
+    case "replace":
+      return `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
     case "lay-track": {
       const laid = `lay ${counted(edit.pieces, "piece", "pieces")}`;
       return edit.lifted === 0 ? laid : `${laid} in place of ${edit.lifted}`;
@@ -1606,6 +1754,7 @@ interface RestoredWorld {
   readonly consists: ReadonlyArray<ConsistPose>;
   readonly world: World;
   readonly handles: ReadonlyArray<PlacementHandle>;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
 }
 
 function sameModels(a: ReadonlyArray<PlacedModel>, b: ReadonlyArray<PlacedModel>): boolean {
@@ -1736,9 +1885,11 @@ export class Editor implements IEditor, IEditedWorld {
     catalogError: null,
     frameRefusal: null,
     loadNote: null,
+    unloadedNote: null,
     coldStartMs: null,
     modelImport: null,
     studChecks: 0,
+    engine: { layout: { state: "loading" } },
     connectorGaps: [],
     queuedPlacement: null,
     trains: [],
@@ -1759,6 +1910,7 @@ export class Editor implements IEditor, IEditedWorld {
   private consists = new ConsistLayout();
   private history: EditHistory;
   private groupTable = GroupTable.empty;
+  private unresolved: ReadonlyArray<PlacementRecordV2> = [];
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
   private lockedInBox = 0;
   private readonly consistRefs = new Map<ConsistHandle, ConsistRef>();
@@ -1977,6 +2129,11 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
+  private searchedLaidEnds: ReadonlyArray<TrackEnd> | null = null;
+  private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
+  private heldTrack: HeldGroupTrack | null = null;
+  private readonly groupJoinPoses = new CandidatePoses();
+  private readonly groupJoinMates = new MateReport();
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2002,6 +2159,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -2199,6 +2357,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       this.frames.forceTier(options.tier);
       const index = await this.loader.loadIndex(EDITOR_LOD);
+      void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
@@ -2241,6 +2400,10 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       this.update({ status: "error", error: String(error) });
     }
+  }
+
+  private async installLayoutModule(): Promise<void> {
+    this.update({ engine: { layout: await this.layoutKernel.install() } });
   }
 
   private async startFarTier(): Promise<void> {
@@ -2323,6 +2486,7 @@ export class Editor implements IEditor, IEditedWorld {
         const reported = {
           ...importing,
           ...listedAs(outcome.item),
+          ...(imported ? this.replaceOffer(imported) : {}),
           report: outcome.report,
           studio: outcome.studio,
           offLattice: this.offLatticeOf(imported, outcome.report),
@@ -2343,7 +2507,13 @@ export class Editor implements IEditor, IEditedWorld {
           outcome.item,
           outcome.credit,
           announced
-            ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
+            ? {
+                ...importing,
+                ...listedAs(outcome.item),
+                ...this.replaceOffer(outcome.pending),
+                status: "checking",
+                item: outcome.item.id,
+              }
             : null,
         );
         if (announced) void this.reportRealElements(outcome.pending);
@@ -2359,6 +2529,131 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled import outcome ${String(unhandled)}`);
       }
     }
+  }
+
+  private replaceOffer(fresh: Placeable): Pick<ModelImportView, "replaces"> {
+    const copies = this.olderCopies(fresh);
+    if (copies.length === 0 || fresh.credit === null) return {};
+    const { name } = fresh.credit;
+    return {
+      replaces: { name, copies: copies.length, authorStated: mainAuthor(fresh.credit) !== "" },
+    };
+  }
+
+  private olderCopies(fresh: Placeable): ReadonlyArray<PlacedModel> {
+    const credit = fresh.credit;
+    if (credit === null || importedSha256(fresh.id) === null) return NO_LIFTED;
+    return this.placed
+      .models()
+      .filter(
+        ({ placeable }) =>
+          placeable.id !== fresh.id &&
+          importedSha256(placeable.id) !== null &&
+          placeable.credit !== null &&
+          sameFile(placeable.credit, credit),
+      )
+      .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
+  }
+
+  replacePlacedCopies(item: string, eventTimeMs: number): void {
+    const refId = this.catalog.itemRefId(item);
+    const fresh = refId === null ? null : this.catalog.placeables()[refId];
+    if (this.state.readOnly || refId === null || !fresh || fresh.credit === null) return;
+    this.cancelGesture();
+    this.select([]);
+    const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
+    if (replaced.length > 0) {
+      const requests = replaced.flatMap((copy) => {
+        const to = replacementPose(copy, fresh, refId);
+        return to === null ? [] : [{ placement: copy.placement, to }];
+      });
+      this.show(this.history.commit("replace", requests), eventTimeMs);
+    }
+    const current = this.state.modelImport;
+    if (current?.item !== item) return;
+    const { replaces: _offered, ...report } = current;
+    const outcome = { name: fresh.credit.name, replaced: replaced.length, kept };
+    this.update({ modelImport: { ...report, replaced: outcome } });
+  }
+
+  private replacements(
+    copies: ReadonlyArray<PlacedModel>,
+    fresh: Placeable,
+    refId: number,
+  ): { readonly replaced: ReadonlyArray<PlacedModel>; readonly kept: ReadonlyArray<KeptCopyView> } {
+    const replaced: PlacedModel[] = [];
+    const kept: KeptCopyView[] = [];
+    const trial: number[] = [];
+    const { model, volumes, boxes, technic, studs } = this.connectedOf(fresh);
+    try {
+      for (const copy of copies) {
+        const { x: atX, z: atZ } = copy.handle;
+        const keep = (reason: string) =>
+          kept.push({ label: copy.placeable.label, x: atX, z: atZ, reason });
+        const pose = replacementPose(copy, fresh, refId);
+        if (pose === null) {
+          keep(
+            `${fresh.label} doesn't share its stud grid and plate height, so it can't take its place exactly`,
+          );
+          continue;
+        }
+        const refusal = this.replacementRefusal(copy, fresh, pose, replaced);
+        if (refusal !== null) {
+          keep(refusal);
+          continue;
+        }
+        const id = this.nextSearchId++;
+        const { x, z, yPlates, rot } = pose;
+        this.search.add(
+          id,
+          model,
+          volumes,
+          boxes,
+          technic,
+          studs,
+          { x, z, yPlates, rot },
+          fresh.id,
+        );
+        trial.push(id);
+        const stranding = this.strandedBy(new Set([...replaced, copy]));
+        if (stranding.kind === "stranded") {
+          this.search.remove(id);
+          trial.pop();
+          const rider = stranding.model.placeable.label;
+          keep(
+            `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`,
+          );
+          continue;
+        }
+        replaced.push(copy);
+      }
+    } finally {
+      for (const id of trial) this.search.remove(id);
+    }
+    return { replaced, kept };
+  }
+
+  private replacementRefusal(
+    copy: PlacedModel,
+    fresh: Placeable,
+    pose: TaggedPose,
+    alongside: ReadonlyArray<PlacedModel>,
+  ): string | null {
+    const layers = this.layers.table();
+    if (layers.isLocked(copy.handle.layer)) {
+      return `layer "${layers.layer(copy.handle.layer)?.name ?? copy.handle.layer}" is locked`;
+    }
+    const exempt = new Set<PlacedModel>([...alongside, copy]);
+    const edit: GroupEdit = {
+      action: "replace",
+      models: [{ model: copy, placeable: fresh, pose, component: WHOLE_GROUP_COMPONENT }],
+      pieces: NO_PIECES,
+      exempt,
+      placedRoads: this.roadsWithout(exempt),
+      block: this.trainBlock([copy], NO_PIECES, "replace"),
+      trackSkip: this.trackSkip(NO_PIECES, exempt),
+    };
+    return this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] })?.reason ?? null;
   }
 
   private async reportRealElements(placeable: Placeable): Promise<void> {
@@ -2995,9 +3290,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.dropExtension()) this.refreshTrackPreview();
   }
 
+  private activeTrackTool(): string | null {
+    return this.tracks.view().trackTools.find((tool) => tool.active)?.item ?? null;
+  }
+
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
     if (this.tracks.dragging() || this.tracks.piering()) return;
+    if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
+      this.repaintTrackPreview();
+      return;
+    }
     this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
   }
 
@@ -3100,10 +3403,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     this.cancelGesture();
     if (id !== null && this.appendTrackPiece(id)) return;
+    const toolBefore = this.activeTrackTool();
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
       this.select([]);
-      if (this.state.mode !== "track") this.trackWorld.setObstacles();
+      const entering = this.state.mode !== "track";
+      if (entering) this.trackWorld.setObstacles();
+      if (entering || this.activeTrackTool() !== toolBefore) {
+        this.tracks.armNear(this.hitX, this.hitZ);
+      }
       this.update({
         mode: "track",
         activeItem: id,
@@ -3311,7 +3619,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.state.mode !== "track" || this.state.readOnly) return;
     const view = this.tracks.nextPreviewEnd();
-    if (view) this.update(view);
+    if (!view) return;
+    this.update(view);
+    this.repaintTrackPreview();
   }
 
   mirrorPiece(): void {
@@ -3372,6 +3682,7 @@ export class Editor implements IEditor, IEditedWorld {
     check.trackBlock = null;
     if (check.aim && check.aim.kind !== "off") return check;
     const connected = this.connectedOf(placeable);
+    this.searchLaidTrack();
     const pose = this.tilePose;
     pose.x = x;
     pose.z = z;
@@ -3394,6 +3705,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       this.assist.cancel();
+      this.releaseHeldJoins();
       this.railRefusal = null;
       this.railWaiting = null;
       this.showFrameRefusal(null);
@@ -3402,11 +3714,13 @@ export class Editor implements IEditor, IEditedWorld {
     const startedMs = performance.now();
     this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
+      this.releaseHeldJoins();
       this.showFrameRefusal(null);
       return;
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
+    this.searchLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
@@ -3540,9 +3854,37 @@ export class Editor implements IEditor, IEditedWorld {
         cells: cellsWithin(this.assistLdu),
         plates: platesWithin(this.assistLdu),
       }),
-      showGhost: (pose) =>
-        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot),
+      showGhost: (pose) => {
+        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
+        this.targetHeldJoins(pose);
+      },
     };
+  }
+
+  private targetHeldJoins(pose: LatticePose): void {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.active && drawing ? this.trackWorld.modelTrack(this.active) : null;
+    const frame = carried?.openEnds.length ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+    this.showJoinTargets(
+      drawing && carried && frame
+        ? drawing.openEndsJoining(heldOpenEnds(carried, frame, pose.yPlates))
+        : NO_END_TARGETS,
+    );
+  }
+
+  private showJoinTargets(targets: ReadonlyArray<number>): void {
+    if (targets.length === 0) {
+      this.releaseHeldJoins();
+      return;
+    }
+    if (!sameNumbers(targets, this.heldJoinTargets)) this.heldJoinTargets = targets;
+    this.tracks.targetEnds(this.heldJoinTargets);
+  }
+
+  private releaseHeldJoins(): void {
+    if (this.heldJoinTargets === NO_END_TARGETS) return;
+    this.heldJoinTargets = NO_END_TARGETS;
+    this.tracks.clearEnds();
   }
 
   private heldPoseRefusal(
@@ -4441,6 +4783,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
     this.assist.leave();
+    this.releaseHeldJoins();
     this.update({ hover: null });
     if (this.state.mode === "table" && this.tables?.unhover()) this.showGuides();
   }
@@ -4662,6 +5005,17 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     this.select(members);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
+  }
+
+  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy> {
+    const copies: PlacedCopy[] = [];
+    for (const model of this.placed.models()) {
+      const item = model.placeable.id;
+      if (!items.has(item) || !this.selectableModel(model)) continue;
+      const { chunkKey, slot, x, z } = model.handle;
+      copies.push({ item, key: { chunkKey, slot }, x, z });
+    }
+    return copies;
   }
 
   private onShownLockedLayer(member: SelectionMember): boolean {
@@ -6457,6 +6811,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.gesture = null;
     this.search.pinModels(NO_PINNED_MODELS);
     this.pinnedHeld = null;
+    this.heldTrack = null;
+    this.releaseHeldJoins();
     if (held) this.backend.setGhost(null);
     this.update({ gesture: null });
     this.showSelection();
@@ -6466,7 +6822,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.gesture = held;
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
-    this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET), selectionRefusal: null });
+    this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), selectionRefusal: null });
     if (this.hovering) this.aimHeld(held);
   }
 
@@ -6524,26 +6880,97 @@ export class Editor implements IEditor, IEditedWorld {
   private aimHeld(held: HeldGroup): GroupPlacement {
     this.pinHeldModels(held);
     const { dx, dz } = this.cursorShift(held);
-    const placement = this.placeGroup(
-      held,
-      {
-        modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
-        piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
-      },
-      this.state.snapRoads && this.placementMode() === "assist",
-    );
+    const assist = this.placementMode() === "assist";
+    const track = this.heldGroupTrack(held);
+    const placement =
+      (track && assist ? this.joinedGroup(held, track, dx, dz) : null) ??
+      this.placeGroup(held, shiftedTargets(held, dx, dz), this.state.snapRoads && assist);
     this.gesture = { ...held, placement };
+    const shift = groupShift(held, placement) ?? { dx, dz };
     const target =
       held.frameModel === null
-        ? translated(held.frame, dx, dz)
+        ? translated(held.frame, shift.dx, shift.dz)
         : placement.modelPoses[held.frameModel];
     if (target) {
       const y = target.yPlates * PLATE_LDU;
       this.backend.placeGhost(target.x, y, target.z, target.rot);
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
-    this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }) });
+    const trackJoins = track ? this.groupTrackJoins(held, track, shift) : 0;
+    this.update({ gesture: this.heldGroupView(held, placement, { dx, dz }, trackJoins) });
     return placement;
+  }
+
+  private heldGroupTrack(held: HeldGroup): ModelConnectors | null {
+    const known = this.heldTrack;
+    if (known?.models === held.models && known.pieces === held.pieces) return known.connectors;
+    const drawing = this.trackWorld.drawing();
+    const ends: TrackEnd[] = [];
+    for (const { placeable, pose } of held.models) {
+      const carried = this.trackWorld.modelTrack(placeable);
+      const frame = carried?.openEnds.length ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (carried && frame) ends.push(...heldOpenEnds(carried, frame, pose.yPlates));
+    }
+    for (const { piece, pose, yPlates, rise } of drawing ? held.pieces : NO_PIECES) {
+      ends.push(...(drawing?.pieceEndsAt(piece, pose, yPlates, rise) ?? NO_LAID_ENDS));
+    }
+    const open = unjoinedEnds(ends);
+    const connectors = open.length === 0 ? null : this.search.trackModel(open);
+    this.heldTrack = { models: held.models, pieces: held.pieces, ends: open, connectors };
+    return connectors;
+  }
+
+  private joinedGroup(
+    held: HeldGroup,
+    track: ModelConnectors,
+    dx: number,
+    dz: number,
+  ): GroupPlacement | null {
+    const window = {
+      x: dx,
+      z: dz,
+      yPlates: 0,
+      rot: 0,
+      cells: cellsWithin(this.assistLdu),
+      plates: 0,
+      turns: 1,
+    };
+    const poses = this.groupJoinPoses;
+    this.searchLaidTrack(held.trackSkip.moving);
+    this.search.withdrawn(this.searchIdsOf(held.exempt), () =>
+      this.search.rankTrackJoins(track, window, poses),
+    );
+    let tried = 0;
+    for (let i = 0; i < poses.count && tried < GROUP_JOIN_TRIES; i++) {
+      if ((poses.votes[i] ?? 0) === 0) return null;
+      if (poses.yPlates[i] !== 0 || poses.rot[i] !== 0) continue;
+      tried++;
+      const targets = shiftedTargets(held, poses.x[i] ?? dx, poses.z[i] ?? dz);
+      if (this.groupRefusal(held, targets) === null) return { ...targets, refusal: null };
+    }
+    return null;
+  }
+
+  private groupTrackJoins(
+    held: HeldGroup,
+    track: ModelConnectors,
+    shift: { readonly dx: number; readonly dz: number },
+  ): number {
+    const drawing = this.trackWorld.drawing();
+    const frame = latticeFrame(shift.dx, shift.dz, 0);
+    if (drawing && frame) {
+      const ends = (this.heldTrack?.ends ?? NO_LAID_ENDS).map((end) => ({
+        ...end,
+        pose: composePose16(frame, end.pose),
+      }));
+      this.showJoinTargets(drawing.openEndsJoining(ends, held.trackSkip.moving));
+    }
+    this.searchLaidTrack(held.trackSkip.moving);
+    const pose = { x: shift.dx, z: shift.dz, yPlates: 0, rot: 0 };
+    return this.search.withdrawn(this.searchIdsOf(held.exempt), () => {
+      this.search.evaluate(track, pose, this.groupJoinMates);
+      return this.groupJoinMates.count;
+    });
   }
 
   private pinHeldModels(held: HeldGroup): void {
@@ -6585,13 +7012,15 @@ export class Editor implements IEditor, IEditedWorld {
     const source = held.frameModel === null ? null : held.models[held.frameModel]?.model;
     const target = held.frameModel === null ? null : placement?.modelPoses[held.frameModel];
     if (source && target) return { dx: target.x - source.handle.x, dz: target.z - source.handle.z };
-    return held.kind === "move" ? cursor : NO_OFFSET;
+    if (held.kind !== "move") return NO_OFFSET;
+    return (placement && groupShift(held, placement)) ?? cursor;
   }
 
   private heldGroupView(
     held: HeldGroup,
     placement: GroupPlacement | null,
     cursor: { readonly dx: number; readonly dz: number },
+    trackJoins: number,
   ): GestureView {
     return {
       kind: held.kind,
@@ -6601,6 +7030,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
+      trackJoins,
     };
   }
 
@@ -6847,6 +7277,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
+    this.searchLaidTrack(edit.trackSkip.moving);
     return this.search.withdrawn(
       this.searchIdsOf(edit.exempt),
       () =>
@@ -7452,6 +7883,7 @@ export class Editor implements IEditor, IEditedWorld {
       consists: this.consistRecords(),
       notes: this.annotations.records(),
       groups: this.groupTable,
+      unresolved: this.unresolved,
     };
   }
 
@@ -7590,6 +8022,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchModels.set(id, model);
   }
 
+  private searchLaidTrack(moving: ReadonlySet<number> = NO_TRACK_SKIP.moving): void {
+    const ends = this.trackWorld.drawing()?.laidEnds(moving) ?? NO_LAID_ENDS;
+    if (ends === this.searchedLaidEnds) return;
+    this.searchedLaidEnds = ends;
+    this.search.setLaidTrack(ends);
+  }
+
   private unsearchable(model: PlacedModel): void {
     const id = this.searchIds.get(model.id);
     if (id === undefined) return;
@@ -7668,6 +8107,7 @@ export class Editor implements IEditor, IEditedWorld {
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
     this.replaceWorld(restored.value);
+    this.unresolved = restored.value.unresolved;
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: stored.notes,
@@ -7683,6 +8123,7 @@ export class Editor implements IEditor, IEditedWorld {
       thirdPartyRefusal: null,
       catalog: this.catalogWithThirdParty(allowThirdParty),
       loadNote: this.movedNote(stored),
+      unloadedNote: this.unloadedNote(restored.value.unresolved),
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
@@ -7702,6 +8143,7 @@ export class Editor implements IEditor, IEditedWorld {
     const fullRebuild = new PlanDelta();
     writeFullRebuild(fullRebuild, this.placed.models(), this.trackWorld);
     this.plans.apply(fullRebuild);
+    this.ground.fit();
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
     this.update(this.tracks.view());
@@ -7710,15 +8152,17 @@ export class Editor implements IEditor, IEditedWorld {
 
   private restore({ shards, consists, notes, document }: StoredContents): Decoded<RestoredWorld> {
     const world = new World();
-    const handles = addShards(world, shards, (ref, color) => this.catalog.resolveRef(ref, color));
+    const resolve = (ref: string, color: number) => this.catalog.resolveRef(ref, color);
+    const { shards: resolvable, unresolved } = withoutUnresolved(shards, resolve);
+    const handles = addShards(world, resolvable, resolve);
     if (!handles.ok) return handles;
     const noteIssues = this.annotations.check({ notes, document, world });
     if (noteIssues.length > 0) return { ok: false, issues: noteIssues };
     const records = worldTrack(shards);
     const refused = document.allowThirdParty
-      ? []
-      : (this.trackWorld.drawing()?.thirdPartyIssues(records) ?? []);
-    if (refused.length > 0) return { ok: false, issues: refused };
+      ? null
+      : (this.trackWorld.drawing()?.unallowedThirdParty(records) ?? null);
+    if (refused) return { ok: false, issues: [refused] };
     const trackIssues = this.trackWorld.restore(records);
     if (trackIssues.length > 0) return { ok: false, issues: trackIssues };
     const issues: Issue[] = [];
@@ -7751,7 +8195,28 @@ export class Editor implements IEditor, IEditedWorld {
       else poses.push(pose);
     });
     if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { world, handles: handles.value, consists: poses } };
+    return { ok: true, value: { world, handles: handles.value, consists: poses, unresolved } };
+  }
+
+  private unloadedNote(unresolved: ReadonlyArray<PlacementRecordV2>): string | null {
+    if (unresolved.length === 0) return null;
+    const counts = new Map<string, number>();
+    for (const { ref, color } of unresolved) {
+      const what = `${partNumber(ref)} in ${this.colorName(color)}`;
+      counts.set(what, (counts.get(what) ?? 0) + 1);
+    }
+    const listed = [...counts]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([what, count]) => (count === 1 ? what : `${what} ×${count}`))
+      .join(", ");
+    return unresolved.length === 1
+      ? `1 placement couldn't be loaded: ${listed}. It's kept in the world file but not drawn or counted.`
+      : `${unresolved.length} placements couldn't be loaded: ${listed}. They're kept in the world file but not drawn or counted.`;
+  }
+
+  private colorName(code: number): string {
+    const color = this.bundleColors?.find((entry) => entry.code === code);
+    return color ? colorDisplayName(color.name) : `colour ${code}`;
   }
 
   private movedNote({ shards, consists }: StoredContents): string | null {
@@ -7813,6 +8278,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.adoptRestored();
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
+    this.searchedLaidEnds = null;
     this.searchIds.clear();
     this.searchModels.clear();
     this.tracks.clearEnds();
