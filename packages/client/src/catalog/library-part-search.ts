@@ -4,6 +4,7 @@ import { errorText } from "../edit/error-text.ts";
 import {
   LibraryPartIndex,
   type LibraryPartHit,
+  type LibraryPartShelf,
   type LibraryPartView,
 } from "./library-part-index.ts";
 import { LibraryQuery } from "./library-query.ts";
@@ -16,6 +17,7 @@ export interface LibrarySearchView {
   readonly hits: ReadonlyArray<LibraryPartHit>;
   readonly total: number;
   readonly parts: number;
+  readonly shelves: ReadonlyArray<LibraryPartShelf>;
   readonly error: string | null;
 }
 
@@ -23,12 +25,14 @@ export interface ILibraryPartSearch {
   view(): LibrarySearchView;
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void;
+  open(): void;
   part(id: string): LibraryPartView | null;
 }
 
 export const LIBRARY_RESULT_LIMIT = 40;
 const MIN_QUERY_LENGTH = 2;
 const NOTHING_EXCLUDED: ReadonlySet<string> = new Set();
+const NO_SHELVES: ReadonlyArray<LibraryPartShelf> = [];
 
 @injectable()
 export class LibraryPartSearch implements ILibraryPartSearch {
@@ -44,6 +48,7 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     hits: [],
     total: 0,
     parts: 0,
+    shelves: NO_SHELVES,
     error: null,
   };
 
@@ -60,6 +65,12 @@ export class LibraryPartSearch implements ILibraryPartSearch {
 
   part(id: string): LibraryPartView | null {
     return this.index?.part(id) ?? null;
+  }
+
+  open(): void {
+    if (this.index !== null || this.absent || this.loading !== null) return;
+    this.set({ ...this.state, status: "loading", error: null });
+    void this.load();
   }
 
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void {
@@ -93,7 +104,7 @@ export class LibraryPartSearch implements ILibraryPartSearch {
           return;
         }
         this.index = new LibraryPartIndex(list);
-        this.set(this.searched(this.index, this.query));
+        this.set({ ...this.searched(this.index, this.query), shelves: this.index.shelves() });
       },
       (error: unknown) => {
         this.loading = null;
@@ -111,11 +122,20 @@ export class LibraryPartSearch implements ILibraryPartSearch {
 
   private searched(index: LibraryPartIndex, query: LibraryQuery): LibrarySearchView {
     const { text } = query;
+    const { shelves } = this.state;
     if (text.length < MIN_QUERY_LENGTH) {
-      return { query: text, status: "idle", hits: [], total: 0, parts: index.size, error: null };
+      return {
+        query: text,
+        status: "idle",
+        hits: [],
+        total: 0,
+        parts: index.size,
+        shelves,
+        error: null,
+      };
     }
     const { hits, total } = index.search(query, LIBRARY_RESULT_LIMIT, this.excluded);
-    return { query: text, status: "ready", hits, total, parts: index.size, error: null };
+    return { query: text, status: "ready", hits, total, parts: index.size, shelves, error: null };
   }
 
   private set(next: LibrarySearchView): void {

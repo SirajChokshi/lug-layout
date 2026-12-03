@@ -15,8 +15,15 @@ export interface LibraryPartView {
   readonly id: string;
   readonly title: string;
   readonly category: string;
+  readonly group: string | null;
+  readonly uses: number;
   readonly rebrickable: string;
   readonly colors: ReadonlyArray<CatalogColorView>;
+}
+
+export interface LibraryPartShelf {
+  readonly group: string | null;
+  readonly parts: ReadonlyArray<LibraryPartView>;
 }
 
 export interface LibraryPartHit {
@@ -50,9 +57,20 @@ const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
 const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
+const SHELF_LOCALE = "en";
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
+}
+
+function byUses(a: LibraryPartView, b: LibraryPartView): number {
+  return b.uses - a.uses || a.title.localeCompare(b.title, SHELF_LOCALE);
+}
+
+function byShelfName(a: LibraryPartShelf, b: LibraryPartShelf): number {
+  if (a.group === null || b.group === null)
+    return Number(a.group === null) - Number(b.group === null);
+  return a.group.localeCompare(b.group, SHELF_LOCALE);
 }
 
 function withSwappedSizes(words: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -84,7 +102,7 @@ export class LibraryPartIndex {
         phrase: spaced(words),
       });
     }
-    const { id, title, category, keywords, rebrickable, colorCount } = file.parts;
+    const { id, title, category, keywords, rebrickable, group, uses, colorCount } = file.parts;
     const parts: LibraryPartView[] = [];
     const titleText: string[] = [];
     const tagText: string[] = [];
@@ -100,10 +118,16 @@ export class LibraryPartIndex {
         .slice(colorAt, colorAt + count)
         .flatMap((code) => colorViews.get(code) ?? []);
       colorAt += count;
+      const groupIndex = group[i];
       const part: LibraryPartView = {
         id: id[i] ?? "",
         title: (title[i] ?? "").replace(/\s+/gu, SPACE).trim(),
         category: file.categories[category[i] ?? 0] ?? "",
+        group:
+          groupIndex === null || groupIndex === undefined
+            ? null
+            : (file.groups[groupIndex] ?? null),
+        uses: uses[i] ?? 0,
         rebrickable: rebrickable[i] ?? "",
         colors: produced,
       };
@@ -112,6 +136,7 @@ export class LibraryPartIndex {
       const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
       const tags = [
         searchWords(part.category),
+        searchWords(part.group ?? ""),
         ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
       ];
       parts.push(part);
@@ -144,6 +169,18 @@ export class LibraryPartIndex {
     return index === undefined ? undefined : this.parts[index];
   }
 
+  shelves(): ReadonlyArray<LibraryPartShelf> {
+    const grouped = new Map<string | null, LibraryPartView[]>();
+    for (const part of this.parts) {
+      const shelf = grouped.get(part.group);
+      if (shelf) shelf.push(part);
+      else grouped.set(part.group, [part]);
+    }
+    return [...grouped]
+      .map(([group, parts]) => ({ group, parts: parts.toSorted(byUses) }))
+      .toSorted(byShelfName);
+  }
+
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], total: 0 };
     const ranked: Ranked[] = [];
@@ -156,6 +193,7 @@ export class LibraryPartIndex {
     ranked.sort(
       (a, b) =>
         b.score - a.score ||
+        (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
         a.part - b.part,
     );

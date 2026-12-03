@@ -3,12 +3,15 @@ import {
   libraryPartItem,
   type ILibraryPartPlacer,
   type LibraryPartHit,
+  type LibraryPartShelf,
   type LibraryPlacementView,
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const SWATCHES_SHOWN = 16;
+const SHELF_ROWS_SHOWN = 30;
+const UNSHELVED = "Other parts";
 const PREPARE_AFTER_HOVER_MS = 80;
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -226,6 +229,106 @@ export function LibraryPartResults({
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+interface ShelfProps {
+  readonly placer: ILibraryPartPlacer;
+  readonly placement: LibraryPlacementView;
+  readonly preferredColor: number | null;
+  readonly held: string | null;
+  readonly readOnly: boolean;
+}
+
+function PartShelf({ shelf, ...props }: ShelfProps & { readonly shelf: LibraryPartShelf }) {
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(SHELF_ROWS_SHOWN);
+  const { parts } = shelf;
+  const more = Math.min(parts.length - shown, SHELF_ROWS_SHOWN);
+  return (
+    <details
+      className="palette-section palette-part-shelf"
+      data-part-shelf={shelf.group ?? ""}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <span>{shelf.group ?? UNSHELVED}</span>
+        <span className="palette-count">{integer.format(parts.length)}</span>
+      </summary>
+      {open && (
+        <ul className="palette-results library-results" aria-label={shelf.group ?? UNSHELVED}>
+          {parts.slice(0, shown).map((part) => (
+            <LibraryPartRow key={part.id} {...props} hit={{ part, colors: part.colors }} />
+          ))}
+        </ul>
+      )}
+      {open && more > 0 && (
+        <button
+          type="button"
+          className="palette-more-parts"
+          onClick={() => setShown(shown + SHELF_ROWS_SHOWN)}
+        >
+          Show {more} more of {integer.format(parts.length - shown)}
+        </button>
+      )}
+    </details>
+  );
+}
+
+export function PartShelves({
+  library,
+  placer,
+  preferredColor,
+  held,
+  readOnly,
+}: {
+  readonly library: LibrarySearchView;
+  readonly placer: ILibraryPartPlacer;
+  readonly preferredColor: number | null;
+  readonly held: string | null;
+  readonly readOnly: boolean;
+}) {
+  const placement = useLibraryPlacement(placer);
+  const shelved = library.shelves.length > 0;
+  useEffect(() => {
+    if (!readOnly && shelved) placer.warm();
+  }, [placer, readOnly, shelved]);
+  if (library.status === "unavailable") {
+    return (
+      <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+        Library unavailable
+      </p>
+    );
+  }
+  if (!shelved) {
+    return library.status === "off" ? null : (
+      <p className="palette-hint" data-part-shelves="loading">
+        Loading the parts library…
+      </p>
+    );
+  }
+  return (
+    <section
+      className="palette-part-shelves"
+      aria-label="Parts by category"
+      data-part-shelves="ready"
+    >
+      <p className="palette-hint">
+        {integer.format(library.parts)} parts in {library.shelves.length} Rebrickable categories,
+        the most used first.
+      </p>
+      {library.shelves.map((shelf) => (
+        <PartShelf
+          key={shelf.group ?? ""}
+          shelf={shelf}
+          placer={placer}
+          placement={placement}
+          preferredColor={preferredColor}
+          held={held}
+          readOnly={readOnly}
+        />
+      ))}
     </section>
   );
 }

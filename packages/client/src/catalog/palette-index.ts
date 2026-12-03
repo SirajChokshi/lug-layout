@@ -17,9 +17,14 @@ export const PALETTE_CATEGORIES: ReadonlyArray<PaletteCategory> = [
   "sets",
 ];
 
-export type PaletteTab = PaletteFilter | "favorites";
+export type PaletteTab = PaletteFilter | "favorites" | "parts";
 
-export const PALETTE_TABS: ReadonlyArray<PaletteTab> = ["all", "favorites", ...PALETTE_CATEGORIES];
+export const PALETTE_TABS: ReadonlyArray<PaletteTab> = [
+  "all",
+  "favorites",
+  ...PALETTE_CATEGORIES,
+  "parts",
+];
 
 export interface PaletteEntry {
   readonly key: string;
