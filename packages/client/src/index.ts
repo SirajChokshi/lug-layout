@@ -404,6 +404,7 @@ export {
   playCommandEnabled,
   runsDuringPlay,
   runsDuringShowcase,
+  closesOverlay,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   runEditorAction,
   runPlayAction,

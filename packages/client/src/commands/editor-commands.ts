@@ -777,6 +777,16 @@ const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zoom-out",
 ]);
 
+const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  "cancel",
+  "leave-showcase",
+]);
+
+export function closesOverlay(id: CommandId): boolean {
+  return CLOSES_OVERLAY.has(id);
+}
+
 export function runsDuringShowcase(id: CommandId): boolean {
   return (
     isShowcaseCommand(id) ||

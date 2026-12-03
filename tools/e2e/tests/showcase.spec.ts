@@ -1,5 +1,6 @@
 import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { chooseShellMode } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const JOINED_MARKER_RGB = [0x1f, 0xbf, 0x4a] as const;
@@ -7,6 +8,7 @@ const MARKER_TOLERANCE = 10;
 const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
+const THROTTLE_PRESSES = 3;
 const TOUCH_STEPS = 12;
 const FINGER_FROM = { x: 860, y: 520 } as const;
 const FINGER_TO = { x: 700, y: 470 } as const;
@@ -211,6 +213,38 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({
+  page,
+}) => {
+  await page.goto("/?api=webgl2&state=1");
+  const editor = page.locator(".editor");
+  await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
+  await page.locator('.welcome [data-starter="station-stop"]').click();
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+  await chooseShellMode(page, "play");
+  const cab = page.locator("section.play-panel");
+  await cab.locator('[data-action="play"]').click();
+  await expect(cab).toHaveAttribute("data-play-status", "running");
+  for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
+  await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  const pictures: string[] = [];
+  page.on("download", (download) => pictures.push(download.suggestedFilename()));
+  const savePicture = page.locator('.showcase-bar [data-action="save-picture"]');
+  await savePicture.click();
+  await expect.poll(() => pictures.length).toBe(1);
+
+  await page.keyboard.press(" ");
+  await expect(cab).toHaveAttribute("data-speed", "0.0");
+  await settled(page);
+
+  expect({ pictures, showcase: await editor.getAttribute("data-showcase") }).toEqual({
+    pictures: ["Station-stop.3d.png"],
+    showcase: "on",
+  });
 });
 
 test.describe("on a touchscreen", () => {
