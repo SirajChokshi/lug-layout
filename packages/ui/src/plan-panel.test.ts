@@ -334,6 +334,63 @@ it("counts a table type the club owns too few of among the plan's warnings in th
   }).toEqual({ glance: "1 warning", planRules: "1" });
 });
 
+function FindsPrintSheets({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  const request = () => setCount((n) => n + 1);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request } },
+    createElement("button", { type: "button", onClick: request }, "Find: Print sheets"),
+    children,
+  );
+}
+
+it("opens the folded Plan section when Print sheets is chosen in Find, scrolled to Print sheets with its sheet picker focused", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      FindsPrintSheets,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const plan = document.querySelector("details.plan-panel");
+  if (!(plan instanceof HTMLDetailsElement)) throw new Error("no Plan section");
+  act(() => {
+    plan.open = false;
+    plan.dispatchEvent(new Event("toggle"));
+  });
+  const folded = plan.open;
+  fireEvent.click(screen.getByRole("button", { name: "Find: Print sheets" }));
+  scrollIntoView.mockRestore();
+
+  expect({
+    folded,
+    open: plan.open,
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement?.getAttribute("name"),
+  }).toEqual({ folded: false, open: true, scrolled: ["Print sheets"], focused: "sheet-set" });
+});
+
 function tablesOwnedRow(): Element | null {
   return document.querySelector('[data-check="tablesOwned"]');
 }

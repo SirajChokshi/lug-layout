@@ -1321,6 +1321,12 @@ export function PlanPanel({
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
   }
+  const printRequests = usePrintRequest().count;
+  const [openedForPrint, setOpenedForPrint] = useState(printRequests);
+  if (printRequests !== openedForPrint) {
+    setOpenedForPrint(printRequests);
+    setOpen(true);
+  }
   return (
     <details
       className="plan-panel"
