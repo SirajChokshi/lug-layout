@@ -116,6 +116,8 @@ import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { PlacedChunks } from "./placed-chunks.ts";
+import { Editor } from "./editor.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
   commandEnabled,
@@ -8533,6 +8535,51 @@ function posesOf(editor: IEditor) {
     .map((ref, i) => `${refs[ref]} ${placements.x[i]},${placements.z[i]} y${placements.yPlates[i]}`)
     .toSorted();
 }
+
+const SPREAD_PLATES = 12;
+const SPREAD_LDU = 1280;
+
+it("outlines the one plate a held 3811 would overlap among many placed plates by looking up only that plate, and looks it up once while the same plate blocks each move", async () => {
+  const { editor, backend, frame } = await startEditor([]);
+  const place = placer(editor, backend);
+  for (let i = 0; i < SPREAD_PLATES; i++) {
+    for (let j = 0; j < SPREAD_PLATES; j++) await place(BASEPLATE, i * SPREAD_LDU, j * SPREAD_LDU);
+  }
+  await chosen(editor, BASEPLATE);
+  const hoverAlong = async (z: number) => {
+    const seen: Array<{ detail: string | null; outlined: number | undefined }> = [];
+    for (let x = 100; x <= 200; x += STUD) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      seen.push({
+        detail: toolHints(editor.snapshot()).detail,
+        outlined: backend.verdict?.blockers.length,
+      });
+    }
+    return seen;
+  };
+  const scans = vi.spyOn(PlacedChunks.prototype, "models");
+  const lookups = vi.spyOn(Editor.prototype as unknown as { boxOf(): unknown }, "boxOf");
+  await hoverAlong(SPREAD_LDU / 2);
+  const freeScans = scans.mock.calls.length;
+  scans.mockClear();
+  lookups.mockClear();
+  const blocked = await hoverAlong(0);
+  const blockedScans = scans.mock.calls.length;
+  const blockedLookups = lookups.mock.calls.length;
+  scans.mockRestore();
+  lookups.mockRestore();
+
+  expect(editor.dump().placements.refId).toHaveLength(SPREAD_PLATES * SPREAD_PLATES);
+  expect(blocked).toEqual(
+    Array.from({ length: 6 }, () => ({
+      detail: "Magnetic · 0° · Overlaps another 3811 Baseplate 32 × 32, Green",
+      outlined: 1,
+    })),
+  );
+  expect({ blockedScans, blockedLookups }).toEqual({ blockedScans: freeScans, blockedLookups: 1 });
+}, 240_000);
 
 function overlapRefused(line: string) {
   return {
