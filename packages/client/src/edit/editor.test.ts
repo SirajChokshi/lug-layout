@@ -13714,17 +13714,19 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
   });
 }, 120_000);
 
+const MY_9V_HALT: ReadonlyArray<string> = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+];
+
 it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-halt.ldr",
-    userRoadFile("my-9v-halt.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
-    ]),
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
   );
   await placer(editor, backend)(file, 0, 0);
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
@@ -13792,6 +13794,49 @@ it("snaps a held paste and a held move of a user's own track file onto laid trac
     poses: pasted.poses,
     openEnds: pasted.openEnds,
     joins: pasted.joins,
+  });
+}, 120_000);
+
+it("says in one line while a user's own track file is pasted onto laid track's open end near a table's edge that it joins the track and would overhang the tables, in that order", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  plans.drawTable({ minX: -640, minZ: -640, maxX: runEnd.xLdu + ONE_STRAIGHT_LDU, maxZ: 640 });
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.pointerMove(0, 0);
+  const snapshot = editor.snapshot();
+  const { gesture } = snapshot;
+  const { tone, detail } = toolHints(snapshot);
+
+  expect({
+    ghost: backend.ghost,
+    tone,
+    detail,
+    trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+    tables: gesture?.kind === "paste" ? gesture.tables : null,
+  }).toEqual({
+    ghost: { x: joinedAt, z: 0, rot: 0 },
+    tone: "warn",
+    detail: "Joins 1 track end · would overhang the tables",
+    trackJoins: 1,
+    tables: { offTables: true, acrossSeam: false },
   });
 }, 120_000);
 
