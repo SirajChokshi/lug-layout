@@ -15,11 +15,28 @@ import type {
   StudioSourceRequest,
   WarmCompilerRequest,
 } from "@brr/import";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
 
 export type ImportWorkerFactory = () => Worker;
+
+type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
+
+function failureFrom({ message, libraryFailure }: FailedReply): Error {
+  if (libraryFailure === undefined) return new Error(message);
+  switch (libraryFailure.kind) {
+    case "unanswered":
+      return new PartLibraryUnanswered(libraryFailure.part);
+    case "unserved":
+      return new PartLibraryUnserved(libraryFailure.part);
+    default: {
+      const unhandled: never = libraryFailure.kind;
+      throw new Error(`unhandled part library failure ${String(unhandled)}`);
+    }
+  }
+}
 
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
 
@@ -110,7 +127,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
           if (response.model.report.bakeHelpersFailed > 0) this.releaseHelpers();
           return response.model;
         case "failed":
-          throw new Error(response.message);
+          throw failureFrom(response);
         case "placed":
         case "progress":
           throw new Error(
@@ -144,7 +161,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "rollingDiagnostics":
         return response.rows;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "progress":
@@ -170,7 +187,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "layoutParts":
         return response.parts;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "progress":
@@ -194,7 +211,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
         return response.source;
       case "failed":
-        throw new Error(response.message);
+        throw failureFrom(response);
       case "imported":
       case "placed":
       case "progress":

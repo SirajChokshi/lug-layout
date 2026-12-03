@@ -68,6 +68,12 @@ export {
   type ImportProgressListener,
   type ProbeProgress,
 } from "./import-progress.ts";
+export {
+  LibraryListing,
+  type ILibraryListing,
+  type LibraryFilesSource,
+  type ListedFiles,
+} from "./library-listing.ts";
 export { layoutParts, type LayoutPart } from "./layout-parts.ts";
 export {
   bundlePartId,
@@ -126,6 +132,7 @@ export {
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,
+  type PartLibraryFailure,
   type ShadowLibrarySource,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,

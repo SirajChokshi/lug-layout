@@ -9,6 +9,7 @@ import {
   LibraryConnectorStore,
   NO_PROBE_PROGRESS,
   PartFileCount,
+  LibraryListing,
   PlanGlyphCache,
   ShadowMirror,
   studioSource,
@@ -23,6 +24,7 @@ import {
   type IPartRecords,
   type IShadowLibrary,
   type LdrawMirror,
+  type LibraryFilesSource,
   type LibraryBakeSource,
   type MirrorSource,
   type ModelImportEngine,
@@ -55,7 +57,11 @@ export interface IImportWorkerService {
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
 }
 
-export type LdrawMirrorFactory = (source: MirrorSource, baseUrl: string | undefined) => LdrawMirror;
+export type LdrawMirrorFactory = (
+  source: MirrorSource,
+  baseUrl: string | undefined,
+  listing: LibraryListing | null,
+) => LdrawMirror;
 
 export type ModelImportEngineFactory = (
   compiler: BrickCompiler,
@@ -78,6 +84,7 @@ export class ImportWorkerService implements IImportWorkerService {
     (url) => this.fetchUrl(url),
     () => this.files,
   );
+  private readonly listings = new Map<string, LibraryListing>();
 
   constructor(
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
@@ -147,6 +154,17 @@ export class ImportWorkerService implements IImportWorkerService {
     return mirror;
   }
 
+  private libraryListing(source: LibraryFilesSource | undefined): LibraryListing | null {
+    if (source === undefined) return null;
+    const key = `${source.url} ${source.pin.sha256}`;
+    let listing = this.listings.get(key);
+    if (listing === undefined) {
+      listing = new LibraryListing(source.pin, source.url, this.countedFetch, this.assetCache);
+      this.listings.set(key, listing);
+    }
+    return listing;
+  }
+
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {
     const records = this.partRecords(request.libraryBake);
     if (records === null) return {};
@@ -155,7 +173,11 @@ export class ImportWorkerService implements IImportWorkerService {
 
   async studioSource(request: StudioSourceRequest): Promise<StudioSource> {
     const compiler = await this.compilers.load(request.compilerUrl);
-    const mirror = this.createMirror(request.input.job.source, request.ldrawLibraryUrl);
+    const mirror = this.createMirror(
+      request.input.job.source,
+      request.ldrawLibraryUrl,
+      this.libraryListing(request.libraryFiles),
+    );
     return studioSource(compiler, mirror, request.input);
   }
 
@@ -169,7 +191,11 @@ export class ImportWorkerService implements IImportWorkerService {
     const connectors = this.partConnectors(request);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
-    const mirror = this.createMirror(input.job.source, request.ldrawLibraryUrl);
+    const mirror = this.createMirror(
+      input.job.source,
+      request.ldrawLibraryUrl,
+      this.libraryListing(request.libraryFiles),
+    );
     const shadow = this.shadowLibrary(request.shadowLibrary);
     const glyphs = new PlanGlyphCache(request.compilerUrl, this.assetCache);
     const engine = this.createEngine(
