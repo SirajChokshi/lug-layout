@@ -13443,7 +13443,7 @@ const MY_MILS_CORNER_FILE = new URL(
   "../../../import/test-data/my-mils-corner.ldr",
   import.meta.url,
 );
-const MY_MILS_PLAIN = new URL("../../../import/test-data/my-mils-plain.ldr", import.meta.url);
+const MY_MILS_PLAIN_FILE = new URL("../../../import/test-data/my-mils-plain.ldr", import.meta.url);
 const MY_SINGLE_BASEPLATE = new URL(
   "../../../import/test-data/my-single-baseplate.ldr",
   import.meta.url,
@@ -13471,7 +13471,11 @@ it("holds a user's own MILS corner's raised R40 curves, which lie on its 16 × 1
     "my-mils-corner.ldr",
     await readFile(MY_MILS_CORNER_FILE),
   );
-  const plain = await importUserFile(editor, "my-mils-plain.ldr", await readFile(MY_MILS_PLAIN));
+  const plain = await importUserFile(
+    editor,
+    "my-mils-plain.ldr",
+    await readFile(MY_MILS_PLAIN_FILE),
+  );
   const single = await importUserFile(
     editor,
     "my-single-baseplate.ldr",
