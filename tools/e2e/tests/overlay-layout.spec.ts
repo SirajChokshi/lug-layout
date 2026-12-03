@@ -381,6 +381,23 @@ for (const viewport of PHONE_VIEWPORTS) {
       }
       expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
     });
+
+    test("the Find palette's Layers command opens the side drawer on the Layers panel", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const drawerToggle = page.locator('.toolstrip [data-action="toggle-side-drawer"]');
+      await expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+      await page.locator('.toolstrip [data-action="open-palette"]').tap();
+      await page.locator(".cmdk-input").fill("layers");
+      await page.locator('.cmdk-result[data-result="command:show-layers"]').tap();
+      await expect(page.locator(".cmdk")).toHaveCount(0);
+      await expect(drawerToggle).toHaveAttribute("aria-expanded", "true");
+      const layers = page.locator(".side-panel .layers-panel");
+      await expect(layers).toHaveJSProperty("open", true);
+      await expect(layers.locator("> summary")).toBeFocused();
+      await expect(layers.locator(".layer-table")).toBeInViewport();
+    });
   });
 }
 
