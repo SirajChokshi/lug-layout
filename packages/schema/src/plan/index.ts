@@ -30,8 +30,8 @@ export {
 } from "../world/index.ts";
 
 export const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 2;
-const PLAN_SCHEMA_VERSIONS = [1, PLAN_SCHEMA_VERSION] as const;
+export const PLAN_SCHEMA_VERSION = 3;
+const PLAN_SCHEMA_VERSIONS = [1, 2, PLAN_SCHEMA_VERSION] as const;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
 export const PARTS_CSV_FILE = "parts.csv";
