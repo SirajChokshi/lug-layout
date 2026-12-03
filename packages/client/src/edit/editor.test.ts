@@ -179,7 +179,12 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
-import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
+import {
+  TRACK_BLUEPRINT_PREFIX,
+  TRACK_PIECE_PREFIX,
+  blueprintId,
+  trackToolId,
+} from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -905,9 +910,9 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   expect(bom.ldraw.map(({ part, ldrawColor }) => ({ part, ldrawColor }))).toEqual([
     { part: "ldraw:74746", ldrawColor: DARK_GREY },
   ]);
-  expect(
-    bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label)),
-  ).toEqual(["74746 Train Track 9V Straight, Dark Grey"]);
+  expect(bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label))).toEqual([
+    "74746 Train Track 9V Straight, Dark Grey",
+  ]);
   expect(opened).toBe(true);
   expect(reopened.editor.dump().laidTrack).toEqual(laid);
   expect({
@@ -13056,6 +13061,46 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(loop.undo).toBe(`lay ${loop.laid - siding.laid} pieces`);
   expect(oval).toEqual({ laid: loop.laid + 20, ends: loop.ends, undo: "lay 20 pieces" });
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
+}, 120_000);
+
+const SKETCH_DATA_URL = "data:image/svg+xml,";
+
+function sketchOf(thumbnail: string | null) {
+  const svg = decodeURIComponent((thumbnail ?? "").slice(SKETCH_DATA_URL.length));
+  const [, , width = 0, depth = 0] = (/viewBox="([^"]+)"/u.exec(svg)?.[1] ?? "")
+    .split(" ")
+    .map(Number);
+  return { outlines: (svg.match(/M/gu) ?? []).length, width, depth };
+}
+
+it("offers each blueprint in the library with a plan sketch of every one of its pieces and its size in studs, the size its holding line then gives", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const offered = editor
+    .snapshot()
+    .catalog.filter((item) => item.id.startsWith(TRACK_BLUEPRINT_PREFIX));
+  const held = (blueprint: "oval" | "double-oval") => {
+    editor.chooseItem(blueprintId(blueprint, TRACK_SYSTEM));
+    heldDetail(editor, backend, OPEN_GROUND);
+    return /(\d+) × (\d+)(?: studs)?$/u
+      .exec(toolHints(editor.snapshot()).title)
+      ?.slice(1)
+      .map(Number);
+  };
+  const sized = (blueprint: "oval" | "double-oval") => {
+    const item = offered.find((entry) => entry.id === blueprintId(blueprint, TRACK_SYSTEM));
+    return [item?.studsWide, item?.studsDeep];
+  };
+
+  expect(offered.length).toBeGreaterThan(0);
+  for (const item of offered) {
+    const sketch = sketchOf(item.thumbnail);
+    expect(item.thumbnail?.startsWith(SKETCH_DATA_URL)).toBe(true);
+    expect(sketch.outlines).toBe(item.parts);
+    expect(sketch.width).toBeGreaterThanOrEqual(item.studsWide * STUD_LDU);
+    expect(sketch.depth).toBeGreaterThanOrEqual(item.studsDeep * STUD_LDU);
+  }
+  expect(held("oval")).toEqual(sized("oval"));
+  expect(held("double-oval")).toEqual(sized("double-oval"));
 }, 120_000);
 
 it("says how big the held oval is in its holding line, one straight longer on each '.', the size of the oval it then lays", async () => {

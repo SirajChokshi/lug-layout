@@ -148,6 +148,7 @@ import { withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
+import { planSketch } from "./plan-sketch.ts";
 import {
   TrackDrag,
   type DragField,
@@ -952,6 +953,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
+  private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
   private pieceBands: ReadonlyArray<readonly [number, number]> = [];
@@ -2930,6 +2932,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   ): TrackArrangement | null {
     const kit = this.systemKits.get(system);
     return kit ? this.blueprintIn(kit, blueprint, size, hand) : null;
+  }
+
+  arrangementSketch(arrangement: TrackArrangement): string | null {
+    const known = this.sketches.get(arrangement);
+    if (known !== undefined) return known;
+    const sketch = planSketch(
+      arrangement.pieces.map(({ piece, placement }) =>
+        placedOutline(this.pieceByIndex(piece).outline, placement),
+      ),
+    );
+    this.sketches.set(arrangement, sketch);
+    return sketch;
   }
 
   private blueprintIn(
