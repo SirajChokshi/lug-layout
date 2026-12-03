@@ -9,11 +9,12 @@ import {
   TrackEndFinder,
   TrackNetwork,
   WORLD_TRACK_FRAME,
+  WORLD_TRACK_RUN,
   type LatticePose,
+  type ModelTrackPiece,
   type NetworkMember,
   type SnapMating,
   type SnapWindow,
-  type TrackEnd,
   type TrackNetworkIndex,
 } from "@brr/domain";
 import {
@@ -21,7 +22,6 @@ import {
   STUD_LDU,
   composePose16,
   pose16,
-  posesJoin16,
   zeta16,
   type Pose16,
 } from "@brr/math";
@@ -31,6 +31,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { openTrackEnds } from "../connect/model-track-ends.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
@@ -115,19 +116,16 @@ function laidMembers(random: Seeded, firstPiece: number): NetworkMember[] {
 }
 
 function modelOf(random: Seeded): ModelConnectors {
-  const ends: TrackEnd[] = [];
-  run(random, 1 + random.below(4)).forEach(([partId, placement], instance) => {
-    for (const connector of piece(partId).connectors) {
-      ends.push({
-        pose: composePose16(placement, connector.pose),
-        yPlates: 0,
-        instance,
-        frame: WORLD_TRACK_FRAME,
-      });
-    }
-  });
-  const open = ends.filter((end) => !ends.some((other) => posesJoin16(end.pose, other.pose)));
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, open);
+  const inRun = random.below(4) === 0;
+  const pieces: ModelTrackPiece[] = run(random, 1 + random.below(4)).map(
+    ([partId, placement], instance) => ({
+      ends: piece(partId).connectors.map((connector) => composePose16(placement, connector.pose)),
+      yPlates: 0,
+      run: inRun && instance > 0 ? 0 : WORLD_TRACK_RUN,
+      instance,
+    }),
+  );
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(pieces), pieces);
 }
 
 function latticePose(random: Seeded): LatticePose {
@@ -259,7 +257,15 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
     ...placed
       .filter(([, , owner]) => owner !== removed?.[2])
       .flatMap(([model, , owner]) =>
-        Array.from({ length: model.trackEndCount }, (_, e) => [owner, e, 1] as const),
+        Array.from(
+          { length: model.trackPieces.count },
+          (_, k) =>
+            [
+              owner,
+              k,
+              (model.trackPieces.endStart[k + 1] ?? 0) - (model.trackPieces.endStart[k] ?? 0),
+            ] as const,
+        ),
       ),
   ];
   for (const [owner, pieceId, ends] of askedAbout) {

@@ -507,7 +507,13 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating, type MateFreedom } from "./connect/mating.ts";
-export { ModelConnectors, NO_INSTANCE } from "./connect/model-connectors.ts";
+export {
+  ModelConnectors,
+  NO_INSTANCE,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
+  type ModelTrackPieces,
+} from "./connect/model-connectors.ts";
 export { SideConnectors, type PlanCells } from "./connect/side-connectors.ts";
 export { rotatedAxis } from "./connect/lattice-frame.ts";
 export {
