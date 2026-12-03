@@ -31,7 +31,7 @@ import {
   type SheetSelection,
 } from "./sheet-document.ts";
 import { DrawBounds } from "./draw-bounds.ts";
-import { SMALL_MM } from "./sheet-paints.ts";
+import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
 
@@ -1684,6 +1684,56 @@ describe("table setup sheets", () => {
     }).toEqual({
       tableLabelled: bare.map(({ text }) => text),
       modelNameOverTable: [],
+    });
+  });
+
+  it("name a model at the finer size where its name at body size would cover a table's label, rather than move the table's label off its spot, at 1:5", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const relayBox: SheetPlacement = {
+      number: 1,
+      name: "my-signal-box.ldr",
+      label: "my-signal-box.ldr at stud 10, 45",
+      parts: 52,
+      segment: "model",
+      rings: rectangle(surface.minX, surface.maxZ - 300, 400, 300),
+      flagged: false,
+    };
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      return walk(
+        drawings
+          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform }) => {
+        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+        return box && item.kind === "text"
+          ? [{ text: item.text, role: item.role, sizeMm: item.style.sizeMm, box }]
+          : [];
+      });
+    };
+    const tableLabel = (texts: ReturnType<typeof textsAt1to5>) =>
+      texts
+        .filter(({ text }) => text.startsWith("Front · ") || text.startsWith("from the left wall "))
+        .map(({ text, box }) => ({ text, box }));
+    const bare = tableLabel(textsAt1to5([]));
+    const withModel = textsAt1to5([relayBox]);
+    const name = withModel.filter(({ role }) => role === "name");
+
+    expect({
+      tableLabel: tableLabel(withModel),
+      name: name.map(({ text, sizeMm }) => ({ text, sizeMm })),
+      nameOverTable: clashes(name, bare, false),
+    }).toEqual({
+      tableLabel: bare,
+      name: [
+        { text: "1 ·", sizeMm: FINE_MM },
+        { text: "my-signal-box.ldr", sizeMm: FINE_MM },
+      ],
+      nameOverTable: [],
     });
   });
 
