@@ -30,6 +30,8 @@ export type {
   NotePath,
   NoteShapes,
   PartMeshUpdate,
+  PaletteColors,
+  PaletteFinish,
   PaletteLevel,
   PartPalette,
   PlanOverlay,
@@ -46,6 +48,7 @@ export {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
+  finishIndexOf,
   GHOST_PART_HIDDEN,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -75,4 +78,5 @@ export {
   SHOWCASE_RENDERER,
   THUMBNAIL_RENDERER,
 } from "./tokens.ts";
+
 export { renderModule } from "./render.module.ts";
