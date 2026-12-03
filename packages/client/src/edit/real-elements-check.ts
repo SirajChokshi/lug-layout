@@ -1,0 +1,90 @@
+import type { IPartBundleLoader } from "@brr/catalog";
+import { realElementsOf, type Crosswalk, type RealElements } from "@brr/domain";
+import { ElementExistence, type BundleLod } from "@brr/schema/bundle";
+import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import { errorText } from "./error-text.ts";
+import type { Placeable } from "./placeable.ts";
+import { placeableLines } from "./placeable-lines.ts";
+
+export type RealElementsView =
+  | {
+      readonly kind: "checked";
+      readonly result: RealElements;
+      readonly colorNames: Readonly<Record<number, string>>;
+    }
+  | { readonly kind: "unchecked"; readonly reason: string };
+
+interface CheckTables {
+  readonly crosswalk: Crosswalk;
+  readonly existence: ElementExistence;
+}
+
+export const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
+
+export class RealElementsCheck {
+  private readonly loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">;
+  private readonly catalog: Pick<IPlaceableCatalog, "parts" | "colors">;
+  private readonly lod: BundleLod;
+  private tables: Promise<CheckTables | null> | null = null;
+  private readonly results = new WeakMap<Placeable, RealElements>();
+
+  constructor(
+    loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">,
+    catalog: Pick<IPlaceableCatalog, "parts" | "colors">,
+    lod: BundleLod,
+  ) {
+    this.loader = loader;
+    this.catalog = catalog;
+    this.lod = lod;
+  }
+
+  async view(placeable: Placeable): Promise<RealElementsView> {
+    let tables: CheckTables | null;
+    try {
+      tables = await this.loadTables();
+    } catch (error) {
+      return { kind: "unchecked", reason: `elements can't be checked: ${errorText(error)}` };
+    }
+    if (tables === null) return { kind: "unchecked", reason: NO_EXISTENCE_TABLE };
+    const result = this.resultOf(placeable, tables);
+    return { kind: "checked", result, colorNames: this.colorNamesOf(result) };
+  }
+
+  private resultOf(placeable: Placeable, tables: CheckTables): RealElements {
+    const known = this.results.get(placeable);
+    if (known) return known;
+    const lines = placeableLines(placeable, this.catalog.parts(), this.catalog.colors());
+    const result = realElementsOf(lines, tables.crosswalk, tables.existence);
+    this.results.set(placeable, result);
+    return result;
+  }
+
+  private colorNamesOf(result: RealElements): Readonly<Record<number, string>> {
+    const colors = this.catalog.colors();
+    const names: Record<number, string> = {};
+    for (const { ldrawColor } of [
+      ...result.relative,
+      ...result.neverProduced,
+      ...result.unverifiable,
+    ]) {
+      const name = colors.nameOfCode(ldrawColor);
+      if (name !== null) names[ldrawColor] = name;
+    }
+    return names;
+  }
+
+  private loadTables(): Promise<CheckTables | null> {
+    if (this.tables) return this.tables;
+    const loading = Promise.all([
+      this.loader.loadCrosswalk(this.lod),
+      this.loader.loadElementExistence(this.lod),
+    ]).then(([crosswalk, file]) =>
+      file === null ? null : { crosswalk, existence: new ElementExistence(file) },
+    );
+    this.tables = loading;
+    loading.catch(() => {
+      if (this.tables === loading) this.tables = null;
+    });
+    return loading;
+  }
+}
