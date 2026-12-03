@@ -158,6 +158,8 @@ function placementHandle(
     rot,
     layer,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },

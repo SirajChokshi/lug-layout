@@ -17,7 +17,7 @@ import {
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
 import { ConsistLayout } from "./rail/consist-layout.ts";
-import { SLOT_LIVE, World, groupAt } from "./world.ts";
+import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
 
 function livePlacements(world: World): string[] {
   const rows: string[] = [];
@@ -648,5 +648,62 @@ describe("EditHistory", () => {
     expect(() => history.commit("rotate", [{ placement: { handle: null }, to: null }])).toThrow(
       /another edit history/u,
     );
+  });
+});
+
+const STRAIGHT = {
+  refId: 1,
+  colorId: 0,
+  x: 40,
+  z: -60,
+  yPlates: 0,
+  rot: 1,
+  layer: 0,
+  group: null,
+};
+const labelled = (world: World) =>
+  [...world.chunks()].flatMap((view) => {
+    const name = world.nameIn(view);
+    return Array.from({ length: view.count }, (_, slot) => slot)
+      .filter((slot) => ((view.flags[slot] ?? 0) & SLOT_LIVE) !== 0)
+      .map(
+        (slot) =>
+          `${view.x[slot]},${view.z[slot]} ${ownerAt(view, slot) ?? "-"} ${name(slot) ?? "-"}`,
+      );
+  });
+
+describe("placement names and owners", () => {
+  it("keeps a placement's owner and name where it moves and turns, relabels it as one step that undo and redo walk, and refuses a blank or untrimmed name", () => {
+    const world = new World();
+    const history = new EditHistory(world);
+    const placed = history.commit("place", [
+      { placement: null, to: { ...STRAIGHT, owner: 3, name: "Maria's straight" } },
+    ]);
+    const placement = placed.changes[0]?.placement;
+    if (!placement) throw new Error("nothing was placed");
+    const moved = history.commit("move", [
+      { placement, to: { ...STRAIGHT, x: 680, owner: 3, name: "Maria's straight" } },
+    ]);
+    const afterMove = labelled(world);
+    history.rotate(placement);
+    const afterTurn = labelled(world);
+    const relabelled = history.relabel([{ placement, labels: { owner: 5 } }]);
+    const afterRelabel = { kind: relabelled.kind, rows: labelled(world), undo: history.nextUndo() };
+    history.undo();
+    const undone = labelled(world);
+    history.redo();
+    const redone = labelled(world);
+
+    expect({ moved: moved.kind, afterMove, afterTurn, afterRelabel, undone, redone }).toEqual({
+      moved: "move",
+      afterMove: ["680,-60 3 Maria's straight"],
+      afterTurn: ["680,-60 3 Maria's straight"],
+      afterRelabel: { kind: "label", rows: ["680,-60 5 -"], undo: { kind: "label" } },
+      undone: ["680,-60 3 Maria's straight"],
+      redone: ["680,-60 5 -"],
+    });
+    expect(() => history.relabel([{ placement, labels: { name: "  " } }])).toThrow(RangeError);
+    expect(() => history.relabel([{ placement, labels: { name: " Maria " } }])).toThrow(RangeError);
+    expect(labelled(world)).toEqual(["680,-60 5 -"]);
   });
 });

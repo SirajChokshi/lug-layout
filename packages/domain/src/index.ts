@@ -18,16 +18,21 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
+  NO_LABELS,
   SLOT_LIVE,
   World,
   groupAt,
   isLayerId,
+  isPlacementName,
+  ownerAt,
   type ChunkView,
   type PlacementHandle,
+  type PlacementLabels,
 } from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  labelsOf,
   layOnLayer,
   type AppliedChange,
   type AppliedConsistChange,
@@ -90,8 +95,10 @@ export {
 export {
   GroupTable,
   groupingChange,
+  relabellingChange,
   ungroupingChange,
   type GroupAction,
+  type GroupLabels,
   type GroupMembers,
   type GroupRetag,
   type GroupTableChange,
@@ -301,6 +308,7 @@ export {
   BOX_READ,
   BOX_Y_UNREADABLE,
   LABEL_AT,
+  LABEL_NAMED,
   LABEL_NUMBERED,
   MODEL_SEGMENT,
   NO_ROW,

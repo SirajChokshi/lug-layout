@@ -23,6 +23,7 @@ import {
   BOX_MIN_Z,
   BOX_STRIDE,
   LABEL_AT,
+  LABEL_NAMED,
   LABEL_NUMBERED,
   TRACK_OPEN_END,
   TRACK_REVERSING,
@@ -504,6 +505,7 @@ export interface TrackOwner {
     readonly slot: number;
     readonly x: number;
     readonly z: number;
+    readonly name: string | null;
   };
   readonly placeable: { readonly label: string };
   readonly box: WorldBox;
@@ -4134,7 +4136,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private addModelOwner(rows: TrackIssueRows, issue: number, model: TrackOwner): void {
     const { handle, placeable, box } = model;
     if (this.ownsModel(rows, issue, handle)) return;
-    const owner = rows.addOwner(issue, LABEL_AT, placeable.label, handle.slot);
+    const owner = rows.addOwner(
+      issue,
+      handle.name === null ? LABEL_AT : LABEL_NAMED,
+      handle.name ?? placeable.label,
+      handle.slot,
+    );
     rows.ownerChunkKey[owner] = handle.chunkKey;
     rows.ownerLabelA[owner] = handle.x;
     rows.ownerLabelB[owner] = handle.z;

@@ -10,6 +10,7 @@ import {
   BOX_Y_UNREADABLE,
   FACT_STRIDE,
   LABEL_AT,
+  LABEL_NAMED,
   MODEL_SEGMENT,
   TRACK_SEGMENT,
   WRITE_ADD,
@@ -28,6 +29,7 @@ export interface PlanModelSource {
     readonly slot: number;
     readonly x: number;
     readonly z: number;
+    readonly name: string | null;
   };
   readonly placeable: { readonly id: string; readonly label: string };
   readonly box: WorldBox;
@@ -80,8 +82,8 @@ export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSo
     model.id,
     handle.slot,
     placeable.id,
-    LABEL_AT,
-    placeable.label,
+    handle.name === null ? LABEL_AT : LABEL_NAMED,
+    handle.name ?? placeable.label,
   );
   delta.chunkKey[entry] = handle.chunkKey;
   delta.labelA[entry] = handle.x;

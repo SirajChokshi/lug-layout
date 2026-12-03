@@ -139,6 +139,7 @@ import {
   CONNECTION_SOLVER,
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   HOTBAR,
@@ -17123,3 +17124,132 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+describe("names and owners", () => {
+  it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
+    const repository = new MemoryRepository();
+    const { editor, backend, container } = await startImportingEditor(() => repository);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 400, 0);
+    const maria = roster.add("Maria");
+    if (!maria.ok) throw new Error("Maria wasn't added");
+    const labels = () => {
+      const selection = editor.snapshot().selection;
+      return { labels: selection?.labels, label: selection?.primary.label };
+    };
+
+    selectAt(editor, backend, 0, 0);
+    const unnamed = labels();
+    editor.labelSelection({ name: "  Maria's cottage " }, 0);
+    editor.labelSelection({ owner: maria.value }, 0);
+    const named = { ...labels(), undo: editor.snapshot().history.undoLabel };
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = labels();
+    editor.undo(0);
+    editor.undo(0);
+    const ownerUndone = labels();
+    editor.redo(0);
+    editor.redo(0);
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    const grouped = labels().labels;
+    editor.labelSelection({ name: "Maria's street", owner: maria.value }, 0);
+    const groupLabelled = {
+      labels: labels().labels,
+      undo: editor.snapshot().history.undoLabel,
+      groups: editor.dump().groups,
+    };
+    const stored = async () => {
+      const [entry] = await repository.list();
+      const read = entry ? await repository.read(entry.id) : null;
+      if (!read?.ok) return null;
+      return {
+        contributors: read.value.manifest.contributors,
+        groups: read.value.manifest.groups,
+        placements: read.value.shards
+          .flatMap((shard) => shard.placements)
+          .filter((placement) => placement.ref === cottage)
+          .map(({ x, name, owner }) => ({ x, name, owner })),
+      };
+    };
+    const saved = {
+      contributors: [{ id: maria.value, name: "Maria", color: "#1f77b4" }],
+      groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      placements: [
+        { x: 200, name: "Maria's cottage", owner: maria.value },
+        { x: 400, name: undefined, owner: undefined },
+      ],
+    };
+    await vi.waitFor(async () => expect(await stored()).toEqual(saved));
+
+    const cottageLabel = unnamed.label;
+    expect({ unnamed, named, moved, ownerUndone, grouped, groupLabelled }).toEqual({
+      unnamed: {
+        labels: {
+          target: "model",
+          name: null,
+          unnamed: cottageLabel,
+          owner: null,
+          mixedOwners: false,
+        },
+        label: cottageLabel,
+      },
+      named: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+        undo: "name and owner",
+      },
+      moved: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+      },
+      ownerUndone: {
+        labels: {
+          target: "model",
+          name: "Maria's cottage",
+          unnamed: cottageLabel,
+          owner: null,
+          mixedOwners: false,
+        },
+        label: "Maria's cottage",
+      },
+      grouped: {
+        target: "group",
+        name: "Group 1",
+        unnamed: "Group 1",
+        owner: null,
+        mixedOwners: false,
+      },
+      groupLabelled: {
+        labels: {
+          target: "group",
+          name: "Maria's street",
+          unnamed: "Maria's street",
+          owner: maria.value,
+          mixedOwners: false,
+        },
+        undo: 'name and owner of group "Maria\'s street"',
+        groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+});

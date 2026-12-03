@@ -5,12 +5,16 @@ import {
   ContributorId,
   DEFAULT_WORLD_DOCUMENT,
   GroupId,
+  Label,
   LayerId,
   WorldDocumentEntries,
   activePlanListed,
+  documentOwners,
+  ownersListed,
   plansOnPlanLayers,
   typedTablesFit,
   worldDocument,
+  type WorldDocument,
   type WorldDocumentIndex,
 } from "./document.ts";
 import {
@@ -31,7 +35,7 @@ import {
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
 import {
-  ConsistListV1,
+  ConsistRecordV1,
   PlacementRecordV1,
   SavedViewV1,
   ShardListV1,
@@ -59,7 +63,7 @@ const RecordTags = {
 };
 
 export const PlacementRecordV2 = v.strictObject(
-  { ...PlacementRecordV1.entries, ...RecordTags },
+  { ...PlacementRecordV1.entries, ...RecordTags, name: v.exactOptional(Label) },
   strictMessage,
 );
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;
@@ -104,6 +108,20 @@ export const WorldShardV2 = v.pipe(
 );
 export type WorldShardV2 = v.InferOutput<typeof WorldShardV2>;
 
+export const ConsistRecordV2 = v.strictObject(
+  {
+    ...ConsistRecordV1.entries,
+    name: v.exactOptional(Label),
+    owner: v.exactOptional(ContributorId),
+  },
+  strictMessage,
+);
+export type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
+
+export const ConsistListV2 = v.exactOptional(
+  v.pipe(v.array(ConsistRecordV2), v.minLength(1, "is empty: leave it out instead")),
+);
+
 const WorldManifestFieldsV2 = v.strictObject(
   {
     format: v.literal(WORLD_FORMAT, `must be "${WORLD_FORMAT}"`),
@@ -118,13 +136,26 @@ const WorldManifestFieldsV2 = v.strictObject(
     view: SavedViewV1,
     credits: v.literal(CREDITS_FILE, `must be "${CREDITS_FILE}"`),
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
-    consists: ConsistListV1,
+    consists: ConsistListV2,
     ...WorldDocumentEntries,
   },
   strictMessage,
 );
 
 const PLANS_OFF_PLAN_LAYERS = "must each lie on a plan layer the manifest lists";
+const OWNERS_UNLISTED =
+  "must list every contributor its groups, tables, aisles and trains name as their owner";
+
+function everyOwnerListed(
+  manifest: Pick<WorldDocument, "contributors" | "groups" | "plans"> & {
+    readonly consists?: ReadonlyArray<{ readonly owner?: number }>;
+  },
+): boolean {
+  const trains = (manifest.consists ?? []).flatMap((consist) =>
+    consist.owner === undefined ? [] : [consist.owner],
+  );
+  return ownersListed(manifest, [...documentOwners(manifest), ...trains]);
+}
 const ACTIVE_PLAN_UNLISTED = "must be the index of a listed plan";
 const TABLE_TYPE_MISFIT =
   "must give each typed table a table type the manifest lists, with its width and depth in either orientation and its height";
@@ -165,6 +196,14 @@ export const WorldManifestV2 = v.pipe(
   v.forward(v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT), [
     "plans",
   ]),
+  v.forward(
+    v.partialCheck(
+      [["contributors"], ["groups"], ["plans"], ["consists"]],
+      everyOwnerListed,
+      OWNERS_UNLISTED,
+    ),
+    ["contributors"],
+  ),
 );
 export type WorldManifestV2 = v.InferOutput<typeof WorldManifestV2>;
 
@@ -193,6 +232,14 @@ export const WorldHeader = v.pipe(
   v.forward(v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT), [
     "plans",
   ]),
+  v.forward(
+    v.partialCheck(
+      [["contributors"], ["groups"], ["plans"], ["consists"]],
+      everyOwnerListed,
+      OWNERS_UNLISTED,
+    ),
+    ["contributors"],
+  ),
 );
 export type WorldHeader = v.InferOutput<typeof WorldHeader>;
 
@@ -200,13 +247,22 @@ interface RecordTagsOf {
   readonly layer?: number;
   readonly owner?: number;
   readonly group?: number;
+  readonly name?: string;
+}
+
+function compareNames(a: string | undefined, b: string | undefined): number {
+  if (a === b) return 0;
+  if (a === undefined) return -1;
+  if (b === undefined) return 1;
+  return a < b ? -1 : 1;
 }
 
 function compareTags(a: RecordTagsOf, b: RecordTagsOf): number {
   return (
     (a.layer ?? BASE_LAYER_ID) - (b.layer ?? BASE_LAYER_ID) ||
     (a.owner ?? -1) - (b.owner ?? -1) ||
-    (a.group ?? -1) - (b.group ?? -1)
+    (a.group ?? -1) - (b.group ?? -1) ||
+    compareNames(a.name, b.name)
   );
 }
 
