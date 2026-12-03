@@ -109,7 +109,7 @@ test("a checkbox, radio, colour or file input in the side panel reached from the
     await page.keyboard.press("Shift");
     await control.focus();
     expect(await control.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
-    const look = await lookOf(control);
+    const look = await restingLookOf(control);
     rings[kind] = `${look.outlineStyle} ${look.outlineColor}`;
   }
 
