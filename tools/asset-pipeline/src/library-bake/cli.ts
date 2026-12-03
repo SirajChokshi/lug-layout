@@ -6,7 +6,7 @@ import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
-import { ldconfigColors } from "../catalog/inputs.ts";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import {
   extractLibrary,

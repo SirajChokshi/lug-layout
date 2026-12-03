@@ -21,6 +21,7 @@ import type { Decoded, Issue } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
+  BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
   noteShardEntry,
@@ -29,6 +30,7 @@ import {
   shardName,
   worldManifest,
   worldShards,
+  type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -38,6 +40,8 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  contentSha256,
+  IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
   WORLD_REPOSITORY,
@@ -311,6 +315,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
   async read(id: string): Promise<Decoded<StoredWorld>> {
     const world = this.worlds.get(id);
     if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
@@ -321,7 +335,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (this.failSaves) throw new Error("QuotaExceededError");
+    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -406,6 +420,14 @@ async function sessionWithFailingSaves() {
   return { session, edited, repository };
 }
 
+it("says in plain words when a save fails because the browser's storage for the site is full, which arrives with no message of its own", async () => {
+  const { session } = await sessionWithFailingSaves();
+
+  expect(session.view().fileError).toBe(
+    "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+  );
+});
+
 describe("unsaved edits after a failed save", () => {
   it.each([
     ["New", (session: IWorldSession) => session.newWorld("Other")],
@@ -419,7 +441,9 @@ describe("unsaved edits after a failed save", () => {
     expect(view.world?.name).toBe("World 1");
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
-    expect(view.fileError).toContain("has unsaved edits (saving failed: QuotaExceededError)");
+    expect(view.fileError).toContain(
+      "has unsaved edits (saving failed: this browser's storage for the site is full)",
+    );
   });
 
   it("refuses Open of another world, then saves everything on Retry and lets the switch through", async () => {
@@ -515,6 +539,67 @@ describe("camera saving", () => {
   });
 });
 
+function storeTheOldWay(factory: IDBFactory, file: LibraryImport): Promise<void> {
+  const archive = new Uint8Array(file.bytes.byteLength + 200_000);
+  archive.set(file.bytes, 100_000);
+  const view = archive.subarray(100_000, 100_000 + file.bytes.byteLength);
+  return new Promise((resolve, reject) => {
+    const opening = factory.open(IMPORT_DATABASE);
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const [store] = db.objectStoreNames;
+      if (store === undefined) throw new Error("the import store doesn't exist");
+      const transaction = db.transaction(store, "readwrite");
+      transaction.objectStore(store).put({ ...file, bytes: view });
+      transaction.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+      transaction.addEventListener("error", () => reject(transaction.error));
+    });
+  });
+}
+
+it("compacts the user's model files stored as whole archives in idle time after the world opens, and reports what it freed", async () => {
+  const factory = new IDBFactory();
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  container.rebind(INDEXED_DB).toConstantValue(factory);
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  const repository = container.get(WORLD_REPOSITORY);
+  const bytes = new TextEncoder().encode("0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+  const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
+  await repository.putImportedFile(shed);
+  await storeTheOldWay(factory, shed);
+  const session = container.get(WORLD_SESSION);
+
+  await session.start(new BaseplateWorld(), "test");
+  const whenOpened = session.view().importCompaction.status;
+  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  const stored = await repository.importedFile(shed.sha256);
+
+  expect({
+    whenOpened,
+    compaction: { ...session.view().importCompaction, ms: 0, workMs: 0 },
+    stored: stored && [stored.bytes.buffer.byteLength, new TextDecoder().decode(stored.bytes)],
+  }).toEqual({
+    whenOpened: "waiting",
+    compaction: {
+      status: "done",
+      ms: 0,
+      workMs: 0,
+      compacted: 1,
+      mismatched: 0,
+      freedBytes: 200_000,
+    },
+    stored: [bytes.byteLength, "0 My shed\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"],
+  });
+});
+
 async function sessionOnIndexedDb() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -592,6 +677,60 @@ describe("schema v2 document data", () => {
       contributors: SHOW.contributors,
       event: SHOW.event,
       notes: LABELS,
+    });
+  });
+
+  it("gives a new world, and a world opened without a notes layer, the Notes layer on top of its own, and saves it with the next edit", async () => {
+    const { session, repository, layers, edited } = await sessionOnIndexedDb();
+    const named = () => layers.table().layers.map(({ id, name, kind }) => [id, name, kind]);
+    const storedLayers = async (id: string) => {
+      const stored = await repository.read(id);
+      if (!stored.ok) throw new Error("the world didn't reopen");
+      return stored.value.manifest.layers.map(({ id: layer, name, kind }) => [layer, name, kind]);
+    };
+    const fresh = named();
+    const freshStored = await storedLayers(session.view().world?.id ?? "");
+    const tables: LayerRecordV2 = {
+      id: 1,
+      name: "Tables",
+      kind: "plan",
+      visible: true,
+      locked: false,
+      opacity: 100,
+    };
+    const unmarked: WorldHeader = { ...SHOW, layers: [{ ...BASE_LAYER, name: "Plates" }, tables] };
+    const shards = worldShards([PLATE], []);
+    const archive = repository.packArchive({
+      manifest: worldManifest(unmarked, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [],
+    });
+
+    expect(await session.importWorld(archive)).toBe(true);
+    const id = session.view().world?.id ?? "";
+    const opened = named();
+    const openedStored = await storedLayers(id);
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+
+    expect({ fresh, freshStored, opened, openedStored, saved: await storedLayers(id) }).toEqual({
+      fresh: [
+        [BASE_LAYER_ID, "Parts", "parts"],
+        [1, "Notes", "notes"],
+      ],
+      freshStored: fresh,
+      opened: [
+        [BASE_LAYER_ID, "Plates", "parts"],
+        [1, "Tables", "plan"],
+        [2, "Notes", "notes"],
+      ],
+      openedStored: [
+        [BASE_LAYER_ID, "Plates", "parts"],
+        [1, "Tables", "plan"],
+      ],
+      saved: opened,
     });
   });
 
@@ -702,6 +841,7 @@ describe("schema v2 document data", () => {
       layers: [
         ["Tables", "plan"],
         ["Parts", "parts"],
+        ["Notes", "notes"],
         ["Scenery", "parts"],
       ],
       planLayer: "Tables",

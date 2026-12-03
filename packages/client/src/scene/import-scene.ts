@@ -270,6 +270,7 @@ export class ImportScene implements IImportScene {
       vehicles: 0,
       counter,
       uncounted,
+      unloaded: [],
       shopping: null,
       tables: null,
     };
