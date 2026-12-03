@@ -491,6 +491,12 @@ interface DragRun extends PreviewRun {
   readonly blocked: TrackBlockView | null;
 }
 
+export interface TrackPreviewSupport {
+  readonly unsupported: number;
+  readonly block: TrackBlockView | null;
+  readonly piers: number;
+}
+
 export interface LowClearance {
   readonly piece: number;
   readonly needPlates: number;
@@ -948,6 +954,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
   private lastDragRun: DragRun | null = null;
+  private previewFor: PreviewRun | ExtensionRun | null = null;
+  private previewAt = -1;
+  private previewSupportView: TrackPreviewSupport | null = null;
   private labelCache: ReadonlyArray<LabelView> | null = null;
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
   private spanBottom = new Float64Array(0);
@@ -2646,6 +2655,62 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
     return { change, goal, end, refusal: null, blocked, withheld };
+  }
+
+  previewSupport(): TrackPreviewSupport | null {
+    const support = this.support;
+    const run = this.drag ? this.dragRun() : this.extension.chosen();
+    if (!support || !run) return null;
+    const at = this.bands.version * 1_000_003 + this.version;
+    if (run === this.previewFor && at === this.previewAt) return this.previewSupportView;
+    this.previewFor = run;
+    this.previewAt = at;
+    this.previewSupportView = this.judgedPreview(support, this.previewRunChange(run));
+    return this.previewSupportView;
+  }
+
+  private previewRunChange(run: PreviewRun | ExtensionRun): TrackChange {
+    if ("choice" in run) {
+      const { heights } = this.extensionHeights(run);
+      return this.runChange(run.start, run.choice.moves, heights).change;
+    }
+    return this.runChange(run.start, run.moves, run.heights).change;
+  }
+
+  private judgedPreview(support: TrackSupport, change: TrackChange): TrackPreviewSupport | null {
+    let unsupported = 0;
+    let block: TrackBlockView | null = null;
+    let piers = 0;
+    for (const at of change.lay) {
+      if (at.rise !== 0) continue;
+      if (at.yPlates === GROUND_PLATES) {
+        const entry = {
+          piece: at.piece,
+          pose: at.pose,
+          yPlates: 0,
+          rise: 0,
+          frame: WORLD_TRACK_FRAME,
+        };
+        const verdict = this.judgeLevel(
+          entry,
+          support,
+          this.bands.laying(GROUND_PLATES, GROUND_PLATES),
+        );
+        if (verdict.held) continue;
+        unsupported++;
+        block ??= verdict.block;
+        continue;
+      }
+      const raised = {
+        index: at.index,
+        catalogIndex: at.piece,
+        placement: at.pose,
+        yPlates: at.yPlates,
+      };
+      if (!this.seated(raised)) piers++;
+    }
+    piers += this.rampEndsAbove(change).filter((rest) => !this.rampEndSeated(rest)).length;
+    return unsupported === 0 && piers === 0 ? null : { unsupported, block, piers };
   }
 
   extensionPlan(): ExtensionPlan | null {

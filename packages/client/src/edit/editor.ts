@@ -761,6 +761,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cycleTrackChoice(step: 1 | -1): void;
   raiseTrack(plates: number): void;
   setTrackRampPlates(plates: number): void;
+  setTrackBuildPiers(on: boolean): void;
   selectTrackChoice(index: number): void;
   dropTrackEnd(): boolean;
   previewTrackLoop(key: string | null): void;
@@ -2882,10 +2883,11 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const layer = this.layers.activeLayer();
     const change = layOnLayer(lay.change, layer);
-    const raised = track.levelRaisedPieces(change);
+    const raised = this.tracks.buildsPiers() ? track.levelRaisedPieces(change) : [];
     const ready = this.trackWorld.support() !== null;
-    const rampEnds = track.rampEndsAbove(change);
-    const rampsWaiting = !ready && change.lay.some((at) => at.rise !== 0);
+    const rampEnds = this.tracks.buildsPiers() ? track.rampEndsAbove(change) : [];
+    const rampsWaiting =
+      this.tracks.buildsPiers() && !ready && change.lay.some((at) => at.rise !== 0);
     const allSeated =
       ready &&
       raised.every((piece) => track.seated(piece)) &&
@@ -2920,6 +2922,7 @@ export class Editor implements IEditor, IEditedWorld {
           placement: null,
           to: { ...to, layer, group: null },
         }));
+        this.tracks.notePiers(requests.length);
         this.show(
           this.history.commit("lay-track", requests, change),
           eventTimeMs,
@@ -3012,6 +3015,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.tracks.setRampPlates(plates)) return;
     if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
     else this.repaintTrackPreview();
+    this.update(this.tracks.view());
+  }
+
+  setTrackBuildPiers(on: boolean): void {
+    if (this.state.readOnly) return;
+    this.tracks.setBuildPiers(on);
     this.update(this.tracks.view());
   }
 

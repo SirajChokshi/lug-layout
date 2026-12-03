@@ -14965,6 +14965,60 @@ it.each([
   180_000,
 );
 
+it("says before the release that track drawn at grade across a road plate would be laid unsupported on it, and lays it exactly as the preview said", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 64 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(40 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(88 * STUD, 0);
+  editor.dragMove(0, 0);
+  const before = toolHints(editor.snapshot());
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.snapshot().track?.lastUnsupported?.pieces ?? 0;
+
+  expect(before).toMatchObject({
+    tone: "warn",
+    detail: expect.stringMatching(/would lay \d+ pieces? unsupported on 44336p04 /u),
+  });
+  expect(before.detail).toContain(`would lay ${laid === 1 ? "1 piece" : `${laid} pieces`}`);
+}, 180_000);
+
+it("says before the click how many raised pieces it will build piers under, says how many it built, and builds none when the builder turns piers off", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(CURVE_PLATES);
+  backend.aim(-48 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(-16 * STUD, 0);
+  editor.dragMove(0, 0);
+  const previewed = toolHints(editor.snapshot()).detail;
+  editor.dragEnd(0, 0, 0);
+  await piersPlaced(editor);
+  const built = { said: editor.snapshot().track?.lastPiers, placed: placedImports(editor).length };
+  editor.setTrackBuildPiers(false);
+  farEnd(editor, backend);
+  const offPreview = toolHints(editor.snapshot());
+  editor.extendTrack("straight", 0);
+  await piersPlaced(editor);
+
+  expect(previewed).toContain("builds piers under 2 pieces");
+  expect(built).toEqual({ said: 2, placed: 2 });
+  expect(offPreview).toMatchObject({
+    tone: "warn",
+    detail: expect.stringContaining("leaves 1 piece for your own piers"),
+  });
+  expect(placedImports(editor)).toHaveLength(2);
+  expect(editor.snapshot().track?.unsupported).toBe(1);
+}, 180_000);
+
+function farEnd(editor: IEditor, backend: AimedBackend): void {
+  backend.aim(0, 40 * STUD);
+  editor.pointerMove(0, 0);
+}
+
 const CURVE_PLATES = 4;
 const FLAT_PIER = /^track-pier-\d+x\d+-\d+-plates-flat\.ldr$/u;
 

@@ -205,6 +205,27 @@ export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClear
   return `too low: ${train} needs ${needPlates} plates, has ${hasPlates}`;
 }
 
+function noted(shown: Omit<HintView, "hints">, note: string): Omit<HintView, "hints"> {
+  return { ...shown, detail: shown.detail === null ? note : `${shown.detail}; ${note}` };
+}
+
+function withPreview(shown: Omit<HintView, "hints">, track: TrackView): Omit<HintView, "hints"> {
+  const { preview } = track;
+  if (!preview) return shown;
+  let out = shown;
+  if (preview.unsupported > 0) {
+    const unsupported = { pieces: preview.unsupported, block: preview.block, tilted: 0 };
+    out = warned(out, `would lay ${unsupportedText(unsupported)}`);
+  }
+  if (preview.piers > 0) {
+    const under = pieces(preview.piers);
+    out = track.height.buildPiers
+      ? noted(out, `builds piers under ${under}`)
+      : warned(out, `leaves ${under} for your own piers`);
+  }
+  return out;
+}
+
 function warned(shown: Omit<HintView, "hints">, warning: string): Omit<HintView, "hints"> {
   return {
     ...shown,
@@ -357,20 +378,21 @@ function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string 
 function extendView(
   extend: TrackExtendView,
   released: Omit<HintView, "hints"> | null,
-  overhangs: number,
+  track: TrackView,
 ): HintView {
   const choice = extend.choices[extend.index];
   const blocked = choice?.blocked ?? null;
-  const shown: Omit<HintView, "hints"> = choice
+  const offered: Omit<HintView, "hints"> = choice
     ? withOverhangs(
         {
           tone: blocked ? "warn" : "track",
           title: `${extendTitle(choice)}${blocked ? " (blocked)" : ""}`,
           detail: extendDetail(choice, extend),
         },
-        overhangs,
+        track.overhangs,
       )
     : { tone: "track", title: "Next piece", detail: null };
+  const shown = blocked ? offered : withPreview(offered, track);
   return {
     ...(released ?? shown),
     hints: [
@@ -717,12 +739,17 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const track = snapshot.track;
       const drag = track?.drag ?? null;
       if (drag && track) {
-        return { ...dragView(drag, track.overhangs), hints: [key("select-tool", "stop drawing")] };
+        const dragged = dragView(drag, track.overhangs);
+        const lays = drag.closure === "exact" || drag.closure === null;
+        return {
+          ...(lays ? withPreview(dragged, track) : dragged),
+          hints: [key("select-tool", "stop drawing")],
+        };
       }
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track.overhangs);
+      if (track?.extend) return extendView(track.extend, released, track);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),
