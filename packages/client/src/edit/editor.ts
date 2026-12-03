@@ -1243,6 +1243,20 @@ interface TrackSkip {
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 
+const KEPT_DX = 0;
+const KEPT_DZ = 1;
+const KEPT_DY_PLATES = 2;
+const KEPT_REACH = 3;
+const KEPT_REVISION = 4;
+const KEPT_LOADED = 5;
+const KEPT_AIM_SLOTS = 6;
+
+interface KeptHeldAim {
+  models: ReadonlyArray<ModelMember> | null;
+  mode: PlacementMode;
+  snap: boolean;
+}
+
 interface ScratchTrackSkip extends TrackSkip {
   readonly moving: Set<number>;
   readonly owners: Set<number>;
@@ -1956,6 +1970,11 @@ export class Editor implements IEditor, IEditedWorld {
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
   private readonly memberMates = new MateReport();
+  private cursorAimX = 0;
+  private cursorAimZ = 0;
+  private cursorAimYPlates = 0;
+  private readonly keptHeldAt = new Float64Array(KEPT_AIM_SLOTS);
+  private readonly keptHeldAim: KeptHeldAim = { models: null, mode: "assist", snap: false };
   private readonly jointsBefore = new JointsByPartner();
   private readonly jointsAfter = new JointsByPartner();
   private readonly leftJoints = new Map<number, number>();
@@ -2123,6 +2142,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
+  private partlyPinnedHeld: ReadonlyArray<ModelMember> | null = null;
+  private partlyPinnedCount = 0;
   private queried: HeldGroup | null = null;
   private shownLeftJoins: {
     readonly placement: GroupPlacement;
@@ -3823,6 +3844,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       case "restart":
         if (moving) {
+          this.keptHeldAim.models = null;
           this.aimHeld(moving);
           return;
         }
@@ -6878,6 +6900,7 @@ export class Editor implements IEditor, IEditedWorld {
   private endGesture(): void {
     const held = this.gesture?.kind !== "box";
     this.gesture = null;
+    this.keptHeldAim.models = null;
     if (this.queried !== null) {
       this.queried = null;
       this.heldWithheld = null;
@@ -6886,12 +6909,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.search.pinModels(NO_PINNED_MODELS);
     this.pinnedHeld = null;
+    this.partlyPinnedHeld = null;
     if (held) this.backend.setGhost(null);
     this.update({ gesture: null });
     this.showSelection();
   }
 
   private holdGroup(held: HeldGroup): void {
+    this.keptHeldAim.models = null;
     this.gesture = held;
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
@@ -6956,12 +6981,8 @@ export class Editor implements IEditor, IEditedWorld {
     readonly z: number;
     readonly yPlates: number;
   } {
-    const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
-    return {
-      x: this.hitX + (this.topFaceShift[0] ?? 0),
-      z: this.hitZ + (this.topFaceShift[1] ?? 0),
-      yPlates,
-    };
+    this.aimCursor(skip, false);
+    return { x: this.cursorAimX, z: this.cursorAimZ, yPlates: this.cursorAimYPlates };
   }
 
   private aimedCell(skip: ReadonlySet<PlacedModel>): {
@@ -6969,17 +6990,57 @@ export class Editor implements IEditor, IEditedWorld {
     readonly z: number;
     readonly yPlates: number;
   } {
-    const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
-    return {
-      x: this.onTopFaceX(nearestStud(this.hitX)),
-      z: this.onTopFaceZ(nearestStud(this.hitZ)),
-      yPlates,
-    };
+    this.aimCursor(skip, true);
+    return { x: this.cursorAimX, z: this.cursorAimZ, yPlates: this.cursorAimYPlates };
+  }
+
+  private aimCursor(skip: ReadonlySet<PlacedModel>, onCell: boolean): void {
+    this.cursorAimYPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    this.cursorAimX = onCell
+      ? this.onTopFaceX(nearestStud(this.hitX))
+      : this.hitX + (this.topFaceShift[0] ?? 0);
+    this.cursorAimZ = onCell
+      ? this.onTopFaceZ(nearestStud(this.hitZ))
+      : this.hitZ + (this.topFaceShift[1] ?? 0);
+  }
+
+  private heldAimKept(held: HeldGroup, loaded: number): boolean {
+    this.aimCursor(held.exempt, held.kind !== "move");
+    const dx = nearestStud(this.cursorAimX - held.grabX);
+    const dz = nearestStud(this.cursorAimZ - held.grabZ);
+    const dyPlates = held.pieces.length > 0 ? 0 : this.cursorAimYPlates - held.grabYPlates;
+    const mode = this.placementMode();
+    const reachLdu = mode === "assist" ? this.assistReachLdu() : PRECISE_RADIUS;
+    const snap = this.snapsGroupToRoads();
+    const revision = this.search.revision();
+    const kept = this.keptHeldAim;
+    const at = this.keptHeldAt;
+    const same =
+      kept.models === held.models &&
+      kept.mode === mode &&
+      kept.snap === snap &&
+      at[KEPT_DX] === dx &&
+      at[KEPT_DZ] === dz &&
+      at[KEPT_DY_PLATES] === dyPlates &&
+      at[KEPT_REACH] === reachLdu &&
+      at[KEPT_REVISION] === revision &&
+      at[KEPT_LOADED] === loaded;
+    kept.models = held.models;
+    kept.mode = mode;
+    kept.snap = snap;
+    at[KEPT_DX] = dx;
+    at[KEPT_DZ] = dz;
+    at[KEPT_DY_PLATES] = dyPlates;
+    at[KEPT_REACH] = reachLdu;
+    at[KEPT_REVISION] = revision;
+    at[KEPT_LOADED] = loaded;
+    return same;
   }
 
   private aimHeld(held: HeldGroup): GroupPlacement {
-    this.pinHeldModels(held);
-    const cursor = this.cursorShift(held);
+    const loaded = this.pinHeldModels(held);
+    if (this.heldAimKept(held, loaded) && held.placement !== null) return held.placement;
+    const cursor = { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
     const subject = this.queriedGroupOf(held);
     const placement = subject
       ? this.proposeGroup(held, subject, cursor)
@@ -7160,13 +7221,25 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private pinHeldModels(held: HeldGroup): void {
-    if (this.pinnedHeld === held.models) return;
+  private pinHeldModels(held: HeldGroup): number {
+    if (this.pinnedHeld === held.models) return held.models.length;
+    let loadedCount = 0;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      if (member && this.connectorTables.loaded(member.placeable)) loadedCount++;
+    }
+    if (this.partlyPinnedHeld === held.models && this.partlyPinnedCount === loadedCount) {
+      return loadedCount;
+    }
     const loaded = held.models.filter(({ placeable }) => this.connectorTables.loaded(placeable));
     this.search.pinModels(
       new Set(loaded.map(({ placeable }) => this.connectedOf(placeable).model)),
     );
-    this.pinnedHeld = loaded.length === held.models.length ? held.models : null;
+    const whole = loaded.length === held.models.length;
+    this.pinnedHeld = whole ? held.models : null;
+    this.partlyPinnedHeld = whole ? null : held.models;
+    this.partlyPinnedCount = loadedCount;
+    return loadedCount;
   }
 
   private placedBoxes(

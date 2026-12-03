@@ -557,14 +557,12 @@ class HeadlessBackend implements ISceneBackend {
       return;
     }
     const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out.set([
-      this.aimX + ndcX * this.viewHalfWidthLdu,
-      RAY_HEIGHT_LDU,
-      this.aimZ - ndcY * NDC_SPAN_LDU + back,
-      0,
-      -1,
-      -this.aimSlope,
-    ]);
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
   }
   setView(): void {}
   resize(): void {}
@@ -8626,6 +8624,43 @@ it("dragging my own module across a field of plates, every move lifting the plat
     lifts: gesture?.kind === "move" ? gesture.placement?.lifts.length : null,
   }).toEqual({ built: { Set: 0, Map: 0 }, lifts: 4 });
 }, 120_000);
+
+it("a drag of my own module across a field of plates, its plates lifted, publishes nothing new on moves that keep it on the same stud", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  await settledGesture(editor, frame);
+  const shown = editor.snapshot();
+  for (const [x, z] of SAME_STUD_JITTER_LDU) {
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+  }
+  const kept = editor.snapshot();
+  const gesture = kept.gesture;
+  const held = gesture?.kind === "move" ? gesture.placement : null;
+  editor.cancelGesture();
+
+  expect({
+    sameSnapshot: kept === shown,
+    pose: held?.pose,
+    lifts: held?.lifts.length,
+  }).toEqual({ sameSnapshot: true, pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 });
+}, 120_000);
+
+const SAME_STUD_JITTER_LDU: ReadonlyArray<readonly [number, number]> = [
+  [3, 6],
+  [6, 3],
+  [3, 0],
+  [0, -3],
+  [-3, -6],
+  [-6, -3],
+  [-3, 0],
+  [0, 3],
+];
 
 const WARM_DRAG_MOVES = 30;
 const COUNTED_DRAG_MOVES = 30;
