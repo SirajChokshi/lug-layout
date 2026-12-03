@@ -881,7 +881,7 @@ it("a piece of another system is held and laid without changing the system the t
   });
 }, 120_000);
 
-it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, and a crossing, made only in Dark Bluish Grey, hands the tool back to that brush", async () => {
+it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
   const { editor, backend, container } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
@@ -905,9 +905,15 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   expect(bom.ldraw.map(({ part, ldrawColor }) => ({ part, ldrawColor }))).toEqual([
     { part: "ldraw:74746", ldrawColor: DARK_GREY },
   ]);
+  expect(
+    bom.shopping?.asParts.flatMap(({ lines }) => lines.map(({ label }) => label)),
+  ).toEqual(["74746 Train Track 9V Straight, Dark Grey"]);
   expect(opened).toBe(true);
   expect(reopened.editor.dump().laidTrack).toEqual(laid);
-  expect(activeBrush(reopened.editor)).toBe(NINE_VOLT_BRUSH);
+  expect({
+    brush: activeBrush(reopened.editor),
+    held: reopened.editor.snapshot().track?.held?.item,
+  }).toEqual({ brush: DARK_GREY_9V_BRUSH, held: "ldraw:32087" });
 }, 120_000);
 
 it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked on the track tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again once the 9V brush is picked", async () => {

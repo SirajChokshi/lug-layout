@@ -1081,6 +1081,12 @@ interface ModelMember {
   readonly component: number;
 }
 
+interface LaidPieceCount {
+  readonly piece: number;
+  readonly color: number | null;
+  readonly count: number;
+}
+
 interface PieceMember {
   readonly index: number | null;
   readonly piece: number;
@@ -5783,7 +5789,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const placedCounts = new Map<number, number>();
     const stockCounts = new Map<number, number>();
-    const pieceCounts = new Map<number, number>();
+    const pieceCounts = new Map<string, LaidPieceCount>();
     const contents: BomContents = {
       addTo: (target, refId) => {
         const placeable = placeables[refId];
@@ -5799,8 +5805,10 @@ export class Editor implements IEditor, IEditedWorld {
       },
       addPiece: (placement) => {
         if (!track) throw new Error(`track piece ${placement} is counted with no track laid`);
-        const { piece } = track.laidPiece(placement);
-        pieceCounts.set(piece, (pieceCounts.get(piece) ?? 0) + 1);
+        const { piece, color } = track.laidPiece(placement);
+        const key = `${piece}:${color ?? ""}`;
+        const counted = pieceCounts.get(key);
+        pieceCounts.set(key, { piece, color, count: (counted?.count ?? 0) + 1 });
         track.countPiece(counter, placement);
       },
     };
@@ -5847,7 +5855,7 @@ export class Editor implements IEditor, IEditedWorld {
     colors: ReadonlyArray<BundleColor>,
     placed: ReadonlyMap<number, number>,
     stock: ReadonlyMap<number, number>,
-    pieces: ReadonlyMap<number, number>,
+    pieces: ReadonlyMap<string, LaidPieceCount>,
   ): ShoppingList {
     const shopping = new ShoppingListBuilder(
       this.catalog.parts(),
@@ -5858,10 +5866,11 @@ export class Editor implements IEditor, IEditedWorld {
     for (const [refId, count] of placed) shopping.addPlaced(this.placeableAt(refId), count);
     for (const [refId, count] of stock) shopping.addRollingStock(this.placeableAt(refId), count);
     const track = this.trackWorld.drawing();
-    for (const [piece, count] of pieces) {
+    for (const { piece, color, count } of pieces.values()) {
       if (!track) throw new Error(`track piece ${piece} is listed with no track laid`);
-      const { partIndex, color } = track.pieceByIndex(piece);
-      shopping.addTrack(partIndex, color, track.pieceSet.element(piece), count);
+      const part = track.pieceByIndex(piece);
+      const colorIndex = color === null ? part.color : this.catalog.colors().indexOfCode(color);
+      shopping.addTrack(part.partIndex, colorIndex, track.pieceSet.element(piece), count);
     }
     return shopping.list();
   }
