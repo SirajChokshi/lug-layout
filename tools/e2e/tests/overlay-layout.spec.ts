@@ -281,6 +281,33 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
+    test("the tool HUD docks flush above the status bar with one box whether selecting, holding a part or laying track, so Fit all's room for it holds", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const docked = (): Promise<string> =>
+        page.evaluate(() => {
+          const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
+          const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
+          if (!hud || !footer) return "missing";
+          return [hud.left, hud.top, hud.width, hud.height, footer.top - hud.bottom]
+            .map(Math.round)
+            .join(" ");
+        });
+      const boxes: string[] = [];
+      for (const mode of ["select", "place", "track"] as const) {
+        await enterMode(page, mode);
+        await settle(page);
+        boxes.push(await docked());
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Escape");
+      }
+      const [selecting] = boxes;
+
+      expect(boxes).toEqual([selecting, selecting, selecting]);
+      expect(selecting?.endsWith(" 0")).toBe(true);
+    });
+
     test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
       page,
     }) => {
