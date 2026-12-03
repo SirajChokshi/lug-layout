@@ -381,20 +381,20 @@ footer {
 }
 
 .side-panel[data-open="false"],
-.side-panel:where(
-  :not(
-    :has(
-      > .side-panel-body
-        > .shell-section:not([hidden])
-        > :not([hidden]):is(details[open], :not(details, section)),
-      > .side-panel-body > .shell-section:not([hidden]) > section:not([hidden]):empty,
-      > .side-panel-body
-        > .shell-section:not([hidden])
-        > section:not([hidden])
-        > :is(:not(details), :not(:only-child), [open])
+.side-panel.side-panel:where(
+    :not(
+      :has(
+        > .side-panel-body
+          > .shell-section:not([hidden])
+          > :not([hidden]):is(details[open], :not(details, section)),
+        > .side-panel-body > .shell-section:not([hidden]) > section:not([hidden]):empty,
+        > .side-panel-body
+          > .shell-section:not([hidden])
+          > section:not([hidden])
+          > :is(:not(details), :not(:only-child), [open])
+      )
     )
-  )
-) {
+  ) {
   bottom: auto;
   width: auto;
   max-width: var(--side-column);
