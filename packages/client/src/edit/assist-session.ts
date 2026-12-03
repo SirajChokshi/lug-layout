@@ -1,4 +1,10 @@
-import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
+import {
+  MateReport,
+  type LatticePose,
+  type ModelConnectors,
+  type OverlapHit,
+  type ReasonRemedy,
+} from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import type { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type { PartBoxes } from "../connect/part-boxes.ts";
@@ -21,7 +27,8 @@ import type {
   PlacementHover,
   PlacementMode,
 } from "./placement-hover.ts";
-import { refusalText } from "./placement-hover-view.ts";
+import { hitReason } from "./placement-hover-view.ts";
+import type { AnyReason } from "../reasons/phrasebook.ts";
 
 export interface Connected {
   readonly model: ModelConnectors;
@@ -40,13 +47,13 @@ export interface AssistTarget {
 export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
-  readonly withheld: string | null;
+  readonly withheld: AnyReason | null;
 }
 
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
-  heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
+  heldPoseRefusal(placeable: Placeable, pose: LatticePose): AnyReason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   lift(
@@ -166,7 +173,7 @@ export class AssistSession {
   private lastPublishMs = 0;
   private revision = -1;
   private shown: PlacementHover | null = null;
-  private shownRefusal: string | null = null;
+  private shownReason: AnyReason | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
   private snapRot = 0;
@@ -180,8 +187,8 @@ export class AssistSession {
     return this.shown;
   }
 
-  get refusal(): string | null {
-    return this.shownRefusal;
+  get reason(): AnyReason | null {
+    return this.shownReason;
   }
 
   get waitsOnShapes(): boolean {
@@ -246,7 +253,7 @@ export class AssistSession {
   cancel(): void {
     this.drop();
     this.shown = null;
-    this.shownRefusal = null;
+    this.shownReason = null;
   }
 
   leave(): void {
@@ -277,11 +284,14 @@ export class AssistSession {
         return false;
       }
       if (this.choice.accepted && this.choice.votes > 0) {
-        this.drop();
         this.publish(target, "final");
-        return true;
+        if (this.shownReason === null) {
+          this.drop();
+          return true;
+        }
+      } else {
+        this.publish(target, "held");
       }
-      this.publish(target, "held");
       this.phase = "turn-next";
       published = true;
     }
@@ -314,19 +324,41 @@ export class AssistSession {
   }
 
   private settleTurn(): void {
-    const connected = this.target?.connected;
+    const target = this.target;
+    const connected = target?.connected;
     const turned = this.turnChoice;
-    const turnBlocksSnap = turned.accepted && turned.votes > 0 && turned.rot !== this.pick.rot;
     this.snapRot = turned.rot;
     const held = this.shown;
     this.drop();
-    if (!held || !connected) return;
+    if (!held || !connected || !target) return;
+    const turnFits = this.turnFits(target.placeable, held);
+    const turnBlocksSnap = turnFits && turned.votes > 0;
+    if (turnFits && !turnBlocksSnap && !held.accepted) this.offerTurn();
     this.shown = {
       ...held,
       turnBlocksSnap,
       ...(turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES),
       turnSettled: true,
     };
+  }
+
+  private turnFits(placeable: Placeable, held: PlacementHover): boolean {
+    const turned = this.turnChoice;
+    if (!turned.accepted || turned.rot === this.pick.rot) return false;
+    if (held.accepted && turned.votes === 0) return false;
+    const pose = { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot };
+    return this.host.heldPoseRefusal(placeable, pose) === null;
+  }
+
+  private offerTurn(): void {
+    const reason = this.shownReason;
+    if (reason === null) return;
+    const turn: ReasonRemedy = {
+      kind: "turn",
+      quarterTurns:
+        (((this.turnChoice.rot - this.pick.rot) % EVERY_TURN) + EVERY_TURN) % EVERY_TURN,
+    };
+    this.shownReason = { ...reason, remedies: [...reason.remedies, turn] };
   }
 
   private advance(deadlineMs: number): boolean {
@@ -405,19 +437,17 @@ export class AssistSession {
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
     };
-    this.shownRefusal = lifting
-      ? null
-      : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
+    this.shownReason = lifting ? null : this.reasonOf(blocked, hit, offer?.withheld ?? null);
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
 
-  private refusalOf(
-    placeable: Placeable,
-    blocked: string | null,
+  private reasonOf(
+    blocked: AnyReason | null,
     hit: HoverRefusalHit | null,
-    liftWithheld: string | null,
-  ): string | null {
-    return this.choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    liftWithheld: AnyReason | null,
+  ): AnyReason | null {
+    if (this.choice.accepted) return blocked;
+    return liftWithheld ?? hitReason(hit);
   }
 }

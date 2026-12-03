@@ -50,7 +50,7 @@ import {
   type LowClearance,
   type PlacedTrackPiece,
   type PlayTrack,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackEndView,
   type TrackRouteView,
@@ -64,7 +64,7 @@ import { TrackSupport, antiStudsOf } from "./track-support.ts";
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: number;
 }
 

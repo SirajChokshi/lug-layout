@@ -33,12 +33,8 @@ const SWEEP_STEP_MS = 100;
 const FINDING_A_FIT = "Finding a fit…";
 const TURN_LINE = "Turn it to snap here";
 
-const HELD = "custom-modular-holes.ldr";
-
 function refusalOf(hit: HoverRefusalHit | null): string {
-  return hit
-    ? `${HELD} overlaps ${hit.partLabel} in ${hit.placed.label}`
-    : `${HELD}: nothing to rest on`;
+  return hit ? `Overlaps ${hit.placed.label.replace(/\.ldr$/u, "")}` : "Nothing here to rest on";
 }
 
 const REFUSED: PlacementHover = {
@@ -46,6 +42,7 @@ const REFUSED: PlacementHover = {
   accepted: false,
   hit: {
     placed: {
+      id: 0,
       item: "custom:pinned",
       label: "custom-modular-pinned.ldr",
       pose: { x: -320, z: 0, yPlates: 0, rot: 0 },
@@ -110,6 +107,7 @@ function placing(
       onRails: false,
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
+      cause: null,
       waiting,
       placement: hovered,
     },

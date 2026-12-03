@@ -56,7 +56,7 @@ import {
   TrackDrawing,
   type ClosureState,
   type LoopClosureView,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackDragView,
   type TrackEndView,
@@ -91,6 +91,7 @@ import { FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
 import { TrackSupport, antiStudsOf } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import type { ReasonBlocker } from "@brr/domain";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -844,7 +845,7 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     unseated: new Uint8Array(rects.length),
     outlines: [],
     outlineOwners: new Int32Array(0),
-    labels: ["Road plate"],
+    blockers: [{ kind: "model", id: 0 }],
     seats: new Set(),
   };
 }
@@ -1021,7 +1022,7 @@ function singlesAt(layout: TrackDrawing, xStuds: number, zStuds: number) {
   if (!view) throw new Error("the open end offers nothing");
   return view.choices
     .filter((choice) => choice.kind !== "join")
-    .map((choice) => [choice.kind, choice.blocked?.kind ?? null]);
+    .map((choice) => [choice.kind, choice.blocked?.code ?? null]);
 }
 
 it("offers each single piece that would run into an obstacle as blocked, and none of them as a lay", async () => {
@@ -1038,11 +1039,14 @@ it("offers each single piece that would run into an obstacle as blocked, and non
     ["right", null],
   ]);
   expect(singlesAt(walled, 88, 0)).toEqual([
-    ["straight", "model"],
-    ["left", "model"],
-    ["right", "model"],
+    ["straight", "track.runs-into-model"],
+    ["left", "track.runs-into-model"],
+    ["right", "track.runs-into-model"],
   ]);
-  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({ kind: "model" });
+  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({
+    code: "track.runs-into-model",
+    blockers: [{ kind: "model", id: 0 }],
+  });
 });
 
 it.each<
@@ -1390,7 +1394,7 @@ function appendFromLibrary(layout: TrackDrawing, id: string): void {
 function previewedChoice(layout: TrackDrawing) {
   const view = layout.extension.view();
   const choice = view?.choices[view.index];
-  return { kind: choice?.kind ?? null, blocked: choice?.blocked?.kind ?? null };
+  return { kind: choice?.kind ?? null, blocked: choice?.blocked?.code ?? null };
 }
 
 it("lays a library piece level at the height of the end it is appended to, where the kit's straight ramps toward the drawing height", async () => {
@@ -1422,8 +1426,10 @@ it("previews a library piece that would run into a road plate as blocked on the 
   }
 
   expect(previewedChoice(clear)).toEqual({ kind: "piece", blocked: null });
-  expect(previewedChoice(walled)).toEqual({ kind: "piece", blocked: "model" });
-  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({ kind: "model" });
+  expect(previewedChoice(walled)).toEqual({ kind: "piece", blocked: "track.runs-into-model" });
+  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({
+    code: "track.runs-into-model",
+  });
 });
 
 it("closes gaps in parallel straights laid at the switch's parallel spacing", async () => {
@@ -1543,6 +1549,41 @@ interface GroundItem {
   readonly x: number;
   readonly z: number;
   readonly yPlates?: number;
+}
+
+function blockerName(
+  blocker: ReasonBlocker,
+  layout: TrackDrawing,
+  models: ReadonlyMap<number, string>,
+): string | null {
+  switch (blocker.kind) {
+    case "piece":
+      return layout.blockerPiece(blocker.index)?.label ?? null;
+    case "model":
+      return models.get(blocker.id) ?? null;
+    case "train":
+      return blocker.label;
+    case "layer":
+      return null;
+    default: {
+      const unhandled: never = blocker;
+      throw new Error(`unhandled blocker ${String(unhandled)}`);
+    }
+  }
+}
+
+function modelNames(ground: ReadonlyArray<PlacedModel>): ReadonlyMap<number, string> {
+  return new Map(ground.map((model) => [model.id, model.placeable.label]));
+}
+
+function blockSeen(
+  block: TrackBlock | null | undefined,
+  layout: TrackDrawing,
+  ground: ReadonlyArray<PlacedModel> = [],
+) {
+  if (!block) return null;
+  const names = modelNames(ground);
+  return { code: block.code, on: block.blockers.map((b) => blockerName(b, layout, names)) };
 }
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
@@ -1862,7 +1903,7 @@ interface CrossingCase {
   readonly ground: () => Promise<ReadonlyArray<PlacedModel>>;
   readonly track: (layout: TrackDrawing) => void;
   readonly stroke: (layout: TrackDrawing) => ReadonlyArray<StudPoint>;
-  readonly blocked: TrackBlockView;
+  readonly blocked: { readonly code: TrackBlock["code"]; readonly on: ReadonlyArray<string> };
 }
 
 async function brickWall(): Promise<ReadonlyArray<PlacedModel>> {
@@ -1887,14 +1928,14 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
         { kind: "straight", count: 6 },
       ]),
     stroke: () => linePoints([0, 0], [2 * WALL_X_STUDS, 0]),
-    blocked: { kind: "track" },
+    blocked: { code: "track.crosses-piece", on: ["Train Track 9V Straight"] },
   },
   {
     name: "a custom building of 2x4 bricks",
     ground: brickWall,
     track: () => {},
     stroke: () => byHand(linePoints([0, 0], [2 * WALL_X_STUDS, 0]), 0.7),
-    blocked: { kind: "model", label: CUSTOM_BRICK, unseated: false },
+    blocked: { code: "track.runs-into-model", on: [CUSTOM_BRICK] },
   },
   {
     name: "the stroke's own run, drawn round past its start",
@@ -1904,7 +1945,7 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
       const radius = 1.5 * curveRadiusStuds(layout);
       return arcPoints([0, radius], radius, -90, 360);
     },
-    blocked: { kind: "run" },
+    blocked: { code: "track.crosses-run", on: [] },
   },
 ];
 
@@ -1922,8 +1963,8 @@ it("stops a stroke before the first piece that would cross track, a custom build
     const refused = ghost?.instances.colorIndex[commit.laid] ?? -1;
     observed.push({
       name: crossing.name,
-      shown: view?.blocked,
-      named: commit.blocked,
+      shown: blockSeen(view?.blocked, layout, ground),
+      named: blockSeen(commit.blocked, layout, ground),
       laidAsShown: commit.laid === view?.pieces && layout.pieceCount - before === commit.laid,
       laidSome: commit.laid > 0,
       ghostHasTheRefusedPiece: ghost?.instances.count === commit.laid + 1,
@@ -2018,6 +2059,8 @@ it("closes onto the open end of track a model carries, and runs no join through 
 });
 
 const TILED_PLAZA = "Tiled plaza";
+const TILED_PLAZA_ID = 1_000_000;
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
 async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -2043,11 +2086,15 @@ async function roadPlateGround() {
   return { ground, plate, surface: road.road };
 }
 
-function unsupportedOf(layout: TrackDrawing) {
-  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => ({
-    piece,
-    on: block?.kind === "model" ? block.label : null,
-  }));
+function unsupportedOf(layout: TrackDrawing, ground: ReadonlyArray<PlacedModel>, extra = NO_NAMES) {
+  const names = new Map([...modelNames(ground), ...extra]);
+  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => {
+    const on =
+      block?.code === "track.on-studless-top" || block?.code === "track.runs-into-model"
+        ? block.blockers[0]
+        : undefined;
+    return { piece, on: on ? blockerName(on, layout, names) : null };
+  });
 }
 
 it("counts a piece unsupported only when no anti-stud has a stud under it: half on a road plate's sidewalk is supported, wholly on its roadway is not", async () => {
@@ -2067,7 +2114,7 @@ it("counts a piece unsupported only when no anti-stud has a stud under it: half 
     studPose(studsOf((plate.box.minX + plate.box.maxX) / 2), centreZ + halfLength, NORTH),
   );
 
-  expect(unsupportedOf(layout)).toEqual([{ piece: 1, on: plate.placeable.label }]);
+  expect(unsupportedOf(layout, ground)).toEqual([{ piece: 1, on: plate.placeable.label }]);
 });
 
 it("judges raised track by the band at its own height, with no table under it: a carried straight half on a raised road plate's roadway and half over air is unsupported, and so is one wholly over air", async () => {
@@ -2093,7 +2140,7 @@ it("judges raised track by the band at its own height, with no table under it: a
     [carrierAtOrigin(2)],
   );
 
-  expect(unsupportedOf(layout)).toEqual([
+  expect(unsupportedOf(layout, ground)).toEqual([
     { piece: 0, on: plate.placeable.label },
     { piece: 1, on: null },
   ]);
@@ -2120,7 +2167,7 @@ it("judges track carried in a run frame at its framed pose: the frame's offset p
     [carrierAtOrigin(2)],
   );
 
-  expect(unsupportedOf(layout)).toEqual([{ piece: 0, on: plate.placeable.label }]);
+  expect(unsupportedOf(layout, ground)).toEqual([{ piece: 0, on: plate.placeable.label }]);
 });
 
 const RAMP_UP_PLATES = 3;
@@ -2293,8 +2340,8 @@ it(
       });
       whole.syncHeld(held, [carrierAtOrigin(held.length)]);
       near.syncHeld(held, [carrierAtOrigin(held.length)]);
-      const verdicts = unsupportedOf(whole);
-      expect(unsupportedOf(near)).toEqual(verdicts);
+      const verdicts = unsupportedOf(whole, ground);
+      expect(unsupportedOf(near, ground)).toEqual(verdicts);
       for (const { on } of verdicts) kinds.add(on ?? "over air");
       if (verdicts.length < held.length) kinds.add("supported");
     }
@@ -2320,9 +2367,9 @@ it("finds a level crossing over any road cell at the bed, a tiled plaza's as muc
     everyBand({
       ...roadObstacles,
       rects: Float64Array.from([...roadObstacles.rects, ...plaza]),
-      owners: Int32Array.from([...roadObstacles.owners, roadObstacles.labels.length]),
+      owners: Int32Array.from([...roadObstacles.owners, roadObstacles.blockers.length]),
       unseated: Uint8Array.from([...roadObstacles.unseated, 1]),
-      labels: [...roadObstacles.labels, TILED_PLAZA],
+      blockers: [...roadObstacles.blockers, { kind: "model", id: TILED_PLAZA_ID }],
     }),
   );
   layout.setSupport(await kitSupport(layout));
@@ -2359,7 +2406,7 @@ it("finds a level crossing over any road cell at the bed, a tiled plaza's as muc
   }));
   const found = levelCrossings([road, tiledPlaza], tracks, []);
 
-  expect(unsupportedOf(layout)).toEqual([
+  expect(unsupportedOf(layout, ground, new Map([[TILED_PLAZA_ID, TILED_PLAZA]]))).toEqual([
     { piece: 0, on: plate.placeable.label },
     { piece: 1, on: TILED_PLAZA },
   ]);
@@ -2393,7 +2440,8 @@ it("lays the stroke and withholds only the join when no supported closure reache
       withheld: commit.withheld,
       joined: commit.joined,
       laidSome: commit.laid > 0,
-      unsupportedLaid: unsupportedOf(layout).filter(({ piece }) => piece >= before).length > 0,
+      unsupportedLaid:
+        unsupportedOf(layout, ground).filter(({ piece }) => piece >= before).length > 0,
     };
   };
 
@@ -3570,7 +3618,7 @@ it(
           }
         }
         seen.brickBlocks += now.pieceBlocks.filter(
-          (block) => block?.kind === "model" && block.label === CUSTOM_BRICK,
+          (block) => blockSeen(block, live, ground)?.on.includes(CUSTOM_BRICK) ?? false,
         ).length;
       }
     }

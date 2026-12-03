@@ -155,7 +155,6 @@ import {
   type DragRefusal,
   type JoinWithheld,
   type SupportedPiece,
-  type TrackBlockView,
   type TrackDragView,
 } from "./track-drag.ts";
 import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
@@ -187,16 +186,17 @@ import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer
 import { pieceRelativePose } from "./group-transform.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { TableOverhang } from "./table-overhang.ts";
+import type { TrackBlock } from "./track-reasons.ts";
 
 export type {
   ClosureState,
   DragRefusal,
   DragTargetView,
   JoinWithheld,
-  TrackBlockView,
   TrackDragView,
   TrackRefusal,
 } from "./track-drag.ts";
+export type { TrackBlock } from "./track-reasons.ts";
 
 export interface TrackSystemView {
   readonly system: string;
@@ -377,7 +377,7 @@ interface RunHeightsResult {
 
 interface RaisedBlock {
   readonly at: number;
-  readonly block: TrackBlockView;
+  readonly block: TrackBlock;
 }
 
 export interface LiftedPiece {
@@ -399,7 +399,7 @@ export interface SupportPart {
 
 export interface UnsupportedPiece {
   readonly piece: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: boolean;
 }
 
@@ -415,7 +415,7 @@ export interface DragOutcome {
   readonly goal: Pose16 | null;
   readonly end: Pose16 | null;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
 }
 
@@ -473,7 +473,7 @@ interface PreviewRun {
 interface DragRun extends PreviewRun {
   readonly route: DragRoute;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
 }
 
 export interface LowClearance {
@@ -1788,7 +1788,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     rise = 0,
     moving: ReadonlySet<number> = NO_PLACEMENTS,
     movingOwners: ReadonlySet<number> = NO_OWNERS,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const { field } = this.bandOf(yPlates, rise);
     const part = this.pieceByIndex(catalogIndex);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
@@ -2048,7 +2048,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     moving: ReadonlySet<number>,
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const box = this.collisionBox;
     const rect = this.rectOutline;
     for (const [low, high] of this.pieceBands) {
@@ -2257,7 +2257,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return plan.heights;
   }
 
-  crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null {
+  crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null {
     const start = this.ends[from];
     const placed = start ? layMoves(start, [move]).placed[0] : undefined;
     if (!start || !placed) throw new RangeError(`no open end ${from} to lay ${move.piece.id} on`);
@@ -3347,7 +3347,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     placement: Pose16,
     yPlates: number,
     replaces: ReadonlySet<number>,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     for (const { piece, placement: local } of pieces) {
       const pose = composePose16(placement, local);
       const block = this.pieceBlock(piece, pose, yPlates, 0, replaces);
@@ -3917,6 +3917,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         z: crossing.z,
       };
     });
+  }
+
+  blockerPiece(index: number): { readonly label: string; readonly box: WorldBox | null } | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    const part = this.byCatalogIndex.get(layout.piece(index));
+    if (!part) return null;
+    const label = part.piece.title;
+    if (layout.frame(index).id !== WORLD_TRACK_FRAME.id) return { label, box: null };
+    const placed = {
+      part,
+      placement: layout.pose(index),
+      yPlates: layout.yPlates(index),
+      rise: layout.rise(index),
+    };
+    return { label, box: partBox(placed) };
   }
 
   footprintAt(piece: number): TrackFootprint {

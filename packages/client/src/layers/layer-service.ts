@@ -4,6 +4,8 @@ import {
   type LayerChange,
   type LayerLocks,
   type LayerPatch,
+  type LayerReason,
+  reasonOf,
 } from "@brr/domain";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import { BASE_LAYER_ID, type LayerKind } from "@brr/schema/world";
@@ -14,7 +16,7 @@ export interface ILayerService extends LayerLocks {
   table(): LayerTable;
   activeLayer(): number;
   setActiveLayer(id: number): ReadonlyArray<Issue>;
-  activeLayerRefusal(): string | null;
+  activeLayerReason(): LayerReason | null;
   create(name: string, kind: LayerKind): Decoded<number>;
   rename(id: number, name: string): ReadonlyArray<Issue>;
   move(id: number, position: number): ReadonlyArray<Issue>;
@@ -76,11 +78,12 @@ export class LayerService implements ILayerService {
     return [];
   }
 
-  activeLayerRefusal(): string | null {
+  activeLayerReason(): LayerReason | null {
     const layer = this.current.layer(this.active);
     if (!layer) throw new Error(`the active layer ${this.active} isn't in the layer table`);
-    if (layer.locked) return `Layer "${layer.name}" is locked, so nothing can be added to it.`;
-    if (!layer.visible) return `Layer "${layer.name}" is hidden, so nothing can be added to it.`;
+    const blockers = [{ kind: "layer", id: this.active }] as const;
+    if (layer.locked) return reasonOf("layers.locked", { blockers });
+    if (!layer.visible) return reasonOf("layers.hidden", { blockers });
     return null;
   }
 

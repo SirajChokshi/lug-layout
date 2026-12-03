@@ -3,13 +3,14 @@ import {
   heightText,
   libraryPieceEndText,
   lowClearanceText,
+  reasonClause,
   studsText,
-  trackBlockText,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
   type LoopClosureView,
-  type TrackBlockView,
+  type ReasonWords,
+  type TrackBlock,
   type TrackChoiceView,
   type TrackDragView,
   type TrackExtendView,
@@ -50,23 +51,21 @@ function releaseOf(drag: TrackDragView): string {
     : "release lays the run and leaves that end open";
 }
 
-function joinBlockText(block: TrackBlockView | null): string {
+function joinBlockText(block: TrackBlock | null, words: ReasonWords): string {
   return block
-    ? `every exact join found would ${trackBlockText(block)}`
+    ? `every exact join found ${reasonClause(block, words)}`
     : "every exact join found would cross placed track, a plate, a model or itself";
 }
 
-function closureText(drag: TrackDragView): string {
+function closureText(drag: TrackDragView, words: ReasonWords): string {
   switch (drag.closure) {
     case "exact":
       return "joins the open end exactly";
     case "impossible":
       return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
     case "blocked":
-      if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
-      return drag.blocked
-        ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
-        : "every exact join found would cross placed track, a plate, a model or itself: release lays nothing";
+      if (drag.withheld) return `${joinBlockText(drag.blocked, words)}: ${releaseOf(drag)}`;
+      return `${joinBlockText(drag.blocked, words)}: release lays nothing`;
     case "limit":
       return "the search hit its time limit before finding an exact join: release lays nothing";
     case "too-steep":
@@ -74,7 +73,9 @@ function closureText(drag: TrackDragView): string {
     case "pending":
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
-      if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
+      if (drag.blocked) {
+        return `stops short: the next piece ${reasonClause(drag.blocked, words)}`;
+      }
       return drag.pieces === 0
         ? "drag away from the start"
         : `ends ${drag.missStuds.toFixed(1)} studs from the cursor`;
@@ -110,20 +111,23 @@ function switchText(track: TrackView): string {
   return `${integer.format(track.switches.length)} (${integer.format(branching)} set to branch)`;
 }
 
-function dragRows(drag: TrackDragView): ReadonlyArray<readonly [string, string]> {
+function dragRows(
+  drag: TrackDragView,
+  words: ReasonWords,
+): ReadonlyArray<readonly [string, string]> {
   return [
     ["Drawing from", drag.fromOpenEnd ? "an open end" : "a new start on the stud grid"],
     ["Ghost run", `${drag.pieces} pieces (${drag.straights} straight, ${drag.curves} curve)`],
-    ["Join", closureText(drag)],
+    ["Join", closureText(drag, words)],
     ["Solve", `${drag.solveMs.toFixed(2)} ms`],
   ];
 }
 
-function withheldText(track: TrackView): string | null {
+function withheldText(track: TrackView, words: ReasonWords): string | null {
   const outcome = track.lastCommit === null ? "nothing laid" : "laid, end left open";
   switch (track.lastWithheld) {
     case "unsupported":
-      return `${outcome}: ${joinBlockText(track.lastBlock)}`;
+      return `${outcome}: ${joinBlockText(track.lastBlock, words)}`;
     case "pending":
       return `${outcome}: a model under the join was still checking its studs`;
     case null:
@@ -135,23 +139,26 @@ function withheldText(track: TrackView): string | null {
   }
 }
 
-function laidText(track: TrackView): string {
-  const withheld = withheldText(track);
+function laidText(track: TrackView, words: ReasonWords): string {
+  const withheld = withheldText(track, words);
   if (withheld) return withheld;
   if (track.lastCommit === "joined") return "laid and joined exactly";
   return track.lastBlock
-    ? `laid, stopped short: the next piece would ${trackBlockText(track.lastBlock)}`
+    ? `laid, stopped short: the next piece ${reasonClause(track.lastBlock, words)}`
     : "laid with an open end";
 }
 
-function unsupportedText(track: TrackView): string {
+function unsupportedText(track: TrackView, words: ReasonWords): string {
   if (track.unsupported === null) return "not checked yet";
   if (track.unsupported === 0) return "none";
   const { lastUnsupported } = track;
-  const where =
-    lastUnsupported?.block?.kind === "model"
-      ? ` (last laid: on ${lastUnsupported.block.label})`
-      : "";
+  const block = lastUnsupported?.block;
+  const on =
+    block?.code === "track.runs-into-model" || block?.code === "track.on-studless-top"
+      ? block.blockers[0]
+      : undefined;
+  const name = on ? words.nameOf(on)?.name : undefined;
+  const where = name === undefined ? "" : ` (last laid: on ${name})`;
   const tilted = lastUnsupported?.tilted ?? 0;
   const ramp =
     tilted > 0
@@ -179,16 +186,16 @@ function crossingText(crossing: CrossingView, index: number): string {
   return `${where}. Suggested ramps: ${ramps}.`;
 }
 
-function commitText(track: TrackView): string {
+function commitText(track: TrackView, words: ReasonWords): string {
   switch (track.lastCommit) {
     case "joined":
     case "laid":
-      return laidText(track);
+      return laidText(track, words);
     case "refused-impossible":
       return "refused: no exact join exists";
     case "refused-blocked":
       return track.lastBlock
-        ? `refused: every exact join would ${trackBlockText(track.lastBlock)}`
+        ? `refused: every exact join ${reasonClause(track.lastBlock, words)}`
         : "refused: every exact join would cross track, a plate, a model or itself";
     case "refused-limit":
       return "refused: search hit its time limit";
@@ -203,7 +210,7 @@ function commitText(track: TrackView): string {
     case "switch-branching":
       return "switch thrown to the branching route";
     case null:
-      return withheldText(track) ?? "none yet";
+      return withheldText(track, words) ?? "none yet";
     default: {
       const unhandled: never = track.lastCommit;
       throw new Error(`unhandled commit ${String(unhandled)}`);
@@ -235,13 +242,13 @@ export function TrackPanel({ snapshot }: { readonly snapshot: EditorSnapshot }) 
     ["Coincident ends not joined", integer.format(track.coincidentEndIssues)],
     ["Near-miss gaps", integer.format(track.gaps.length)],
     ["Switches", switchText(track)],
-    ["Unsupported pieces", unsupportedText(track)],
+    ["Unsupported pieces", unsupportedText(track, snapshot.words)],
     ["Low bridges", lowBridgesText(track)],
     ["Level crossings", integer.format(track.crossings.length)],
-    ["Last release", commitText(track)],
+    ["Last release", commitText(track, snapshot.words)],
   ];
   if (track.held) rows.push(...heldRows(track.held));
-  if (track.drag) rows.push(...dragRows(track.drag));
+  if (track.drag) rows.push(...dragRows(track.drag, snapshot.words));
   if (track.solve) {
     rows.push([
       "Solver per pointer move",
@@ -328,21 +335,22 @@ function choiceLabel(choice: TrackChoiceView): string {
   }
 }
 
-function choiceDetail(choice: TrackChoiceView): string {
+function choiceDetail(choice: TrackChoiceView, words: ReasonWords): string {
   const run =
     choice.kind === "piece"
       ? libraryPieceEndText(choice.piece)
       : `${choice.straights} straight, ${choice.curves} curve`;
-  if (choice.blocked) return `${run}; it would ${trackBlockText(choice.blocked)}`;
+  if (choice.blocked) return `${run}; it ${reasonClause(choice.blocked, words)}`;
   return choice.joinsEnd ? `${run}; joins an open end exactly` : run;
 }
 
 interface ExtendStripProps {
   readonly editor: IEditor;
   readonly extend: TrackExtendView;
+  readonly words: ReasonWords;
 }
 
-function ExtendStrip({ editor, extend }: ExtendStripProps) {
+function ExtendStrip({ editor, extend, words }: ExtendStripProps) {
   const current = extend.choices[extend.index];
   return (
     <div
@@ -361,7 +369,7 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
               type="button"
               aria-pressed={index === extend.index}
               className={choice.blocked ? "blocked" : choice.joinsEnd ? "joins" : undefined}
-              title={choiceDetail(choice)}
+              title={choiceDetail(choice, words)}
               onClick={() => editor.selectTrackChoice(index)}
             >
               {choiceLabel(choice)}
@@ -514,7 +522,7 @@ export function TrackExtendPanel({
   return (
     <section className="inspector track-extend-panel" aria-label="Next piece">
       <h2>Next piece</h2>
-      <ExtendStrip editor={editor} extend={extend} />
+      <ExtendStrip editor={editor} extend={extend} words={snapshot.words} />
     </section>
   );
 }

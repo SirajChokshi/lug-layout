@@ -1,6 +1,7 @@
 import {
   NO_OBSTACLE,
   RUN_CROSSING,
+  reasonOf,
   StrokePath,
   TrackClearance,
   studlessTopOf,
@@ -25,6 +26,7 @@ import {
   planeHypot,
 } from "@brr/math";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
+import type { TrackBlock } from "./track-reasons.ts";
 
 export type ClosureState =
   | "exact"
@@ -38,30 +40,8 @@ export type TrackRefusal = "impossible" | "blocked" | "limit" | "pending" | "too
 export type DragRefusal = Exclude<TrackRefusal, "pending">;
 export type JoinWithheld = "unsupported" | "pending";
 
-export type TrackBlockView =
-  | { readonly kind: "track" }
-  | { readonly kind: "run" }
-  | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
-  | { readonly kind: "locked"; readonly layer: string };
-
-export function trackBlockText(block: TrackBlockView): string {
-  switch (block.kind) {
-    case "track":
-      return "cross the track laid there";
-    case "run":
-      return "cross this run";
-    case "model":
-      return block.unseated
-        ? `sit on ${block.label} where it has no studs`
-        : `run into ${block.label}`;
-    case "locked":
-      return `replace track on locked layer "${block.layer}"`;
-    default: {
-      const unhandled: never = block;
-      throw new Error(`unhandled block ${String(unhandled)}`);
-    }
-  }
-}
+const CROSSES_RUN: TrackBlock = reasonOf("track.crosses-run");
+const NO_PIECE = -1;
 
 export interface TrackDragView {
   readonly pieces: number;
@@ -69,7 +49,7 @@ export interface TrackDragView {
   readonly curves: number;
   readonly missStuds: number;
   readonly closure: ClosureState;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly fromOpenEnd: boolean;
   readonly solveMs: number;
@@ -115,7 +95,7 @@ export interface DragRoute {
   readonly closure: ClosureState;
   readonly goal: Pose16 | null;
   readonly goalEnd: number | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
 }
 
@@ -134,6 +114,7 @@ export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
   private readonly pieceIds: Int32Array;
+  private readonly pieceAt: Int32Array;
   private readonly rectBase: number;
   private readonly solidRectOf: Int32Array;
   private readonly studlessRectOf: Int32Array;
@@ -153,6 +134,10 @@ export class DragField {
       if (outline) this.pieceIds[placement] = this.clearance.add(outline);
     });
     this.rectBase = this.clearance.count;
+    this.pieceAt = new Int32Array(this.rectBase).fill(NO_PIECE);
+    this.pieceIds.forEach((id, placement) => {
+      if (id !== NO_OBSTACLE) this.pieceAt[id] = placement;
+    });
     const { rects, unseated } = obstacles;
     const solid: number[] = [];
     const studless: number[] = [];
@@ -196,25 +181,36 @@ export class DragField {
     return blocker >= 0 && blocker < this.rectBase;
   }
 
-  describe(blocker: number): TrackBlockView | null {
-    if (blocker === RUN_CROSSING) return { kind: "run" };
+  describe(blocker: number): TrackBlock | null {
+    if (blocker === RUN_CROSSING) return CROSSES_RUN;
     const top = studlessTopOf(blocker);
-    if (top !== NO_OBSTACLE) return this.modelView(this.studlessRectOf[top] ?? -1);
+    if (top !== NO_OBSTACLE) return this.modelBlock(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) return { kind: "track" };
+    if (blocker < this.rectBase) {
+      const index = this.pieceAt[blocker] ?? NO_PIECE;
+      return reasonOf("track.crosses-piece", {
+        blockers: index === NO_PIECE ? [] : [{ kind: "piece", index }],
+      });
+    }
     const rect = blocker - this.rectBase;
-    if (rect < this.solidRectOf.length) return this.modelView(this.solidRectOf[rect] ?? -1);
+    if (rect < this.solidRectOf.length) return this.modelBlock(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    return { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
+    return this.ownedBlock("track.runs-into-model", owner);
   }
 
-  private modelView(rect: number): TrackBlockView {
+  private modelBlock(rect: number): TrackBlock {
     const owner = this.obstacles.owners[rect] ?? -1;
-    return {
-      kind: "model",
-      label: this.obstacles.labels[owner] ?? "",
-      unseated: this.obstacles.unseated[rect] === 1,
-    };
+    const code =
+      this.obstacles.unseated[rect] === 1 ? "track.on-studless-top" : "track.runs-into-model";
+    return this.ownedBlock(code, owner);
+  }
+
+  private ownedBlock(
+    code: "track.on-studless-top" | "track.runs-into-model",
+    owner: number,
+  ): TrackBlock {
+    const blocker = this.obstacles.blockers[owner];
+    return reasonOf(code, { blockers: blocker ? [blocker] : [] });
   }
 }
 

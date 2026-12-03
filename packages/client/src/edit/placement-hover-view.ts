@@ -10,9 +10,13 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
+  reasonOf,
+  type CoreReason,
   type MateReport,
+  type ReasonBlocker,
   type SnapShapes,
 } from "@brr/domain";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -21,7 +25,8 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
-import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
+
+const HALF_STUD_LDU = STUD_LDU / 2;
 
 function sectionProfile(code: number): SectionProfile {
   switch (code) {
@@ -323,22 +328,18 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
-export function refusalText(
-  heldLabel: string,
-  hit: HoverRefusalHit | null,
-  liftWithheld: string | null = null,
-): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
-  const part = hit.partLabel || hit.part;
-  const model = hit.placed.label || hit.placed.item;
-  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
-  return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
+export function hitReason(hit: HoverRefusalHit | null): CoreReason {
+  if (!hit) return reasonOf("core.no-support");
+  return reasonOf("core.overlap", {
+    blockers: [{ kind: "model", id: hit.placed.id }],
+    at: {
+      x: hit.cellX * STUD_LDU + HALF_STUD_LDU,
+      z: hit.cellZ * STUD_LDU + HALF_STUD_LDU,
+      yPlates: Math.floor(Math.max(hit.placedBottomLdu, hit.heldBottomLdu) / PLATE_LDU),
+    },
+  });
 }
 
-export function liftWithheldText(piece: string): string {
-  return `lift strands ${piece}`;
-}
-
-export function blockRefusalText(label: string, block: TrackBlockView): string {
-  return `${label} would ${trackBlockText(block)}`;
+export function liftStrandsReason(stranded: ReasonBlocker): CoreReason {
+  return reasonOf("core.lift-strands", { blockers: [stranded] });
 }

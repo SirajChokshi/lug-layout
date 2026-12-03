@@ -7,7 +7,8 @@ import {
   type PlacementView,
 } from "./placement-feedback.ts";
 import { distinctJoints } from "./placement-hover.ts";
-import { refusalText } from "./placement-hover-view.ts";
+import { hitReason } from "./placement-hover-view.ts";
+import { reasonLine, type ReasonWords } from "../reasons/phrasebook.ts";
 import type {
   ConnectorKindView,
   HoverMateCount,
@@ -73,9 +74,20 @@ const PLATE_SOCKET: ConnectorKindView = {
   sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 4 }],
 };
 
+const MODEL_NAMES = new Map<number, string>();
+
 function model(label: string, x: number): PlacedModelView {
-  return { item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
+  const id = MODEL_NAMES.size;
+  MODEL_NAMES.set(id, label);
+  return { id, item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
 }
+
+const WORDS: ReasonWords = {
+  nameOf: (blocker) => {
+    const name = blocker.kind === "model" ? MODEL_NAMES.get(blocker.id) : undefined;
+    return name === undefined ? null : { name, sameAsHeld: false };
+  },
+};
 
 const PINNED = model("custom-modular-pinned", 0);
 const HOLED = model("custom-modular-holes", 320);
@@ -109,8 +121,6 @@ function mate(
   };
 }
 
-const HELD = "custom-modular-holes.ldr";
-
 function hover(
   placement: Partial<PlacementHover>,
   view: Partial<PlacementView> = {},
@@ -127,7 +137,7 @@ function hover(
     placementMode: "assist",
     placementModeOverride: false,
     hover: {
-      refusal: refused ? refusalText(HELD, placement.hit ?? null) : null,
+      refusal: refused ? reasonLine(hitReason(placement.hit ?? null), WORDS) : null,
       placement: {
         pose: { x: 320, z: 0, yPlates: 0, rot: 0 },
         accepted: true,
@@ -212,7 +222,7 @@ it.each([
     lines: ["Click replaces 2 plates"],
   },
   {
-    name: "a refusal naming the hit part by id when its label is empty, and a turn that would meet pins",
+    name: "a refusal naming the model in the way, never the part of it that meets, and a turn that would meet pins",
     placement: {
       accepted: false,
       hit: { ...HIT, partLabel: "" },
@@ -220,7 +230,7 @@ it.each([
       turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])],
     },
     tone: "refused",
-    lines: [`${HELD} overlaps ldraw:3700 in Market Street`, "Turn it to meet the pins"],
+    lines: ["Overlaps Market Street", "Turn it to meet the pins"],
   },
   {
     name: "a precise hover still carrying a magnet, a mate with no joints and a lift of no plates, none of which it claims",
@@ -357,6 +367,7 @@ it("boxes a refusal's hit in its stud cell over the height the held and placed p
   expect(ghostVerdict(hover({ accepted: false, hit: HIT }))).toEqual({
     tone: "refused",
     hit: { minX: 320, minY: 8, minZ: -140, maxX: 340, maxY: 24, maxZ: -120 },
+    blockers: [],
     precise: false,
   });
 });
@@ -369,9 +380,9 @@ it("marks the ghost precise when the hover was searched in precise mode, settled
     ghostVerdict({ ...precise, ghostSettled: true }),
     ghostVerdict(hover({})),
   ]).toEqual([
-    { tone: "fits", hit: null, precise: true },
-    { tone: null, hit: null, precise: true },
-    { tone: "fits", hit: null, precise: false },
+    { tone: "fits", hit: null, blockers: [], precise: true },
+    { tone: null, hit: null, blockers: [], precise: true },
+    { tone: "fits", hit: null, blockers: [], precise: false },
   ]);
 });
 
@@ -398,19 +409,32 @@ it("reads an unsettled assist hover or a wait on part shapes as neutral, never a
     provisional: {
       tone: "pending",
       lines: ["Finding a fit…"],
-      ghost: { tone: null, hit: null, precise: false },
+      ghost: { tone: null, hit: null, blockers: [], precise: false },
     },
-    waiting: { tone: null, hit: null, precise: false },
+    waiting: { tone: null, hit: null, blockers: [], precise: false },
     settled: {
       tone: "refused",
-      lines: [`${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`],
+      lines: ["Overlaps Market Street"],
       ghost: {
         tone: "refused",
         hit: { minX: 320, minY: 8, minZ: -140, maxX: 340, maxY: 24, maxZ: -120 },
+        blockers: [],
         precise: false,
       },
     },
   });
+});
+
+it("outlines what is in the way only on a refused ghost, never on one that fits or is still finding a fit", () => {
+  const blocker = { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 };
+  const outlined = (view: PlacementView) => ghostVerdict(view, [blocker])?.blockers;
+  expect({
+    refused: outlined(hover({ accepted: false, hit: HIT })),
+    finding: outlined(hover({ accepted: false, hit: HIT, settled: false })),
+    fits: outlined(hover({})),
+    group: outlined(holdingGroup("brick-2x4: overlaps 10014-1 Caboose (2001)")),
+    groupLands: outlined(holdingGroup(null)),
+  }).toEqual({ refused: [blocker], finding: [], fits: [], group: [blocker], groupLands: [] });
 });
 
 it("changes nothing when the turn probe settles without finding a snapping turn", () => {
@@ -435,14 +459,14 @@ function holdingGroup(refusal: string | null): PlacementView {
 }
 
 it.each([
-  "brick-2x4 overlaps Plate 2 x 8 in 10014-1 Caboose (2001)",
-  "terrain-module overlaps Technic Brick 1 x 4 with Holes in terrain-module",
-  "brick-2x4: nothing to rest on",
+  "brick-2x4: overlaps 10014-1 Caboose (2001)",
+  "terrain-module: overlaps another terrain-module",
+  "brick-2x4: nothing here to rest on",
 ])("presents a held group's refusal as it reads, %s, and never a snap or a mate", (refusal) => {
   expect(read(holdingGroup(refusal))).toEqual({
     tone: "refused",
     lines: [refusal],
-    ghost: { tone: "refused", hit: null, precise: false },
+    ghost: { tone: "refused", hit: null, blockers: [], precise: false },
   });
 });
 
@@ -453,7 +477,11 @@ it("tints a held group that would land, says nothing over it, and claims nothing
     boxing: read({ ...holdingGroup(null), gesture: { kind: "box" } }),
     filling: read(filling),
   }).toEqual({
-    lands: { tone: "fits", lines: [], ghost: { tone: "fits", hit: null, precise: false } },
+    lands: {
+      tone: "fits",
+      lines: [],
+      ghost: { tone: "fits", hit: null, blockers: [], precise: false },
+    },
     boxing: { tone: undefined, lines: undefined, ghost: null },
     filling: { tone: undefined, lines: undefined, ghost: null },
   });

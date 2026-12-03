@@ -2812,7 +2812,7 @@ class CanonicalHistory {
     const listed = this.live.listed.get(owner);
     if (!listed) return null;
     const item = this.recipe.items.get(listed.piece) ?? "unknown";
-    return { item, label: item, pose: listed.pose };
+    return { id: owner, item, label: item, pose: listed.pose };
   };
 
   evaluate(probe: Probe): MateReport {
@@ -3141,7 +3141,7 @@ describe("mateCounts' canonical join order", () => {
             const other = parts.live.listed.get(partner);
             if (!other) return null;
             const item = officialName(parts, other.piece);
-            return { item, label: item, pose: other.pose };
+            return { id: partner, item, label: item, pose: other.pose };
           }),
         );
       }),
@@ -3183,6 +3183,7 @@ describe("mateCounts' canonical join order", () => {
       rot: pick(4),
     }));
     const view = (owner: number): PlacedModelView => ({
+      id: owner,
       item: `item ${owner % 3}`,
       label: `item ${owner % 3}`,
       pose: poses[owner] ?? ORIGIN,

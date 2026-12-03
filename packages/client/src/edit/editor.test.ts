@@ -16077,7 +16077,10 @@ function heldBlocks(
   return samples.map(([x, z]) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    return editor.snapshot().track?.held?.blocked ?? null;
+    const { track, words } = editor.snapshot();
+    const block = track?.held?.blocked ?? null;
+    if (!block) return null;
+    return { code: block.code, on: block.blockers.map((b) => words.nameOf(b)?.name ?? null) };
   });
 }
 
@@ -16357,15 +16360,9 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     if (unsupported > (previous.unsupported ?? 0)) seen.unsupportedRose++;
     if (unsupported < (previous.unsupported ?? 0)) seen.unsupportedFell++;
     const blocks = [...observed.atGround, ...observed.aboveGroundTrack];
-    if (blocks.some((block) => block?.kind === "model" && block.label === "my-brick.ldr"))
-      seen.brickBlocks++;
-    if (blocks.some((block) => block?.kind === "model" && block.label === "my-platform.ldr"))
-      seen.platformBlocks++;
-    if (
-      observed.aboveGroundTrack.some(
-        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_NAME,
-      )
-    ) {
+    if (blocks.some((block) => block?.on.includes("my-brick"))) seen.brickBlocks++;
+    if (blocks.some((block) => block?.on.includes("my-platform"))) seen.platformBlocks++;
+    if (observed.aboveGroundTrack.some((block) => block?.on.includes(LOCOMOTIVE_NAME))) {
       seen.trainBlocks++;
     }
     previous = observed;
