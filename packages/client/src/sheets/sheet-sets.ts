@@ -1,3 +1,4 @@
+import type { SheetSetRecordV2 } from "@brr/schema/world";
 import { injectable } from "inversify";
 import type { OrientationChoice, PaperId } from "./paper.ts";
 import { PLAN_LAYERS, SHEET_LAYER_IDS, type SheetLayerId } from "./plan-drawing.ts";
@@ -40,6 +41,21 @@ export interface ISheetSets {
   remove(planId: string, setId: string): void;
   subscribe(listener: () => void): () => void;
   version(): number;
+  records(planId: string): ReadonlyArray<SheetSetRecordV2> | null;
+  restore(planId: string, records: ReadonlyArray<SheetSetRecordV2>): void;
+  clear(): void;
+  onEdit(listener: () => void): () => void;
+}
+
+const KNOWN_LAYERS: ReadonlySet<string> = new Set(SHEET_LAYER_IDS);
+
+function isSheetLayer(id: string): id is SheetLayerId {
+  return KNOWN_LAYERS.has(id);
+}
+
+function recordName(name: string, position: number): string {
+  const trimmed = name.trim();
+  return trimmed === "" ? `Sheet ${position + 1}` : trimmed;
 }
 
 export const MAIN_PLAN_LAYERS: ReadonlyArray<SheetLayerId> = SHEET_LAYER_IDS.filter((id) =>
@@ -134,7 +150,9 @@ function canonicalLayers(layers: ReadonlyArray<SheetLayerId>): ReadonlyArray<She
 @injectable()
 export class SheetSets implements ISheetSets {
   private readonly byPlan = new Map<string, ReadonlyArray<SheetSet>>();
+  private readonly customised = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly editListeners = new Set<() => void>();
   private serial = 0;
   private revision = 0;
 
@@ -153,7 +171,7 @@ export class SheetSets implements ISheetSets {
     while (names.has(`Sheet ${n}`)) n++;
     const added = this.created({ ...MAIN_PLAN, name: `Sheet ${n}` });
     this.byPlan.set(planId, [...current, added]);
-    this.changed();
+    this.edited(planId);
     return added;
   }
 
@@ -173,7 +191,7 @@ export class SheetSets implements ISheetSets {
           : set,
       ),
     );
-    this.changed();
+    this.edited(planId);
   }
 
   remove(planId: string, setId: string): void {
@@ -182,7 +200,55 @@ export class SheetSets implements ISheetSets {
       planId,
       current.filter((set) => set.id !== setId),
     );
+    this.edited(planId);
+  }
+
+  records(planId: string): ReadonlyArray<SheetSetRecordV2> | null {
+    if (!this.customised.has(planId)) return null;
+    const sets = this.sets(planId);
+    if (sets.length === 0) return null;
+    return sets.map((set, position) => ({
+      name: recordName(set.name, position),
+      content: set.content,
+      layers: [...set.layers],
+      layout: set.layout,
+      format: set.format,
+    }));
+  }
+
+  restore(planId: string, records: ReadonlyArray<SheetSetRecordV2>): void {
+    this.byPlan.set(
+      planId,
+      records.map((record) =>
+        this.created({
+          name: record.name,
+          content: record.content,
+          layers: canonicalLayers(record.layers.filter(isSheetLayer)),
+          layout: record.layout,
+          choices: choicesKept(A3_CHOICES, record.layout),
+          format: record.format,
+        }),
+      ),
+    );
+    this.customised.add(planId);
     this.changed();
+  }
+
+  clear(): void {
+    this.byPlan.clear();
+    this.customised.clear();
+    this.changed();
+  }
+
+  onEdit(listener: () => void): () => void {
+    this.editListeners.add(listener);
+    return () => this.editListeners.delete(listener);
+  }
+
+  private edited(planId: string): void {
+    this.customised.add(planId);
+    this.changed();
+    for (const listener of this.editListeners) listener();
   }
 
   subscribe(listener: () => void): () => void {

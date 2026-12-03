@@ -60,6 +60,7 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   LAYER_SERVICE,
+  SHEET_SETS,
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -584,6 +585,25 @@ function showArchive(
   });
 }
 
+function emptyPlan(id: string, name: string) {
+  return {
+    id,
+    name,
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: {
+      roomWidthMm: 4800,
+      roomDepthMm: 3000,
+      tables: [],
+      obstacles: [],
+      aisles: [],
+      rooms: [],
+    },
+  };
+}
+
 describe("schema v2 document data", () => {
   it("keeps an imported world's layers, roster, event and notes through the saves of its edits", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb();
@@ -770,6 +790,56 @@ describe("schema v2 document data", () => {
       ],
       planLayer: "Tables",
       fileError: null,
+    });
+  });
+
+  it("saves the print sheets of a plan whose sets were changed, gives them back to that plan when the world reopens, and writes nothing for a plan left with its default sheets", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb();
+    const sheetSets = container.get(SHEET_SETS);
+    const id = session.view().world?.id ?? "";
+    session.plansEdited({
+      regions: [emptyPlan("plan-1", "Show floor"), emptyPlan("plan-2", "Workshop")],
+      activePlanId: "plan-1",
+      tableTypes: [],
+    });
+    const yard = sheetSets.add("plan-1");
+    sheetSets.update("plan-1", yard.id, { name: " Yard plan ", format: "svg" });
+    const storedSheets = async () => {
+      const stored = await repository.read(id);
+      return stored.ok ? (stored.value.manifest.sheets ?? []) : [];
+    };
+    await vi.waitFor(async () => expect(await storedSheets()).toHaveLength(1));
+    const saved = await storedSheets();
+
+    expect(await session.newWorld("Other")).toBe(true);
+    expect(await session.openWorld(id)).toBe(true);
+    const names = (planId: string) => sheetSets.sets(planId).map((set) => [set.name, set.format]);
+
+    expect({
+      saved: saved.map(({ plan, sets }) => [plan, sets.map((set) => [set.name, set.format])]),
+      reopened: { first: names("saved-plan-0"), second: names("saved-plan-1") },
+    }).toEqual({
+      saved: [
+        [
+          0,
+          [
+            ["Main plan", "pdf"],
+            ["Table plan", "pdf"],
+            ["Yard plan", "svg"],
+          ],
+        ],
+      ],
+      reopened: {
+        first: [
+          ["Main plan", "pdf"],
+          ["Table plan", "pdf"],
+          ["Yard plan", "svg"],
+        ],
+        second: [
+          ["Main plan", "pdf"],
+          ["Table plan", "pdf"],
+        ],
+      },
     });
   });
 

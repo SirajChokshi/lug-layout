@@ -3,8 +3,10 @@ import { decode, type Decoded, type Issue } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   Count,
+  EventRecordV2,
   MANIFEST_FILE,
   PlanRecordV2,
+  SheetSetListV2,
   ShardListV1,
   canonicalJson,
   compareSuperChunks,
@@ -16,6 +18,7 @@ import {
   unexpectedFiles,
   type ArchiveText,
   type ImportedFile,
+  type SheetSetRecordV2,
   type ShardEntryV1,
   type WorldShardV1,
 } from "../world/index.ts";
@@ -87,6 +90,8 @@ const PlanManifestFields = v.strictObject(
       `must be ${PLAN_OUTPUT_FILES.join(", ")}`,
     ),
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
+    event: v.exactOptional(EventRecordV2),
+    sheets: v.exactOptional(SheetSetListV2),
   },
   strictMessage,
 );
@@ -117,6 +122,8 @@ export interface PlanHeader {
   readonly bundleVersion: string;
   readonly plan: PlanRecordV2;
   readonly disclaimer: string;
+  readonly event?: EventRecordV2;
+  readonly sheets?: ReadonlyArray<SheetSetRecordV2>;
 }
 
 export interface PlanFiles {
@@ -147,6 +154,8 @@ export function planManifest(
     credits: CREDITS_FILE,
     outputs: [...PLAN_OUTPUT_FILES],
     disclaimer: header.disclaimer,
+    ...(header.event ? { event: header.event } : {}),
+    ...(header.sheets && header.sheets.length > 0 ? { sheets: [...header.sheets] } : {}),
   };
 }
 

@@ -110,7 +110,7 @@ import {
 import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
-import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
+import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -3302,7 +3302,8 @@ it("says a plan file is already in the world it was saved from, and still names 
 
   expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
     reopened: false,
-    error: "opening the plan failed: Plan 1 is already in this world",
+    error:
+      "opening the plan failed: everything Plan 1 places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world",
     after: before,
   });
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
@@ -3310,6 +3311,57 @@ it("says a plan file is already in the world it was saved from, and still names 
   expect(blocked.editor.snapshot().fileError).toMatch(
     /^opening the plan failed: Plan 1: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
   );
+}, 240_000);
+
+it("saves the event and the plan's print sheets in its plan file, and a fresh world opening it takes both, while a world with its own event keeps it", async () => {
+  const saving = await startImportingEditor();
+  const plans = saving.container.get(PLAN_SERVICE);
+  const sheetSets = saving.container.get(SHEET_SETS);
+  const events = saving.container.get(EVENT_DETAILS);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const yard = sheetSets.add(planId);
+  sheetSets.update(planId, yard.id, {
+    name: "Yard plan",
+    layers: ["tables", "notes", "models"],
+    format: "svg",
+  });
+  expect(events.edit({ ...eventDraft(null), title: "Winter Show", club: "Bay Area LUG" })).toEqual({
+    kind: "recorded",
+  });
+  const saved = await saving.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const sheetsOf = (container: typeof saving.container) => {
+    const opened = container.get(PLAN_SERVICE);
+    const id = opened.activePlanId();
+    return id === null
+      ? []
+      : container
+          .get(SHEET_SETS)
+          .sets(id)
+          .map(({ name, layers, format }) => ({ name, layers, format }));
+  };
+
+  const fresh = await startImportingEditor();
+  const opened = await fresh.editor.openPlan(saved.bytes);
+  const keeping = await startImportingEditor();
+  keeping.container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
+  await keeping.editor.openPlan(saved.bytes);
+
+  expect({
+    opened,
+    event: fresh.container.get(EVENT_DETAILS).event(),
+    sheets: sheetsOf(fresh.container),
+    kept: keeping.container.get(EVENT_DETAILS).event(),
+  }).toEqual({
+    opened: true,
+    event: { title: "Winter Show", club: "Bay Area LUG" },
+    sheets: [
+      { name: "Main plan", layers: MAIN_PLAN_LAYERS, format: "pdf" },
+      { name: "Table plan", layers: TABLE_PLAN_LAYERS, format: "pdf" },
+      { name: "Yard plan", layers: ["tables", "models", "notes"], format: "svg" },
+    ],
+    kept: { title: "Spring Show" },
+  });
 }, 240_000);
 
 it("saves a venue's room, aisle, door and power point in its plan file, and a fresh editor reopens them exactly", async () => {

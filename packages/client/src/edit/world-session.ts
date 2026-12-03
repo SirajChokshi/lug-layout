@@ -48,6 +48,8 @@ import {
   type KitLibrary,
   type NoteShardV2,
   type PlacementRecordV1,
+  type PlanSheetsV2,
+  type SheetSetRecordV2,
   type SavedViewV1,
   type TrackRecordV1,
   type TrackRecordV2,
@@ -79,9 +81,10 @@ import type {
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
-import type { IEventDetails } from "../event/event-details.ts";
+import { eventDraft, type IEventDetails } from "../event/event-details.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
+import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -93,6 +96,7 @@ import {
   EVENT_DETAILS,
   LAYER_SERVICE,
   PLAN_SHEET_SERVICE,
+  SHEET_SETS,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
@@ -150,6 +154,7 @@ export interface StoredContents {
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly consists: ReadonlyArray<ConsistRecordV1>;
   readonly models: ReadonlyArray<string>;
+  readonly sheets: ReadonlyArray<PlanSheetsV2>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly document: WorldDocument;
   readonly plans: PlanState;
@@ -262,6 +267,7 @@ const NOTHING_STORED: StoredContents = {
   shards: [],
   consists: [],
   models: [],
+  sheets: [],
   notes: [],
   document: DEFAULT_WORLD_DOCUMENT,
   plans: NO_PLANS,
@@ -312,6 +318,7 @@ function storedContents(
       shards,
       consists: manifest.consists ?? [],
       models: manifest.models ?? [],
+      sheets: manifest.sheets ?? [],
       notes: worldNotes(notes),
       document: worldDocument(manifest),
       plans: plans.value,
@@ -430,12 +437,16 @@ export class WorldSession implements IWorldSession {
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
     @inject(PLAN_SHEET_SERVICE) private readonly sheets: IPlanSheetService,
     @inject(BOM_SERVICE) private readonly boms: IBomService,
-    @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
+    @inject(EVENT_DETAILS)
+    private readonly events: Pick<IEventDetails, "event" | "restore" | "edit">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
+    @inject(SHEET_SETS)
+    private readonly sheetSets: Pick<ISheetSets, "records" | "restore" | "clear" | "onEdit">,
   ) {
     roster.onEdit(() => this.documentEdited());
+    sheetSets.onEdit(() => this.documentEdited());
   }
 
   view(): WorldSessionView {
@@ -484,6 +495,10 @@ export class WorldSession implements IWorldSession {
     } = worldDocument(current.document);
     const contributors = this.roster.contributors();
     const models = [...this.keptModels].toSorted();
+    const sheets = this.plans.regions.flatMap((region, plan) => {
+      const sets = this.sheetSets.records(region.id);
+      return sets ? [{ plan, sets: [...sets] }] : [];
+    });
     return {
       name: current.name,
       bundleVersion: this.bundleVersion,
@@ -491,6 +506,7 @@ export class WorldSession implements IWorldSession {
       disclaimer: this.disclaimer,
       ...(consists.length > 0 ? { consists: [...consists] } : {}),
       ...(models.length > 0 ? { models } : {}),
+      ...(sheets.length > 0 ? { sheets } : {}),
       ...withPlanState({ ...document, layers: [...this.layers.table().layers] }, this.plans),
       ...(event === null ? {} : { event }),
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
@@ -832,6 +848,11 @@ export class WorldSession implements IWorldSession {
     }
     this.layers.reset(openedLayers(stored.document));
     this.roster.restore(stored.document.contributors ?? []);
+    this.sheetSets.clear();
+    for (const { plan, sets } of stored.sheets) {
+      const region = stored.plans.regions[plan];
+      if (region) this.sheetSets.restore(region.id, sets);
+    }
   }
 
   private async loadShards(
@@ -1144,11 +1165,15 @@ export class WorldSession implements IWorldSession {
       creditsForExport(await this.loadCredits(), placed, credited),
     );
     const shards = worldShardsV1(placements, track);
+    const event = this.events.event();
+    const sheets = this.sheetSets.records(planId);
     const manifest = planManifest(
       {
         bundleVersion: this.bundleVersion,
         plan: planRecord(region),
         disclaimer: this.disclaimer,
+        ...(event === null ? {} : { event }),
+        ...(sheets === null ? {} : { sheets }),
       },
       shards.map(shardEntry),
     );
@@ -1182,11 +1207,14 @@ export class WorldSession implements IWorldSession {
             const opening = await this.editedWorld().addPlan({ plan: manifest.plan, shards });
             switch (opening.kind) {
               case "opened":
+                this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
                 return [];
               case "refused":
                 return opening.issues;
               case "present":
-                throw new Error(`${manifest.plan.name} is already in this world`);
+                throw new Error(
+                  `everything ${manifest.plan.name} places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world`,
+                );
               default: {
                 const unhandled: never = opening;
                 throw new Error(`unhandled plan opening ${String(unhandled)}`);
@@ -1197,6 +1225,15 @@ export class WorldSession implements IWorldSession {
       },
       true,
     );
+  }
+
+  private adoptPlanFile(
+    event: EventRecordV2 | null,
+    sheets: ReadonlyArray<SheetSetRecordV2>,
+  ): void {
+    const planId = this.plans.activePlanId;
+    if (planId !== null && sheets.length > 0) this.sheetSets.restore(planId, sheets);
+    if (event !== null && this.events.event() === null) this.events.edit(eventDraft(event));
   }
 
   private async placeCarried(
