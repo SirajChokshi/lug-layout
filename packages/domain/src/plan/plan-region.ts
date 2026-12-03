@@ -142,10 +142,18 @@ export function blockingObstacles(region: PlanRegion): PlanObstacle[] {
   return region.footprint.obstacles.filter((obstacle) => !isMarker(obstacle));
 }
 
-export function crewAisleRects(region: PlanRegion): LduRect[] {
+function aisleRects(region: PlanRegion, side: AisleSide): LduRect[] {
   return region.footprint.aisles
-    .filter((aisle) => aisle.side === "crew")
+    .filter((aisle) => aisle.side === side)
     .map((aisle) => mmRectInWorld(region, aisle.rect));
+}
+
+export function crewAisleRects(region: PlanRegion): LduRect[] {
+  return aisleRects(region, "crew");
+}
+
+export function publicAisleRects(region: PlanRegion): LduRect[] {
+  return aisleRects(region, "public");
 }
 
 export function mmRectFromWorld(region: PlanRegion, rect: LduRect): MmRect {

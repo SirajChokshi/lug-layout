@@ -306,11 +306,13 @@ export function ImportReportDetails({
   report,
   studio,
   offLattice = [],
+  refused,
   children,
 }: {
   readonly report: ImportReport;
   readonly studio: StudioReport | null;
   readonly offLattice?: ReadonlyArray<OffLatticePart>;
+  readonly refused: boolean;
   readonly children?: ReactNode;
 }) {
   const custom = report.parts.filter((p): p is CustomPart => p.kind === "custom");
@@ -341,7 +343,8 @@ export function ImportReportDetails({
         <div>
           <dt>Instances drawn</dt>
           <dd>
-            {integer.format(report.drawnInstanceCount)} of {integer.format(report.instanceCount)}
+            {integer.format(refused ? 0 : report.drawnInstanceCount)} of{" "}
+            {integer.format(report.instanceCount)}
           </dd>
         </div>
         <div>
