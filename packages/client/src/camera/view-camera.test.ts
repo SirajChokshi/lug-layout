@@ -254,6 +254,38 @@ describe("after framing a tall model in 3D, so the orbit pivot is off the ground
   });
 });
 
+describe.each<ViewMode>(["orbit", "plan"])("framing in the %s view", (mode) => {
+  const box = { minX: -320, minY: 0, minZ: -480, maxX: 640, maxY: 480, maxZ: 320 };
+  const panels = [420, 60, 380, 80] as const;
+  const grownHud = [420, 60, 380, 140] as const;
+
+  function framedWith(insets: readonly [number, number, number, number]) {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...insets);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    return camera.savedView();
+  }
+
+  it("lands centred in the uncovered area as it is when it ends, though a panel changed as it glided, and a finished frame stays put", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...panels);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS + 50);
+    camera.setSafeArea(...grownHud);
+    camera.step(SETTLED_MS * 2);
+    const landed = camera.savedView();
+    camera.setSafeArea(...panels);
+    camera.step(SETTLED_MS * 3);
+
+    expect(landed).toEqual(framedWith(grownHud));
+    expect(landed).not.toEqual(framedWith(panels));
+    expect(camera.savedView()).toEqual(landed);
+  });
+});
+
 it("refuses a target that isn't a finite ground point, leaving the view where it was", () => {
   const camera = settledCamera("orbit");
   camera.jumpTo(320, 160);
