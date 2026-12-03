@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
   EDITOR,
@@ -384,6 +385,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));
@@ -398,5 +400,9 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const { layout } = editor.snapshot().engine;
+  if (layout.state !== "loaded") {
+    throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
+  }
   return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
 }

@@ -6,6 +6,8 @@ const CROSSING = "ldraw:32087";
 const STRAIGHT = "ldraw:74746";
 const STUD = 20;
 const HALF_TURN = 8;
+const LINES_APART = 32 * STUD;
+const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1"]);
 const USERS_YARD = new URL(
   "../../../packages/import/test-data/my-twin-line-yard.ldr",
   import.meta.url,
@@ -92,4 +94,42 @@ test("never cuts into the track of a user's own layout imported from their .ldr,
   expect(acrossYardRefs).not.toContain(CROSSING);
   expect((await refs(editor)).filter((ref) => ref === CROSSING)).toHaveLength(1);
   expect(fromYard.joins - ns.joins).toBe(fromYard.pieces - ns.pieces + 1);
+});
+
+test("with Smart track on, a stroke from one laid line to a parallel one lays a crossover of two switches as one undo step, and one ending on the track of a user's own layout imported from their .ldr stops short", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const file = test.info().outputPath("my-twin-line-yard.ldr");
+  await writeFile(file, await readFile(USERS_YARD));
+  await editor.serveLdrawLibrary();
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(700);
+  await editor.placeAt(imported.item, { x: 0, z: -1600 });
+  await editor.escape();
+  const yardEnd = (await editor.trackEnds())
+    .filter((end: TrackEnd) => end.heading === HALF_TURN)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!yardEnd) throw new Error("the user's yard has no open end facing west");
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -1280, z: 0 }, { x: 1280, z: 0 });
+  const lines = await editor.dragTrack({ x: -1280, z: LINES_APART }, { x: 1280, z: LINES_APART });
+
+  const crossover = await editor.dragTrack({ x: -880, z: 0 }, { x: 720, z: LINES_APART });
+  const crossoverRefs = await refs(editor);
+  await editor.undo();
+  const undone = await editor.trackCounts();
+  const ontoYard = await editor.dragTrack(
+    { x: yardEnd.xLdu + 30 * STUD, z: yardEnd.zLdu + 40 * STUD },
+    { x: yardEnd.xLdu + 60 * STUD, z: yardEnd.zLdu },
+  );
+
+  expect(crossoverRefs.filter((ref) => SWITCHES.has(ref))).toHaveLength(2);
+  expect(crossover).toMatchObject({ lastCommit: "joined", openEnds: lines.openEnds });
+  expect(undone).toEqual({ ...lines, lastCommit: undone.lastCommit });
+  expect(ontoYard.lastCommit).toBe("laid");
+  expect(await editor.toolHint()).toContain("would cross the track laid there");
+  expect((await refs(editor)).filter((ref) => SWITCHES.has(ref))).toEqual([]);
 });
