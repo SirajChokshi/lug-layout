@@ -34,9 +34,10 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { CanvasKey } from "./canvas-key.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
@@ -53,6 +54,7 @@ import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
+import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
@@ -69,7 +71,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
-import { SIDE_PANEL_ID, SkipLinks } from "./skip-links.tsx";
+import { SkipLinks } from "./skip-links.tsx";
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -122,10 +124,11 @@ function editStateJson(editor: IEditor): string {
     {
       held: heldItem(snapshot),
       hover: snapshot.hover,
+      engine: snapshot.engine,
       placementMode: snapshot.placementMode,
       placementModeOverride: snapshot.placementModeOverride,
       latencies: snapshot.latencies,
-      stats: snapshot.stats,
+      stats: editor.frameStats(),
       measurement: snapshot.measurement,
       world: editor.dump(),
       routes: editor.trackRoutes(),
@@ -199,6 +202,10 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
   );
 }
 
+function revealFocused(event: FocusEvent<HTMLElement>): void {
+  event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function EditorApp({
   editor,
   camera,
@@ -238,6 +245,7 @@ export function EditorApp({
   );
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
+  useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -317,6 +325,7 @@ export function EditorApp({
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
       <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
+      <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -328,7 +337,7 @@ export function EditorApp({
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
         </header>
-        <div className="toolstrip">
+        <div className="toolstrip" onFocus={revealFocused}>
           <PlacementToolbar
             editor={editor}
             snapshot={snapshot}
@@ -345,7 +354,7 @@ export function EditorApp({
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <PlanScaleBar scaleBar={scaleBar} />
-      <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
+      <SidePanel panels={panels} compact={compact}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
@@ -407,7 +416,7 @@ export function EditorApp({
             <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
           </ShellSection>
         )}
-      </aside>
+      </SidePanel>
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}

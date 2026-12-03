@@ -4,6 +4,7 @@ import {
   IDENTITY,
   type Box,
   type DrawItem,
+  type Paint,
   type Point,
   type Similarity,
   type TextItem,
@@ -29,6 +30,20 @@ function pointsBox(points: ReadonlyArray<Point>, marginMm: number): Box | null {
     maxX = Math.max(maxX, x);
     maxY = Math.max(maxY, y);
   }
+  if (!(minX <= maxX && minY <= maxY)) return null;
+  return {
+    x: minX - marginMm,
+    y: minY - marginMm,
+    width: maxX - minX + 2 * marginMm,
+    height: maxY - minY + 2 * marginMm,
+  };
+}
+
+function circleLocalBox(cx: number, cy: number, radius: number, marginMm: number): Box | null {
+  const minX = Math.min(cx - radius, cx + radius);
+  const minY = Math.min(cy - radius, cy + radius);
+  const maxX = Math.max(cx - radius, cx + radius);
+  const maxY = Math.max(cy - radius, cy + radius);
   if (!(minX <= maxX && minY <= maxY)) return null;
   return {
     x: minX - marginMm,
@@ -65,6 +80,11 @@ export class DrawBounds {
     return local ? mapped(local, transform) : null;
   }
 
+  circleBox(center: Point, radius: number, paint: Paint): Box | null {
+    const local = circleLocalBox(center[0], center[1], radius, paint.strokeMm / 2);
+    return local ? mapped(local, IDENTITY) : null;
+  }
+
   culled(items: ReadonlyArray<DrawItem>, transform: Similarity, window: Box): DrawItem[] {
     const kept: DrawItem[] = [];
     for (const item of items) {
@@ -95,11 +115,10 @@ export class DrawBounds {
       case "line":
         return pointsBox([item.from, item.to], item.paint.strokeMm / scale / 2);
       case "circle":
-        return pointsBox(
-          [
-            [item.center[0] - item.radius, item.center[1] - item.radius],
-            [item.center[0] + item.radius, item.center[1] + item.radius],
-          ],
+        return circleLocalBox(
+          item.center[0],
+          item.center[1],
+          item.radius,
           item.paint.strokeMm / scale / 2,
         );
       case "text":
