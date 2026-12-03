@@ -123,6 +123,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { modelImportText, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
@@ -2998,6 +2999,124 @@ describe("kits", () => {
       groups: reopened.editor.dump().groups,
       clicked: groupedSelection(reopened.editor).groups,
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
+  }, 240_000);
+});
+
+const MODULE_FILE = "my-module.ldr";
+const SHED_FILE = "my-shed.ldr";
+const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
+const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
+const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
+const PLATE_NORTH = "1 4 0 16 20 1 0 0 0 1 0 0 0 1 3020.dat";
+
+function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a club member's own module`,
+      `0 Name: ${name}`,
+      ...(author === null ? [] : [`0 Author: ${author}`]),
+      `0 !LICENSE ${CC_BY_4}`,
+      ...parts,
+      "",
+    ].join("\n"),
+  );
+}
+
+function startModuleEditor() {
+  return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+describe("replacing an updated module", () => {
+  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating or overlap, and says when no author is stated", async () => {
+    const { editor, backend, catalog } = await startModuleEditor();
+    await loadCatalogItem(catalog, HELD_BRICK);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const bobs = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Bob Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const shed = await importUserFile(
+      editor,
+      SHED_FILE,
+      membersModule(SHED_FILE, null, [BRICK_SOUTH]),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 1280);
+    for (const x of [0, 400, 800]) await place(old, x, 0);
+    await place(old, 0, 1280);
+    await place(bobs, 1200, 0);
+    await place(shed, 1600, 0);
+    await place(HELD_BRICK, 400, -20);
+    await place(HELD_BRICK, 800, 20);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const depth = editor.snapshot().history.undoDepth;
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
+    );
+    const offered = editor.snapshot().modelImport?.replaces;
+    editor.replacePlacedCopies(updated, 0);
+    const outcome = editor.snapshot().modelImport;
+    const replaced = posesOf(editor);
+    const history = editor.snapshot().history;
+    editor.undo(0);
+    const undone = posesOf(editor);
+    editor.redo(0);
+    const redone = posesOf(editor);
+    await importUserFile(
+      editor,
+      SHED_FILE,
+      membersModule(SHED_FILE, null, [BRICK_SOUTH, BRICK_ON_SOUTH]),
+    );
+    const shedOffer = editor.snapshot().modelImport?.replaces;
+
+    const swapped = (pose: string) =>
+      [`${old} 0,0 `, `${old} 0,1280 `].some((copy) => pose.startsWith(copy))
+        ? pose.replace(old, updated)
+        : pose;
+    expect(offered).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
+    expect(outcome?.replaces).toBeUndefined();
+    expect(outcome?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 2,
+      kept: [
+        {
+          label: MODULE_FILE,
+          x: 400,
+          z: 0,
+          reason: expect.stringMatching(
+            /rests on it or connects through it, and the new .* wouldn't hold/u,
+          ),
+        },
+        { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
+      ],
+    });
+    expect(outcome && modelImportText(outcome)).toContain(
+      `Replaced 2 placed copies of ${MODULE_FILE}. Left 2 as they were: ${MODULE_FILE} at x 400, z 0: `,
+    );
+    expect(replaced).toEqual(before.map(swapped).toSorted());
+    expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
+      label: "replace 2 placed copies",
+      depth: depth + 1,
+    });
+    expect({ undone, redone }).toEqual({ undone: before, redone: replaced });
+    expect(shedOffer && replaceOfferText(shedOffer)).toBe(
+      `Replace 1 placed copy of ${SHED_FILE} (author not stated)`,
+    );
   }, 240_000);
 });
 
