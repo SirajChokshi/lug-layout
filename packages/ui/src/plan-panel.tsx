@@ -27,6 +27,7 @@ import {
   type PlanRegion,
   type PlanRuleId,
   type PlanTable,
+  type SeamTally,
   type TableTop,
   type TableType,
   type TableTypeInput,
@@ -34,7 +35,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -441,6 +442,51 @@ function FillTablesButton({
   );
 }
 
+const TableRow = memo(function TableRow({
+  planId,
+  table,
+  type,
+  studs,
+  plans,
+}: {
+  readonly planId: string;
+  readonly table: PlanTable;
+  readonly type: TableType | undefined;
+  readonly studs: string;
+  readonly plans: IPlanService;
+}) {
+  const headId = useId();
+  return (
+    <div className="plan-item" data-table={table.id} role="group" aria-labelledby={headId}>
+      <div className="plan-item-head">
+        <strong id={headId} data-table-number={table.number}>
+          {type && <span className="table-swatch" style={{ background: type.color }} />}
+          {table.number} · {table.name}
+        </strong>
+        <button
+          type="button"
+          data-action="turn-table"
+          title="Turn 90°"
+          onClick={() => plans.turnTable(planId, table.id)}
+        >
+          Turn
+        </button>
+        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+          Remove
+        </button>
+      </div>
+      <TableFields
+        table={table}
+        typed={type !== undefined}
+        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+      />
+      <p className="plan-meta" data-table-studs={table.id}>
+        {studs}
+      </p>
+    </div>
+  );
+});
+
 function TablesEditor({
   editor,
   drawing,
@@ -458,7 +504,6 @@ function TablesEditor({
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
 }) {
-  const ids = useId();
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -476,45 +521,16 @@ function TablesEditor({
         one="table"
         many="tables"
       >
-        {plan.footprint.tables.map((table) => {
-          const type = plans.tableTypes().find((t) => t.id === table.typeId);
-          const headId = `${ids}-${table.id}`;
-          return (
-            <div
-              className="plan-item"
-              key={table.id}
-              data-table={table.id}
-              role="group"
-              aria-labelledby={headId}
-            >
-              <div className="plan-item-head">
-                <strong id={headId} data-table-number={table.number}>
-                  {type && <span className="table-swatch" style={{ background: type.color }} />}
-                  {table.number} · {table.name}
-                </strong>
-                <button
-                  type="button"
-                  data-action="turn-table"
-                  title="Turn 90°"
-                  onClick={() => plans.turnTable(plan.id, table.id)}
-                >
-                  Turn
-                </button>
-                <button type="button" onClick={() => plans.removeTable(plan.id, table.id)}>
-                  Remove
-                </button>
-              </div>
-              <TableFields
-                table={table}
-                typed={type !== undefined}
-                onChange={(patch) => plans.updateTable(plan.id, table.id, patch)}
-              />
-              <p className="plan-meta" data-table-studs={table.id}>
-                {latticeText(tops, table.id)}
-              </p>
-            </div>
-          );
-        })}
+        {plan.footprint.tables.map((table) => (
+          <TableRow
+            key={table.id}
+            planId={plan.id}
+            table={table}
+            type={plans.tableTypes().find((t) => t.id === table.typeId)}
+            studs={latticeText(tops, table.id)}
+            plans={plans}
+          />
+        ))}
       </PlanItems>
       <button
         type="button"
@@ -929,33 +945,135 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   return issueTallyText(tally);
 }
 
+type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+type IssueGroup = NonNullable<PlanIssue["group"]>;
+
+type IssueEntry =
+  | { readonly kind: "single"; readonly issue: PlanIssue }
+  | { readonly kind: "group"; readonly group: IssueGroup; readonly issues: PlanIssue[] };
+
+function issueEntries(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<IssueEntry> {
+  const singles: IssueEntry[] = [];
+  const groups = new Map<string, { readonly group: IssueGroup; readonly issues: PlanIssue[] }>();
+  for (const issue of issues) {
+    const { group } = issue;
+    if (group === undefined) {
+      singles.push({ kind: "single", issue });
+      continue;
+    }
+    const members = groups.get(group.id);
+    if (members) members.issues.push(issue);
+    else groups.set(group.id, { group, issues: [issue] });
+  }
+  const grouped = [...groups.values()]
+    .toSorted((a, b) => a.group.order - b.group.order)
+    .map(({ group, issues: members }): IssueEntry => ({ kind: "group", group, issues: members }));
+  return [...singles, ...grouped];
+}
+
+function placementsText(count: number): string {
+  return `${count} ${count === 1 ? "placement" : "placements"}`;
+}
+
+function IssueRow({
+  issue,
+  onShow,
+}: {
+  readonly issue: PlanIssue;
+  readonly onShow: ShowPlacements;
+}) {
+  return (
+    <li data-rule={issue.rule} data-severity={issue.severity}>
+      {issue.placements.length === 0 ? (
+        <span className="plan-issue">{issue.message}</span>
+      ) : (
+        <button
+          type="button"
+          className="plan-issue"
+          title="Select and frame"
+          onClick={() => onShow(issue.placements)}
+        >
+          {issue.message}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function IssueGroupRow({
+  group,
+  issues,
+  onShow,
+}: {
+  readonly group: IssueGroup;
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly onShow: ShowPlacements;
+}) {
+  const [open, setOpen] = useState(false);
+  const [first] = issues;
+  return (
+    <li
+      data-rule={first?.rule}
+      data-severity={first?.severity}
+      data-issue-group={group.label}
+      data-issue-group-count={issues.length}
+    >
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          {group.label} · {placementsText(issues.length)}
+        </summary>
+        {open && (
+          <>
+            <button
+              type="button"
+              className="plan-issue"
+              onClick={() => onShow(issues.flatMap((issue) => issue.placements))}
+            >
+              Select and frame all {issues.length}
+            </button>
+            <ul className="plan-issues">
+              {issues.map((issue, i) => (
+                <IssueRow key={i} issue={issue} onShow={onShow} />
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
+    </li>
+  );
+}
+
 function IssueRows({
   issues,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly onShow: (issue: PlanIssue) => void;
+  readonly onShow: ShowPlacements;
 }) {
   if (issues.length === 0) return null;
   return (
     <ul className="plan-issues">
-      {issues.map((issue, i) => (
-        <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-          {issue.placements.length === 0 ? (
-            <span className="plan-issue">{issue.message}</span>
-          ) : (
-            <button
-              type="button"
-              className="plan-issue"
-              title="Select and frame"
-              onClick={() => onShow(issue)}
-            >
-              {issue.message}
-            </button>
-          )}
-        </li>
-      ))}
+      {issueEntries(issues).map((entry, i) =>
+        entry.kind === "single" ? (
+          <IssueRow key={i} issue={entry.issue} onShow={onShow} />
+        ) : (
+          <IssueGroupRow key={i} group={entry.group} issues={entry.issues} onShow={onShow} />
+        ),
+      )}
     </ul>
+  );
+}
+
+function SeamsMet({ tally }: { readonly tally: SeamTally }) {
+  if (tally.joined + tally.butted === 0) return null;
+  return (
+    <p
+      className="plan-note plan-seams"
+      data-seams-joined={tally.joined}
+      data-seams-butted={tally.butted}
+    >
+      Seams: {tally.joined} joined · {tally.butted} butted
+    </p>
   );
 }
 
@@ -975,8 +1093,8 @@ function PlanChecks({
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
-  const show = (issue: PlanIssue): void => {
-    editor.selectPlacements(issue.placements);
+  const show: ShowPlacements = (placements) => {
+    editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(selection.box);
   };
@@ -1006,6 +1124,7 @@ function PlanChecks({
             >
               <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
               {PLAN_CHECKS[rule]}
+              {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
               <IssueRows issues={ruleIssues} onShow={show} />
             </li>
           );

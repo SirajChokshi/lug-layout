@@ -1,5 +1,6 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
+import type { GraphicsApi } from "@brr/render";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
@@ -217,6 +218,8 @@ interface EditState {
   readonly routes: ReadonlyArray<TrackRoute>;
 }
 
+export type VenueList = "rooms" | "obstacles" | "aisles";
+
 export interface PlanRect {
   readonly x: number;
   readonly z: number;
@@ -337,11 +340,11 @@ export class EditorPage {
     this.stateDump = page.locator("#edit-state");
   }
 
-  static async open(page: Page, query = ""): Promise<EditorPage> {
+  static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=webgl2&state=1&dev=1${query}`);
+    await page.goto(`/?api=${api}&state=1&dev=1${query}`);
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -1133,6 +1136,17 @@ export class EditorPage {
     await this.settle();
     await this.viewAtRest();
     this.forgetView();
+  }
+
+  async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    await this.page.locator(`[data-action="add-${list}"]`).click();
+    const item = this.page.locator(`[data-venue="${list}"]`).last();
+    if (choice !== undefined) await item.locator("select").selectOption(choice);
+    for (const [key, value] of Object.entries(rect)) {
+      const field = item.locator(`input[name$="-${key}"]`);
+      await field.fill(String(value));
+      await field.press("Enter");
+    }
   }
 
   async drawTable(from: LatticePoint, to: LatticePoint): Promise<void> {
