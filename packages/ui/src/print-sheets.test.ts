@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp() {
+function setUp(refusing: () => ReadonlyArray<string> = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -68,12 +68,19 @@ function setUp() {
   const sheets: IPlanSheetService = {
     printable: () => "",
     download: async (_source, _planId, request) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       single.push(request);
-      return file(`${request.selection.name}.${request.format}`, 3, request.format);
+      return {
+        ok: true,
+        file: file(`${request.selection.name}.${request.format}`, 3, request.format),
+      };
     },
     downloadAll: async (_source, _planId, requests, format) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       all.push({ requests, format });
-      return file(`all.${format}`, 9, format);
+      return { ok: true, file: file(`all.${format}`, 9, format) };
     },
   };
   const downloads: string[] = [];
@@ -265,5 +272,53 @@ it("says each saved file as polite status, and says it again when the same sheet
     saved: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
     again: "",
     savedAgain: 'Saved 3 pages as Main plan.pdf · print at 100%1 character prints as "?": Ω.',
+  });
+});
+
+it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
+  let refusing = true;
+  const { single, all, downloads } = setUp(() => (refusing ? [tooLarge] : []));
+
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  await screen.findByText(tooLarge);
+  const refused = [...document.querySelectorAll("[data-sheet-refused]")].map(
+    (line) => line.textContent,
+  );
+  expect({ refused, single: single.length, all: all.length, downloads }).toEqual({
+    refused: [tooLarge],
+    single: 0,
+    all: 0,
+    downloads: [],
+  });
+
+  refusing = false;
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved /u);
+  expect({
+    refused: document.querySelectorAll("[data-sheet-refused]").length,
+    downloads: downloads.length,
+  }).toEqual({ refused: 0, downloads: 1 });
+});
+
+it("says why a sheet can't be written as polite status, and says it again when the same sheet is refused again", async () => {
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
+  setUp(() => [tooLarge]);
+  const download = screen.getByRole("button", { name: "Download sheet" });
+  const status = screen.getByRole("status");
+  fireEvent.click(download);
+  const whileWriting = status.textContent;
+  await screen.findByText(tooLarge);
+  const refused = status.textContent;
+  fireEvent.click(download);
+  const again = status.textContent;
+  await screen.findByText(tooLarge);
+
+  expect({ whileWriting, refused, again, refusedAgain: status.textContent }).toEqual({
+    whileWriting: "",
+    refused: tooLarge,
+    again: "",
+    refusedAgain: tooLarge,
   });
 });
