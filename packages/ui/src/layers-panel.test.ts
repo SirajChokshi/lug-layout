@@ -38,6 +38,13 @@ function shownRows(root: HTMLElement): ReadonlyArray<string> {
   });
 }
 
+function typed(label: string, name: string): HTMLInputElement {
+  const input = control(label);
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: name } });
+  return input;
+}
+
 function addLayer(name: string, kind: string): void {
   fireEvent.change(screen.getByLabelText("New layer kind"), { target: { value: kind } });
   fireEvent.change(control("New layer name"), { target: { value: name } });
@@ -124,5 +131,40 @@ it("shows every layer control disabled, and says why, in a tab that holds the wo
   }).toEqual({
     enabled: 0,
     note: "This world is open in another tab, so its layers can't change here.",
+  });
+});
+
+it("keeps a layer's name when Escape cancels a rename and leaves the field, and renames it when Enter or leaving the field commits, each commit one undo step", () => {
+  const { editor, layers } = services();
+  const { container: root } = render(
+    createElement(LayersPanel, {
+      layers,
+      readOnly: false,
+      open: true,
+      onOpenChange: () => undefined,
+      revealed: 0,
+    }),
+  );
+  const depth = editor.snapshot().history.undoDepth;
+  const state = (field: HTMLInputElement) => ({
+    rows: shownRows(root),
+    renaming: document.activeElement === field,
+    steps: editor.snapshot().history.undoDepth - depth,
+  });
+
+  const cancelled = typed("Name of layer Parts", "Track bed");
+  fireEvent.keyDown(cancelled, { key: "Escape" });
+  const afterEscape = state(cancelled);
+  const entered = typed("Name of layer Parts", "Track bed");
+  fireEvent.keyDown(entered, { key: "Enter" });
+  const afterEnter = state(entered);
+  const left = typed("Name of layer Track bed", "Scenery");
+  act(() => left.blur());
+  const afterLeaving = state(left);
+
+  expect({ afterEscape, afterEnter, afterLeaving }).toEqual({
+    afterEscape: { rows: ["Parts (Parts) shown open adds"], renaming: false, steps: 0 },
+    afterEnter: { rows: ["Track bed (Parts) shown open adds"], renaming: false, steps: 1 },
+    afterLeaving: { rows: ["Scenery (Parts) shown open adds"], renaming: false, steps: 2 },
   });
 });

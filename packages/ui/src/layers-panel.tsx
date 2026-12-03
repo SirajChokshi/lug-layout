@@ -28,6 +28,7 @@ interface LayerNameProps {
 
 function LayerName({ row, disabled, onRename }: LayerNameProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
   return (
     <input
       type="text"
@@ -38,11 +39,13 @@ function LayerName({ row, disabled, onRename }: LayerNameProps) {
       value={draft ?? row.name}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onBlur={() => {
-        if (draft !== null && draft.trim() !== "" && draft !== row.name) onRename(draft);
+        const kept = cancelled.current;
+        cancelled.current = false;
         setDraft(null);
+        if (!kept && draft !== null && draft.trim() !== "" && draft !== row.name) onRename(draft);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") setDraft(row.name);
+        if (event.key === "Escape") cancelled.current = true;
         if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
       }}
     />
