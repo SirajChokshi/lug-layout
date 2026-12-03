@@ -54,6 +54,7 @@ import {
   type TableTop,
   type TableType,
   type TrackEndPoint,
+  type UnloadedPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
@@ -154,6 +155,8 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  unloadedCount(planId: string): number;
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -510,6 +513,18 @@ export class PlanService implements IPlanService {
   customParts(planId: string): number {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
+  }
+
+  unloadedCount(planId: string): number {
+    return this.evaluation.unloadedCount(this.indexOf(planId));
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
   }
 
   seamTally(planId: string): SeamTally {

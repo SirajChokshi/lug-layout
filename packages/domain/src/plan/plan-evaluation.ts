@@ -58,6 +58,7 @@ import {
   trackIssue,
   TrackIssueRows,
 } from "./track-issue-rows.ts";
+import { unloadedInRoom, unloadedIssue, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -107,6 +108,7 @@ interface IssueInputs {
   readonly runOf: RunOf;
   readonly rowWrites: Uint32Array;
   readonly connections: ConnectionCheck | null;
+  readonly unloaded: ReadonlyArray<UnloadedPoint>;
 }
 
 class RegionState {
@@ -192,6 +194,9 @@ class RegionState {
       this.rowIssuesCtx = this.ctx;
     }
     const issues = [...this.ctx.footprintIssues];
+    for (const point of unloadedInRoom(this.ctx.room, inputs.unloaded)) {
+      issues.push(unloadedIssue(point));
+    }
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
@@ -383,6 +388,7 @@ export class PlanEvaluation {
   private runOutlines: Map<number, TrackOutline[]> | null = null;
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -417,6 +423,7 @@ export class PlanEvaluation {
   issueCount(region: number): number {
     const state = this.state(region);
     return (
+      this.unloadedCount(region) +
       state.ctx.footprintIssues.length +
       state.bomIssueCount() +
       state.rowIssueCount +
@@ -453,7 +460,19 @@ export class PlanEvaluation {
       runOf: this.runOf,
       rowWrites: this.rowWrites,
       connections: this.connections,
+      unloaded: this.unloaded,
     });
+  }
+
+  unloadedCount(region: number): number {
+    return unloadedInRoom(this.state(region).ctx.room, this.unloaded).length;
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.unloaded.length === 0) return;
+    this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   private readonly runOf: RunOf = (row) => {

@@ -74,6 +74,7 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | "unloaded"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"

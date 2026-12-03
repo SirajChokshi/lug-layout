@@ -9,6 +9,7 @@ import {
   HOTBAR,
   NOTICES,
   IMPORT_SCENE,
+  LAYER_SERVICE,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -60,7 +61,7 @@ const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
-  compiler: null,
+  compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
 };
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
@@ -162,6 +163,7 @@ function root(): ReactNode {
         plans={container.get(PLAN_SERVICE)}
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
+        layers={container.get(LAYER_SERVICE)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
