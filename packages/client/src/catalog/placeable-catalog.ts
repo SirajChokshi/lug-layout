@@ -329,6 +329,10 @@ interface AddedPlaceable {
   readonly slot: CatalogSlot;
 }
 
+type ImportedParts = Pick<ImportResult, "partIds" | "compiled"> & {
+  readonly fileInstanceCount: number;
+};
+
 type PlacedSource = Pick<
   PlacedImport,
   | "sections"
@@ -979,7 +983,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const added = await this.addPlaceable(file, model, result, naming);
+    const parts = { ...result, fileInstanceCount: result.report.instanceCount };
+    const added = await this.addPlaceable(file, model, parts, naming);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
@@ -989,7 +994,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private addPlaceable(
     file: LibraryImport,
     model: PlacementModel,
-    parts: Pick<ImportResult, "partIds" | "compiled">,
+    parts: ImportedParts,
     naming: ImportNaming,
   ): Promise<AddedPlaceable> {
     return this.requests.adopt(
@@ -1001,7 +1006,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private adoptPlaceable(
     file: LibraryImport,
     model: PlacementModel,
-    parts: Pick<ImportResult, "partIds" | "compiled">,
+    parts: ImportedParts,
     set: PartBundle,
     { label, officialSet }: ImportNaming,
   ): AddedPlaceable {
@@ -1015,7 +1020,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const listing = this.listingOf(file, model, parts.partIds, set, { label, officialSet });
+    const listing = this.listingOf(file, model, parts, set, { label, officialSet });
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
@@ -1053,7 +1058,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private listingOf(
     file: LibraryImport,
     model: PlacementModel,
-    partIds: ReadonlyArray<string>,
+    parts: ImportedParts,
     set: PartBundle,
     naming: ImportNaming,
   ): ResolvedListing {
@@ -1072,8 +1077,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const titles = new Map(set.parts.map((part) => [part.id, part.title]));
     const facts = importListing({
       text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
-      partIds,
-      instanceCount: model.instanceCount,
+      partIds: parts.partIds,
+      instanceCount: parts.fileInstanceCount,
       ldrawColor: model.ldrawColor,
       titleOf: (partId) => titles.get(partId),
       colorOf: (code) => this.bundleColors.find((color) => color.code === code),

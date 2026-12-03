@@ -18,6 +18,7 @@ const COLORS: ReadonlyArray<BundleColor> = [
   { code: 1, name: "Blue", rgb: "#1E5AA8", alpha: 255 },
   { code: 2, name: "Green", rgb: "#00852B", alpha: 255 },
   { code: 4, name: "Red", rgb: "#B40000", alpha: 255 },
+  { code: 10, name: "Bright_Green", rgb: "#4B9F4A", alpha: 255 },
   { code: 15, name: "White", rgb: "#F4F4F4", alpha: 255 },
   { code: 71, name: "Light_Bluish_Grey", rgb: "#A0A5A9", alpha: 255 },
 ];
@@ -184,6 +185,15 @@ function ids(
     .hits.map((hit) => hit.part.id);
 }
 
+function matches(
+  query: string,
+  parts: ReadonlyArray<Part>,
+): ReadonlyArray<readonly [string, string, ReadonlyArray<number>]> {
+  return index(parts)
+    .search(LibraryQuery.parse(query), 10, NOTHING)
+    .hits.map((hit) => [hit.part.id, hit.quality, hit.colors.map((color) => color.code)]);
+}
+
 function colorsOf(query: string): ReadonlyArray<number> {
   return index()
     .search(LibraryQuery.parse(query), 1, NOTHING)
@@ -235,6 +245,66 @@ describe("library part search", () => {
     expect(colorsOf("red brick 2 x 4")).toEqual([4]);
     expect(colorsOf("brick 2 x 4 gray")).toEqual([71]);
     expect(ids("green brick")).toEqual([]);
+  });
+
+  it("gives a word that only starts a part's title the same match and rank whether or not it also starts one of the part's colour names, and a whole colour word still narrows to its colour", () => {
+    const brightBrick: Part = { id: "3002", title: "Brick 2 x 3", category: "Brick", colors: [10] };
+    const redBrick: Part = { id: "3001", title: "Brick 2 x 4", category: "Brick", colors: [4] };
+
+    expect(
+      matches("bri", [
+        { ...brightBrick, uses: 100 },
+        { ...redBrick, uses: 200 },
+      ]),
+    ).toEqual([
+      ["3001", "prefix", [4]],
+      ["3002", "prefix", [10]],
+    ]);
+    expect(
+      matches("bri", [
+        { ...brightBrick, uses: 200 },
+        { ...redBrick, uses: 100 },
+      ]),
+    ).toEqual([
+      ["3002", "prefix", [10]],
+      ["3001", "prefix", [4]],
+    ]);
+    expect(matches("bright brick", [brightBrick, redBrick])).toEqual([["3002", "exact", [10]]]);
+  });
+
+  it("counts a word that only starts a colour name as a prefix match scored like a title word it only starts, and a whole colour word still narrows exactly", () => {
+    const tree: Part = {
+      id: "3470",
+      title: "Plant Tree Oval 4 x 4 x 6",
+      category: "Plant",
+      colors: [2, 10],
+    };
+    const bridgeTile: Part = {
+      id: "3068bp01",
+      title: "Tile 2 x 2 with Tree and Bridge Pattern",
+      category: "Tile",
+      colors: [4],
+    };
+
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 100 },
+        { ...bridgeTile, uses: 200 },
+      ]),
+    ).toEqual([
+      ["3068bp01", "prefix", [4]],
+      ["3470", "prefix", [10]],
+    ]);
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 200 },
+        { ...bridgeTile, uses: 100 },
+      ]),
+    ).toEqual([
+      ["3470", "prefix", [10]],
+      ["3068bp01", "prefix", [4]],
+    ]);
+    expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "exact", [10]]]);
   });
 
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
