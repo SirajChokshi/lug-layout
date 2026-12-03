@@ -14,6 +14,7 @@ import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
 import type {
   AssistNeighbourhood,
+  CarriedTrackJoins,
   HoverMateCount,
   HoverRefusalHit,
   MagnetOffset,
@@ -43,18 +44,24 @@ export interface LiftOffer {
   readonly withheld: string | null;
 }
 
+export interface KeptJoints {
+  readonly connectorJoints: number;
+  readonly trackJoins: number;
+}
+
 export interface AssistHost {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
-  trackJoin(
+  trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
+  trackJoinPose(
     placeable: Placeable,
     connected: Connected,
     cursor: LatticePose,
     yPlates: number,
-    keptJoints: number,
+    kept: KeptJoints,
   ): LatticePose | null;
   lift(
     placeable: Placeable,
@@ -67,7 +74,7 @@ export interface AssistHost {
 }
 
 export type AssistPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type AssistSlice = "pointer" | "frame" | "commit";
+export type AssistSlice = "pointer" | "frame" | "between" | "commit";
 export type AssistFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
@@ -81,6 +88,7 @@ const EVERY_TURN = 4;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NOTHING_KEPT: KeptJoints = { connectorJoints: 0, trackJoins: 0 };
 
 class HoverCell {
   private placeable: Placeable | null = null;
@@ -140,6 +148,7 @@ function frameSliceDeadlineMs(frameStartMs: number): number {
 function sliceDeadlineMs(slice: AssistSlice, startedMs: number): number {
   switch (slice) {
     case "pointer":
+    case "between":
       return startedMs + ASSIST_SLICE_MS;
     case "frame":
       return frameSliceDeadlineMs(startedMs);
@@ -199,6 +208,10 @@ export class AssistSession {
     return this.shownYPlates;
   }
 
+  get searching(): boolean {
+    return !this.idle();
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -239,6 +252,12 @@ export class AssistSession {
     this.sliceSinceFrame = false;
     if (sliced || this.idle()) return "quiet";
     if (this.continue(startMs, "frame")) return "published";
+    return this.idle() ? "restart" : "quiet";
+  }
+
+  between(startMs: number): AssistFrameOutcome {
+    if (this.idle()) return "quiet";
+    if (this.continue(startMs, "between")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
@@ -389,16 +408,21 @@ export class AssistSession {
     this.search.evaluate(connected.model, offered, this.mates);
     const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
     const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
+    const offeredTrack = this.host.trackJoins(placeable, offered);
+    const kept =
+      choice.accepted && offeredBlocked === null
+        ? {
+            connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
+            trackJoins: offeredTrack.trackJoins,
+          }
+        : NOTHING_KEPT;
     const joining =
-      lifting || stage === "provisional" || mode !== "assist"
+      lifting ||
+      stage === "provisional" ||
+      mode !== "assist" ||
+      kept.trackJoins >= offeredTrack.trackEnds
         ? null
-        : this.host.trackJoin(
-            placeable,
-            connected,
-            this.pick,
-            offered.yPlates,
-            choice.accepted && offeredBlocked === null ? this.mates.jointCount : 0,
-          );
+        : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
     const pose = joining ?? offered;
     if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
@@ -425,6 +449,7 @@ export class AssistSession {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
+      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
     };
     this.shownRefusal =
       joining || lifting ? null : this.refusalOf(placeable, blocked, hit, offer?.withheld ?? null);
