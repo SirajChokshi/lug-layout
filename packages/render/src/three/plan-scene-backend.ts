@@ -1,6 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
+  AlwaysDepth,
   BufferAttribute,
   Color,
   DoubleSide,
@@ -317,8 +318,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
-  private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
+  private readonly outlines = new LineBasicNodeMaterial({
+    color: OUTLINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
+  private readonly centrelines = new LineBasicNodeMaterial({
+    color: CENTRELINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();

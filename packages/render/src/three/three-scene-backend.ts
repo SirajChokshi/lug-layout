@@ -121,6 +121,7 @@ import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts"
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { PlanSelection } from "./plan-selection.ts";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import {
@@ -761,6 +762,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
+  private readonly planSelection = new PlanSelection();
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -893,6 +895,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
     this.scene.add(this.ghostHit);
     this.scene.add(this.edgeMarkers.group);
+    this.scene.add(this.planSelection.group);
     this.scene.add(this.trackEndArrows.group);
     this.scene.add(this.guides.lines, this.noteShapes.fills, this.noteShapes.lines);
     this.scene.add(this.plan.root);
@@ -1537,6 +1540,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
     );
+    this.planSelection.set(boxes);
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
@@ -2324,6 +2328,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -2586,7 +2591,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
+    this.selectionGroup.visible = !flat;
+    this.planSelection.group.visible = flat;
     this.plan.root.visible = flat;
+    if (flat) this.planSelection.setScale(this.orthoLduPerPx());
     if (flat) this.plan.prepare(this.orthoStudPitchPx(), this.orthoLduPerPx());
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     renderer.info.reset();

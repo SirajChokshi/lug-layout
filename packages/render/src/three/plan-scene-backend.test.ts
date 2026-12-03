@@ -2,6 +2,7 @@ import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/cat
 import { CHUNK_LDU } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
+  AlwaysDepth,
   Color,
   LineSegments,
   Mesh,
@@ -126,6 +127,10 @@ function meshesOf(backend: ThreeSceneBackend): ReadonlyArray<Mesh | LineSegments
   return backend.plan.root.children.flatMap((batch) =>
     batch.children.filter((child) => child instanceof Mesh || child instanceof LineSegments),
   );
+}
+
+function transparent(mesh: Mesh | LineSegments): boolean {
+  return !Array.isArray(mesh.material) && mesh.material.transparent;
 }
 
 function premultiplied(srgb: number, alpha: number): ReadonlyArray<number> {
@@ -253,6 +258,52 @@ describe("the plan scene", () => {
       draws: 1,
       count: 3,
       colors: Array.from(Float32Array.from(kindColors)),
+    });
+  });
+
+  it("draws track lines after a model's glyph and over it whatever its height, so track laid on a model's own plate stays in the plan", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    const roofHigh = placements(0, 0, 0);
+    roofHigh.pose[2] = 200;
+    backend.plan.setPlacements(0, roofHigh);
+    backend.plan.setPartLines(0, {
+      topY: 8,
+      outline: Float32Array.of(0, 0, 20, 0),
+      centre: Float32Array.of(0, 4, 20, 4),
+    });
+    backend.setChunk(5, chunkWithStuds(0, []));
+    backend.plan.prepare(1, 1);
+    const meshes = meshesOf(backend);
+    const glyphs = meshes.filter((mesh) => mesh instanceof Mesh);
+    const lines = meshes.filter((mesh) => mesh instanceof LineSegments);
+    const lowestLine = Math.min(
+      ...lines.flatMap((mesh) => {
+        const position = mesh.geometry.getAttribute("position");
+        return Array.from({ length: position.count }, (_, v) => position.getY(v));
+      }),
+    );
+
+    expect({
+      glyphAboveTheLines: 200 > lowestLine,
+      linesAfterGlyphsInTheirPass: lines.every((line) =>
+        glyphs.every(
+          (sprite) =>
+            line.renderOrder > sprite.renderOrder && transparent(line) === transparent(sprite),
+        ),
+      ),
+      linesIgnoreGlyphDepth: lines.map(
+        (line) => !Array.isArray(line.material) && line.material.depthFunc === AlwaysDepth,
+      ),
+    }).toEqual({
+      glyphAboveTheLines: true,
+      linesAfterGlyphsInTheirPass: true,
+      linesIgnoreGlyphDepth: [true, true],
     });
   });
 
