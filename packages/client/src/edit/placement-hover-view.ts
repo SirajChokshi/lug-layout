@@ -264,6 +264,7 @@ function comparePartnerShapes(shapes: SnapShapes, a: number, b: number): number 
 }
 
 const canonicalRows = new CanonicalRows();
+const mateTallies = new Map<number, MateTally>();
 
 export function mateCounts(
   report: MateReport,
@@ -273,7 +274,8 @@ export function mateCounts(
 ): ReadonlyArray<HoverMateCount> {
   const rows = canonicalRows;
   rows.sort(report, shapes, placedView);
-  const tallies = new Map<number, MateTally>();
+  const tallies = mateTallies;
+  tallies.clear();
   for (let i = 0; i < report.count; i++) {
     const k = rows.order[i] ?? 0;
     const shape = report.shape[k] ?? NO_SHAPE;
@@ -331,8 +333,11 @@ export function refusalText(
   if (!hit) return `${heldLabel}: nothing to rest on`;
   const part = hit.partLabel || hit.part;
   const model = hit.placed.label || hit.placed.item;
-  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
-  return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
+  return withLiftWithheld(`${heldLabel} overlaps ${part} in ${model}`, liftWithheld);
+}
+
+export function withLiftWithheld(refusal: string, liftWithheld: string | null): string {
+  return liftWithheld === null ? refusal : `${refusal} · ${liftWithheld}`;
 }
 
 export function liftWithheldText(piece: string): string {

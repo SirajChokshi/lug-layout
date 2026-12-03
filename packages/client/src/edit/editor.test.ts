@@ -8570,6 +8570,66 @@ it("my own module on its own baseplate replaces the 4 plates it would sit in ali
   expect(selectedAfterUndo).toEqual([module]);
 }, 120_000);
 
+function constructionsDuring(run: () => void): Readonly<Record<"Set" | "Map", number>> {
+  const counts = { Set: 0, Map: 0 };
+  const originals = { Set, Map };
+  for (const name of ["Set", "Map"] as const) {
+    const counting = new Proxy(originals[name], {
+      construct(target, args, newTarget) {
+        counts[name]++;
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+    Object.defineProperty(globalThis, name, {
+      value: counting,
+      writable: true,
+      configurable: true,
+    });
+  }
+  try {
+    run();
+  } finally {
+    for (const name of ["Set", "Map"] as const) {
+      Object.defineProperty(globalThis, name, {
+        value: originals[name],
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return counts;
+}
+
+it("dragging my own module across a field of plates, every move lifting the plates under it, builds no Set or Map once the drag is under way", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  const studsAcross = [0, 1, 2, 3, 2, 1];
+  const move = (step: number) => {
+    backend.aim((studsAcross[step % studsAcross.length] ?? 0) * STUD_LDU, (step % 3) * STUD_LDU);
+    editor.selectDragMove(0, 0);
+  };
+  for (let step = 0; step < WARM_DRAG_MOVES; step++) {
+    move(step);
+    await frame();
+  }
+  const built = constructionsDuring(() => {
+    for (let step = 0; step < COUNTED_DRAG_MOVES; step++) move(WARM_DRAG_MOVES + step);
+  });
+  const gesture = editor.snapshot().gesture;
+  editor.cancelGesture();
+
+  expect({
+    built,
+    lifts: gesture?.kind === "move" ? gesture.placement?.lifts.length : null,
+  }).toEqual({ built: { Set: 0, Map: 0 }, lifts: 4 });
+}, 120_000);
+
+const WARM_DRAG_MOVES = 30;
+const COUNTED_DRAG_MOVES = 30;
+
 const MODULE_AWAY_X = 2560;
 
 it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in as one undo step, and a plate held over it is refused", async () => {
@@ -8639,6 +8699,32 @@ it.each([
   },
   120_000,
 );
+
+it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(HELD_BRICK, 480, 320);
+  await place(module, MODULE_AWAY_X, 0);
+  const before = layoutState(editor);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "move" ? gesture.refusal : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({
+    held,
+    refusal: editor.snapshot().lastRefusal?.reason,
+    after: layoutState(editor),
+  }).toEqual({
+    held: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
+    refusal: expect.stringContaining(`${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`),
+    after: before,
+  });
+}, 120_000);
 
 it.each([
   {
@@ -13376,6 +13462,76 @@ it("a fill begun where the ghost sits flush beside a field of a user's own basep
     ],
     lastFill: { item: plate, placed: 2, refused: 0, alreadyThere: 6, reason: null },
   });
+}, 120_000);
+
+it("a fill of a user's own 3811 held at 0° and pressed on the same plate laid at 90° starts where a click at the press would, not on the turned plate's lattice, as the turned plate isn't counted as already there", async () => {
+  const userModel = "baseplate-3811";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const plate = `omr:${userModel}`;
+  await loadCatalogItem(catalog, plate);
+  const refId = catalog.itemRefId(plate) ?? -1;
+  editor.setPlacementMode("precise");
+  await chosen(editor, plate);
+  editor.rotate(0);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.rotate(0, -1);
+  const turns = { laid: editor.dump().placements.rot[0], held: editor.snapshot().ghostRot };
+  dragFill(editor, backend, [200, 100], [900, 100]);
+
+  expect({ turns, poses: placedPoses(editor, refId) }).toEqual({
+    turns: { laid: 1, held: 0 },
+    poses: [
+      [0, 0, 0],
+      [840, 100, 0],
+    ],
+  });
+}, 120_000);
+
+it("a fill of a user's brick pressed where a 45° camera's ray reaches the table under the same brick raised on a stack starts on the table where a click at the press would, not on the raised brick's lattice", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const refId = catalog.itemRefId(brick) ?? -1;
+  editor.setPlacementMode("precise");
+  await chosen(editor, brick);
+  const clickAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    editor.click(0, 0, 0);
+  };
+  await clickAt(0, -20);
+  await clickAt(0, -5);
+  const stacked = placedPoses(editor, refId);
+  const cameraAt45Degrees = 1;
+  const tableUnderTheOverhang = 10;
+  backend.aim(0, tableUnderTheOverhang, cameraAt45Degrees);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(300, tableUnderTheOverhang, cameraAt45Degrees);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const filled = placedPoses(editor, refId).filter(
+    (pose) => !stacked.some((laid) => laid.join() === pose.join()),
+  );
+
+  expect({ stacked, filledRows: [...new Set(filled.map(([, z]) => z))] }).toEqual({
+    stacked: [
+      [0, -20, 0],
+      [0, 0, 3],
+    ],
+    filledRows: [20],
+  });
+  expect(filled.length).toBeGreaterThan(1);
 }, 120_000);
 
 it("skips and reports the tiles a click would refuse, counts the tiles already holding that plate as already there, places the rest, and one undo takes the whole fill back", async () => {
