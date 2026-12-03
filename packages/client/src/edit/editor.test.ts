@@ -111,6 +111,7 @@ import { readZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
+import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -3220,7 +3221,12 @@ it("names every export after the world, filesystem-safe: the world file, the pla
   const partsList = async (scope: BomScope) => (await boms.billOfMaterials(editor, scope)).name;
   const sheets = container.get(PLAN_SHEET_SERVICE);
   const fitToA3 = {
-    selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
+    selection: {
+      name: "Main plan",
+      content: "placements",
+      area: ROOM_AREA,
+      layers: MAIN_PLAN_LAYERS,
+    },
     format: "pdf",
     layout: { kind: "fit", paper: "a3", orientation: "auto" },
   } as const;
@@ -13887,13 +13893,19 @@ function sheetTexts(svg: string): string[] {
   );
 }
 
+function sheetMarks(svg: string): number {
+  const circled = [...svg.matchAll(/<circle class="number/gu)].length;
+  const named = [...svg.matchAll(/<text class="name[^"]*"[^>]*>\d+ ·/gu)].length;
+  return circled + named;
+}
+
 function sheetPaths(svg: string, kind: string): string[] {
   return [...svg.matchAll(/<path class="([^"]*)" d="([^"]*)"\/>/gu)]
     .filter((match) => (match[1] ?? "").split(" ")[0] === kind)
     .map((match) => match[2] ?? "");
 }
 
-it("prints the event's title and dates under a plan sheet's name once they're set, and the title block as before while they aren't", async () => {
+it("prints the event's title, dates, club, venue, author and notes in a plan sheet's title block once they're set, and the title block as before while they aren't", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
@@ -13915,25 +13927,32 @@ it("prints the event's title and dates under a plan sheet's name once they're se
   const recorded = container.get(EVENT_DETAILS).edit({
     ...eventDraft(null),
     title: "Spring Train Show",
+    author: "Ada the secretary",
     club: "Bay Area LUG",
     venue: "Hall B",
     startDate: "2027-03-14",
     endDate: "2027-03-15",
+    comment: "Setup from 07:00",
   });
   const after = await printed();
 
-  const event = "Spring Train Show · 14–15 March 2027";
-  expect({ recorded, titleBlock: after.slice(0, 5) }).toEqual({
+  const event = [
+    "Spring Train Show · 14–15 March 2027",
+    "Bay Area LUG · Hall B",
+    "Plan by Ada the secretary",
+    "Notes: Setup from 07:00",
+  ];
+  expect({ recorded, titleBlock: after.slice(0, 8) }).toEqual({
     recorded: { kind: "recorded" },
     titleBlock: [
       "Plan 1",
-      event,
+      ...event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
       `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
-  expect(before).toEqual(after.filter((text) => text !== event));
+  expect(before).toEqual(after.filter((text) => !event.includes(text)));
 });
 
 const OVAL_WITH_PASSING_SIDING = new URL(
@@ -14037,19 +14056,19 @@ it("marks each joined track run, and identical placements laid side by side, onc
   const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   const texts = sheetTexts(svg);
-  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const key = texts.slice(texts.indexOf("Table 1") + 1);
   const rows = Array.from({ length: 4 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
 
   expect({
-    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    marks: sheetMarks(svg),
     rows: rows.toSorted(([, a = ""], [, b = ""]) => a.localeCompare(b)),
     total: key.slice(12, 14),
     partsList: bom.placements,
   }).toEqual({
-    markers: 4,
+    marks: 4,
     rows: [
       ["2", expect.stringMatching(/^2 × 3811 Baseplate 32 x 32, Green · side by side\b/u)],
-      ["11", expect.stringMatching(/^my-cottage\.ldr.* at stud 64, 16\b/u)],
+      ["11", "my-cottage.ldr"],
       ["2", expect.stringMatching(/^Track run, 2 pieces: 2 × Train Track 9V Straight\b/u)],
       ["3", expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u)],
     ],
@@ -14085,13 +14104,13 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
 
   const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const texts = sheetTexts(svg);
-  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
+  const key = texts.slice(texts.indexOf("Table 1") + 1);
 
   expect({
-    markers: [...svg.matchAll(/<circle class="number/gu)].length,
+    marks: sheetMarks(svg),
     key: key.slice(0, 5),
   }).toEqual({
-    markers: 1,
+    marks: 1,
     key: ["1", "22", "2 × my-cottage.ldr · side by side", "22", "Total: 2 placements"],
   });
 }, 120_000);
@@ -14157,7 +14176,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   expect(sheetPaths(svg, "ramp")).toHaveLength(4);
 
   const tiled = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
-    selection: { name: "Main plan", content: "placements", layers: MAIN_PLAN_LAYERS },
+    selection: {
+      name: "Main plan",
+      content: "placements",
+      area: ROOM_AREA,
+      layers: MAIN_PLAN_LAYERS,
+    },
     format: "svg",
     layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: 10 },
   });

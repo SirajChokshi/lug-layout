@@ -210,6 +210,7 @@ const SHEET: PlanSheet = {
     unmeasured: 0,
     notChecked: [],
     unchecked: null,
+    problems: [],
   },
   disclaimer: "Not affiliated with any brick maker.",
 };

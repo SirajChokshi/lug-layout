@@ -33,6 +33,7 @@ import {
 import { DrawBounds } from "./draw-bounds.ts";
 import { SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
+import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
 
 const container = new Container();
 container.load(
@@ -133,6 +134,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
       unmeasured: 0,
       notChecked: [],
       unchecked: null,
+      problems: [],
     },
     disclaimer: "Not affiliated with any brick maker.",
   };
@@ -370,8 +372,8 @@ describe("a sheet fitted to one page", () => {
     }
   });
 
-  it("turns the page whichever way keeps the key on it when the drawing fits both ways at the same scale", () => {
-    const placements = Array.from({ length: 30 }, (_, i): SheetPlacement => ({
+  it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
+    const placements = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
@@ -401,54 +403,54 @@ describe("a sheet fitted to one page", () => {
       pages: fitted.map((pages) => pages.length),
       auto: fitted[2]?.[0]?.size,
     }).toEqual({
-      scales: ["1:10", "1:10", "1:10"],
-      pages: [2, 1, 1],
-      auto: { widthMm: 420, heightMm: 297 },
+      scales: ["1:10", "1:20", "1:10"],
+      pages: [1, 1, 1],
+      auto: { widthMm: 297, heightMm: 420 },
     });
   });
 
-  it("continues a key in its next column at a whole row, with the column header only over placements", () => {
-    const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
+  it("continues a key in its next column at a whole row, repeating the column header and the table it's listing, and never ends a column on a table's title", () => {
+    const placements = Array.from({ length: 40 }, (_, i): SheetPlacement => ({
       number: i + 1,
-      name: `Train Track 9V Straight #${i + 1}`,
+      name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
       rings: square(400 + i * 160, 800, 160),
       flagged: false,
     }));
-    const notChecked = Array.from(
-      { length: 12 },
-      (_, i) =>
-        `Rule ${i + 1}: a check the plan doesn't make yet, explained at some length so that its note wraps onto more than one line of the key (not yet assigned)`,
-    );
-    const sheet: PlanSheet = {
-      ...sheetWith(placements),
-      verdict: { ...SHEET.verdict, notChecked },
-    };
     const columns = composer
-      .compose(sheet, { kind: "fit", paper: "a4", orientation: "portrait" }, WHOLE_PLAN_SELECTION)
+      .compose(
+        sheetWith(placements),
+        { kind: "fit", paper: "a4", orientation: "portrait" },
+        WHOLE_PLAN_SELECTION,
+      )
       .pages.flatMap((page) => page.items.filter((item) => item.role === "key"))
       .map(keyRows);
-    const continued = columns.slice(1).map((rows) => ({
-      header: rows[0] === "No. Parts Placement",
-      placements: rows.some((row) => /^\d+ 1 Train Track/u.test(row)),
-      first: rows[0] ?? "",
-      last: rows.at(-1) ?? "",
-    }));
+    const groupTitle = /^(Table \d|Not on a table)/u;
+    const continued = columns.slice(1).map((rows) => {
+      const body = rows.slice(1).filter((row) => !row.endsWith("(continued)"));
+      return {
+        header: rows[0] === "No. Parts Placement",
+        tableNamed: groupTitle.test(rows[1] ?? ""),
+        first: body[0] ?? "",
+      };
+    });
 
     expect({
       columns: continued.length > 1,
-      notesOnly: continued.some((column) => !column.placements),
-      headerOverPlacementsOnly: continued.every((column) => column.header === column.placements),
-      startsInsideAWrappedNote: continued.some((column) => column.first.startsWith(" ")),
-      endsOnTheNotesTitle: continued.some((column) => column.last === "Not checked yet:"),
+      headerOnEvery: continued.every((column) => column.header),
+      tableOnEvery: continued.every((column) => column.tableNamed),
+      startsInsideAWrappedName: continued.some(
+        (column) => !/^\d+ 1 Train Track/u.test(column.first) && !groupTitle.test(column.first),
+      ),
+      endsOnATableTitle: columns.some((rows) => groupTitle.test(rows.at(-1) ?? "")),
     }).toEqual({
       columns: true,
-      notesOnly: true,
-      headerOverPlacementsOnly: true,
-      startsInsideAWrappedNote: false,
-      endsOnTheNotesTitle: false,
+      headerOnEvery: true,
+      tableOnEvery: true,
+      startsInsideAWrappedName: false,
+      endsOnATableTitle: false,
     });
   });
 
@@ -459,7 +461,7 @@ describe("a sheet fitted to one page", () => {
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
-      rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
+      rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
       flagged: false,
     }));
     const pages = composer.compose(
@@ -837,6 +839,7 @@ const TRACK_PIECE: SheetPlacement = {
 const TABLE_PLAN: SheetSelection = {
   name: "Table plan",
   content: "tables",
+  area: ROOM_AREA,
   layers: TABLE_PLAN_LAYERS,
 };
 
@@ -987,7 +990,12 @@ describe("sheet sets", () => {
     const [page] = composer.compose(
       sheetWith([COTTAGE, TRACK_PIECE]),
       { kind: "whole" },
-      { name: "Track only", content: "placements", layers: ["room", "track", "numbers"] },
+      {
+        name: "Track only",
+        content: "placements",
+        area: ROOM_AREA,
+        layers: ["room", "track", "numbers"],
+      },
     ).pages;
     if (!page) throw new Error("a whole sheet has a page");
     const roles = new Set(walk(page.items).map(({ item }) => item.role));
@@ -1009,7 +1017,8 @@ describe("sheet sets", () => {
         : [],
     );
     expect(badges).toEqual(["2"]);
-    expect(key.slice(4, 7)).toEqual(["2", "1", "Train Track 9V Straight #1"]);
+    const row = key.indexOf("2");
+    expect(key.slice(row, row + 3)).toEqual(["2", "1", "Train Track 9V Straight #1"]);
     expect(key).not.toContain(COTTAGE.label);
   });
 });
@@ -1176,6 +1185,7 @@ function clashes(
 const MAIN_PLAN: SheetSelection = {
   name: "Main plan",
   content: "placements",
+  area: ROOM_AREA,
   layers: MAIN_PLAN_LAYERS,
 };
 
@@ -1216,5 +1226,150 @@ describe("the labels on a club hall's main plan at 1:100", () => {
       cut: [],
       named: HALL.footprint.tables.length,
     });
+  });
+});
+
+const MY_MODULE: SheetPlacement = {
+  number: 1,
+  name: "my-mils-straight.ldr",
+  label: "my-mils-straight.ldr at stud 27, 25",
+  parts: 29,
+  segment: "model",
+  rings: rectangle(540, 500, 1280, 640),
+  flagged: false,
+};
+
+const MY_STRAIGHT: SheetPlacement = {
+  number: 2,
+  name: "Train Track 9V Straight",
+  label: "Train Track 9V Straight #1",
+  parts: 1,
+  segment: "track",
+  rings: square(2000, 1400, 160),
+  flagged: false,
+};
+
+const MY_COTTAGE: SheetPlacement = {
+  number: 3,
+  name: "my-cottage.ldr",
+  label: "my-cottage.ldr at stud 200, 30",
+  parts: 13,
+  segment: "model",
+  rings: square(4000, 600, 160),
+  flagged: false,
+};
+
+function selection(area: SheetSelection["area"]): SheetSelection {
+  return { name: "Table setup sheets", content: "placements", area, layers: MAIN_PLAN_LAYERS };
+}
+
+function scaleOf(page: SheetPage): number {
+  const scale = /drawn at 1:([\d,]+)/u.exec(titleLines(page).join(" "))?.[1] ?? "";
+  return Number(scale.replaceAll(",", ""));
+}
+
+function roomWalls(page: SheetPage): string[] {
+  return textsIn(page, "layer-dimensions").filter((text) => text.startsWith("room "));
+}
+
+function textSizes(paper: "a4" | "a3"): number[] {
+  return composer
+    .compose(SHEET, { kind: "fit", paper, orientation: "auto" }, WHOLE_PLAN_SELECTION)
+    .pages.flatMap((page) =>
+      walk(page.items).flatMap(({ item, roles }) =>
+        item.kind === "text" && !roles.includes("legend-swatch") ? [item.style.sizeMm] : [],
+      ),
+    );
+}
+
+function keyTexts(pages: ReadonlyArray<SheetPage>): string[] {
+  return pages.flatMap((page) => textsIn(page, "key"));
+}
+
+describe("table setup sheets", () => {
+  it("give each table its own pages, cropped to the table, titled by it, keyed with only what stands on it, measured from the table's left and back edges, with each model named where its name fits", () => {
+    const sheet = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const pages = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      selection(EACH_TABLE_AREA),
+    ).pages;
+    const byTable = new Map<string, SheetPage[]>();
+    let table = "";
+    for (const page of pages) {
+      const heading = titleLines(page)[0];
+      if (heading !== undefined) table = heading;
+      byTable.set(table, [...(byTable.get(table) ?? []), page]);
+    }
+    const front = byTable.get("Table 1 · Front") ?? [];
+    const back = byTable.get("Table 2 · Back") ?? [];
+    const [frontPage] = front;
+    if (!frontPage) throw new Error("table 1 has a page");
+    const [roomPage] = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      selection(ROOM_AREA),
+    ).pages;
+    if (!roomPage) throw new Error("the room has a page");
+    const named = textsIn(frontPage, "layer-numbers").join(" ");
+
+    expect({
+      tables: [...byTable.keys()],
+      frontKey: keyTexts(front).filter((text) =>
+        ["my-mils-straight.ldr", "Train Track 9V Straight", "my-cottage.ldr"].includes(text),
+      ),
+      backKey: keyTexts(back).filter((text) =>
+        ["my-mils-straight.ldr", "Train Track 9V Straight", "my-cottage.ldr"].includes(text),
+      ),
+      measured: [
+        keyTexts(front).includes("2, 0 studs · 1.6, 0 cm"),
+        keyTexts(back).includes("12.5, 5 studs · 10, 4 cm"),
+      ],
+      worldOrigin: keyTexts(pages).some((text) => text.includes("at stud")),
+      namedOnThePlan: named.includes("my-mils-straight.ldr"),
+      tableDrawnLarger: scaleOf(frontPage) < scaleOf(roomPage),
+    }).toEqual({
+      tables: ["Table 1 · Front", "Table 2 · Back"],
+      frontKey: ["my-mils-straight.ldr", "Train Track 9V Straight"],
+      backKey: ["my-cottage.ldr"],
+      measured: [true, true],
+      worldOrigin: false,
+      namedOnThePlan: true,
+      tableDrawnLarger: true,
+    });
+  });
+
+  it("fit the tables to the page rather than the room, so tables in a corner of a hall print at a larger scale and the far walls aren't measured", () => {
+    const hall: PlanSheet = {
+      ...sheetWith([MY_MODULE]),
+      room: at(0, 0, 12000, 8000),
+    };
+    const [tables] = composer.compose(
+      hall,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      selection(TABLES_AREA),
+    ).pages;
+    const [room] = composer.compose(
+      hall,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      selection(ROOM_AREA),
+    ).pages;
+    if (!tables || !room) throw new Error("both sheets have a page");
+
+    expect({
+      larger: scaleOf(tables) < scaleOf(room),
+      tableWalls: roomWalls(tables),
+      roomWalls: roomWalls(room).length,
+    }).toEqual({ larger: true, tableWalls: [], roomWalls: 2 });
+  });
+
+  it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
+    const a4 = textSizes("a4");
+    const a3 = textSizes("a3");
+
+    expect({
+      a4Smallest: Math.min(...a4) >= 3.5,
+      a3Larger: Math.min(...a3) > Math.min(...a4) && Math.max(...a3) > Math.max(...a4),
+    }).toEqual({ a4Smallest: true, a3Larger: true });
   });
 });

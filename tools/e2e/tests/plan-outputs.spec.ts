@@ -131,7 +131,7 @@ test("in a hall of two plans, the parts list shows only the list built for the p
   ]);
 });
 
-test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks its key lists as not made yet", async ({
+test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks it lists as not made yet", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
@@ -140,7 +140,9 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   const errors = Number(await tally.getAttribute("data-plan-errors"));
   const shown = (await tally.textContent()) ?? "";
   const texts = await mainSheetTexts(page);
-  const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
+  const notMadeYet = texts
+    .slice(texts.indexOf("Not checked yet"))
+    .filter((text) => text.startsWith("· ")).length;
   expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });

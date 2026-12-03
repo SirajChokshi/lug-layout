@@ -6,12 +6,14 @@ import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS, type AisleSide, type ObstacleKind } from "@brr/schema/world";
 import { cmText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
-import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, SMALL_MM, textStyle } from "./sheet-paints.ts";
+import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, textStyle } from "./sheet-paints.ts";
 import type { TableHeights } from "./table-heights.ts";
 
 export type LegendExtra = "issue" | "tile" | "registration" | "seam";
 
 const REGISTRATION_RING = 0.6;
+const SWATCH_DIGIT = 0.6;
+const SWATCH_DIGIT_DROP = 0.225;
 
 function swatchRect(paint: Paint, role = "swatch"): (box: Box) => DrawItem[] {
   return (box) => [{ kind: "rect", role, paint, box }];
@@ -133,8 +135,8 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         {
           kind: "text",
           role: "swatch",
-          style: textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + SMALL_MM * 0.3],
+          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
+          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
           text: "1",
           turn: "none",
         },
@@ -150,8 +152,8 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         {
           kind: "text",
           role: "swatch",
-          style: textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + SMALL_MM * 0.3],
+          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
+          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
           text: "1",
           turn: "none",
         },

@@ -41,6 +41,7 @@ import type {
   SheetEvent,
   SheetPartsList,
   SheetPlacement,
+  SheetProblem,
   SheetVerdict,
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
@@ -96,9 +97,32 @@ function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineR
 
 function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
   if (event === null) return null;
-  const { title, startDate, endDate } = event;
-  if (title === undefined && startDate === undefined) return null;
-  return { title: title ?? null, startDate: startDate ?? null, endDate: endDate ?? null };
+  const { title, author, club, venue, startDate, endDate, comment } = event;
+  return {
+    title: title ?? null,
+    author: author ?? null,
+    club: club ?? null,
+    event: event.event ?? null,
+    venue: venue ?? null,
+    startDate: startDate ?? null,
+    endDate: endDate ?? null,
+    comment: comment ?? null,
+  };
+}
+
+function sheetProblems(
+  issues: ReadonlyArray<PlanIssue>,
+  numberOf: ReadonlyMap<string, number>,
+): ReadonlyArray<SheetProblem> {
+  return issues
+    .filter((issue) => issue.rule !== "unchecked")
+    .map((issue) => ({
+      severity: issue.severity,
+      message: issue.message,
+      numbers: [
+        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
+      ],
+    }));
 }
 
 function partsListOf(source: IBomSource, planId: string): SheetPartsList {
@@ -226,11 +250,14 @@ export class PlanSheetService implements IPlanSheetService {
         };
       }),
     );
+    const numberOf = new Map<string, number>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
+      const number = numbers[i] ?? i + 1;
+      numberOf.set(placementKeyText(rows.keyOf(row)), number);
       placements.push({
-        number: numbers[i] ?? i + 1,
+        number,
         name: rows.nameOf(row),
         label: rows.labelOf(row),
         parts: shapes.partsOf(segment, id),
@@ -261,19 +288,24 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked),
+      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf)),
       disclaimer: this.disclaimer,
     };
   }
 
-  private verdictOf(planId: string, unchecked: string | null): SheetVerdict {
+  private verdictOf(
+    planId: string,
+    unchecked: string | null,
+    problems: ReadonlyArray<SheetProblem>,
+  ): SheetVerdict {
     const plans = this.plans;
     return {
       buildable: buildableAsPlanned(plans, planId),
       issues: issueTally(plans.issues(planId)),
       unmeasured: plans.unmeasuredCount(planId),
-      notChecked: UNCHECKED_PLAN_RULES.map((rule) => `${rule.text} (${rule.owner})`),
+      notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
       unchecked,
+      problems,
     };
   }
 }
