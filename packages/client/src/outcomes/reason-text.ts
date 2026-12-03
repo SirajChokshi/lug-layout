@@ -103,6 +103,22 @@ function unloadedText({ subjects, count }: Reason): string {
   return `${counted(placements, "placement", "placements")} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
 }
 
+function movedText(subjects: ReadonlyArray<Subject>): string {
+  const moves: string[] = [];
+  for (let at = 0; at < subjects.length; at++) {
+    const older = subjects[at];
+    const part = subjects[at + 1];
+    if (older?.kind !== SUBJECT.oldPart || part?.kind !== SUBJECT.part) continue;
+    moves.push(
+      `${older.name ?? older.id} is now ${part.name ?? part.id} (moved in the LDraw library)`,
+    );
+    at++;
+  }
+  return moves.length === 0
+    ? "some of its parts have moved in the LDraw library"
+    : moves.join("; ");
+}
+
 function isAre(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 1 ? "is" : "are";
 }
@@ -120,7 +136,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
     `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
-  [REASON.placementsUnloaded]: unloadedText,
+  [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
   [REASON.alreadyImported]: "it's already in Your models, so it's held again",
@@ -240,6 +256,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
 
 function sectionName(subject: Subject | undefined): string {

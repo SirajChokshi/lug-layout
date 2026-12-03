@@ -28,6 +28,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.selection]: ["item", "items"],
   [SUBJECT.catalogItem]: ["model", "models"],
   [SUBJECT.colour]: ["part in an unknown colour", "parts in unknown colours"],
+  [SUBJECT.oldPart]: ["moved part", "moved parts"],
   [SUBJECT.modelSection]: ["loose shape", "loose shapes"],
   [SUBJECT.world]: ["world", "worlds"],
   [SUBJECT.file]: ["file", "files"],
