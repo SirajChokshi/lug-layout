@@ -14,7 +14,7 @@ on:
         default: ""
 
 concurrency:
-  group: held-out-${{ github.event.pull_request.number || github.sha }}
+  group: held-out-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

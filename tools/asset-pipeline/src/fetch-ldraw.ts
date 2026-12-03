@@ -8,7 +8,7 @@ import {
   splitMultiPart,
   subfileReferences,
 } from "./ldraw/parse.ts";
-import { collate } from "./collation.ts";
+import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
 import type {
   CatalogLocation,
@@ -195,7 +195,7 @@ export async function fetchClosure(
 }
 
 function sortedRecord(files: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => collate(a, b)));
+  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
 async function storeInto(

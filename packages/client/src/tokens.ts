@@ -33,6 +33,7 @@ import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import type { ISmartTrackStore } from "./edit/smart-track-store.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
@@ -217,6 +218,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
+  "brr.client.SmartTrackStore",
+);
 export const SNAP_SHAPES: ServiceIdentifier<SnapShapes> = Symbol.for("brr.client.SnapShapes");
 export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",

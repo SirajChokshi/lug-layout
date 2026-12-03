@@ -4,6 +4,7 @@ members = [
   "crates/brick-compile",
   "crates/brick-compile-cli",
   "crates/brick-compile-wasm",
+  "crates/brick-layout",
   "crates/brick-plugin",
   "crates/lug-engine",
 ]

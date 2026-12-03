@@ -71,6 +71,12 @@ export interface GroundDirection {
   readonly z: number;
 }
 
+function requireFiniteTarget(x: number, z: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    throw new RangeError(`the view can't centre on ${x}, ${z}: it isn't a point on the ground`);
+  }
+}
+
 export class ViewCamera {
   private readonly tanHalfFov: number;
   private readonly pose = new Pose();
@@ -282,6 +288,7 @@ export class ViewCamera {
   }
 
   jumpTo(x: number, z: number): void {
+    requireFiniteTarget(x, z);
     this.settle();
     this.glideLog = 0;
     this.pose.targetX = x;
@@ -297,6 +304,7 @@ export class ViewCamera {
   }
 
   centreOn(x: number, z: number): void {
+    requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
     this.to.targetX = x;
     this.to.targetY = GROUND_Y_LDU;

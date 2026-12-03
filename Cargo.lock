@@ -45,6 +45,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-layout"
+version = "0.1.0"
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
 
