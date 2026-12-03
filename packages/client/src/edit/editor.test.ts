@@ -7354,6 +7354,89 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   });
 }, 120_000);
 
+class HeldCrosswalkLoader extends ModelSubsetLoader {
+  private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
+
+  constructor(private readonly palette: IPartBundleLoader) {
+    super(palette, []);
+  }
+
+  override loadCrosswalk(): Promise<CatalogCrosswalk> {
+    return this.arrival.promise;
+  }
+
+  async delivery(lod: BundleLod): Promise<() => void> {
+    const crosswalk = await this.palette.loadCrosswalk(lod);
+    return () => this.arrival.resolve(crosswalk);
+  }
+}
+
+async function heldCrosswalkEditor() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = new HeldCrosswalkLoader(bound.get(PART_BUNDLE_LOADER));
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+  });
+  const loader = started.container.get(PART_BUNDLE_LOADER);
+  if (!(loader instanceof HeldCrosswalkLoader)) throw new Error("the crosswalk isn't held");
+  return { ...started, loader };
+}
+
+const OFF_THE_TABLES_Z = 1600;
+
+it("joins a user's own modules at a table seam through a 9V straight laid across it in the same plan-facts flush as the part crosswalk arrives, after their meetings were measured butted", async () => {
+  const { editor, backend, container, loader } = await heldCrosswalkEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [480, OFF_THE_TABLES_Z], [800, OFF_THE_TABLES_Z]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await place(pinless, 320, row);
+  await place(pinless, 960, row);
+  await supportChecked(editor);
+  const unmeasuredBeforeTheCrosswalk = plans.unmeasuredCount(planId);
+  const deliver = await loader.delivery("standard");
+
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
+  backend.aim(480, row);
+  editor.pointerMove(0, 0);
+  deliver();
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    unmeasuredBeforeTheCrosswalk,
+    seams: plans.seamTally(planId),
+    ends: editor
+      .dump()
+      .trackEnds.filter((end) => end.zLdu === row)
+      .map((end) => `${end.xLdu},${end.zLdu}`)
+      .toSorted(),
+  }).toEqual({
+    unmeasuredBeforeTheCrosswalk: 2,
+    seams: { joined: 1, butted: 0 },
+    ends: [`480,${row}`, `800,${row}`],
+  });
+}, 120_000);
+
 const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [

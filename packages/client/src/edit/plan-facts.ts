@@ -172,7 +172,10 @@ export class PlanFacts {
 
   noteTouching(box: WorldBox): void {
     this.placed.touching(box, this.near);
-    for (const other of this.near) this.meetingsStale.add(other);
+    for (const other of this.near) {
+      this.meetingsStale.add(other);
+      this.meetingsCurrent.delete(other);
+    }
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
