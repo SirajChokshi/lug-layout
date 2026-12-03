@@ -18,6 +18,8 @@ export {
   PROJECTION_FLOATS,
 } from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
+export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type {
   FarModelSummary,
   IViewerScene,
@@ -162,11 +164,13 @@ export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
+  followedPlanId,
   type IPlanService,
   type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
+  type PlanRenames,
   type PlanRowSegment,
   type TableInput,
   type TableTypeInput,

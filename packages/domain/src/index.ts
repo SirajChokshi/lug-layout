@@ -459,8 +459,10 @@ export {
   DirtyShards,
   addShards,
   shardPoses,
+  withoutUnresolved,
   worldPlacements,
   type PlacementTarget,
+  type ResolvableShards,
   type ShardChange,
 } from "./world-shards.ts";
 export {
@@ -607,6 +609,15 @@ export {
 export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export {
+  LAYOUT_EXPORT_NAMES,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  type LayoutExportName,
+  type LayoutExports,
+  type LayoutPluginInfo,
+  type PluginLoad,
+} from "./layout-kernel.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
