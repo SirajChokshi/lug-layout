@@ -260,6 +260,18 @@ export class TextFrame {
     return this.turn === "none" ? this.box.height : this.box.width;
   }
 
+  visibleAlong(window: Box): readonly [number, number] | null {
+    const { x, y, width, height } = this.box;
+    const [from, to] =
+      this.turn === "none"
+        ? [Math.max(0, window.x - x), Math.min(width, window.x + window.width - x)]
+        : [
+            Math.max(0, y + height - (window.y + window.height)),
+            Math.min(height, y + height - window.y),
+          ];
+    return to > from ? [from, to] : null;
+  }
+
   point(along: number, across: number): Point {
     const { x, y, height } = this.box;
     switch (this.turn) {
