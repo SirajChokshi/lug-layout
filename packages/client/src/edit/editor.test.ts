@@ -17320,3 +17320,71 @@ describe("imported models kept with the world", () => {
     });
   }, 240_000);
 });
+
+describe("notes on sheets", () => {
+  it("prints the zones, labels and rulers of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const layers = container.get(LAYER_SERVICE);
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 0, 0);
+    editor.chooseItem(null);
+    const priya = roster.add("Priya");
+    if (!priya.ok) throw new Error("Priya wasn't added");
+    const added = [
+      annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        owner: priya.value,
+        name: "Station",
+        color: "#2e7d32",
+        outline: [
+          [-600, -600],
+          [-200, -600],
+          [-200, -200],
+        ],
+      }),
+      annotations.add({
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: "Dev's yard",
+        x: 200,
+        z: 400,
+        rot: 0,
+        heightStuds: 4,
+        color: "#16222c",
+      }),
+      annotations.add({
+        kind: "ruler",
+        layer: NOTES_LAYER.id,
+        from: { on: "point", x: -600, z: 600 },
+        to: { on: "point", x: 600, z: 600 },
+        color: "#c62828",
+      }),
+    ];
+    const printed = () => sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const shown = printed();
+    layers.setVisible(NOTES_LAYER.id, false);
+    const hidden = printed();
+    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
+
+    expect(added.map((note) => note.ok)).toEqual([true, true, true]);
+    expect(notes.map((text) => shown.includes(text))).toEqual([true, true, true]);
+    expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false]);
+  }, 240_000);
+});

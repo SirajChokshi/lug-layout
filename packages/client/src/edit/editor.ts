@@ -76,6 +76,7 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  rulerSpan,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -319,6 +320,7 @@ import {
 } from "./selection.ts";
 import {
   ANNOTATION_SERVICE,
+  CONTRIBUTOR_ROSTER,
   EDITOR_CAMERA,
   LAYER_SERVICE,
   NOTE_EDIT_SESSION,
@@ -326,6 +328,8 @@ import {
   TABLE_GROUND,
 } from "../tokens.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IContributorRoster } from "../contributors/contributor-roster.ts";
+import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -359,7 +363,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
-import { MeasureTool } from "./measure-tool.ts";
+import { MeasureTool, rulerText } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
 import {
@@ -2016,6 +2020,8 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(CONTRIBUTOR_ROSTER)
+    private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -5764,6 +5770,58 @@ export class Editor implements IEditor, IEditedWorld {
 
   worldName(): string {
     return this.state.world?.name ?? "";
+  }
+
+  planSheetNotes(): ReadonlyArray<SheetNote> {
+    const layers = this.layers.table();
+    return this.annotations.records().flatMap((note): SheetNote[] => {
+      if (layers.isHidden(note.layer)) return [];
+      switch (note.kind) {
+        case "zone":
+          return [
+            {
+              kind: "zone",
+              name: note.name,
+              owner:
+                note.owner === undefined
+                  ? null
+                  : (this.roster.contributor(note.owner)?.name ?? null),
+              color: note.color,
+              outline: note.outline,
+            },
+          ];
+        case "text":
+          return [
+            {
+              kind: "text",
+              text: note.text,
+              color: note.color,
+              x: note.x,
+              z: note.z,
+              rot: note.rot,
+              heightLdu: note.heightStuds * STUD_LDU,
+            },
+          ];
+        case "ruler": {
+          const span = rulerSpan(note);
+          return [
+            {
+              kind: "ruler",
+              color: note.color,
+              from: [span.ax, span.az],
+              to: [span.bx, span.bz],
+              length: rulerText(span),
+            },
+          ];
+        }
+        case "legend":
+          return [];
+        default: {
+          const unhandled: never = note;
+          throw new Error(`unhandled note ${String(unhandled)}`);
+        }
+      }
+    });
   }
 
   planSheetShapes(): PlanSheetShapes {
