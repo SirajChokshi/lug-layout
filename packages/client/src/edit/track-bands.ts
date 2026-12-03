@@ -197,13 +197,18 @@ export class TrackBands {
     return field;
   }
 
+  sharesSpan(placement: number, span: HeightSpan): boolean {
+    return (
+      this.pieces.bottomLdu(placement) < span.topLdu &&
+      span.bottomLdu < this.pieces.topLdu(placement)
+    );
+  }
+
   private sharingHeight(lowPlates: number, highPlates: number): Array<Float64Array | null> {
     const band = this.span(lowPlates, highPlates);
     const outlines: Array<Float64Array | null> = [];
     for (let p = 0, count = this.pieces.count(); p < count; p++) {
-      const shares =
-        this.pieces.bottomLdu(p) < band.topLdu && band.bottomLdu < this.pieces.topLdu(p);
-      outlines.push(shares ? this.pieces.outline(p) : null);
+      outlines.push(this.sharesSpan(p, band) ? this.pieces.outline(p) : null);
     }
     return outlines;
   }
