@@ -12,6 +12,14 @@ const CUSTOM_LEGS_AT: LatticePoint = { x: 0, z: -6 * STUD };
 const HIP_PEGS = 2;
 const QUARTER_TURN = 1;
 const ONE_PEG = 1;
+const OVERVIEW_ZOOM = 120;
+const TILTS_TOWARD_TOP_DOWN = 4;
+const ZOOM_IN_STEPS = 3;
+const ZOOM_IN_STEP = -120;
+
+async function frameTheFigure(editor: EditorPage, at: LatticePoint): Promise<void> {
+  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(at, ZOOM_IN_STEP);
+}
 
 function usersFile(name: string, line: string): string {
   return [
@@ -59,7 +67,8 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await editor.zoom(300);
+  await editor.zoom(OVERVIEW_ZOOM);
+  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();
   await editor.searchPalette(HIPS_AND_LEGS);
@@ -67,6 +76,7 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
   expect(legs.status, legs.text).toBe("placeable");
   await editor.clickAt(LEGS_AT);
   await editor.escape();
+  await frameTheFigure(editor, LEGS_AT);
 
   await editor.searchPalette(TORSO_WITH_ARMS);
   const torso = await editor.pickLibraryPart(TORSO_WITH_ARMS, BLUE);
@@ -93,7 +103,8 @@ test("a user's own figure files built from the library's printed hips and legs a
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await editor.zoom(300);
+  await editor.zoom(OVERVIEW_ZOOM);
+  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
   const legsFile = test.info().outputPath("my-printed-legs.ldr");
   const torsoFile = test.info().outputPath("my-torso-with-arms.ldr");
   await writeFile(
@@ -110,6 +121,7 @@ test("a user's own figure files built from the library's printed hips and legs a
   expect(legs.status, legs.text).toBe("placeable");
   await editor.placeAt(legs.item, CUSTOM_LEGS_AT);
   await editor.escape();
+  await frameTheFigure(editor, CUSTOM_LEGS_AT);
   const torso = await editor.importModel(torsoFile);
   expect(torso.status, torso.text).toBe("placeable");
   await editor.choose(torso.item);
