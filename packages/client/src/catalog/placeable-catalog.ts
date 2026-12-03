@@ -169,7 +169,14 @@ export type ImportOutcome =
 
 export type PieceOutcome =
   | { readonly kind: "piece"; readonly refId: number; readonly placeable: Placeable }
+  | { readonly kind: "empty" }
   | { readonly kind: "refused"; readonly reason: string };
+
+export interface ModelSource {
+  readonly file: string;
+  readonly url: string;
+  readonly sha256: string;
+}
 
 export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
@@ -190,6 +197,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   colors(): ColorTable;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
+  itemIds(): ReadonlyArray<string>;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
@@ -209,6 +217,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   assembly(placeable: Placeable): ModelAssembly;
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
+  modelSource(placeable: Placeable): ModelSource | null;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
   partSolids(): IPartSolids;
@@ -451,6 +460,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly bakes = new Map<string, BakedStructure>();
   private readonly assemblies = new WeakMap<Placeable, ModelAssembly>();
   private readonly importSources = new Map<string, LibraryImport>();
+  private readonly modelSources = new Map<string, ModelSource>();
   private readonly pieces = new Map<string, Promise<PieceOutcome>>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
@@ -617,6 +627,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return refId < 0 ? null : refId;
   }
 
+  itemIds(): ReadonlyArray<string> {
+    return this.slots.map((slot) => slot.id);
+  }
+
   refs(): ReadonlyArray<string> {
     return this.slots.map((slot) => slot.group);
   }
@@ -677,6 +691,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installMerged(palette, before);
     this.notDrawnSections.set(placeable, entry.notDrawn ?? []);
     this.modelNames.set(placeable, entry.name);
+    this.modelSources.set(placeable.id, {
+      file: entry.file,
+      url: entry.source,
+      sha256: entry.sha256,
+    });
     this.bakes.set(placeable.id, model);
     return placeable;
   }
@@ -1107,6 +1126,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
+  modelSource(placeable: Placeable): ModelSource | null {
+    return this.modelSources.get(placeable.id) ?? null;
+  }
+
   private pieceRefOf(whole: Placeable, spec: PieceSpec): string | PieceOutcome {
     const sha256 = importedSha256(whole.id);
     if (sha256 === null || whole.id !== importRef(sha256)) {
@@ -1114,9 +1137,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const instances = pieceInstances(this.assembly(whole), spec);
     if (instances === null) return { kind: "refused", reason: `${whole.label} has no such piece` };
-    return instances.length === 0
-      ? { kind: "refused", reason: `that would leave nothing of ${whole.label}` }
-      : pieceRef(sha256, spec);
+    return instances.length === 0 ? { kind: "empty" } : pieceRef(sha256, spec);
   }
 
   private async loadPiece(whole: Placeable, spec: PieceSpec, ref: string): Promise<PieceOutcome> {

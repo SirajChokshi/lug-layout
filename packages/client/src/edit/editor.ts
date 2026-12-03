@@ -84,6 +84,8 @@ import {
   STUD_LDU,
   isLatticePose,
   isRot90,
+  rot90Cos,
+  rot90Sin,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -114,7 +116,10 @@ import {
   BASE_LAYER_ID,
   importRef,
   importedSha256,
+  pieceOfRef,
+  WHOLE_FILE_PIECE,
   worldTrack,
+  type PieceSpec,
   type ConsistPieceV1,
   type ConsistRecordV1,
   type GroupRecordV2,
@@ -177,6 +182,7 @@ import {
   type IPlaceableCatalog,
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
+import { pinnedSourceBytes } from "../catalog/pinned-source.ts";
 import {
   heldPieces,
   heldRuns,
@@ -614,6 +620,7 @@ export interface EditorSnapshot
   readonly hover: HoverView | null;
   readonly selection: SelectionView | null;
   readonly selectionRefusal: string | null;
+  readonly takingOut: string | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -751,6 +758,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
   selectInAssembly(node: number): void;
+  takeOutSelected(eventTimeMs: number): Promise<boolean>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1359,6 +1367,28 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
   return topOfLdu(model) <= topLdu;
 }
 
+type PieceAction = "take-out" | "delete";
+type FileOffset = readonly [number, number, number];
+
+interface PlacedPiece {
+  readonly placeable: Placeable;
+  readonly pose: TaggedPose;
+}
+
+interface PiecesOut {
+  readonly rest: PlacedPiece | null;
+  readonly piece: PlacedPiece | null;
+}
+
+interface WholeFile {
+  readonly whole: Placeable;
+  readonly offset: FileOffset;
+}
+
+function pieceSpecOf(id: string): PieceSpec {
+  return pieceOfRef(id) ?? { keep: WHOLE_FILE_PIECE, without: [] };
+}
+
 interface LayoutPiece {
   readonly refId: number;
   readonly placeable: Placeable;
@@ -1524,6 +1554,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "move";
     case "remove":
       return "delete";
+    case "take-out":
+      return "take out";
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "lay-track": {
@@ -1677,6 +1709,7 @@ export class Editor implements IEditor, IEditedWorld {
     hover: null,
     selection: null,
     selectionRefusal: null,
+    takingOut: null,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -2696,6 +2729,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...shards.flatMap((shard) => shard.placements),
       ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
     ];
+    await this.catalog.ensurePieces(placed);
     for (const { ref, color } of placed) {
       const target = this.catalog.resolveRef(ref, color);
       if (target) refIds.add(target.refId);
@@ -4627,6 +4661,129 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  takeOutSelected(eventTimeMs: number): Promise<boolean> {
+    return this.pieceOut("take-out", eventTimeMs);
+  }
+
+  private async pieceOut(action: PieceAction, eventTimeMs: number): Promise<boolean> {
+    const child = this.selection.child;
+    if (!child || this.state.readOnly || this.gesture || this.state.takingOut !== null)
+      return false;
+    const { model, node } = child;
+    const { label, of } = this.childView(model, node);
+    const doing = action === "delete" ? "Deleting" : "Taking out";
+    this.update({ takingOut: `${doing} ${label}…`, selectionRefusal: null });
+    try {
+      const out = await this.piecesOut(model, node, action);
+      if (typeof out === "string") {
+        this.update({ selectionRefusal: `${label} stays in ${of}: ${out}.` });
+        return false;
+      }
+      if (!model.handle.live) {
+        this.update({
+          selectionRefusal: `${of} changed while ${label} was coming out. Try again.`,
+        });
+        return false;
+      }
+      const added = [out.rest, out.piece].flatMap((placed) => (placed ? [placed] : []));
+      for (const { placeable } of added) {
+        await this.connectorTables.load(placeable);
+        this.requestMeshes(placeable);
+        this.requestFarModel(placeable);
+      }
+      const requests: PlacementRequest[] = [
+        { placement: model.placement, to: null },
+        ...added.map(({ pose }) => ({ placement: null, to: pose })),
+      ];
+      const kind = action === "delete" ? "remove" : "take-out";
+      const view = this.show(this.history.commit(kind, requests), eventTimeMs);
+      const taken = view.added.find((placed) => placed.handle.refId === out.piece?.pose.refId);
+      this.select(taken ? [{ kind: "model", model: taken }] : []);
+      return true;
+    } finally {
+      this.update({ takingOut: null });
+    }
+  }
+
+  private async piecesOut(
+    model: PlacedModel,
+    node: number,
+    action: PieceAction,
+  ): Promise<PiecesOut | string> {
+    const file = await this.wholeFileOf(model.placeable);
+    if (typeof file === "string") return file;
+    const { whole, offset } = file;
+    const token = this.catalog.assembly(model.placeable).tokenOf(node);
+    const current = pieceSpecOf(model.placeable.id);
+    const assembly = this.catalog.assembly(whole);
+    const taken = assembly.nodeWithToken(token);
+    const inside = (dropped: string): boolean =>
+      assembly.path(assembly.nodeWithToken(dropped)).includes(taken);
+    const rest: PieceSpec = {
+      keep: current.keep,
+      without: [...current.without.filter((dropped) => !inside(dropped)), token],
+    };
+    const piece: PieceSpec = { keep: token, without: current.without.filter(inside) };
+    const [restOut, pieceOut] = await Promise.all([
+      this.catalog.piece(whole, rest),
+      action === "take-out" ? this.catalog.piece(whole, piece) : null,
+    ]);
+    if (restOut.kind === "refused") return restOut.reason;
+    if (pieceOut?.kind === "refused") return pieceOut.reason;
+    const restLeft = restOut.kind === "piece" ? restOut : null;
+    const pieceLeft = pieceOut?.kind === "piece" ? pieceOut : null;
+    const base = poseOf(model);
+    const rot = isRot90(base.rot) ? base.rot : 0;
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const at = (refId: number): TaggedPose => ({
+      ...base,
+      refId,
+      x: base.x + cos * offset[0] + sin * offset[2] + 0,
+      z: base.z - sin * offset[0] + cos * offset[2] + 0,
+      yPlates: base.yPlates + offset[1] / PLATE_LDU,
+    });
+    return {
+      rest: restLeft && { placeable: restLeft.placeable, pose: at(restLeft.refId) },
+      piece: pieceLeft && { placeable: pieceLeft.placeable, pose: at(pieceLeft.refId) },
+    };
+  }
+
+  private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
+    const sha256 = importedSha256(placeable.id);
+    const whole =
+      sha256 === null
+        ? await this.importedCopyOf(placeable)
+        : await this.placeableOfRef(importRef(sha256), placeable.worldColor);
+    if (typeof whole === "string") return whole;
+    const offset: FileOffset = [
+      placeable.frameShift[0] - whole.frameShift[0],
+      placeable.frameShift[1] - whole.frameShift[1],
+      placeable.frameShift[2] - whole.frameShift[2],
+    ];
+    const onLattice =
+      offset[0] % STUD_LDU === 0 && offset[2] % STUD_LDU === 0 && offset[1] % PLATE_LDU === 0;
+    return onLattice
+      ? { whole, offset }
+      : `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`;
+  }
+
+  private async importedCopyOf(placeable: Placeable): Promise<Placeable | string> {
+    const source = this.catalog.modelSource(placeable);
+    if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
+    const bytes = await pinnedSourceBytes(source);
+    if (typeof bytes === "string") return bytes;
+    const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+    if (added.kind === "refused") return added.reason;
+    return this.placeableOfRef(added.item, placeable.worldColor);
+  }
+
+  private async placeableOfRef(ref: string, color: number): Promise<Placeable | string> {
+    const target = this.catalog.resolveRef(ref, color);
+    if (!target) return `${ref} isn't open in this world`;
+    return this.catalog.load(target.refId);
+  }
+
   private refusedForChild(verb: string): boolean {
     const child = this.selection.child;
     if (!child) return false;
@@ -6191,7 +6348,10 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.readOnly || this.gesture) return;
-    if (this.refusedForChild("delete")) return;
+    if (this.selection.child) {
+      void this.pieceOut("delete", eventTimeMs);
+      return;
+    }
     const [train] = this.selection.trains;
     const trainRef = train ? this.consistRefs.get(train) : undefined;
     if (trainRef) {
@@ -7224,10 +7384,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   importedCredits(): ReadonlyArray<WorldImportCredit> {
-    return this.worldPlaceables().flatMap((placeable) => {
+    return this.oneEachFile(this.worldPlaceables()).flatMap((placeable) => {
       const sha256 = importedSha256(placeable.id);
       if (sha256 === null || placeable.credit === null) return [];
       return [{ sha256, credit: placeable.credit, parts: this.catalog.importParts(placeable) }];
+    });
+  }
+
+  private oneEachFile(placeables: ReadonlyArray<Placeable>): ReadonlyArray<Placeable> {
+    const seen = new Set<string>();
+    return placeables.filter((placeable) => {
+      const sha256 = importedSha256(placeable.id);
+      if (sha256 === null) return true;
+      if (seen.has(sha256)) return false;
+      seen.add(sha256);
+      return true;
     });
   }
 
@@ -7257,7 +7428,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): Decoded<ReadonlyArray<ModelImportCredit>> {
     const imported: ModelImportCredit[] = [];
     const issues: Issue[] = [];
-    for (const placeable of placeables) {
+    for (const placeable of this.oneEachFile(placeables)) {
       const sha256 = importedSha256(placeable.id);
       if (sha256 === null) continue;
       const parts = this.catalog.importParts(placeable);
@@ -7894,7 +8065,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   dump(): EditorDump {
     return {
-      refs: this.catalogItems.map((item) => item.id),
+      refs: this.catalog.itemIds(),
       chunkCounts: this.world
         .chunks()
         .filter((chunk) => chunk.liveCount > 0)

@@ -775,7 +775,13 @@ export function SelectionPanel({
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
           {primary.kind === "child" && (
             <p className="selection-group">
-              Part of {primary.of}. Click it again to select all of {primary.of}.
+              Part of {primary.of}. Click it again to select all of {primary.of}, or take it out to
+              place it on its own.
+            </p>
+          )}
+          {snapshot.takingOut !== null && (
+            <p className="selection-group" role="status">
+              {snapshot.takingOut}
             </p>
           )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
@@ -849,11 +855,19 @@ export function SelectionPanel({
             Throw
           </button>
         )}
-        {primary.kind !== "child" && (
-          <button type="button" className="selection-delete" {...action("delete")}>
-            Delete
+        {primary.kind === "child" && (
+          <button
+            type="button"
+            data-action="take-out"
+            disabled={snapshot.readOnly || snapshot.takingOut !== null}
+            onClick={(event) => void editor.takeOutSelected(event.timeStamp)}
+          >
+            Take out
           </button>
         )}
+        <button type="button" className="selection-delete" {...action("delete")}>
+          Delete
+        </button>
       </div>
       {movable && primary.kind !== "child" && (
         <div className="selection-actions" role="group" aria-label="Grouping">
