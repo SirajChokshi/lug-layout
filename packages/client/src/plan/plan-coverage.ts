@@ -1,0 +1,193 @@
+import type { PlanContents, PlanIssue, PlanRuleId } from "@brr/domain";
+import type { IPlanService } from "./plan-service.ts";
+import {
+  NOTHING_IN_SCOPE,
+  UNCHECKED_PLAN_RULES,
+  issueTally,
+  modelScope,
+  planVerdict,
+  scopeOf,
+  trackScope,
+  type CoverageScope,
+  type IssueTally,
+  type PlanVerdict,
+} from "./plan-verdict.ts";
+
+export type CheckedPlanRuleId = Exclude<PlanRuleId, "unchecked">;
+
+export type RuleCoverage =
+  | { readonly kind: "failing"; readonly tally: IssueTally }
+  | { readonly kind: "ok"; readonly checked: CoverageScope }
+  | {
+      readonly kind: "partly";
+      readonly checked: CoverageScope;
+      readonly notChecked: CoverageScope;
+      readonly why: string;
+    }
+  | { readonly kind: "notChecked"; readonly notChecked: CoverageScope | null; readonly why: string }
+  | { readonly kind: "nothingToCheck" };
+
+export interface PlanRuleRow {
+  readonly rule: CheckedPlanRuleId;
+  readonly label: string;
+  readonly coverage: RuleCoverage;
+  readonly issues: ReadonlyArray<PlanIssue>;
+}
+
+export interface NotMadeRow {
+  readonly id: string;
+  readonly label: string;
+  readonly detail: string;
+  readonly scope: CoverageScope | null;
+}
+
+export interface PlanCoverage {
+  readonly verdict: PlanVerdict;
+  readonly unchecked: ReadonlyArray<PlanIssue>;
+  readonly rules: ReadonlyArray<PlanRuleRow>;
+  readonly notMade: ReadonlyArray<NotMadeRow>;
+}
+
+interface Gap {
+  readonly count: number;
+  readonly why: string;
+}
+
+interface CheckedRule {
+  readonly label: string;
+  readonly scope: (contents: PlanContents) => CoverageScope;
+  readonly gap?: (contents: PlanContents) => Gap;
+}
+
+const NO_GAP: Gap = { count: 0, why: "" };
+
+function placementScope(contents: PlanContents): CoverageScope {
+  return scopeOf(contents.placements, "placement", "placements");
+}
+
+function roomScope({ tables }: PlanContents): CoverageScope {
+  if (tables === 0) return { count: 1, text: "the room" };
+  return { count: tables + 1, text: `the room and ${scopeOf(tables, "table", "tables").text}` };
+}
+
+function acrossSeams(scope: (contents: PlanContents) => CoverageScope) {
+  return (contents: PlanContents): CoverageScope =>
+    contents.seams > 0 ? scope(contents) : NOTHING_IN_SCOPE;
+}
+
+function roadScope(contents: PlanContents): CoverageScope {
+  return scopeOf(contents.roadCells, "road edge cell", "road edge cells");
+}
+
+function notMeasuredYet(contents: PlanContents): Gap {
+  return contents.unmeasured === 0
+    ? NO_GAP
+    : { count: contents.unmeasured, why: "not measured yet" };
+}
+
+function reachGap(contents: PlanContents): Gap {
+  return contents.reachMeasured
+    ? NO_GAP
+    : { count: contents.placements, why: "needs tables and a reach limit to measure from" };
+}
+
+const CHECKED_RULES = {
+  footprint: { label: "Room and tables", scope: roomScope },
+  crossesRegion: { label: "Inside the plan", scope: placementScope },
+  fit: { label: "On the tables", scope: placementScope },
+  unsupported: { label: "Supported", scope: placementScope, gap: notMeasuredYet },
+  clearance: { label: "Headroom under raised track", scope: trackScope },
+  seam: { label: "Models clear of seams", scope: acrossSeams(modelScope) },
+  reach: { label: "Within reach", scope: placementScope, gap: reachGap },
+  overlap: { label: "No overlaps", scope: modelScope, gap: notMeasuredYet },
+  roadJoin: { label: "Roads join", scope: roadScope },
+  bomMapping: { label: "Parts have catalog ids", scope: placementScope, gap: notMeasuredYet },
+  trackOpenEnd: { label: "No open track ends", scope: trackScope },
+  trackJoin: { label: "Track joins exactly", scope: trackScope },
+  trackUnverified: { label: "Track poses verified", scope: trackScope },
+  trackUnidentified: { label: "Model track on exact poses", scope: modelScope },
+  trackReversing: { label: "No reversing loops", scope: trackScope },
+  trackOffTable: { label: "Track on the tables", scope: trackScope },
+  trackSeam: { label: "Track clear of seams", scope: acrossSeams(trackScope) },
+} satisfies Record<CheckedPlanRuleId, CheckedRule>;
+
+function isCheckedRule(rule: string): rule is CheckedPlanRuleId {
+  return rule in CHECKED_RULES;
+}
+
+const CHECKED_RULE_IDS: ReadonlyArray<CheckedPlanRuleId> =
+  Object.keys(CHECKED_RULES).filter(isCheckedRule);
+
+const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
+
+const PLAN_NOT_CHECKED = "the plan rules couldn't run";
+
+function coverageOf(
+  rule: CheckedRule,
+  issues: ReadonlyArray<PlanIssue>,
+  contents: PlanContents | null,
+): RuleCoverage {
+  const tally = issueTally(issues);
+  if (tally.errors + tally.warnings > 0) return { kind: "failing", tally };
+  if (contents === null) return { kind: "notChecked", notChecked: null, why: PLAN_NOT_CHECKED };
+  const scope = rule.scope(contents);
+  if (scope.count === 0) return { kind: "nothingToCheck" };
+  const gap = rule.gap?.(contents) ?? NO_GAP;
+  const missed = Math.min(gap.count, scope.count);
+  if (missed === 0) return { kind: "ok", checked: scope };
+  if (missed === scope.count) return { kind: "notChecked", notChecked: scope, why: gap.why };
+  const notChecked = { count: missed, text: `${missed} of ${scope.text}` };
+  const checked = { count: scope.count - missed, text: `${scope.count - missed} of ${scope.text}` };
+  return { kind: "partly", checked, notChecked, why: gap.why };
+}
+
+const COVERAGE_RANK: Record<RuleCoverage["kind"], number> = {
+  failing: 0,
+  partly: 2,
+  notChecked: 2,
+  ok: 3,
+  nothingToCheck: 4,
+};
+
+function rankOf({ coverage }: PlanRuleRow): number {
+  if (coverage.kind === "failing" && coverage.tally.errors === 0) return 1;
+  return COVERAGE_RANK[coverage.kind];
+}
+
+export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMadeRow> {
+  const rows = UNCHECKED_PLAN_RULES.map(({ id, label, detail, scope }) => ({
+    id,
+    label,
+    detail,
+    scope: contents === null ? null : scope(contents),
+  }));
+  return rows.toSorted((a, b) => Number(b.scope?.count !== 0) - Number(a.scope?.count !== 0));
+}
+
+export function notMadeText(row: NotMadeRow): string {
+  if (row.scope === null) return `${row.label} (not checked)`;
+  if (row.scope.count === 0) return `${row.label} (nothing in this plan to check)`;
+  return `${row.label} (not checked for ${row.scope.text})`;
+}
+
+export function planCoverage(plans: IPlanService, planId: string): PlanCoverage {
+  const issues = plans.issues(planId);
+  const contents = plans.contents(planId);
+  const byRule = Map.groupBy(issues, (issue) => issue.rule);
+  const rules = CHECKED_RULE_IDS.map((rule): PlanRuleRow => {
+    const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
+    const definition: CheckedRule = CHECKED_RULES[rule];
+    return {
+      rule,
+      label: definition.label,
+      coverage: coverageOf(definition, ruleIssues, contents),
+      issues: ruleIssues,
+    };
+  });
+  return {
+    verdict: planVerdict(plans, planId),
+    unchecked: byRule.get("unchecked") ?? NO_ISSUES,
+    rules: rules.toSorted((a, b) => rankOf(a) - rankOf(b)),
+    notMade: notMadeRows(contents),
+  };
+}

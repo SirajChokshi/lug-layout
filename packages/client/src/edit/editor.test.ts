@@ -14039,6 +14039,17 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
   const rows = Array.from({ length: 5 }, (_, i) => key.slice(i * 3, i * 3 + 3));
+  const notChecked = texts
+    .slice(texts.indexOf("Not checked yet:") + 1)
+    .join(" ")
+    .replaceAll(/\s+/gu, " ");
+
+  expect(
+    [
+      "Models held up only by their neighbours (not checked for 2 models)",
+      "Aisle width (not checked for 2 tables)",
+    ].filter((line) => !notChecked.includes(`· ${line}`)),
+  ).toEqual([]);
 
   expect(texts).toEqual(
     expect.arrayContaining([

@@ -30,6 +30,7 @@ import {
   type PlacementKey,
   type PlanChange,
   type PlanCheck,
+  type PlanContents,
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
@@ -130,6 +131,7 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  contents(planId: string): PlanContents | null;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -427,6 +429,11 @@ export class PlanService implements IPlanService {
   customParts(planId: string): number {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
+  }
+
+  contents(planId: string): PlanContents | null {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? null : this.evaluation.contents(index);
   }
 
   seamTally(planId: string): SeamTally {

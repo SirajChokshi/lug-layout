@@ -55,6 +55,18 @@ import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
 
+export interface PlanContents {
+  readonly placements: number;
+  readonly models: number;
+  readonly trackPieces: number;
+  readonly trackCarriers: number;
+  readonly tables: number;
+  readonly seams: number;
+  readonly roadCells: number;
+  readonly unmeasured: number;
+  readonly reachMeasured: boolean;
+}
+
 const BOM_SUMS = 2;
 const NO_RUN = -1;
 const NO_RUNS = new Int32Array(0);
@@ -105,6 +117,8 @@ class RegionState {
   unmappedRebrickable = 0;
   unmappedBrickLink = 0;
   customParts = 0;
+  trackPieces = 0;
+  trackCarriers = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -131,6 +145,8 @@ class RegionState {
     this.unmappedRebrickable = 0;
     this.unmappedBrickLink = 0;
     this.customParts = 0;
+    this.trackPieces = 0;
+    this.trackCarriers = 0;
     this.seams.fill(0);
   }
 
@@ -144,6 +160,22 @@ class RegionState {
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
+    if (rows.segment[row] === TRACK_SEGMENT) this.trackPieces += sign;
+    else if ((rows.carried[row] ?? null) !== null) this.trackCarriers += sign;
+  }
+
+  contents(): PlanContents {
+    return {
+      placements: this.insideCount,
+      models: this.insideCount - this.trackPieces,
+      trackPieces: this.trackPieces,
+      trackCarriers: this.trackCarriers,
+      tables: this.ctx.tables.length,
+      seams: this.ctx.seams.pairs.length,
+      roadCells: this.roadJoined + this.roadMismatched,
+      unmeasured: this.unmeasured,
+      reachMeasured: this.ctx.reach !== null,
+    };
   }
 
   bomIssueCount(): number {
@@ -330,6 +362,10 @@ export class PlanEvaluation {
 
   customParts(region: number): number {
     return this.state(region).customParts;
+  }
+
+  contents(region: number): PlanContents {
+    return this.state(region).contents();
   }
 
   seamTally(region: number): SeamTally {

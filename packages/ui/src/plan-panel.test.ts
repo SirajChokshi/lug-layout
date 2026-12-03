@@ -7,6 +7,7 @@ import {
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
+  UNCHECKED_PLAN_RULES,
   type HeldItemView,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -185,6 +186,38 @@ it("New plan here puts the middle of the view at the middle of its room, to the 
     [true, true, 4000, 3000],
     [true, true, 1800, 6000],
   ]);
+});
+
+it("reads a plan with only a table as nothing to fix but waiting on each check not made yet, and says its rules have nothing to check rather than ok", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+
+  const rules = Array.from(document.querySelectorAll(".plan-checks > li[data-check]"));
+  const ruleKinds = (kind: string) =>
+    rules
+      .filter((row) => row.getAttribute("data-coverage") === kind)
+      .map((row) => row.getAttribute("data-check"));
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  const notMadeRows = Array.from(notMade.querySelectorAll("li[data-not-made-check]"));
+  expect({
+    verdict: document.querySelector("[data-plan-verdict]")?.textContent,
+    ok: ruleKinds("ok"),
+    nothingToCheck: ruleKinds("nothingToCheck").length,
+    listed: { open: notMade.open, rows: notMadeRows.length },
+    applying: notMadeRows
+      .filter((row) => row.getAttribute("data-applies") === "true")
+      .map((row) => row.textContent),
+  }).toEqual({
+    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    ok: ["footprint"],
+    nothingToCheck: rules.length - 1,
+    listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    applying: [
+      "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+    ],
+  });
 });
 
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
