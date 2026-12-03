@@ -87,6 +87,12 @@ export interface WorldChange {
   readonly dropNotes: ReadonlyArray<SuperChunk>;
 }
 
+export class WorldNotStored extends Error {
+  constructor(readonly worldId: string) {
+    super(`the stored copy of world ${worldId} is gone`);
+  }
+}
+
 export interface IWorldRepository {
   list(): Promise<ReadonlyArray<WorldIndexEntry>>;
   create(
@@ -96,6 +102,12 @@ export interface IWorldRepository {
   ): Promise<WorldIndexEntry>;
   read(id: string): Promise<Decoded<StoredWorld>>;
   save(id: string, change: WorldChange): Promise<WorldIndexEntry>;
+  restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry>;
   remove(id: string): Promise<void>;
   shardFiles(id: string): Promise<ReadonlyArray<ShardFile>>;
   packArchive(archive: WorldArchive): Uint8Array;
@@ -187,6 +199,16 @@ const utf8 = new TextEncoder();
 interface StoredEntries {
   readonly shards: ReadonlyArray<ShardEntryV1>;
   readonly noteShards: ReadonlyArray<NoteShardEntryV2>;
+}
+
+type StoredCopy = "stored" | "fresh";
+
+function wholeWorld(
+  header: WorldHeader,
+  shards: ReadonlyArray<WorldShardV2>,
+  notes: ReadonlyArray<NoteShardV2>,
+): WorldChange {
+  return { header, put: shards, drop: [], putNotes: notes, dropNotes: [] };
 }
 
 function storedEntries(text: unknown): StoredEntries {
@@ -328,22 +350,29 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    return this.write(crypto.randomUUID(), {
-      header,
-      put: shards,
-      drop: [],
-      putNotes: notes,
-      dropNotes: [],
-    });
+    return this.write(crypto.randomUUID(), wholeWorld(header, shards, notes), "fresh");
+  }
+
+  restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
+    return this.write(id, wholeWorld(header, shards, notes), "fresh");
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    const summary = await this.write(id, change);
+    const summary = await this.write(id, change, "stored");
     if (changesContent(change)) this.requestPersistenceOnce();
     return summary;
   }
 
-  private async write(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+  private async write(
+    id: string,
+    change: WorldChange,
+    expected: StoredCopy,
+  ): Promise<WorldIndexEntry> {
     const header = decodedOrThrow(decode(WorldHeader, change.header, "world header"), NOT_SAVED);
     const index = new WorldDocumentIndex(header);
     for (const shard of change.put) {
@@ -362,7 +391,16 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE], "readwrite");
       const done = transactionDone(transaction);
       const manifests = transaction.objectStore(MANIFEST_STORE);
-      const stored = storedEntries(await requestResult(manifests.get(MANIFEST_KEY)));
+      const manifestText = await requestResult(manifests.get(MANIFEST_KEY));
+      const found: StoredCopy = manifestText === undefined ? "fresh" : "stored";
+      if (found !== expected) {
+        done.catch(() => undefined);
+        transaction.abort();
+        throw found === "fresh"
+          ? new WorldNotStored(id)
+          : new Error(`world ${id} is stored already`);
+      }
+      const stored = storedEntries(manifestText);
       const entries = entriesBySuperChunk(stored.shards);
       const noteEntries = entriesBySuperChunk(stored.noteShards);
       for (const superChunk of change.drop) entries.delete(shardName(superChunk));
