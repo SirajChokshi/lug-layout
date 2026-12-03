@@ -802,6 +802,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
   private shadowStale = true;
+  private shadowFitStale = true;
   private readonly sunAxisX = new Vector3();
   private readonly sunAxisY = new Vector3();
   private readonly sunAxisZ = new Vector3();
@@ -993,6 +994,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (this.sun.castShadow === on) return;
     this.sun.castShadow = on;
     this.shadowFit.clear();
+    this.shadowFitStale = true;
     this.shadowStale = true;
     this.changed = true;
   }
@@ -1009,7 +1011,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private fitShadows(): void {
-    if (!this.sun.castShadow || this.chunkList.length === 0) return;
+    if (!this.shadowFitStale || !this.sun.castShadow || this.chunkList.length === 0) return;
+    this.shadowFitStale = false;
     const bounds = this.sceneBounds;
     bounds.refresh(this.chunkList);
     const eyeOffsetX = this.eyeX - this.atX;
@@ -1394,6 +1397,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunkList.push(record);
     this.chunkHolders.add(record.group, key);
     this.sceneBounds.extend(record);
+    this.shadowFitStale = true;
     this.staleShadows();
   }
 
@@ -1544,6 +1548,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunks.delete(key);
     this.chunkList = this.chunkList.filter((record) => record !== existing);
     this.sceneBounds.invalidate();
+    this.shadowFitStale = true;
     this.staleShadows();
   }
 
@@ -2277,7 +2282,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       atZ !== this.atZ ||
       camera !== this.camera ||
       (orthoHalfHeightLdu !== undefined && orthoHalfHeightLdu !== this.orthoHalfHeight);
-    if (viewChanged) this.changed = true;
+    if (viewChanged) {
+      this.changed = true;
+      this.shadowFitStale = true;
+    }
     this.eyeX = eyeX;
     this.eyeY = eyeY;
     this.eyeZ = eyeZ;

@@ -6,6 +6,7 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
+import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import {
   Box3,
   InstancedBufferGeometry,
@@ -1599,9 +1600,6 @@ const WARM_UP_VIEWS = 300_000;
 const MEASURED_VIEWS = 100_000;
 const ALLOCATION_SAMPLING_BYTES = 1_024;
 const MOST_BYTES_PER_VIEW = 256;
-const WARM_UP_FRAMES = 100_000;
-const MEASURED_FRAMES = 40_000;
-const MOST_BYTES_PER_FRAME = 32;
 
 interface AllocationNode {
   readonly selfSize: number;
@@ -1610,21 +1608,6 @@ interface AllocationNode {
 
 function bytesIn(node: AllocationNode): number {
   return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
-}
-
-async function sampledBytes(run: () => void): Promise<number> {
-  const session = new Session();
-  session.connect();
-  await session.post("HeapProfiler.enable");
-  await session.post("HeapProfiler.startSampling", {
-    samplingInterval: ALLOCATION_SAMPLING_BYTES,
-    includeObjectsCollectedByMajorGC: true,
-    includeObjectsCollectedByMinorGC: true,
-  });
-  run();
-  const { profile } = await session.post("HeapProfiler.stopSampling");
-  session.disconnect();
-  return bytesIn(profile.head);
 }
 
 function orbit(backend: ThreeSceneBackend, views: number): void {
@@ -1647,23 +1630,93 @@ it("moves the camera over placed chunks allocating under 256 bytes a view once w
   backend.setPalette(palette(PARTS));
   for (const key of ORBITED_CHUNK_KEYS) backend.setChunk(key, MIXED);
   orbit(backend, WARM_UP_VIEWS);
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
 
-  const bytes = await sampledBytes(() => orbit(backend, MEASURED_VIEWS));
+  orbit(backend, MEASURED_VIEWS);
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
 
-  expect(bytes / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+  expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
 });
 
 function drawFrames(backend: ThreeSceneBackend, stats: FrameStats, frames: number): void {
   for (let frame = 0; frame < frames; frame++) backend.renderFrame(stats);
 }
 
-it("draws frames of a held view with shadows on allocating under 32 bytes a frame once warm, sampled by V8's heap profiler", async () => {
-  const { backend } = shadowedBackend(TOWN_CHUNKS);
+const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
+const SHADOW_WARM_FRAMES = 100_000;
+const SHADOW_SETTLE_FRAMES = 2_000;
+const SHADOW_WINDOWS = 5;
+const SHADOW_WINDOW_FRAMES = 20_000;
+
+function youngBytesNow(): number {
+  let bytes = 0;
+  for (const space of getHeapSpaceStatistics()) {
+    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
+  }
+  return bytes;
+}
+
+function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
+  let bytes = 0;
+  for (const space of spaces) {
+    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
+  }
+  return bytes;
+}
+
+function youngAllocatedBy(run: () => void): number {
+  const profiler = new GCProfiler();
+  profiler.start();
+  const before = youngBytesNow();
+  run();
+  const after = youngBytesNow();
+  let bytes = 0;
+  let segmentStart = before;
+  for (const collection of profiler.stop().statistics) {
+    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
+    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
+  }
+  return bytes + after - segmentStart;
+}
+
+it("draws frames of a held view with shadows on allocating no bytes a frame apart from the same view with shadows off, in alternating windows on one backend", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
   const stats = frameStats();
   backend.setView(...TOWN_VIEW);
-  drawFrames(backend, stats, WARM_UP_FRAMES);
+  const windowBytes = new Map<boolean, number[]>([
+    [false, []],
+    [true, []],
+  ]);
+  for (const shadows of [false, true]) {
+    backend.setShadows(shadows);
+    drawFrames(backend, stats, SHADOW_WARM_FRAMES);
+  }
+  for (let w = 0; w < SHADOW_WINDOWS; w++) {
+    for (const shadows of [false, true]) {
+      backend.setShadows(shadows);
+      drawFrames(backend, stats, SHADOW_SETTLE_FRAMES);
+      windowBytes
+        .get(shadows)
+        ?.push(youngAllocatedBy(() => drawFrames(backend, stats, SHADOW_WINDOW_FRAMES)));
+    }
+  }
+  const median = (shadows: boolean) =>
+    (windowBytes.get(shadows) ?? []).toSorted((a, b) => a - b)[Math.floor(SHADOW_WINDOWS / 2)] ?? 0;
+  const bytesPerFrameApart = Math.abs(
+    Math.round((median(true) - median(false)) / SHADOW_WINDOW_FRAMES),
+  );
 
-  const bytes = await sampledBytes(() => drawFrames(backend, stats, MEASURED_FRAMES));
-
-  expect(bytes / MEASURED_FRAMES).toBeLessThan(MOST_BYTES_PER_FRAME);
+  expect({ bytesPerFrameApart, shadowsOn: sun.castShadow }).toEqual({
+    bytesPerFrameApart: 0,
+    shadowsOn: true,
+  });
 });
