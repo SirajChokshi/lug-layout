@@ -8,6 +8,8 @@ import * as v from "valibot";
 
 const SHARD_ROLE = "compiler-parity-shard";
 const LIBRARY_KEY = "parity";
+const WHOLE_NUMBER = /^[0-9]+$/u;
+const UNANSWERED_NAMED = 5;
 
 const ThirdPartyTrack = v.object({
   sources: v.array(v.object({ id: v.string(), namespace: v.string() })),
@@ -67,30 +69,52 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function compileAcrossWorkers(
+export function workerCount(argument: string): number {
+  const workers = Number(argument);
+  if (!WHOLE_NUMBER.test(argument) || !Number.isSafeInteger(workers) || workers < 1) {
+    throw new Error(`--workers takes a whole number of at least 1, not "${argument}"`);
+  }
+  return workers;
+}
+
+export async function compileAcrossWorkers(
   references: ReadonlyArray<string>,
   job: PartCompileJob,
   workers: number,
 ): Promise<PartOutcome[]> {
+  if (!Number.isSafeInteger(workers) || workers < 1) {
+    throw new Error(`compiling across ${workers} workers compares nothing; it takes at least 1`);
+  }
   const queue = [...references];
+  const unanswered = new Set(references);
   const outcomes: PartOutcome[] = [];
   const shard = () =>
     new Promise<void>((resolve, reject) => {
       const worker = new Worker(new URL(import.meta.url), {
         workerData: { role: SHARD_ROLE, job },
       });
+      let asked: string | null = null;
       worker.on("message", (outcome: PartOutcome | null) => {
-        if (outcome) outcomes.push(outcome);
-        worker.postMessage(queue.shift() ?? null, []);
+        if (outcome && asked !== null) {
+          unanswered.delete(asked);
+          outcomes.push(outcome);
+        }
+        asked = queue.shift() ?? null;
+        worker.postMessage(asked, []);
       });
       worker.on("error", reject);
       worker.on("exit", (code) =>
         code === 0 ? resolve() : reject(new Error(`a compile worker exited with ${code}`)),
       );
     });
-  return Promise.all(Array.from({ length: Math.min(workers, queue.length) }, shard)).then(
-    () => outcomes,
-  );
+  await Promise.all(Array.from({ length: Math.min(workers, queue.length) }, shard));
+  if (unanswered.size > 0) {
+    const named = [...unanswered].slice(0, UNANSWERED_NAMED).join(", ");
+    throw new Error(
+      `${unanswered.size} of ${references.length} queued parts got no outcome (${named}${unanswered.size > UNANSWERED_NAMED ? ", …" : ""})`,
+    );
+  }
+  return outcomes;
 }
 
 async function serveCompiles(job: PartCompileJob): Promise<void> {

@@ -24,6 +24,7 @@ import {
   libraryFiles,
   sha256,
   withThirdPartyFiles,
+  workerCount,
 } from "./compiler-parity-shard.ts";
 
 interface ManifestFile {
@@ -89,8 +90,8 @@ function referenceOf(file: string): string {
   return prefix ? file.slice(prefix.length) : file;
 }
 
+const workers = workerCount(values.workers);
 const lods = ALL_LODS.filter((lod) => values.lods.split(",").includes(lod));
-const workers = Number(values.workers);
 const files = await libraryFiles(values.ldraw);
 await withThirdPartyFiles(files, values["third-party"], values["third-party-root"]);
 const partsStarted = performance.now();
