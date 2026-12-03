@@ -29,7 +29,8 @@ const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
   mismatch: 0xe0202a,
 };
 
-const OVERLAY_SLOT_FLOATS = 28;
+const EDGE_SLOT_FLOATS = 30;
+const STROKE_SAMPLE_LDU = 80;
 
 function box(
   minX: number,
@@ -242,7 +243,9 @@ it("draws every marker in one item after every part, nearer or farther, before t
   markerMesh(edgeMarkers).name = "edge markers";
   const arrows = new TrackEndArrows(() => 1);
   arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
-  arrows.group.children.forEach((child) => (child.name = "arrows"));
+  arrows.group.children.forEach(
+    (child, index) => (child.name = index === 0 ? "arrows" : "arrow rims"),
+  );
   scene.add(ground, parts, edgeMarkers.group, outline, arrows.group);
   scene.updateMatrixWorld();
   const camera = new PerspectiveCamera(40, 1.5, 20, 100_000);
@@ -260,6 +263,7 @@ it("draws every marker in one item after every part, nearer or farther, before t
     "far part",
     "edge markers",
     "outline",
+    "arrow rims",
     "arrows",
   ]);
   expect(drawOrder(scene, awayFromOrigin)).toContain("edge markers");
@@ -326,11 +330,47 @@ it("writes and uploads every marker's slot when the markers change and when the 
     noneUploadNothing: true,
   });
   expect(uploads.map(({ ranges }) => ranges)).toEqual([
-    [{ start: 0, count: 2 * OVERLAY_SLOT_FLOATS }],
-    [{ start: 0, count: 2 * OVERLAY_SLOT_FLOATS }],
-    [{ start: 0, count: 3 * OVERLAY_SLOT_FLOATS }],
-    [{ start: 0, count: 3 * OVERLAY_SLOT_FLOATS }],
+    [{ start: 0, count: 2 * EDGE_SLOT_FLOATS }],
+    [{ start: 0, count: 2 * EDGE_SLOT_FLOATS }],
+    [{ start: 0, count: 3 * EDGE_SLOT_FLOATS }],
+    [{ start: 0, count: 3 * EDGE_SLOT_FLOATS }],
   ]);
+});
+
+function runs(stroke: string): number {
+  return stroke.split(/\.+/u).filter(Boolean).length;
+}
+
+function strokeAlong(edgeMarkers: EdgeMarkers, slot: number): string {
+  const rhythm = markerMesh(edgeMarkers).geometry.getAttribute("slotRhythm");
+  const period = rhythm.getX(slot);
+  const on = rhythm.getY(slot);
+  return Array.from({ length: STROKE_SAMPLE_LDU }, (_, along) =>
+    along % period < on ? "#" : ".",
+  ).join("");
+}
+
+it("draws joined edges solid, open edges dashed and mismatched edges dotted, so the three read apart without colour", () => {
+  const edgeMarkers = withMarkers(new EdgeMarkers(), [
+    marker("joined", box(0, 0, 6, 160)),
+    marker("open", box(160, 0, 166, 160)),
+    marker("mismatch", box(320, 0, 326, 160)),
+  ]);
+  const [joined = "", open = "", mismatch = ""] = [0, 1, 2].map((slot) =>
+    strokeAlong(edgeMarkers, slot),
+  );
+
+  expect({
+    joinedUnbroken: !joined.includes("."),
+    openBroken: open.includes("."),
+    mismatchBroken: mismatch.includes("."),
+    mismatchHasShorterBreaks: runs(mismatch) > runs(open),
+  }).toEqual({
+    joinedUnbroken: true,
+    openBroken: true,
+    mismatchBroken: true,
+    mismatchHasShorterBreaks: true,
+  });
 });
 
 it("refuses markers with a hole before changing anything, and keeps placing and drawing the markers it had", () => {
