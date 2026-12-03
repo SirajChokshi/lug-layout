@@ -1,0 +1,135 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+
+const BASEPLATE = "ldraw:3811@2";
+const HIPS_AND_LEGS = "73200bp05";
+const TORSO_WITH_ARMS = "76382puh";
+const RED = 4;
+const BLUE = 1;
+const LEGS_AT: LatticePoint = { x: 0, z: 0 };
+const CUSTOM_LEGS_AT: LatticePoint = { x: 0, z: -6 * STUD };
+const HIP_PEGS = 2;
+const QUARTER_TURN = 1;
+const ONE_PEG = 1;
+const OVERVIEW_ZOOM = 120;
+const TILTS_TOWARD_TOP_DOWN = 4;
+const ZOOM_IN_STEPS = 3;
+const ZOOM_IN_STEP = -120;
+
+async function frameTheFigure(editor: EditorPage, at: LatticePoint): Promise<void> {
+  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(at, ZOOM_IN_STEP);
+}
+
+function usersFile(name: string, line: string): string {
+  return [
+    `0 ${name}, a user's own figure part`,
+    `0 Name: ${name}`,
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    line,
+    "",
+  ].join("\n");
+}
+
+async function seatOn(editor: EditorPage, page: Page, at: LatticePoint) {
+  const point = await editor.screenOf(at);
+  await page.mouse.move(point.sx, point.sy);
+  const { placement } = await editor.hoverIn("assist");
+  return {
+    accepted: placement?.accepted,
+    joints: placement?.joints,
+    restsOn: placement?.restsOn.map((placed) => placed.item),
+    hits: placement?.hit?.partLabel ?? null,
+  };
+}
+
+async function oneStudAround(
+  editor: EditorPage,
+  page: Page,
+  at: LatticePoint,
+): Promise<string | null> {
+  for (const [dx, dz] of [
+    [0, 0],
+    [STUD, 0],
+    [-STUD, 0],
+    [0, STUD],
+    [0, -STUD],
+  ] as const) {
+    const seat = await seatOn(editor, page, { x: at.x + dx, z: at.z + dz });
+    if (seat.accepted && seat.joints === ONE_PEG) return editor.toolHud();
+  }
+  return null;
+}
+
+test("a library torso with arms seats on both hip pegs of library hips and legs at the straight pose, and a quarter turn on one peg says it's held by 1 of 2", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(OVERVIEW_ZOOM);
+  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
+  await editor.placeAt(BASEPLATE, LEGS_AT);
+  await editor.escape();
+  await editor.searchPalette(HIPS_AND_LEGS);
+  const legs = await editor.pickLibraryPart(HIPS_AND_LEGS, RED);
+  expect(legs.status, legs.text).toBe("placeable");
+  await editor.clickAt(LEGS_AT);
+  await editor.escape();
+  await frameTheFigure(editor, LEGS_AT);
+
+  await editor.searchPalette(TORSO_WITH_ARMS);
+  const torso = await editor.pickLibraryPart(TORSO_WITH_ARMS, BLUE);
+  expect(torso.status, torso.text).toBe("placeable");
+  const straight = await seatOn(editor, page, LEGS_AT);
+  const straightHud = await editor.toolHud();
+  await editor.turnGhostTo(QUARTER_TURN);
+  const turnedHud = await oneStudAround(editor, page, LEGS_AT);
+
+  expect(straight).toEqual({
+    accepted: true,
+    joints: HIP_PEGS,
+    restsOn: [legs.item],
+    hits: null,
+  });
+  expect(straightHud).toContain("2 round sockets take 2 round pegs");
+  expect(straightHud).not.toContain("held by");
+  expect(turnedHud).toContain("1 round socket takes 1 round peg");
+  expect(turnedHud).toContain("held by 1 of 2 round pegs");
+});
+
+test("a user's own figure files built from the library's printed hips and legs and its torso with arms seat on both hip pegs", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(OVERVIEW_ZOOM);
+  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
+  const legsFile = test.info().outputPath("my-printed-legs.ldr");
+  const torsoFile = test.info().outputPath("my-torso-with-arms.ldr");
+  await writeFile(
+    legsFile,
+    usersFile("my-printed-legs.ldr", "1 4 0 -40 0 1 0 0 0 1 0 0 0 1 73200bp05.dat"),
+  );
+  await writeFile(
+    torsoFile,
+    usersFile("my-torso-with-arms.ldr", "1 1 0 -72 0 1 0 0 0 1 0 0 0 1 76382.dat"),
+  );
+  await editor.placeAt(BASEPLATE, LEGS_AT);
+  await editor.escape();
+  const legs = await editor.importModel(legsFile);
+  expect(legs.status, legs.text).toBe("placeable");
+  await editor.placeAt(legs.item, CUSTOM_LEGS_AT);
+  await editor.escape();
+  await frameTheFigure(editor, CUSTOM_LEGS_AT);
+  const torso = await editor.importModel(torsoFile);
+  expect(torso.status, torso.text).toBe("placeable");
+  await editor.choose(torso.item);
+
+  expect(await seatOn(editor, page, CUSTOM_LEGS_AT)).toEqual({
+    accepted: true,
+    joints: HIP_PEGS,
+    restsOn: [legs.item],
+    hits: null,
+  });
+});

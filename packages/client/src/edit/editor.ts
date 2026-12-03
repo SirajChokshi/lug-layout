@@ -227,7 +227,9 @@ import { effectivePlacementMode } from "./placement-mode.ts";
 import {
   blockRefusalText,
   liftWithheldText,
+  connectorsOfKind,
   mateCounts,
+  type SeatConnectors,
   refusalText,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
@@ -3875,8 +3877,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   private assistHost(): AssistHost {
     return {
-      mateCounts: (report) =>
-        mateCounts(report, this.shapes, this.studShapes, (owner) => this.placedViewOf(owner)),
+      mateCounts: (report, held) =>
+        mateCounts(
+          report,
+          this.shapes,
+          this.studShapes,
+          (owner) => this.placedViewOf(owner),
+          this.seatConnectors(held),
+        ),
       refusalHit: (overlap) => this.refusalHit(overlap),
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
@@ -4467,6 +4475,17 @@ export class Editor implements IEditor, IEditedWorld {
         ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
         : null,
     );
+  }
+
+  private seatConnectors(held: ModelConnectors): SeatConnectors {
+    return {
+      held: (instance, shape, gender) => connectorsOfKind(held, instance, shape, gender),
+      placed: (owner, instance, shape, gender) => {
+        const model = this.searchModels.get(owner);
+        if (!model) return 0;
+        return connectorsOfKind(this.connectedOf(model.placeable).model, instance, shape, gender);
+      },
+    };
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {

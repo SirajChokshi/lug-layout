@@ -2952,6 +2952,7 @@ function specifiedMateCounts(
     kind: tally.kind,
     partnerKinds: [...tally.partnerKinds.values()],
     connectors: tally.connectors,
+    seatable: tally.connectors,
     joints: tally.joints.size,
     jointIds: tally.joints,
     partners: [...tally.partners.values()],

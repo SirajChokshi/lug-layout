@@ -1,5 +1,6 @@
 import {
   GENDER_MALE,
+  NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -11,6 +12,7 @@ import {
   SECTION_SQUARE,
   SOURCE_INFERRED,
   type MateReport,
+  type ModelConnectors,
   type SnapShapes,
 } from "@brr/domain";
 import type {
@@ -70,6 +72,8 @@ interface MateTally {
   readonly kind: ConnectorKindView;
   readonly partnerKinds: Map<number, ConnectorKindView>;
   connectors: number;
+  readonly heldInstances: Set<number>;
+  readonly placedSeats: Map<string, readonly [number, number, number, number]>;
   readonly joints: Set<number>;
   readonly partners: Map<number, PlacedModelView>;
   inferred: number;
@@ -265,11 +269,19 @@ function comparePartnerShapes(shapes: SnapShapes, a: number, b: number): number 
 
 const canonicalRows = new CanonicalRows();
 
+export interface SeatConnectors {
+  held(instance: number, shape: number, gender: number): number;
+  placed(owner: number, instance: number, shape: number, gender: number): number;
+}
+
+const NO_SEAT_CONNECTORS: SeatConnectors = { held: () => 0, placed: () => 0 };
+
 export function mateCounts(
   report: MateReport,
   shapes: SnapShapes,
   studShapes: Pick<ReadonlySet<number>, "has">,
   placedView: PlacedView,
+  seats: SeatConnectors = NO_SEAT_CONNECTORS,
 ): ReadonlyArray<HoverMateCount> {
   const rows = canonicalRows;
   rows.sort(report, shapes, placedView);
@@ -286,6 +298,8 @@ export function mateCounts(
         kind: connectorKind(shapes, shape, gender, studShapes),
         partnerKinds: new Map(),
         connectors: 0,
+        heldInstances: new Set(),
+        placedSeats: new Map(),
         joints: new Set(),
         partners: new Map(),
         inferred: 0,
@@ -293,6 +307,7 @@ export function mateCounts(
       tallies.set(key, tally);
     }
     tally.connectors++;
+    tally.heldInstances.add(report.instance[k] ?? NO_INSTANCE);
     tally.joints.add(rows.label[report.joint[k] ?? 0] ?? 0);
     const partnerShape = report.partnerShape[k] ?? NO_SHAPE;
     const partnerGender = report.partnerGender[k] ?? 0;
@@ -303,19 +318,45 @@ export function mateCounts(
         connectorKind(shapes, partnerShape, partnerGender, studShapes),
       );
     }
+    const owner = report.partner[k] ?? NO_PARTNER;
+    if (owner !== NO_PARTNER && partnerShape !== NO_SHAPE) {
+      const placedInstance = report.partnerInstance[k] ?? NO_INSTANCE;
+      tally.placedSeats.set(`${owner}:${placedInstance}:${partnerKey}`, [
+        owner,
+        placedInstance,
+        partnerShape,
+        partnerGender,
+      ]);
+    }
     const partner = rows.views[k] ?? null;
-    if (partner) tally.partners.set(report.partner[k] ?? NO_PARTNER, partner);
+    if (partner) tally.partners.set(owner, partner);
     if (((report.sourceMask[k] ?? 0) & SOURCE_INFERRED) !== 0) tally.inferred++;
   }
   rows.views.fill(null, 0, report.count);
-  return hoverCounts(tallies);
+  return hoverCounts(tallies, seats);
 }
 
-function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<HoverMateCount> {
-  return [...tallies.values()].map((tally) => ({
+function seatable(tally: MateTally, key: number, seats: SeatConnectors): number {
+  const shape = Math.floor(key / 2);
+  const gender = key % 2;
+  let held = 0;
+  for (const instance of tally.heldInstances) held += seats.held(instance, shape, gender);
+  let placed = 0;
+  for (const [owner, instance, placedShape, placedGender] of tally.placedSeats.values()) {
+    placed += seats.placed(owner, instance, placedShape, placedGender);
+  }
+  return Math.max(tally.connectors, Math.min(held, placed));
+}
+
+function hoverCounts(
+  tallies: ReadonlyMap<number, MateTally>,
+  seats: SeatConnectors,
+): ReadonlyArray<HoverMateCount> {
+  return [...tallies.entries()].map(([key, tally]) => ({
     kind: tally.kind,
     partnerKinds: [...tally.partnerKinds.values()],
     connectors: tally.connectors,
+    seatable: seatable(tally, key, seats),
     joints: tally.joints.size,
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
@@ -341,4 +382,19 @@ export function liftWithheldText(piece: string): string {
 
 export function blockRefusalText(label: string, block: TrackBlockView): string {
   return `${label} would ${trackBlockText(block)}`;
+}
+
+export function connectorsOfKind(
+  model: ModelConnectors,
+  instance: number,
+  shape: number,
+  gender: number,
+): number {
+  const from = model.instanceStart[instance] ?? 0;
+  const to = model.instanceStart[instance + 1] ?? from;
+  let count = 0;
+  for (let c = from; c < to; c++) {
+    if (model.shape[c] === shape && model.gender[c] === gender) count++;
+  }
+  return count;
 }
