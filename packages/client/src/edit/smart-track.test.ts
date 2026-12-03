@@ -749,6 +749,14 @@ it(
       { name: "yard crossover", mismatched: [] },
       { name: "open ground", mismatched: null },
     ]);
+    expect(
+      observed
+        .filter(({ name }) => name.startsWith("yard"))
+        .map(({ name, lifted }) => ({ name, lifts: lifted.length })),
+    ).toEqual([
+      { name: "yard crossings", lifts: 2 },
+      { name: "yard crossover", lifts: 4 },
+    ]);
     for (const { name, laying, lays, lifting, lifts, marked, lifted } of observed) {
       expect({ name, laying: laying ?? lays, lifting, marked }).toEqual({
         name,
