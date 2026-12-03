@@ -14648,7 +14648,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
     stopDetail:
-      "crosses the Train Track 9V Straight laid there; no part fits there exactly; 1 piece overhangs the tables",
+      "crosses the Train Track 9V Straight laid there; no part fits there exactly: the nearest Train Track 9V Crossing sits 8 studs to the right of this run's line; this run starts 8 studs too far from it to meet it with whole straights; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);

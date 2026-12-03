@@ -1729,8 +1729,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       band.field,
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
-      this.smartOn && level ? smart.liftRefusal : null,
+      this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
+  }
+
+  private laidLiftRefusal(liftRefusal: LiftRefusalOf): LiftRefusalOf {
+    const laid = this.layout.count;
+    return (placement) => (placement < laid ? liftRefusal(placement) : null);
   }
 
   private smartRun({ liftRefusal, thirdParty }: SmartDragOptions): SmartRun {
