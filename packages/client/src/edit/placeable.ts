@@ -424,12 +424,13 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  frame: Vec3 | null = null,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
     throw new Error(`model ${name} has no stud lattice from the bake, so it cannot be placed`);
   }
-  const shift = modelFrameShift(lattice, cells, cells.restY);
+  const shift = frame ?? modelFrameShift(lattice, cells, cells.restY);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);

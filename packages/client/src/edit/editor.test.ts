@@ -127,6 +127,7 @@ import type {
   FetchFunction,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -6238,6 +6239,10 @@ class RefusingModelImporter implements IModelImporter {
     return this.refused(fileName);
   }
 
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
   studioSource(fileName: string): Promise<StudioSource> {
     return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
   }
@@ -6592,6 +6597,15 @@ class CrashingImporter implements IModelImporter {
     throw new Error(WORKER_CRASH);
   }
 
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
+  }
+
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
   }
@@ -6788,6 +6802,10 @@ class GatedModelImporter implements IModelImporter {
     });
     await this.opened;
     return result;
+  }
+
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
   }
 
   importStudio(
@@ -7466,6 +7484,10 @@ class BakedRecordImporter implements IModelImporter {
   }
 
   async importText(fileName: string): Promise<ImportResult> {
+    return this.imported(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
     return this.imported(fileName);
   }
 
@@ -12319,6 +12341,10 @@ class ImporterBringing implements IModelImporter {
     };
   }
 
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.importText(fileName);
+  }
+
   async importStudio(fileName: string): Promise<ImportResult> {
     return this.importText(fileName);
   }
@@ -15087,6 +15113,15 @@ class StudsLandLaterImporter implements IModelImporter {
     });
     await this.gate.promise;
     return result;
+  }
+
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
   }
 
   importStudio(): Promise<ImportResult> {

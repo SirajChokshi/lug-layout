@@ -272,16 +272,9 @@ fn corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     out
 }
 
-pub fn model_lattice(
-    instances: &[LatticeInstance],
-    mut collides: impl FnMut([u32; 2], f64) -> bool,
-) -> Result<ModelLattice, LatticeError> {
-    if instances.is_empty() {
-        return Err(LatticeError::NoInstances);
-    }
+pub fn instances_aabb(instances: &[LatticeInstance]) -> [Vec3; 2] {
     let mut aabb_min = [f64::INFINITY; 3];
     let mut aabb_max = [f64::NEG_INFINITY; 3];
-    let mut studs = PhaseLayers::new();
     for instance in instances {
         for corner in corners(instance.bounds_min, instance.bounds_max) {
             let p = instance.matrix.apply(corner);
@@ -290,6 +283,31 @@ pub fn model_lattice(
                 aabb_max[axis] = aabb_max[axis].max(p[axis]);
             }
         }
+    }
+    [aabb_min, aabb_max]
+}
+
+impl ModelLattice {
+    pub fn around(&self, instances: &[LatticeInstance]) -> ModelLattice {
+        let [aabb_min, aabb_max] = instances_aabb(instances);
+        ModelLattice {
+            aabb_min: aabb_min.map(|v| v + 0.0),
+            aabb_max: aabb_max.map(|v| v + 0.0),
+            ..self.clone()
+        }
+    }
+}
+
+pub fn model_lattice(
+    instances: &[LatticeInstance],
+    mut collides: impl FnMut([u32; 2], f64) -> bool,
+) -> Result<ModelLattice, LatticeError> {
+    if instances.is_empty() {
+        return Err(LatticeError::NoInstances);
+    }
+    let [aabb_min, aabb_max] = instances_aabb(instances);
+    let mut studs = PhaseLayers::new();
+    for instance in instances {
         count_vertical(&mut studs, instance.matrix, instance.studs);
     }
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
