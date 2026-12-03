@@ -293,8 +293,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void {
-    this.scene.setColors(colorsSrgb, colorsAlpha);
+  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
+    this.scene.setColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
