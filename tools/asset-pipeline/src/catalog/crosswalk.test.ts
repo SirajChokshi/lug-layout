@@ -29,6 +29,9 @@ const inputs: CrosswalkInputs = {
     { r: "970c32pr0401", b: ["970c32pb0401"], l: ["3815bpc44"] },
     { r: "7065", b: ["7065"], l: ["n/a"] },
     { r: "37364c04pr0001", b: ["970cm00pb018"], l: ["37364p01"] },
+    { r: "3815", b: ["970"], l: ["3815b"] },
+    { r: "2454a", b: ["2454"], l: ["2454a"] },
+    { r: "2454b", b: ["2454"], l: ["2454b"] },
   ],
   apiColors: [
     {
@@ -37,7 +40,16 @@ const inputs: CrosswalkInputs = {
       external_ids: { BrickLink: { ext_ids: [0] } },
     },
   ],
-  rebrickableParts: new Set(["3001", "4032a", "4032b", "74746", "2889", "37364c04pr0001", "43822"]),
+  rebrickableParts: new Set([
+    "3001",
+    "4032a",
+    "4032b",
+    "74746",
+    "2889",
+    "37364c04pr0001",
+    "43822",
+    "3816",
+  ]),
   ldrawParts: new Map([
     ["3001", facts("Brick  2 x  4")],
     ["72841", facts("=Brick  2 x  4 with Bottom Tubes", "BrickLink 3001")],
@@ -84,6 +96,25 @@ const inputs: CrosswalkInputs = {
         ],
       },
     ],
+    ["3815", facts("~Minifig Hips (Obsolete)")],
+    ["3815b", facts("Minifig  Hips")],
+    ["3816", facts("~Minifig Leg Right (Obsolete)")],
+    ["3816c", facts("Minifig Leg Right", "BrickLink 971", "Rebrickable 3816")],
+    ["3816b", { ...facts("~Minifig Leg Right"), category: "Obsolete" }],
+    ["38160", facts("Minifig Leg Right", "BrickLink 38160")],
+    ["3741", facts("~Plant Flower Stem (Obsolete)")],
+    ["3741a", facts("Plant Flower Stem", "BrickLink 3741")],
+    ["3741b", facts("Plant Flower Stem", "BrickLink 3741b")],
+    ["4343", facts("~Door  1 x  4 x  5 Frame")],
+    ["4343a", facts("Door  1 x  4 x  5 Frame", "BrickLink 4343")],
+    ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
+    ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
+    ["2454b", facts("Brick  1 x  2 x  5 with Blocked Open Studs", "BrickLink 2454")],
+    ["6190", facts("~Bar  1 x  3 (Obsolete)")],
+    ["6190a", facts("Bar  1 x  3 Round", "BrickLink 6190")],
+    ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
+    ["25893", facts("~Tile Special (Obsolete)")],
+    ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
   stickers: new Set(["4174735a", "4125165i"]),
   inventoryColors: new Map([
@@ -177,6 +208,41 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.bricklinkParts["970cm00pb018"]).toEqual(["ldraw:37364p01"]);
     expect(crosswalk.parts["ldraw:37364p01"]?.rebrickable).toBe("37364c04pr0001");
     expect(crosswalk.parts["ldraw:59900"]?.rejectedAssemblyIds).toBeUndefined();
+  });
+
+  it("gives an obsolete file the ids of the one mapped current file with its number and title, recorded as obsolete", () => {
+    expect([crosswalk.parts["ldraw:3815"], crosswalk.parts["ldraw:3816"]]).toEqual([
+      {
+        rebrickable: "3815",
+        bricklink: "970",
+        via: { rebrickable: "obsolete:3815b", bricklink: "obsolete:3815b" },
+      },
+      {
+        rebrickable: "3816",
+        bricklink: "971",
+        via: { rebrickable: "obsolete:3816c", bricklink: "obsolete:3816c" },
+      },
+    ]);
+    expect(crosswalk.parts["ldraw:3816b"]?.rebrickable).toBe("3816");
+  });
+
+  it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {
+    expect(crosswalk.parts["ldraw:3741"]).toBeUndefined();
+    expect(crosswalk.parts["ldraw:4343"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file only the BrickLink id its variants' own keywords all name, with their Rebrickable ids as alternatives", () => {
+    expect(crosswalk.parts["ldraw:2454"]).toEqual({
+      rebrickable: null,
+      bricklink: "2454",
+      via: { rebrickable: null, bricklink: "variants:2454a+2454b" },
+      rebrickableAlternatives: ["2454a", "2454b"],
+    });
+  });
+
+  it("leaves an obsolete file unmapped when its variants name different BrickLink ids, or when it has only one variant", () => {
+    expect(crosswalk.parts["ldraw:6190"]).toBeUndefined();
+    expect(crosswalk.parts["ldraw:25893"]).toBeUndefined();
   });
 
   it("never takes another file's keyword for a canonical part", () => {
