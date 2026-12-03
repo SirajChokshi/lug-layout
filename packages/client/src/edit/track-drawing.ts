@@ -10,6 +10,7 @@ import type {
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
   BASE_LAYER_ID,
+  MANIFEST_FILE,
   decodeTrackPosition,
   encodeTrackPosition,
   type TrackRecordV2,
@@ -71,7 +72,7 @@ import {
   reversingLoopBlueprint,
   turnoutOf,
   poseLdu,
-  type Crossing,
+  type RouteEnds,
   CLOSURE_BUDGET,
   type PlacedPiece,
   type TrackArrangement,
@@ -226,6 +227,7 @@ interface SystemKit extends TrackSystemView {
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
 const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.cos(heading * HEADING_RADIANS),
 );
@@ -271,9 +273,34 @@ interface HeadingOutline {
   readonly box: Float64Array;
 }
 
-interface CrossingPart {
+type SmartRole = "crossing" | "turnout";
+
+interface CarriedRoute {
+  readonly matched: RouteEnds;
+  readonly carries: RouteEnds;
+}
+
+interface SmartRoles {
+  readonly crossing: ReadonlyArray<CarriedRoute>;
+  readonly turnout: ReadonlyArray<CarriedRoute>;
+}
+
+interface SmartPart {
   readonly catalogIndex: number;
-  readonly crossing: Crossing;
+  readonly roles: SmartRoles;
+}
+
+function routeMatches(route: RouteEnds, ends: InsertionEnds): boolean {
+  return (
+    (route[0] === ends[0] && route[1] === ends[1]) || (route[0] === ends[1] && route[1] === ends[0])
+  );
+}
+
+function midpoint(
+  a: { readonly x: number; readonly z: number },
+  b: { readonly x: number; readonly z: number },
+): { readonly x: number; readonly z: number } {
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
 }
 
 export interface SmartDragOptions {
@@ -741,7 +768,29 @@ function endView(end: Pose16, frame: TrackFrame, yPlates: number): TrackEndView 
 }
 
 export function thirdPartyRefusal(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
-  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it.`;
+  return `${thirdPartyReason(piece, provenance)}.`;
+}
+
+function thirdPartyReason(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
+  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it`;
+}
+
+interface UnallowedPiece {
+  readonly label: string;
+  readonly vendor: string;
+}
+
+function andList(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function unallowedThirdPartyText(laid: ReadonlyArray<UnallowedPiece>): string {
+  const named = laid.slice(0, NAMED_UNALLOWED_PIECES).map((piece) => piece.label);
+  const more = laid.length - named.length;
+  const pieces = andList(more > 0 ? [...named, `${more} more`] : named);
+  const vendors = andList([...new Set(laid.map((piece) => piece.vendor))]);
+  return `doesn't allow third-party parts, but the world lays ${pieces} from ${vendors}. Set "allowThirdParty": true in ${MANIFEST_FILE} and import the world again`;
 }
 
 function pieceSpec(piece: TrackPiece): TrackPieceSpec {
@@ -1018,6 +1067,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1068,8 +1118,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private smartOn = false;
-  private readonly crossingParts: CrossingPart[] = [];
-  private readonly smartFits = new Map<number, ReadonlyArray<SmartFit>>();
+  private smartPartList: ReadonlyArray<SmartPart> | null = null;
+  private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
+  private readonly smartOutlines = new Map<number, Float64Array>();
+  private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
 
@@ -1120,8 +1172,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         yLdu: -part.boundsMin[1],
       };
       if (inKit) this.byDef.set(piece.id, kitPart);
-      const crossing = crossingOf(def, piece.routes);
-      if (crossing) this.crossingParts.push({ catalogIndex, crossing });
       this.byCatalogIndex.set(catalogIndex, kitPart);
       this.byPieceId.set(piece.id, kitPart);
       for (const old of part.movedFrom ?? []) this.movedPieceIds.set(old, piece.id);
@@ -1382,6 +1432,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndViews;
   }
 
+  openEndsJoining(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<number> {
+    const joined: number[] = [];
+    for (const end of ends) {
+      for (const index of this.openEndsAt(endKeyOf(end.pose, end.yPlates))) {
+        const open = this.ends[index];
+        if (open && posesJoin16(open, end.pose) && !joined.includes(index)) joined.push(index);
+      }
+    }
+    return joined.toSorted((a, b) => a - b);
+  }
+
+  laidEnds(): ReadonlyArray<TrackEnd> {
+    this.laidEndList ??= this.unjoinedLaidEnds();
+    return this.laidEndList;
+  }
+
+  private unjoinedLaidEnds(): ReadonlyArray<TrackEnd> {
+    const graph = this.graph;
+    const laid = this.layout.count;
+    const ends: TrackEnd[] = [];
+    for (let end = 0; end < graph.endCount; end++) {
+      const placement = graph.endPlacement[end] ?? laid;
+      if (placement >= laid) continue;
+      const partner = graph.endPartner[end] ?? NO_END;
+      if (partner !== NO_END && (graph.endPlacement[partner] ?? laid) < laid) continue;
+      ends.push({
+        pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
+        yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
+        frame: WORLD_TRACK_FRAME,
+      });
+    }
+    return ends;
+  }
+
   gaps(): ReadonlyArray<TrackGapView> {
     this.gapViews ??= this.gapList.map((gap) => {
       const endA = this.openList[gap.a];
@@ -1598,18 +1682,49 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return new SmartRun(
       this.active.router,
       this.active.outlines,
-      { crossingsNear: (placement) => this.crossingsNear(placement, thirdParty) },
+      {
+        crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
+        turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
+        pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+      },
       this.layout.count,
       canLift,
     );
   }
 
-  private crossingsNear(placement: number, thirdParty: boolean): ReadonlyArray<SmartFit> {
+  private pieceUnder(near: number, x: number, z: number): number | null {
+    this.freshSmartFits();
+    for (const placement of this.runNeighbours(near)) {
+      let outline = this.smartOutlines.get(placement);
+      if (!outline) {
+        const placed = this.placedAt(placement);
+        outline = placedOutline(placed.part.outline, placed.placement);
+        this.smartOutlines.set(placement, outline);
+      }
+      if (outlineContains(outline, x, z)) return placement;
+    }
+    return null;
+  }
+
+  private freshSmartFits(): void {
+    if (this.smartFitsVersion === this.changes && this.smartFitsBands === this.bandsVersion) return;
+    this.smartFits.clear();
+    this.smartOutlines.clear();
+    this.smartNeighbours.clear();
+    this.smartFitsVersion = this.changes;
+    this.smartFitsBands = this.bandsVersion;
+  }
+
+  private fitsNear(
+    placement: number,
+    thirdParty: boolean,
+    role: SmartRole,
+  ): ReadonlyArray<SmartFit> {
     const near = this.runNeighbours(placement);
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
     for (const through of near) {
-      for (const fit of this.crossingsThrough(through, thirdParty)) {
+      for (const fit of this.fitsThrough(through, thirdParty, role)) {
         const key = this.fitKey(fit);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1634,6 +1749,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private runNeighbours(placement: number): ReadonlyArray<number> {
+    this.freshSmartFits();
+    const known = this.smartNeighbours.get(placement);
+    if (known) return known;
     const { graph } = this;
     const found = [placement];
     for (let at = 0; at < found.length && found.length < SMART_SITE_PIECES; at++) {
@@ -1646,22 +1764,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         if (next < this.layout.count && !found.includes(next)) found.push(next);
       }
     }
-    return found.slice(0, SMART_SITE_PIECES);
+    const near = found.slice(0, SMART_SITE_PIECES);
+    this.smartNeighbours.set(placement, near);
+    return near;
   }
 
-  private crossingsThrough(through: number, thirdParty: boolean): ReadonlyArray<SmartFit> {
-    if (this.smartFitsVersion !== this.changes || this.smartFitsBands !== this.bandsVersion) {
-      this.smartFits.clear();
-      this.smartFitsVersion = this.changes;
-      this.smartFitsBands = this.bandsVersion;
-    }
-    const key = through * 2 + (thirdParty ? 1 : 0);
+  private fitsThrough(
+    through: number,
+    thirdParty: boolean,
+    role: SmartRole,
+  ): ReadonlyArray<SmartFit> {
+    this.freshSmartFits();
+    const key = `${role}:${through}:${thirdParty}`;
     const known = this.smartFits.get(key);
     if (known) return known;
     const fits: SmartFit[] = [];
-    for (const { catalogIndex, crossing } of this.crossingParts) {
+    for (const { catalogIndex, roles } of this.smartParts()) {
       const part = this.pieceByIndex(catalogIndex);
       if (part.piece.thirdParty && !thirdParty) continue;
+      const carried = role === "crossing" ? roles.crossing : roles.turnout;
+      if (carried.length === 0) continue;
       const arrangement = this.arrangementOfPiece(catalogIndex);
       const insertions = trackInsertions(
         this.graph,
@@ -1672,16 +1794,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       );
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
-        const matched = crossing.routes.findIndex(
-          ([a, b]) => (ends[0] === a && ends[1] === b) || (ends[0] === b && ends[1] === a),
-        );
-        const carries = crossing.routes[1 - matched];
-        if (matched < 0 || !carries) continue;
+        const carries = carried.find(({ matched }) => routeMatches(matched, ends))?.carries;
+        if (!carries) continue;
         if (this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces) !== null) continue;
         const [entry, exit] = carries.map((connector) =>
           poseLdu(this.connectorPose(catalogIndex, placement, connector)),
         );
         if (!entry || !exit) continue;
+        const centre = role === "crossing" ? midpoint(entry, exit) : exit;
         fits.push({
           catalogIndex,
           piece: part.def,
@@ -1689,13 +1809,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           replaces,
           carries,
           outline: placedOutline(part.outline, placement),
-          centreX: (entry.x + exit.x) / 2,
-          centreZ: (entry.z + exit.z) / 2,
+          centreX: centre.x,
+          centreZ: centre.z,
         });
       }
     }
     this.smartFits.set(key, fits);
     return fits;
+  }
+
+  private smartParts(): ReadonlyArray<SmartPart> {
+    if (this.smartPartList) return this.smartPartList;
+    this.smartPartList = this.pieceSet.palette().flatMap((catalogIndex) => {
+      const { def, piece } = this.pieceByIndex(catalogIndex);
+      const crossing = crossingOf(def, piece.routes);
+      const turnout = turnoutOf(def, piece.routes);
+      const roles: SmartRoles = {
+        crossing: crossing
+          ? [
+              { matched: crossing.routes[0], carries: crossing.routes[1] },
+              { matched: crossing.routes[1], carries: crossing.routes[0] },
+            ]
+          : [],
+        turnout: turnout
+          ? [
+              {
+                matched: [turnout.points, turnout.straight],
+                carries: [turnout.points, turnout.branch],
+              },
+              {
+                matched: [turnout.points, turnout.branch],
+                carries: [turnout.points, turnout.straight],
+              },
+            ]
+          : [],
+      };
+      return roles.crossing.length + roles.turnout.length === 0 ? [] : [{ catalogIndex, roles }];
+    });
+    return this.smartPartList;
   }
 
   setBands(source: SupportBandAt): void {
@@ -3757,6 +3908,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
+    this.laidEndList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
@@ -4498,9 +4650,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return records.flatMap((record) => {
       const piece = this.pieceByRef(record.ref)?.piece;
       return piece?.thirdParty
-        ? [{ path: `track ${record.index}`, message: thirdPartyRefusal(piece, piece.thirdParty) }]
+        ? [{ path: `track ${record.index}`, message: thirdPartyReason(piece, piece.thirdParty) }]
         : [];
     });
+  }
+
+  unallowedThirdParty(records: ReadonlyArray<TrackRecordV2>): Issue | null {
+    const laid = records.flatMap((record): ReadonlyArray<UnallowedPiece> => {
+      const piece = this.byPieceId.get(record.ref)?.piece;
+      return piece?.thirdParty
+        ? [{ label: `${piece.title} #${record.index + 1}`, vendor: piece.thirdParty.vendor }]
+        : [];
+    });
+    return laid.length === 0
+      ? null
+      : { path: MANIFEST_FILE, message: unallowedThirdPartyText(laid) };
   }
 
   laidThirdParty(): number {
