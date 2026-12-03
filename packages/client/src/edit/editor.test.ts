@@ -12225,22 +12225,24 @@ describe.each([
   }, 120_000);
 });
 
+const GANTRY_SIDING = "my-gantry-siding.ldr";
+
+function gantrySidingFile(): Uint8Array {
+  return userRoadFile(GANTRY_SIDING, [
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+    "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+  ]);
+}
+
 it("extends the open ends of a user's file of 9V straights by the parts' real solids: a straight runs on past a plate resting beside the rails over the next sleeper, by click and by drag, and stays blocked by a brick standing on the rail line", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
   });
-  const file = await importUserFile(
-    editor,
-    "my-gantry-siding.ldr",
-    userRoadFile("my-gantry-siding.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
-      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
-    ]),
-  );
+  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
   await placer(editor, backend)(file, 0, 0);
   const ends = editor.dump().trackEnds;
   const east = ends.find((end) => end.heading === EAST_HEADING);
@@ -12289,16 +12291,7 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     },
   );
-  const file = await importUserFile(
-    editor,
-    "my-gantry-siding.ldr",
-    userRoadFile("my-gantry-siding.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
-      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
-    ]),
-  );
+  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
   const drawTrack = trackDrawer(editor, backend);
   const westRunZ = 64 * STUD;
   drawTrack([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
@@ -12338,6 +12331,200 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   });
   expect(clicked).toBe(0);
 }, 120_000);
+
+const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check ${GANTRY_SIDING} against the track laid there…`;
+const STRAIGHT_DID_NOT_LOAD =
+  /^my-gantry-siding\.ldr can't be checked against the track laid there: 74746 .+'s shape didn't load\.$/u;
+const SHAPE_ARRIVES_MS = 10_000;
+const SIDING_OWN_JOINT = 1;
+const SIDING_RUN_JOINT = 1;
+
+async function straightMeshPath(): Promise<string> {
+  const path = (await partMeshPaths("standard")).get(TRACK_SYSTEM);
+  if (path === undefined) throw new Error(`${TRACK_SYSTEM} has no standard mesh`);
+  return path;
+}
+
+async function gantrySidingBesideRun(fetcher: IAssetFetcher, imported: () => void) {
+  const started = await startEditor([], fetcher, [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const { editor, backend } = started;
+  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
+  imported();
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  return { ...started, file, runJoins: editor.snapshot().track?.joins ?? 0 };
+}
+
+async function gantrySidingBesideWithheldRun() {
+  const straight = await straightMeshPath();
+  const gate = new PathGate(new BundleDirectoryFetcher(), new Set());
+  const started = await gantrySidingBesideRun(gate, () => {
+    gate.close((path) => path === straight);
+  });
+  return { ...started, gate };
+}
+
+async function framesUntil(frame: () => Promise<void>, done: () => boolean): Promise<void> {
+  for (let frames = 0; !done(); frames++) {
+    if (frames >= SETTLE_FRAMES) throw new Error(`still waiting after ${SETTLE_FRAMES} frames`);
+    await frame();
+  }
+}
+
+function heldAtJoin(editor: IEditor): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.pose.x === 0 && placement.pose.z === 0 && placement.joints === 1;
+}
+
+it("places a user's file held onto laid track whose straight's shape is still loading from the click made meanwhile, once, when the shape arrives, and says until then that it waits for that shape", async () => {
+  const { editor, backend, frame, file, runJoins, gate } = await gantrySidingBesideWithheldRun();
+  await chosen(editor, file);
+  backend.aim(STUD, STUD);
+  editor.pointerMove(0, 0);
+  await framesUntil(frame, () => heldAtJoin(editor));
+  const meanwhile = { accepted: editor.snapshot().hover?.placement?.accepted };
+  const waiting = editor.snapshot().hover?.refusal;
+  editor.click(0, 0, 0);
+  const clicked = { poses: posesOf(editor), queued: editor.snapshot().queuedPlacement !== null };
+  gate.open();
+  await vi.waitFor(() => expect(posesOf(editor)).not.toEqual([]), { timeout: SHAPE_ARRIVES_MS });
+  const { refusedClicks, queuedPlacement, track } = editor.snapshot();
+
+  expect({ ...meanwhile, waiting }).toEqual({ accepted: false, waiting: WAITING_FOR_STRAIGHT });
+  expect(clicked).toEqual({ poses: [], queued: true });
+  expect({ poses: posesOf(editor), refusedClicks, queuedPlacement, joins: track?.joins }).toEqual({
+    poses: [`${file} 0,0 y0`],
+    refusedClicks: 0,
+    queuedPlacement: null,
+    joins: runJoins + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+  });
+}, 120_000);
+
+it("refuses a user's file held onto laid track whose straight's shape didn't load, saying so, and a click places nothing", async () => {
+  const straight = await straightMeshPath();
+  let lost = false;
+  const { editor, backend, frame, file } = await gantrySidingBesideRun(
+    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => lost && path === straight),
+    () => {
+      lost = true;
+    },
+  );
+  await chosen(editor, file);
+  backend.aim(STUD, STUD);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  const { refusedClicks, lastRefusal } = editor.snapshot();
+
+  expect({ accepted: hover?.placement?.accepted, refusal: hover?.refusal }).toEqual({
+    accepted: false,
+    refusal: expect.stringMatching(STRAIGHT_DID_NOT_LOAD),
+  });
+  expect({ poses: posesOf(editor), refusedClicks, reason: lastRefusal?.reason }).toEqual({
+    poses: [],
+    refusedClicks: 1,
+    reason: expect.stringMatching(STRAIGHT_DID_NOT_LOAD),
+  });
+}, 120_000);
+
+it("constructs no typed array once warm while a user's file is held joined to laid track and judged against it by the parts' solids", async () => {
+  const { editor, backend, frame, file } = await gantrySidingBesideRun(
+    new BundleDirectoryFetcher(),
+    () => undefined,
+  );
+  await chosen(editor, file);
+  await vi.waitFor(() => {
+    const { detailedPartMeshes } = editor.snapshot().meshes;
+    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+  });
+  const nearJoin: ReadonlyArray<readonly [number, number]> = [
+    [STUD, STUD],
+    [2 * STUD, 0],
+    [0, STUD],
+    [STUD, -STUD],
+    [-STUD, STUD],
+  ];
+  let joined = 0;
+  const sweep = async () => {
+    for (const [x, z] of nearJoin) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      if (heldAtJoin(editor)) joined++;
+    }
+  };
+  await sweep();
+  joined = 0;
+  const constructed = await typedArraysConstructedDuring(sweep);
+
+  expect({ constructed, joined }).toEqual({ constructed: 0, joined: nearJoin.length });
+}, 120_000);
+
+function sidingAtJoin(file: string): string {
+  return `${file} 0 0 0 0`;
+}
+
+describe("a paste or a move of a user's file onto laid track whose straight's shape is still loading", () => {
+  const FAR_Z = 40 * STUD;
+
+  const outcome = async (action: "paste" | "move") => {
+    const { editor, backend, file, gate } = await gantrySidingBesideWithheldRun();
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = groupOutcome(editor);
+    selectAt(editor, backend, 0, FAR_Z);
+    if (action === "paste") {
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(STUD, STUD);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    } else {
+      dragGroup(editor, backend, [0, FAR_Z], [STUD, STUD]);
+    }
+    const state = () => {
+      const { poses, joins, refusal, undoDepth } = groupOutcome(editor);
+      return { poses, joins, refusal, undoDepth, refusedClicks: editor.snapshot().refusedClicks };
+    };
+    const meanwhile = state();
+    gate.open();
+    await vi.waitFor(() => expect(state().undoDepth).toBe(before.undoDepth + 1), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+    return { file, before, meanwhile, landed: state() };
+  };
+
+  it("lands once, joined, from the click or drop made meanwhile, once the shape arrives, and says until then that it waits for that shape", async () => {
+    const [paste, move] = [await outcome("paste"), await outcome("move")];
+
+    for (const { before, meanwhile } of [paste, move]) {
+      expect(meanwhile).toEqual({
+        poses: before.poses,
+        joins: before.joins,
+        refusal: WAITING_FOR_STRAIGHT,
+        undoDepth: before.undoDepth,
+        refusedClicks: 0,
+      });
+    }
+    expect(paste.landed).toEqual({
+      poses: [...paste.before.poses, sidingAtJoin(paste.file)].toSorted(),
+      joins: (paste.before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: paste.before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+    expect(move.landed).toEqual({
+      poses: [sidingAtJoin(move.file)],
+      joins: (move.before.joins ?? 0) + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: move.before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 240_000);
+});
 
 const MY_CRANE_YARD = new URL(
   "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
@@ -12506,6 +12693,109 @@ it("makes each of a user's crane yard's own track pieces a whole member of the o
     partnered: 2 * (pieces - 1),
   });
   expect(pieces).toBeGreaterThan(1);
+}, 120_000);
+
+it("withdraws and reinserts a user's crane yard's own track pieces on every drag of it without constructing a member, an end, a frame or a typed array once warm, each reinsert answering as the placed yard did", async () => {
+  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      captured.network = bound.get(TRACK_NETWORK);
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const index = captured.network;
+  if (!index) throw new Error("the editor has no track network");
+  editor.chooseItem(null);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  const answers = () =>
+    [
+      index.openEnds().map(({ owner, piece, end }) => `${owner}:${piece}:${end}`),
+      index.joins(),
+      index.memberCount,
+    ].join(" ");
+  const placedAnswers = answers();
+  let handed: object[] = [];
+  let reinsertedAnswers: string[] = [];
+  let inNetwork = 0;
+  const insert = index.insert.bind(index);
+  const removeOwner = index.removeOwner.bind(index);
+  index.insert = (member) => {
+    handed.push(member, member.ownerFrame, member.placement, member.ends);
+    for (const end of member.ends) handed.push(end, end.pose, end.pose.position);
+    inNetwork++;
+    try {
+      insert(member);
+    } finally {
+      inNetwork--;
+    }
+  };
+  index.removeOwner = (owner) => {
+    reinsertedAnswers.push(answers());
+    inNetwork++;
+    try {
+      return removeOwner(owner);
+    } finally {
+      inNetwork--;
+    }
+  };
+  const dragAndDropBack = async () => {
+    backend.aim(placed.x, placed.z);
+    editor.pointerMove(0, 0);
+    const kind = editor.selectDragStart(0, 0, false);
+    backend.aim(placed.x + 4 * STUD, placed.z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+    return kind;
+  };
+  await dragAndDropBack();
+  const cycles = [];
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const seen = new Set(handed);
+    handed = [];
+    reinsertedAnswers = [];
+    let kind = null;
+    const typedArrays = await typedArraysConstructedDuring(
+      async () => {
+        kind = await dragAndDropBack();
+      },
+      () => inNetwork > 0,
+    );
+    cycles.push({
+      kind,
+      withdrawn: reinsertedAnswers.length > 0,
+      reinserted: handed.length > 0,
+      typedArrays,
+      objects: handed.filter((object) => !seen.has(object)).length,
+      unlikePlaced: reinsertedAnswers.filter((answer) => answer !== placedAnswers).length,
+    });
+  }
+
+  expect(cycles).toEqual(
+    Array.from({ length: 3 }, () => ({
+      kind: "move",
+      withdrawn: true,
+      reinserted: true,
+      typedArrays: 0,
+      objects: 0,
+      unlikePlaced: 0,
+    })),
+  );
+  expect(placedAnswers).toMatch(/ 1 2$/);
 }, 120_000);
 
 it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {

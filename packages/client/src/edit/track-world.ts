@@ -52,7 +52,13 @@ import {
   RAIL_YARD,
   TRACK_NETWORK,
 } from "../tokens.ts";
-import { NO_SKIP, PartClash, PosedPlaceable, clashOut } from "../trains/part-clash.ts";
+import {
+  NO_SKIP,
+  PartClash,
+  PosedPlaceable,
+  clashOut,
+  type ClashOut,
+} from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type SuggestedCrossing } from "./crossing-ramps.ts";
@@ -174,13 +180,14 @@ export interface ITrackWorld extends PlanTrackSource {
     pieces: ReadonlyArray<GroupPieceTrack>,
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
-  heldMeets(
+  heldClash(
     placeable: Placeable,
     pose: LatticePose,
     part: KitPart,
     placement: Pose16,
     yPlates: number,
-  ): boolean;
+    out: ClashOut,
+  ): void;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
@@ -848,23 +855,18 @@ export class TrackWorld implements ITrackWorld {
   private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {
     const model = this.placed.models()[owner];
     if (!model) return true;
-    const { x, z, yPlates: plates, rot } = model.handle;
-    return this.heldMeets(
-      model.placeable,
-      { x, z, yPlates: plates, rot },
-      part,
-      placement,
-      yPlates,
-    );
+    this.heldClash(model.placeable, model.handle, part, placement, yPlates, this.clashed);
+    return this.clashed.kind !== "clear";
   };
 
-  heldMeets(
+  heldClash(
     placeable: Placeable,
     pose: LatticePose,
     part: KitPart,
     placement: Pose16,
     yPlates: number,
-  ): boolean {
+    out: ClashOut,
+  ): void {
     const solids = this.catalog.partSolids();
     const piece = this.posedPiece;
     writePieceSolidMatrix(piece.matrices, part, placement, yPlates);
@@ -873,12 +875,11 @@ export class TrackWorld implements ITrackWorld {
     piece.bounds.set(piece.boxes);
     this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
     this.clash ??= new PartClash(solids);
-    this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), this.clashed);
-    if (this.clashed.kind === "waiting") {
+    this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), out);
+    if (out.kind === "waiting") {
       this.awaitingSolids = true;
       this.catalog.requestMeshes([part.partIndex]);
     }
-    return this.clashed.kind !== "clear";
   }
 
   solidsAwaited(): boolean {
