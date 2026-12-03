@@ -3376,6 +3376,7 @@ export class Editor implements IEditor, IEditedWorld {
       activeItem: placeable?.id ?? null,
       pendingItem: null,
       heldVehicleIssue: placeable ? this.catalog.vehicleIssue(placeable) : null,
+      hover: this.hoverView(),
       snap,
       ghostRot: this.placeRot,
       connectorGaps: placeable

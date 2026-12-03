@@ -24,7 +24,7 @@ describe("canvas key", () => {
     expect(canvasKey(BARE, "build")).toEqual([]);
   });
 
-  it("names the laid end a held model's own track joins, in words for a model, only while it joins", () => {
+  it("names the laid end a held model's own track joins, in words for a model, only while a model is held and joins", () => {
     const withEnds = {
       ...BARE,
       mode: "place" as const,
@@ -36,10 +36,12 @@ describe("canvas key", () => {
       joining: cues(holding(1)),
       joiningLabels: labels(holding(1)),
       notJoining: cues(holding(0)),
+      nothingHeld: cues({ ...holding(1), mode: "select" }),
     }).toEqual({
       joining: ["Track ends: end-open", "Track ends: end-target"],
       joiningLabels: ["Open end", "The end your model joins"],
       notJoining: ["Track ends: end-open"],
+      nothingHeld: ["Track ends: end-open"],
     });
   });
 

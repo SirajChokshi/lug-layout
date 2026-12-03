@@ -64,7 +64,8 @@ function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
   const { track } = source;
   if (!track || track.openEnds === 0) return null;
   const laying = source.mode === "track" || track.held !== null;
-  const modelJoins = !laying && (source.hover?.placement?.trackJoins ?? 0) > 0;
+  const modelJoins =
+    !laying && source.mode === "place" && (source.hover?.placement?.trackJoins ?? 0) > 0;
   return {
     title: "Track ends",
     entries: entries(
