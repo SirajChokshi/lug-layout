@@ -115,15 +115,27 @@ function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
   };
 }
 
+function escapedForPattern(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function onSheetNames(message: string, sheetNameOf: ReadonlyMap<string, string>): string {
+  if (sheetNameOf.size === 0) return message;
+  const labels = [...sheetNameOf.keys()].toSorted((a, b) => b.length - a.length);
+  const pattern = new RegExp(labels.map(escapedForPattern).join("|"), "gu");
+  return message.replaceAll(pattern, (label) => sheetNameOf.get(label) ?? label);
+}
+
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
   numberOf: ReadonlyMap<string, number>,
+  sheetNameOf: ReadonlyMap<string, string>,
 ): ReadonlyArray<SheetProblem> {
   return issues
     .filter((issue) => issue.rule !== "unchecked")
     .map((issue) => ({
       severity: issue.severity,
-      message: issue.message,
+      message: onSheetNames(issue.message, sheetNameOf),
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
@@ -273,11 +285,13 @@ export class PlanSheetService implements IPlanSheetService {
       }),
     );
     const numberOf = new Map<string, number>();
+    const sheetNameOf = new Map<string, string>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
+      sheetNameOf.set(rows.labelOf(row), `${number} · ${rows.nameOf(row)}`);
       placements.push({
         number,
         name: rows.nameOf(row),
@@ -310,7 +324,7 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf)),
+      verdict: this.verdictOf(planId, unchecked, sheetProblems(issues, numberOf, sheetNameOf)),
       disclaimer: this.disclaimer,
     };
   }
