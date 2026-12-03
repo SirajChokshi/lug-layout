@@ -11,11 +11,13 @@ import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import type { EngineModuleSource } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, IMPORT_WORKER_POOL } from "../tokens.ts";
 import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
 const TOO_MANY_REQUESTS = 429;
+const COMPILER_URL = "https://app.test/assets/brick-compile-0123abcd.wasm";
 
 type Sent = RpcEnvelope<ImportWorkerRequest | UseCompilerRequest | BakeHelperHandoff>;
 
@@ -68,7 +70,7 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes(withCompiler = true) {
+function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
   const started: FakeWorker[] = [];
   const container = new Container();
   container.load(
@@ -76,7 +78,7 @@ function poolOfFakes(withCompiler = true) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
-      ...(withCompiler ? { engine: { layout: null, compiler: { bytes: EMPTY_MODULE } } } : {}),
+      engine: { layout: null, compiler },
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -124,6 +126,7 @@ async function settled(): Promise<void> {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it("runs one import at a time and replaces bake helpers only between imports, after a failed helper and after idling", async () => {
@@ -271,6 +274,24 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
   ]);
 });
 
+it("never starts an import cancelled while the app's compiler is still downloading", async () => {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  const { pool, started } = poolOfFakes({ url: COMPILER_URL });
+  const cancelled = pool.run(run, []);
+  await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
+
+  pool.cancelImports();
+  download.resolve(new Response(EMPTY_MODULE));
+
+  await expect(cancelled).rejects.toThrow("the import was cancelled");
+  expect(started.flatMap((worker) => worker.imports())).toEqual([]);
+});
+
 function placement(name: string): PlacedImport {
   return { partIds: [name] } as unknown as PlacedImport;
 }
@@ -331,7 +352,7 @@ it("hands the primary and every bake helper the same compiled compiler before th
 });
 
 it("refuses an import, with a message a builder can read, when the app was composed without a compiler, and starts no worker", async () => {
-  const { pool, started } = poolOfFakes(false);
+  const { pool, started } = poolOfFakes(null);
 
   await expect(pool.run(run, [])).rejects.toThrow(
     "Can't import models: this build of the app has no model compiler.",
