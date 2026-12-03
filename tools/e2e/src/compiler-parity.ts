@@ -15,9 +15,10 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { isDeepStrictEqual } from "node:util";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
 
@@ -60,6 +61,8 @@ const { values } = parseArgs({
     palette: { type: "string", default: "../asset-pipeline/palette.json" },
     "third-party": { type: "string", default: "../asset-pipeline/third-party-track.json" },
     "third-party-root": { type: "string", default: "../../.cache/third-party" },
+    errata: { type: "string", default: "../asset-pipeline/omr-errata.json" },
+    "corrected-models": { type: "string", default: "../../.cache/compiler-parity-models" },
     lods: { type: "string", default: ALL_LODS.join(",") },
   },
 });
@@ -276,10 +279,44 @@ interface PaletteModel {
 const palette = JSON.parse(await readFile(values.palette, "utf8")) as {
   readonly models: ReadonlyArray<PaletteModel>;
 };
-const modelRoots: Record<PaletteModel["origin"], string> = {
-  omr: values.omr,
-  generated: values.fixtures,
-};
+const CorrectedModels = v.array(v.object({ name: v.string(), file: v.string() }));
+
+async function correctedModels(): Promise<Map<string, string>> {
+  const out = resolve(values["corrected-models"]);
+  const native = spawnSync(
+    "cargo",
+    [
+      "run",
+      "--release",
+      "--quiet",
+      "-p",
+      "brick-compile-cli",
+      "--bin",
+      "omr-errata",
+      "--",
+      "--palette",
+      resolve(values.palette),
+      "--omr-errata",
+      resolve(values.errata),
+      "--omr",
+      resolve(values.omr),
+      "--fixtures",
+      resolve(values.fixtures),
+      "--out",
+      out,
+    ],
+    { stdio: "inherit" },
+  );
+  if (native.status !== 0) throw new Error(`omr-errata exited with ${native.status}`);
+  const listingPath = join(out, "models.json");
+  const listing = decodedOrThrow(
+    decode(CorrectedModels, JSON.parse(await readFile(listingPath, "utf8"))),
+    listingPath,
+  );
+  return new Map(listing.map(({ name, file }) => [name, join(out, file)]));
+}
+
+const corrected = await correctedModels();
 const standard = join(values.bundle, "standard");
 const standardManifest = JSON.parse(
   await readFile(join(standard, "manifest.json"), "utf8"),
@@ -302,7 +339,9 @@ for (const model of standardManifest.models) {
   const bundled = JSON.parse(await readFile(join(standard, model.file), "utf8")) as ModelFile;
   const source = palette.models.find((entry) => entry.name === model.name);
   if (!source) throw new Error(`bundle model ${model.name} is not in the palette`);
-  const text = await readFile(join(modelRoots[source.origin], source.file), "utf8");
+  const correctedPath = corrected.get(model.name);
+  if (!correctedPath) throw new Error(`omr-errata wrote no model ${model.name}`);
+  const text = await readFile(correctedPath, "utf8");
   const omrAuthoringIdentification = source.origin === "omr";
   const read = baker.readModel(text, { omrAuthoringIdentification });
   const officialOf = new Map(read.inlineParts.map((part) => [part.inline, part.official]));
