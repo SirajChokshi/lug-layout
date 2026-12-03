@@ -4,7 +4,7 @@ const NO_INDICES = new Uint32Array(0);
 
 function indices(list: ReadonlyArray<number>): Uint32Array {
   if (list.length === 0) return NO_INDICES;
-  const sorted = Uint32Array.from(list).sort();
+  const sorted = Uint32Array.from(list.toSorted((a, b) => a - b));
   let kept = 1;
   for (let i = 1; i < sorted.length; i++) {
     const value = sorted[i] ?? 0;

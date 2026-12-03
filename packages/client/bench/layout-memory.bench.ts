@@ -275,6 +275,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -325,6 +326,8 @@ class WindowlessBackend implements ISceneBackend {
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
+
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }

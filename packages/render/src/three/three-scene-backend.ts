@@ -37,7 +37,6 @@ import {
   type TextureNode,
 } from "three/webgpu";
 import { texture, uniform } from "three/tsl";
-import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
@@ -144,11 +143,12 @@ import {
 } from "./plastic-materials.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
-import { ShadowRange } from "./shadow-range.ts";
+import { ShadowFit } from "./shadow-fit.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_PITCH_LDU } from "./stud-detail.ts";
 import { isInstanced, StudMesh, studGeometry } from "./stud-mesh.ts";
 import { skyEnvironment } from "./sky-environment.ts";
+import { isSoftwareRasterizer } from "./software-adapter.ts";
 
 const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
@@ -158,23 +158,22 @@ const CAMERA_FAR_LDU = 400_000;
 const SKY_COLOR = 0xd9e6f2;
 const GROUND_BOUNCE_COLOR = 0x4a4a40;
 const HEMISPHERE_INTENSITY = 1.4;
-const SUN_INTENSITY = 2.4;
-const PLASTIC_SUN_INTENSITY = 1.6;
+const SUN_INTENSITY = 2.8;
+const PLASTIC_SUN_INTENSITY = 1.9;
 const ENVIRONMENT_INTENSITY = 0.33;
 const FILL_SKY_COLOR = 0xffffff;
 const FILL_GROUND_COLOR = 0x8a8478;
 const FILL_INTENSITY = 0.7;
-const SUN_DIRECTION = new Vector3(0.45, 1, 0.3);
-const SHADOW_LAYER = 1;
+const SUN_DIRECTION = new Vector3(-0.8, 1, 0.4);
 const BOUNDS_FLOATS = 6;
 const TRANSLATION_X = 12;
-const TRANSLATION_Z = 14;
 const SHADOW_MAP_SIZE = 2048;
-const SHADOW_CASCADES = 3;
-const SHADOW_LIGHT_MARGIN_LDU = 4000;
-const SHADOW_BIAS = -0.0005;
-const SHADOW_NORMAL_BIAS = 1.5;
-const SHADOW_MIN_FAR_LDU = 2000;
+const SHADOW_BIAS_LDU = 1;
+const SHADOW_NORMAL_BIAS_TEXELS = 1.5;
+const SHADOW_VIEW_REACH = 2;
+const SHADOW_DEPTH_MARGIN_LDU = 100;
+const SHADOW_LEAST_TOP_LDU = 480;
+const SHADOW_UP = new Vector3(0, 1, 0);
 const NEAR_MIN_STUD_PITCH_PX = 12;
 const MID_MIN_STUD_PITCH_PX = 1.25;
 const TIER_NEAR = 0;
@@ -392,40 +391,56 @@ function pageBox(page: InstancePage, partBounds: Float32Array, out: Float64Array
   return out;
 }
 
-interface PlanExtentLdu {
+interface ExtentLdu {
   minX: number;
   maxX: number;
+  minY: number;
+  maxY: number;
   minZ: number;
   maxZ: number;
 }
 
-function widenExtent(extent: PlanExtentLdu, x: number, z: number): void {
+function widenExtent(extent: ExtentLdu, x: number, y: number, z: number): void {
   extent.minX = Math.min(extent.minX, x);
   extent.maxX = Math.max(extent.maxX, x);
+  extent.minY = Math.min(extent.minY, y);
+  extent.maxY = Math.max(extent.maxY, y);
   extent.minZ = Math.min(extent.minZ, z);
   extent.maxZ = Math.max(extent.maxZ, z);
 }
 
-function pageExtent(page: InstancePage): PlanExtentLdu {
-  const extent: PlanExtentLdu = {
+const scratchPageBox = new Float64Array(BOUNDS_FLOATS);
+
+function pageExtent(page: InstancePage, partBounds: Float32Array): ExtentLdu {
+  const extent: ExtentLdu = {
     minX: Number.POSITIVE_INFINITY,
     maxX: Number.NEGATIVE_INFINITY,
+    minY: Number.POSITIVE_INFINITY,
+    maxY: Number.NEGATIVE_INFINITY,
     minZ: Number.POSITIVE_INFINITY,
     maxZ: Number.NEGATIVE_INFINITY,
   };
-  for (let i = 0; i < page.partCount; i++) {
-    const s = i * MATRIX4_FLOATS;
-    widenExtent(
-      extent,
-      page.originX + (page.matrices[s + TRANSLATION_X] ?? 0),
-      page.originZ + (page.matrices[s + TRANSLATION_Z] ?? 0),
-    );
+  if (page.partCount > 0) {
+    const box = pageBox(page, partBounds, scratchPageBox);
+    widenExtent(extent, page.originX + (box[0] ?? 0), box[1] ?? 0, page.originZ + (box[2] ?? 0));
+    widenExtent(extent, page.originX + (box[3] ?? 0), box[4] ?? 0, page.originZ + (box[5] ?? 0));
   }
   const studs = page.studTranslations;
   for (let t = 0; t < studs.length; t += TRANSLATION_FLOATS) {
-    widenExtent(extent, page.originX + (studs[t] ?? 0), page.originZ + (studs[t + 2] ?? 0));
+    widenExtent(
+      extent,
+      page.originX + (studs[t] ?? 0),
+      studs[t + 1] ?? 0,
+      page.originZ + (studs[t + 2] ?? 0),
+    );
   }
   return extent;
+}
+
+function shadeBy(mesh: Mesh, material: Material): void {
+  const opaque = !material.transparent;
+  mesh.receiveShadow = opaque;
+  mesh.castShadow = opaque && !(mesh instanceof StudMesh);
 }
 
 function disposeInstancedChildren(layer: Group): void {
@@ -507,10 +522,7 @@ class SwapColumns {
   readonly shellAtFar: Uint8Array;
   readonly boundingSpheres: Float64Array;
 
-  constructor(
-    meshes: MeshPage,
-    private readonly shadows: boolean,
-  ) {
+  constructor(meshes: MeshPage) {
     const rows = meshes.kind.length;
     this.nearGeometry = Array.from({ length: rows }, (): BufferGeometry | null => null);
     this.nearMaterial = Array.from({ length: rows }, (): Material | null => null);
@@ -567,7 +579,7 @@ class SwapColumns {
     mesh.geometry = geometry;
     mesh.material = material;
     if (countsDiffer) mesh.count = count;
-    mesh.receiveShadow = this.shadows && !material.transparent;
+    shadeBy(mesh, material);
     if (!sphere) return;
     const o = row * MESH_SPHERE_DOUBLES + (near ? 0 : SPHERE_DOUBLES);
     const spheres = this.boundingSpheres;
@@ -590,11 +602,12 @@ class ChunkRecord {
     readonly meshCount: number,
     private readonly edgeSlot: number,
     private readonly swaps: SwapColumns | undefined,
-    readonly shadowCasters: Group | undefined,
     readonly needs: ChunkNeeds,
     readonly tiered: boolean,
     readonly minX: number,
     readonly maxX: number,
+    readonly minY: number,
+    readonly maxY: number,
     readonly minZ: number,
     readonly maxZ: number,
     readonly rowSpheres: RowSpheres,
@@ -622,7 +635,6 @@ class ChunkRecord {
       const mesh = children[row];
       if (mesh && isInstanced(mesh)) mesh.dispose();
     }
-    if (this.shadowCasters) disposeInstancedChildren(this.shadowCasters);
   }
 }
 
@@ -745,8 +757,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   };
   private pipeline: LookPipeline | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
-  private shadowNode: CSMShadowNode | undefined;
-  private readonly shadowRange = new ShadowRange();
+  private readonly shadowFit = new ShadowFit();
+  private shadowStale = true;
+  private readonly sunAxisX = new Vector3();
+  private readonly sunAxisY = new Vector3();
+  private readonly sunAxisZ = new Vector3();
+  private readonly sunCorner = new Vector3();
   private readonly orthographic = new OrthographicCamera(
     -1,
     1,
@@ -884,7 +900,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     );
     this.ghostMaterials.tint = ghostTint;
     this.scene.background = new Color(SKY_COLOR);
-    this.light(renderer, config.look);
+    const adapter = this.describeAdapter(renderer);
+    this.light(renderer, config.look, isSoftwareRasterizer(adapter));
     if (config.look.gtao || config.look.outlines || config.look.bevel || config.look.oit) {
       this.pipeline = new LookPipeline(
         renderer,
@@ -908,17 +925,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       requestedApi: config.api,
       backgroundSrgb: SKY_COLOR,
       activeApi: this.isWebGpu(renderer) ? "webgpu" : "webgl2",
-      adapter: this.describeAdapter(renderer),
+      adapter,
       look: config.look,
+      shadows: this.sun.castShadow,
       ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
   }
 
-  private light(renderer: WebGPURenderer, look: LookSettings): void {
+  private light(renderer: WebGPURenderer, look: LookSettings, software: boolean): void {
     const sun = this.sun;
     sun.intensity = look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY;
     sun.position.copy(SUN_DIRECTION);
-    this.scene.add(sun);
+    this.scene.add(sun, sun.target);
     if (look.plastic) {
       this.scene.environment = skyEnvironment(renderer);
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
@@ -926,22 +944,101 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     } else {
       this.scene.add(new HemisphereLight(SKY_COLOR, GROUND_BOUNCE_COLOR, HEMISPHERE_INTENSITY));
     }
-    if (!look.shadows) return;
     renderer.shadowMap.enabled = true;
-    sun.castShadow = true;
     sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-    sun.shadow.bias = SHADOW_BIAS;
-    sun.shadow.normalBias = SHADOW_NORMAL_BIAS;
-    sun.shadow.camera.layers.set(SHADOW_LAYER);
-    sun.shadow.camera.near = 1;
-    const shadowNode = new CSMShadowNode(sun, {
-      cascades: SHADOW_CASCADES,
-      maxFar: SHADOW_MIN_FAR_LDU,
-      mode: "practical",
-      lightMargin: SHADOW_LIGHT_MARGIN_LDU,
-    });
-    sun.shadow.shadowNode = shadowNode;
-    this.shadowNode = shadowNode;
+    sun.shadow.autoUpdate = false;
+    sun.castShadow = look.shadows && !software;
+  }
+
+  setShadows(on: boolean): void {
+    if (this.sun.castShadow === on) return;
+    this.sun.castShadow = on;
+    this.shadowFit.clear();
+    this.shadowStale = true;
+    this.changed = true;
+  }
+
+  private staleShadows(): void {
+    this.shadowStale = true;
+  }
+
+  private refreshShadows(): void {
+    this.fitShadows();
+    if (!this.shadowStale || !this.sun.castShadow) return;
+    this.sun.shadow.needsUpdate = true;
+    this.shadowStale = false;
+  }
+
+  private fitShadows(): void {
+    if (!this.sun.castShadow || this.chunkList.length === 0) return;
+    const bounds = this.sceneBounds;
+    bounds.refresh(this.chunkList);
+    const reach =
+      SHADOW_VIEW_REACH *
+      Math.hypot(this.eyeX - this.atX, this.eyeY - this.atY, this.eyeZ - this.atZ);
+    const fit = this.shadowFit;
+    if (fit.fit(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ, this.atX, this.atZ, reach)) {
+      this.aimSun();
+    }
+  }
+
+  private aimSun(): void {
+    const fit = this.shadowFit;
+    if (!fit.hasFit) return;
+    const bounds = this.sceneBounds;
+    const minY = Math.min(bounds.minY, 0);
+    const maxY = Math.max(bounds.maxY, SHADOW_LEAST_TOP_LDU);
+    const centreX = (fit.minX + fit.maxX) / 2 - this.renderOriginX;
+    const centreY = (minY + maxY) / 2;
+    const centreZ = (fit.minZ + fit.maxZ) / 2 - this.renderOriginZ;
+    const reach =
+      Math.hypot(fit.maxX - fit.minX, maxY - minY, fit.maxZ - fit.minZ) / 2 +
+      SHADOW_DEPTH_MARGIN_LDU;
+    const sun = this.sun;
+    const towardSun = this.sunAxisZ.copy(SUN_DIRECTION).normalize();
+    sun.target.position.set(centreX, centreY, centreZ);
+    sun.position.copy(towardSun).multiplyScalar(reach).add(sun.target.position);
+    sun.updateMatrixWorld();
+    sun.target.updateMatrixWorld();
+    const across = this.sunAxisX.crossVectors(SHADOW_UP, towardSun).normalize();
+    const up = this.sunAxisY.crossVectors(towardSun, across);
+    let left = Number.POSITIVE_INFINITY;
+    let right = Number.NEGATIVE_INFINITY;
+    let bottom = Number.POSITIVE_INFINITY;
+    let top = Number.NEGATIVE_INFINITY;
+    let near = Number.POSITIVE_INFINITY;
+    let far = Number.NEGATIVE_INFINITY;
+    for (let corner = 0; corner < 8; corner++) {
+      const offset = this.sunCorner
+        .set(
+          (corner & 1 ? fit.maxX : fit.minX) - this.renderOriginX,
+          corner & 2 ? maxY : minY,
+          (corner & 4 ? fit.maxZ : fit.minZ) - this.renderOriginZ,
+        )
+        .sub(sun.position);
+      const x = offset.dot(across);
+      const y = offset.dot(up);
+      const depth = -offset.dot(towardSun);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+      near = Math.min(near, depth);
+      far = Math.max(far, depth);
+    }
+    const shadow = sun.shadow;
+    const camera = shadow.camera;
+    camera.left = left;
+    camera.right = right;
+    camera.bottom = bottom;
+    camera.top = top;
+    camera.near = Math.max(1, near - SHADOW_DEPTH_MARGIN_LDU);
+    camera.far = far + SHADOW_DEPTH_MARGIN_LDU;
+    camera.updateProjectionMatrix();
+    const texelLdu = Math.max(right - left, top - bottom) / SHADOW_MAP_SIZE;
+    shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
+    shadow.bias = -SHADOW_BIAS_LDU / (camera.far - camera.near);
+    this.staleShadows();
   }
 
   private watchForFailure(renderer: WebGPURenderer, canvas: HTMLCanvasElement): void {
@@ -1262,6 +1359,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunkList.push(record);
     this.chunkHolders.add(record.group, key);
     this.sceneBounds.extend(record);
+    this.staleShadows();
   }
 
   setVehicle(vehicle: number, model: ChunkInstances): void {
@@ -1303,9 +1401,19 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     pitch = 0,
     roll = 0,
   ): void {
-    this.changed = true;
     const record = this.vehicles.get(vehicle);
     if (!record) throw new Error(`vehicle ${vehicle} has no model`);
+    if (
+      record.x === x &&
+      record.y === y &&
+      record.z === z &&
+      record.yaw === yaw &&
+      record.pitch === pitch &&
+      record.roll === roll
+    ) {
+      return;
+    }
+    this.changed = true;
     record.x = x;
     record.y = y;
     record.z = z;
@@ -1322,6 +1430,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       record.z - this.renderOriginZ,
     );
     record.group.rotation.set(record.roll, -record.yaw, record.pitch, VEHICLE_EULER_ORDER);
+    this.staleShadows();
   }
 
   deleteVehicle(vehicle: number): void {
@@ -1349,6 +1458,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.vehicleHolders.remove(existing.group);
     existing.body.dispose();
     this.vehicles.delete(vehicle);
+    this.staleShadows();
   }
 
   deleteChunk(key: number): void {
@@ -1399,6 +1509,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.chunks.delete(key);
     this.chunkList = this.chunkList.filter((record) => record !== existing);
     this.sceneBounds.invalidate();
+    this.staleShadows();
   }
 
   setGhost(
@@ -1816,26 +1927,15 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     group.matrixAutoUpdate = false;
     group.updateMatrix();
     const meshes = meshPageOf(page, this.levelCounts().detailed, far);
-    const swaps = far ? new SwapColumns(meshes, this.look.shadows) : undefined;
-    const shadowCasters = this.look.shadows ? new Group() : undefined;
+    const swaps = far ? new SwapColumns(meshes) : undefined;
     const reuse: SphereReuse = {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(
-      group,
-      page,
-      meshes,
-      this.materials,
-      this.shellMaterials,
-      swaps,
-      shadowCasters,
-      reuse,
-    );
+    this.addInstances(group, page, meshes, this.materials, this.shellMaterials, swaps, reuse);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
-    if (shadowCasters) group.add(shadowCasters);
-    const extent = pageExtent(page);
+    const extent = pageExtent(page, this.partBounds);
     group.updateMatrixWorld(true);
     const record = new ChunkRecord(
       page,
@@ -1843,11 +1943,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       meshCount,
       edgeSlot,
       swaps,
-      shadowCasters,
       needs,
       this.tiered,
       extent.minX,
       extent.maxX,
+      extent.minY,
+      extent.maxY,
       extent.minZ,
       extent.maxZ,
       reuse.built,
@@ -1868,7 +1969,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     materials: PlasticMaterials,
   ): MeshPage {
     const meshes = meshPageOf(page, this.levelCounts().detailed, undefined);
-    this.addInstances(holder, page, meshes, materials, materials, undefined, undefined, undefined);
+    this.addInstances(holder, page, meshes, materials, materials, undefined, undefined);
     return meshes;
   }
 
@@ -1879,7 +1980,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     materials: PlasticMaterials,
     shellMaterials: PlasticMaterials,
     swaps: SwapColumns | undefined,
-    shadowCasters: Group | undefined,
     reuse: SphereReuse | undefined,
   ): void {
     let views: InstanceAttributes | undefined;
@@ -1912,9 +2012,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       const partMesh = this.partRow(meshes, row, views, materials, shellMaterials, swaps, reuse);
       shareIdentityOnParent(partMesh, holder);
       holder.add(partMesh);
-      if (shadowCasters && !this.tiered) this.addShadowCaster(shadowCasters, meshes, row, views);
     }
-    if (shadowCasters && this.tiered) this.addBoundsProxies(shadowCasters, page);
   }
 
   private partGeometry(level: LevelGeometries, meshes: MeshPage, row: number): BufferGeometry {
@@ -2033,34 +2131,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     );
   }
 
-  private addShadowCaster(
-    layer: Group,
-    meshes: MeshPage,
-    row: number,
-    views: InstanceAttributes,
-  ): void {
-    if ((this.alphaSlots[meshes.alphaSlot[row] ?? 0] ?? OPAQUE_ALPHA) !== OPAQUE_ALPHA) return;
-    const part = this.detailedLevel.parts[meshes.shape[row] ?? 0];
-    const body = meshes.kind[row] === MESH_KIND_BODY;
-    const fixed = body ? undefined : part?.fixed[meshes.geometryIndex[row] ?? 0];
-    if (!body && fixed?.alpha !== OPAQUE_ALPHA) return;
-    const mesh = this.instancedMesh(
-      this.partGeometry(this.detailedLevel, meshes, row),
-      body
-        ? this.materials.instanceColored(OPAQUE_ALPHA)
-        : this.materials.vertexColored(OPAQUE_ALPHA),
-      meshes.nearCount[row] ?? 0,
-      views.matrices,
-      undefined,
-    );
-    mesh.computeBoundingSphere();
-    mesh.layers.set(SHADOW_LAYER);
-    mesh.castShadow = true;
-    mesh.receiveShadow = false;
-    shareIdentityOnParent(mesh, layer);
-    layer.add(mesh);
-  }
-
   private studRow(
     page: InstancePage,
     meshes: MeshPage,
@@ -2090,7 +2160,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const near = studGeometry(nearSource, translations, basisAndColorIndex);
     const mesh = new StudMesh(near, material, translations, basisAndColorIndex, this.studBases);
     mesh.matrixAutoUpdate = false;
-    mesh.receiveShadow = this.look.shadows && !material.transparent;
+    shadeBy(mesh, material);
     const count = end - start;
     this.fillSphere(mesh, nearSource, MESH_KIND_STUD, start, count, reuse);
     if (!swaps) return mesh;
@@ -2105,53 +2175,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     return mesh;
   }
 
-  private addBoundsProxies(layer: Group, page: InstancePage): void {
-    let count = 0;
-    for (let i = 0; i < page.partCount; i++) {
-      if ((this.colorAlphaSlot[page.colorIndex[i] ?? 0] ?? 0) === 0) count++;
-    }
-    if (count === 0) return;
-    const matrices = new Float32Array(count * MATRIX4_FLOATS);
-    const m = page.matrices;
-    const b = this.partBounds;
-    let slot = 0;
-    for (let i = 0; i < page.partCount; i++) {
-      if ((this.colorAlphaSlot[page.colorIndex[i] ?? 0] ?? 0) !== 0) continue;
-      const s = i * MATRIX4_FLOATS;
-      const o = (page.shape[i] ?? 0) * BOUNDS_FLOATS;
-      const t = slot * MATRIX4_FLOATS;
-      for (let axis = 0; axis < 3; axis++) {
-        const size = (b[o + 3 + axis] ?? 0) - (b[o + axis] ?? 0);
-        for (let row = 0; row < 3; row++) {
-          matrices[t + axis * 4 + row] = (m[s + axis * 4 + row] ?? 0) * size;
-        }
-      }
-      for (let row = 0; row < 3; row++) {
-        let centre = m[s + TRANSLATION_X + row] ?? 0;
-        for (let axis = 0; axis < 3; axis++) {
-          const mid = ((b[o + axis] ?? 0) + (b[o + 3 + axis] ?? 0)) / 2;
-          centre += (m[s + axis * 4 + row] ?? 0) * mid;
-        }
-        matrices[t + TRANSLATION_X + row] = centre;
-      }
-      matrices[t + 15] = 1;
-      slot++;
-    }
-    const mesh = this.instancedMesh(
-      this.unitBox,
-      this.materials.instanceColored(OPAQUE_ALPHA),
-      count,
-      new InstancedBufferAttribute(matrices, MATRIX4_FLOATS),
-      undefined,
-    );
-    mesh.computeBoundingSphere();
-    mesh.layers.set(SHADOW_LAYER);
-    mesh.castShadow = true;
-    mesh.receiveShadow = false;
-    shareIdentityOnParent(mesh, layer);
-    layer.add(mesh);
-  }
-
   private instancedMesh(
     geometry: BufferGeometry,
     material: MeshStandardNodeMaterial,
@@ -2163,7 +2186,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     mesh.instanceMatrix = matrices;
     if (colors) mesh.instanceColor = colors;
     mesh.matrixAutoUpdate = false;
-    mesh.receiveShadow = this.look.shadows && !material.transparent;
+    shadeBy(mesh, material);
     return mesh;
   }
 
@@ -2243,31 +2266,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     camera.updateMatrixWorld();
   }
 
-  private fitShadowRange(): void {
-    const shadowNode = this.shadowNode;
-    if (!shadowNode || this.chunkList.length === 0) return;
-    this.sceneBounds.refresh(this.chunkList);
-    const reach = this.sceneBounds.reachFrom(this.eyeX, this.eyeY, this.eyeZ);
-    const needed = Math.max(reach, SHADOW_MIN_FAR_LDU);
-    if (this.shadowRange.fit(needed)) this.applyShadowRange(shadowNode, this.shadowRange.far);
-  }
-
-  private shadowsAtRest(): boolean {
-    return !this.shadowNode || this.chunkList.length === 0 || this.shadowRange.atRest;
-  }
-
-  private applyShadowRange(shadowNode: CSMShadowNode, far: number): void {
-    shadowNode.maxFar = far;
-    const depthRange = SHADOW_LIGHT_MARGIN_LDU + 2 * far;
-    this.sun.shadow.camera.far = depthRange;
-    const cascades = shadowNode.lights;
-    for (let i = 0; i < cascades.length; i++) {
-      const shadow = cascades[i]?.shadow;
-      if (shadow) shadow.camera.far = depthRange;
-    }
-    if (shadowNode.camera !== null) shadowNode.updateFrustums();
-  }
-
   private fitOrthographic(): void {
     const camera = this.orthographic;
     camera.top = this.orthoHalfHeight;
@@ -2324,6 +2322,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
+    this.aimSun();
     if (this.rebases.length === REBASE_LOG_LIMIT) this.rebases.shift();
     this.rebaseCount++;
     this.rebases.push({
@@ -2424,13 +2423,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.focalLengthPx = bufferHeight / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
     this.studLookups.studPitchPxAtUnitDepth.value = STUD_PITCH_LDU * this.focalLengthPx;
     this.pipeline?.resize(bufferWidth, bufferHeight, this.focalLengthPx);
-    if (this.shadowNode?.camera) this.shadowNode.updateFrustums();
     this.applyTiers();
     this.positionTrackEnds();
   }
 
   setFarModel(id: number, placement: FarModelPlacement | null): void {
     this.changed = true;
+    this.staleShadows();
     const existing = this.farModelNodes.get(id);
     if (existing) {
       this.farModelHolders.remove(existing.group);
@@ -2455,7 +2454,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       const mesh = new Mesh(fixed.geometry, material);
       mesh.matrixAutoUpdate = false;
       mesh.matrix.fromArray(this.farModelMatrix);
-      mesh.receiveShadow = this.look.shadows && !material.transparent;
+      shadeBy(mesh, material);
       group.add(mesh);
     }
     group.updateMatrixWorld(true);
@@ -2498,6 +2497,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       const tier = this.tierOf(record.studPitchPx);
       if (tier === record.tier) continue;
       this.changed = true;
+      this.staleShadows();
       if (record.needsRebuild) {
         this.rebuildKeys.push(record.key);
         continue;
@@ -2571,10 +2571,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (!renderer) throw new Error("ThreeSceneBackend.renderFrame called before init");
     this.throwIfFailed();
     this.settleIfDue();
-    this.fitShadowRange();
     this.readTierStats(out);
     this.showFarModels();
     const flat = this.camera === this.orthographic;
+    if (!flat) this.refreshShadows();
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
@@ -2592,7 +2592,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
     out.rebaseCount = this.rebaseCount;
     this.frame++;
-    this.changed = !this.shadowsAtRest();
+    this.changed = false;
   }
 
   needsFrame(): boolean {

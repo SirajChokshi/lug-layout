@@ -1,4 +1,4 @@
-import type { CameraSnapshot, EditorSnapshot, IEditorCamera } from "@brr/client";
+import type { CameraSnapshot, EditorSnapshot, IEditor, IEditorCamera } from "@brr/client";
 import { useSyncExternalStore } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -11,12 +11,13 @@ export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
 }
 
 interface ViewControlsProps {
+  readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly snapshot: EditorSnapshot;
   readonly compact: boolean;
 }
 
-export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
+export function ViewControls({ editor, camera, snapshot, compact }: ViewControlsProps) {
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
@@ -64,6 +65,17 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
       >
         <Icon name="focus" />
         Focus
+      </button>
+      <button
+        type="button"
+        data-action="toggle-shadows"
+        aria-pressed={snapshot.shadows}
+        disabled={plan}
+        title={`${snapshot.shadows ? "Hide" : "Show"} shadows (${shortcutText("toggle-shadows")})`}
+        onClick={() => editor.setShadows(!snapshot.shadows)}
+      >
+        <Icon name="shadows" />
+        <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
       <div className="view-segment" role="group" aria-label="Zoom">
         <button

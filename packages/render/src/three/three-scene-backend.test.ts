@@ -7,7 +7,6 @@ import {
 import { CHUNK_LDU } from "@brr/math";
 import {
   Box3,
-  DirectionalLight,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
@@ -18,6 +17,7 @@ import {
   Vector3,
   type BufferGeometry,
   type Camera,
+  type DirectionalLight,
   type MeshStandardNodeMaterial,
   type WebGPURenderer,
 } from "three/webgpu";
@@ -1353,7 +1353,8 @@ const SHADOWS_ONLY = {
   shadows: true,
   oit: false,
 } as const;
-const REST_FRAMES_ALLOWED = 3;
+const HARDWARE = false;
+const SOFTWARE = true;
 
 function frameStats(): FrameStats {
   return {
@@ -1371,34 +1372,26 @@ function frameStats(): FrameStats {
 
 interface ShadowedBackend {
   readonly backend: ThreeSceneBackend;
-  renderedShadowFar(): number;
+  readonly sun: DirectionalLight;
 }
 
 function shadowedBackend(
   chunkOrigins: ReadonlyArray<readonly [number, number]>,
   look: LookSettings = SHADOWS_ONLY,
+  software = HARDWARE,
 ): ShadowedBackend {
   const { backend } = tieredBackend();
-  let rendered: Object3D | undefined;
+  backend.resize(640, 480);
   const renderer = {
     shadowMap: { enabled: false },
     info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
-    render: (scene: Object3D) => {
-      rendered = scene;
-    },
+    render: () => undefined,
   } as unknown as WebGPURenderer;
   backend["renderer"] = renderer;
-  backend["light"](renderer, look);
+  backend["light"](renderer, look, software);
   setChunks(backend, chunkOrigins);
-  const renderedShadowFar = (): number => {
-    const sun = rendered?.children.find(
-      (child): child is DirectionalLight => child instanceof DirectionalLight && child.castShadow,
-    );
-    const shadowNode = (sun?.shadow as { shadowNode?: { maxFar: number } } | undefined)?.shadowNode;
-    if (!shadowNode) throw new Error("the rendered scene has no shadow-casting sun");
-    return shadowNode.maxFar;
-  };
-  return { backend, renderedShadowFar };
+  const sun: DirectionalLight = backend["sun"];
+  return { backend, sun };
 }
 
 function setChunks(
@@ -1410,109 +1403,101 @@ function setChunks(
   );
 }
 
-function viewedAlong(backend: ThreeSceneBackend, eyeHeights: ReadonlyArray<number>): void {
-  const stats = frameStats();
-  for (const eyeY of eyeHeights) {
-    backend.setView(0, eyeY, 0, 0, 0, 1);
-    backend.renderFrame(stats);
-  }
+function shadowMapRedrawn({ backend, sun }: ShadowedBackend): boolean {
+  backend.renderFrame(frameStats());
+  const redrawn = sun.shadow.needsUpdate;
+  sun.shadow.needsUpdate = false;
+  return redrawn;
 }
 
-function rested({ backend, renderedShadowFar }: ShadowedBackend): {
-  asked: number;
-  stillAsking: boolean;
-  far: number;
-} {
-  let asked = 0;
-  while (backend.needsFrame() && asked < REST_FRAMES_ALLOWED) {
-    asked++;
-    backend.renderFrame(frameStats());
-  }
-  return { asked, stillAsking: backend.needsFrame(), far: renderedShadowFar() };
-}
-
-const SPREAD_CHUNKS = [
+const TOWN_CHUNKS = [
   [0, 0],
-  [19_200, 12_800],
+  [CHUNK_LDU, 0],
+  [4 * CHUNK_LDU, 2 * CHUNK_LDU],
 ] as const;
-const RESTING_EYE_LDU = 12_000;
-const FAR_PART_X_LDU = 3_200;
+const TOWN_VIEW = [1_600, 6_000, 9_000, 1_600, 0, 640] as const;
 
-function withFarPart(originX: number, originZ: number): ChunkInstances {
-  return {
-    ...chunkOf(0),
-    originX,
-    originZ,
-    count: 2,
-    partIndex: new Uint16Array(2),
-    colorIndex: new Uint16Array(2),
-    matrices: Float32Array.from([...IDENTITY, ...translatedX(IDENTITY, FAR_PART_X_LDU)]),
-  };
-}
+it("redraws the shadow map only when what casts, a tier or the fitted area changes, and never for a view move inside its fit", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend } = shadowed;
+  backend.setView(...TOWN_VIEW);
+  const opened = shadowMapRedrawn(shadowed);
+  backend.setView(1_500, 6_000, 8_900, 1_550, 0, 600);
+  const orbited = shadowMapRedrawn(shadowed);
+  const still = shadowMapRedrawn(shadowed);
+  backend.setChunk(9, { ...chunkOf(0), originX: 2 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placed = shadowMapRedrawn(shadowed);
+  backend.setVehicle(0, chunkOf(0));
+  backend.setVehiclePose(0, 640, 0, 320, 0);
+  const vehicle = shadowMapRedrawn(shadowed);
+  backend.setVehiclePose(0, 640, 0, 320, 0);
+  const vehicleStill = shadowMapRedrawn(shadowed);
+  backend.setView(1_600, 60_000, 90_000, 1_600, 0, 640);
+  const zoomedOut = shadowMapRedrawn(shadowed);
+  backend.setShadows(false);
+  backend.setVehiclePose(0, 660, 0, 320, 0);
+  const turnedOff = shadowMapRedrawn(shadowed);
 
-function restedFresh(chunkOrigins: ReadonlyArray<readonly [number, number]>): number {
-  const fresh = shadowedBackend(chunkOrigins);
-  viewedAlong(fresh.backend, [RESTING_EYE_LDU, RESTING_EYE_LDU]);
-  return rested(fresh).far;
-}
-
-it.each([
-  {
-    path: "from close in, holding a range it outgrew",
-    eyeHeights: [2_000, 6_000, RESTING_EYE_LDU],
-    asked: 1,
-  },
-  {
-    path: "from far away, refitting on its last step",
-    eyeHeights: [90_000, 60_000, 30_000, RESTING_EYE_LDU],
-    asked: 0,
-  },
-])(
-  "asks for frames after the view stops only until the shadow range rests, and rests at one range whichever way the view came: $path",
-  ({ eyeHeights, asked }) => {
-    const shadowed = shadowedBackend(SPREAD_CHUNKS);
-    viewedAlong(shadowed.backend, eyeHeights);
-
-    expect(rested(shadowed)).toEqual({
-      asked,
-      stillAsking: false,
-      far: restedFresh(SPREAD_CHUNKS),
-    });
-  },
-);
-
-it("rests at the shadow range the live chunks need once a model leaves a chunk or a chunk is deleted, and keeps it when a chunk is rebuilt with the same parts", () => {
-  const shadowed = shadowedBackend(SPREAD_CHUNKS);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU, RESTING_EYE_LDU]);
-  const before = rested(shadowed).far;
-  setChunks(shadowed.backend, SPREAD_CHUNKS);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const rebuilt = rested(shadowed);
-  const [originX, originZ] = SPREAD_CHUNKS[1];
-  shadowed.backend.setChunk(1, withFarPart(originX, originZ));
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const grown = rested(shadowed);
-  shadowed.backend.setChunk(1, { ...chunkOf(0), originX, originZ });
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const modelLeft = rested(shadowed);
-  shadowed.backend.deleteChunk(1);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const deleted = rested(shadowed);
-
-  expect({ rebuilt, modelLeft, deleted }).toEqual({
-    rebuilt: { asked: 0, stillAsking: false, far: before },
-    modelLeft: { asked: 0, stillAsking: false, far: before },
-    deleted: { asked: 0, stillAsking: false, far: restedFresh(SPREAD_CHUNKS.slice(0, 1)) },
+  expect({ opened, orbited, still, placed, vehicle, vehicleStill, zoomedOut, turnedOff }).toEqual({
+    opened: true,
+    orbited: false,
+    still: false,
+    placed: true,
+    vehicle: true,
+    vehicleStill: false,
+    zoomedOut: true,
+    turnedOff: false,
   });
-  expect(grown.far).toBeGreaterThan(before);
+});
+
+it("fits the sun's shadow camera around every chunk in view, from the ground to the tallest part", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  shadowed.backend.setView(...TOWN_VIEW);
+  shadowed.backend.renderFrame(frameStats());
+  const { sun } = shadowed;
+  sun.shadow.updateMatrices(sun);
+  const camera = sun.shadow.camera;
+  const renderOriginX: number = shadowed.backend["renderOriginX"];
+  const renderOriginZ: number = shadowed.backend["renderOriginZ"];
+  const corner = new Vector3();
+  const outside: string[] = [];
+  for (const [originX, originZ] of TOWN_CHUNKS) {
+    for (const y of [0, 20]) {
+      for (const x of [originX, originX + 20]) {
+        corner.set(x - renderOriginX, y, originZ - renderOriginZ).project(camera);
+        if (Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z)) > 1) {
+          outside.push(`${x}, ${y}, ${originZ}`);
+        }
+      }
+    }
+  }
+
+  expect(outside).toEqual([]);
 });
 
 it.each([
-  { scene: "without shadows", look: { ...SHADOWS_ONLY, shadows: false }, chunks: SPREAD_CHUNKS },
+  { start: "shadows on a hardware renderer", look: SHADOWS_ONLY, software: HARDWARE, on: true },
+  { start: "no shadows on a software renderer", look: SHADOWS_ONLY, software: SOFTWARE, on: false },
+  {
+    start: "no shadows when the look leaves them out",
+    look: { ...SHADOWS_ONLY, shadows: false },
+    software: HARDWARE,
+    on: false,
+  },
+])("starts with $start", ({ look, software, on }) => {
+  const { sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+
+  expect(sun.castShadow).toBe(on);
+});
+
+it.each([
+  { scene: "without shadows", look: { ...SHADOWS_ONLY, shadows: false }, chunks: TOWN_CHUNKS },
+  { scene: "with shadows", look: SHADOWS_ONLY, chunks: TOWN_CHUNKS },
   { scene: "with shadows and no chunks", look: SHADOWS_ONLY, chunks: [] },
 ])("asks for no further frame once a frame is drawn $scene", ({ look, chunks }) => {
-  const shadowed = shadowedBackend(chunks, look);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
+  const { backend } = shadowedBackend(chunks, look);
+  backend.setView(...TOWN_VIEW);
+  backend.renderFrame(frameStats());
 
-  expect(shadowed.backend.needsFrame()).toBe(false);
+  expect(backend.needsFrame()).toBe(false);
 });

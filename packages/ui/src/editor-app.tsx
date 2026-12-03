@@ -320,7 +320,7 @@ export function EditorApp({
             onEditorAction={runAction}
             onShellCommand={runShellCommand}
           />
-          <ViewControls camera={camera} snapshot={snapshot} compact={compact} />
+          <ViewControls editor={editor} camera={camera} snapshot={snapshot} compact={compact} />
         </div>
       </div>
       <LibraryColumn panels={panels} hidden={mode === "play"}>

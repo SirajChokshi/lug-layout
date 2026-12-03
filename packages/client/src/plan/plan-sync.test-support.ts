@@ -212,6 +212,8 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
+
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}

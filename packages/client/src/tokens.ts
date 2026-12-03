@@ -19,6 +19,7 @@ import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
+import type { IViewPreferencesStore } from "./view/view-preferences.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
 import type { IPaletteSearch } from "./catalog/palette-search.ts";
@@ -217,6 +218,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
+  "brr.client.ViewPreferencesStore",
+);
 export const SNAP_SHAPES: ServiceIdentifier<SnapShapes> = Symbol.for("brr.client.SnapShapes");
 export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",

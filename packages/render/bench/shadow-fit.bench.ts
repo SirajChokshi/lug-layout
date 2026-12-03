@@ -1,7 +1,7 @@
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
-import { type PlanExtent, SceneBounds } from "../src/three/scene-bounds.ts";
-import { ShadowRange } from "../src/three/shadow-range.ts";
+import { type SceneExtent, SceneBounds } from "../src/three/scene-bounds.ts";
+import { ShadowFit } from "../src/three/shadow-fit.ts";
 
 const FRAME_CALLS = 1_000_000;
 const REFRESH_CALLS = 20_000;
@@ -9,32 +9,50 @@ const WARMUP_SHARE = 5;
 const CHUNKS = 10_000;
 const CHUNK_LDU = 640;
 const CHUNKS_PER_ROW = 100;
-const EYE_HEIGHT_LDU = 20_000;
-const EYE_STEP_LDU = 7;
-const EYE_PATH_STEPS = 4_000;
+const TOWN_HEIGHT_LDU = 720;
+const VIEW_REACH_LDU = 12_000;
+const VIEW_STEP_LDU = 7;
+const VIEW_PATH_STEPS = 4_000;
 
-const extents: PlanExtent[] = [];
+const extents: SceneExtent[] = [];
 for (let i = 0; i < CHUNKS; i++) {
   const x = (i % CHUNKS_PER_ROW) * CHUNK_LDU;
   const z = Math.floor(i / CHUNKS_PER_ROW) * CHUNK_LDU;
-  extents.push({ minX: x, maxX: x + CHUNK_LDU, minZ: z, maxZ: z + CHUNK_LDU });
+  extents.push({
+    minX: x,
+    maxX: x + CHUNK_LDU,
+    minY: 0,
+    maxY: TOWN_HEIGHT_LDU,
+    minZ: z,
+    maxZ: z + CHUNK_LDU,
+  });
 }
 const bounds = new SceneBounds();
-const range = new ShadowRange();
-const reaches = new Float64Array(1);
 bounds.invalidate();
 bounds.refresh(extents);
+const fit = new ShadowFit();
+const refits = new Uint8Array(1);
 
-function eyeHeight(call: number): number {
-  return EYE_HEIGHT_LDU + (call % EYE_PATH_STEPS) * EYE_STEP_LDU;
+function viewX(call: number): number {
+  return (call % VIEW_PATH_STEPS) * VIEW_STEP_LDU;
 }
 
 const scenarios: ReadonlyArray<{ name: string; calls: number; frame: (call: number) => void }> = [
   {
-    name: "a moving frame's range fit (`ShadowRange.fit`)",
+    name: "a panning frame's shadow fit check (`ShadowFit.fit`)",
     calls: FRAME_CALLS,
     frame: (call) => {
-      range.fit(eyeHeight(call));
+      refits[0] = fit.fit(
+        bounds.minX,
+        bounds.maxX,
+        bounds.minZ,
+        bounds.maxZ,
+        viewX(call),
+        viewX(call),
+        VIEW_REACH_LDU,
+      )
+        ? 1
+        : 0;
     },
   },
   {
@@ -43,13 +61,6 @@ const scenarios: ReadonlyArray<{ name: string; calls: number; frame: (call: numb
     frame: () => {
       bounds.invalidate();
       bounds.refresh(extents);
-    },
-  },
-  {
-    name: "a frame's reach from the eye (`SceneBounds.reachFrom`, the `Math.hypot` call `main` makes)",
-    calls: FRAME_CALLS,
-    frame: (call) => {
-      reaches[0] = bounds.reachFrom(0, eyeHeight(call), 0);
     },
   },
 ];
@@ -78,7 +89,7 @@ for (const { name, calls, frame } of scenarios) {
 observer.disconnect();
 process.stdout.write(
   [
-    `node ${process.version}, ${cpus()[0]?.model ?? "unknown CPU"}, shadow range per frame over ${CHUNKS.toLocaleString("en-US")} chunks`,
+    `node ${process.version}, ${cpus()[0]?.model ?? "unknown CPU"}, shadow fit per frame over ${CHUNKS.toLocaleString("en-US")} chunks`,
     "| scenario | calls | µs/call | GCs during run | heap growth B/call |",
     "|---|---|---|---|---|",
     ...rows,
