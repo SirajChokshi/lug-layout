@@ -466,20 +466,6 @@ export class SmartRun {
     }
   }
 
-  private refused(start: Pose16, blocker: number, base: number, noFit: NoFit | null): SmartRoute {
-    return {
-      start,
-      moves: NO_MOVES,
-      blockedMove: null,
-      blocker: this.mapped(blocker, base),
-      closure: "blocked",
-      withheld: null,
-      replaces: NO_REPLACEMENTS,
-      noFit,
-      goal: null,
-    };
-  }
-
   private pressedOn(first: number, stroke: StrokePath): number | null {
     stroke.pointAt(0, this.at);
     const under = this.parts.pieceUnder(first, this.at[0] ?? 0, this.at[1] ?? 0);
@@ -576,6 +562,20 @@ export class SmartRun {
       key,
       solveClosure(this.outlines.kit, from, goal, CLOSURE_BUDGET, site),
     );
+  }
+
+  private refused(start: Pose16, blocker: number, base: number, noFit: NoFit | null): SmartRoute {
+    return {
+      start,
+      moves: NO_MOVES,
+      blockedMove: null,
+      blocker: this.mapped(blocker, base),
+      closure: "blocked",
+      withheld: null,
+      replaces: NO_REPLACEMENTS,
+      noFit,
+      goal: null,
+    };
   }
 
   private mapped(blocker: number, base: number): number {
