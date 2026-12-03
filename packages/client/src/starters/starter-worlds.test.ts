@@ -505,7 +505,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
   });
 }, 120_000);
 
-it("refuses a starter that places a part the bundle doesn't carry, keeps the open world and says why", async () => {
+it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
 
@@ -515,9 +515,17 @@ it("refuses a starter that places a part the bundle doesn't carry, keeps the ope
     opened,
     welcome: starters.view().open,
     world: editor.snapshot().world?.name,
-    stored: (await repository.list()).map((entry) => entry.name),
-  }).toEqual({ opened: false, welcome: true, world: "World 1", stored: ["World 1"] });
-  expect(starters.view().error).toContain("ldraw:99999");
+    stored: (await repository.list()).map((entry) => entry.name).toSorted(),
+    placed: placed(editor),
+    note: editor.snapshot().unloadedNote,
+  }).toEqual({
+    opened: true,
+    welcome: false,
+    world: "Loop and brick",
+    stored: ["Loop and brick", "World 1"],
+    placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
+    note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
+  });
 }, 120_000);
 
 it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
