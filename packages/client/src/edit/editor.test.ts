@@ -483,6 +483,10 @@ class HeadlessBackend implements ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
     this.selectionBoxes = boxes.length;
   }
+  hoverBoxes = 0;
+  setHoverBoxes(boxes: ReadonlyArray<unknown>): void {
+    this.hoverBoxes = boxes.length;
+  }
   verdict: GhostVerdict | null = null;
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.verdict = verdict;
@@ -2902,6 +2906,69 @@ describe("groups", () => {
       selected: brick,
       next: baseplate,
       back: brick,
+    });
+  }, 240_000);
+
+  it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const surface = new Float64Array(3);
+    const hovered = (at: Ground) => {
+      backend.aim(...at);
+      editor.pointerMove(0, 0);
+      return {
+        pick: editor.snapshot().hoverPick,
+        outlines: backend.hoverBoxes,
+        surface: editor.surfaceAt(0, 0, surface) ? Math.round(surface[1] ?? 0) : null,
+      };
+    };
+    const onPlate = hovered(onBaseplate);
+    const onTrack = hovered([0, 0]);
+    const bare = hovered([3000, 3000]);
+    layers.setLocked(scenery, true);
+    const locked = hovered(onBaseplate);
+    layers.setLocked(scenery, false);
+    hovered(onBaseplate);
+    editor.chooseItem(baseplate);
+    const held = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    editor.chooseItem(null);
+    backend.aim(...onBaseplate);
+    editor.pointerMove(0, 0);
+    editor.pointerLeave();
+    const left = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect({
+      onPlate: { pick: onPlate.pick, outlines: onPlate.outlines, found: onPlate.surface !== null },
+      onTrack: {
+        isTrack: onTrack.pick?.startsWith("track") ?? false,
+        outlines: onTrack.outlines,
+        onTop: (onTrack.surface ?? 0) > 0,
+      },
+      bare,
+      locked: { pick: locked.pick, outlines: locked.outlines },
+      held,
+      left,
+    }).toEqual({
+      onPlate: { pick: baseplate, outlines: 1, found: true },
+      onTrack: { isTrack: true, outlines: 1, onTop: true },
+      bare: { pick: null, outlines: 0, surface: null },
+      locked: { pick: null, outlines: 0 },
+      held: { pick: null, outlines: 0 },
+      left: { pick: null, outlines: 0 },
     });
   }, 240_000);
 
@@ -11403,6 +11470,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   }
   setSelectionBoxes(...args: Parameters<ISceneBackend["setSelectionBoxes"]>): void {
     this.three.setSelectionBoxes(...args);
+  }
+  setHoverBoxes(...args: Parameters<ISceneBackend["setHoverBoxes"]>): void {
+    this.three.setHoverBoxes(...args);
   }
   setMarkers(...args: Parameters<ISceneBackend["setMarkers"]>): void {
     this.three.setMarkers(...args);

@@ -21,6 +21,8 @@ const ZOOM_GLIDE_DONE = 1e-4;
 const MAX_FRAME_STEP_MS = 100;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
+const ZOOM_ANCHOR_REACH_FACTOR = 3;
+const SCROLL_PAN_MAX_SHARE = 0.25;
 const FULL_TURN = Math.PI * 2;
 export const GROUND_Y_LDU = 0;
 const MIN_SAFE_SHARE = 0.25;
@@ -178,8 +180,13 @@ export class ViewCamera {
     const along = lduPerPx / Math.max(Math.sin(this.pose.pitch), Math.sin(MIN_PITCH));
     const sinYaw = Math.sin(this.pose.yaw);
     const cosYaw = Math.cos(this.pose.yaw);
-    this.pose.targetX += sinYaw * dxPx * lduPerPx + cosYaw * dyPx * along;
-    this.pose.targetZ += -cosYaw * dxPx * lduPerPx + sinYaw * dyPx * along;
+    const moveX = sinYaw * dxPx * lduPerPx + cosYaw * dyPx * along;
+    const moveZ = -cosYaw * dxPx * lduPerPx + sinYaw * dyPx * along;
+    const length = Math.sqrt(moveX * moveX + moveZ * moveZ);
+    const cap = this.pose.distance * SCROLL_PAN_MAX_SHARE;
+    const scale = length > cap ? cap / length : 1;
+    this.pose.targetX += moveX * scale;
+    this.pose.targetZ += moveZ * scale;
   }
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
@@ -191,7 +198,7 @@ export class ViewCamera {
   zoomAt(ndcX: number, ndcY: number, logScale: number): void {
     this.settle();
     this.glideLog = 0;
-    if (this.groundHit(ndcX, ndcY, this.hit)) {
+    if (this.anchorHit(ndcX, ndcY, this.hit)) {
       this.zoomAbout(this.hit[0] ?? 0, GROUND_Y_LDU, this.hit[1] ?? 0, logScale);
     } else {
       this.zoomAbout(this.pose.targetX, this.pose.targetY, this.pose.targetZ, logScale);
@@ -214,9 +221,31 @@ export class ViewCamera {
     this.zoomAt(this.safeCentreNdcX, this.safeCentreNdcY, logScale);
   }
 
+  zoomAboutPoint(anchorX: number, anchorY: number, anchorZ: number, logScale: number): void {
+    this.settle();
+    this.glideLog = 0;
+    this.zoomAbout(anchorX, anchorY, anchorZ, logScale);
+  }
+
+  glideZoomAbout(anchorX: number, anchorY: number, anchorZ: number, logScale: number): void {
+    this.settle();
+    this.glideX = anchorX;
+    this.glideY = anchorY;
+    this.glideZ = anchorZ;
+    this.glideLog += logScale;
+  }
+
+  private anchorHit(ndcX: number, ndcY: number, out: Float64Array): boolean {
+    if (!this.groundHit(ndcX, ndcY, out)) return false;
+    if (this.orthographic) return true;
+    const ray = this.ray;
+    const t = (GROUND_Y_LDU - (ray[1] ?? 0)) / (ray[4] ?? -1);
+    return t <= this.pose.distance * ZOOM_ANCHOR_REACH_FACTOR;
+  }
+
   glideZoomAt(ndcX: number, ndcY: number, logScale: number): void {
     this.settle();
-    if (this.groundHit(ndcX, ndcY, this.hit)) {
+    if (this.anchorHit(ndcX, ndcY, this.hit)) {
       this.glideX = this.hit[0] ?? 0;
       this.glideY = GROUND_Y_LDU;
       this.glideZ = this.hit[1] ?? 0;
@@ -431,6 +460,7 @@ export class ViewCamera {
   }
 
   private stepGlide(dtMs: number): void {
+    if (dtMs <= 0) return;
     const share = 1 - Math.exp(-dtMs / ZOOM_GLIDE_TIME_CONSTANT_MS);
     let part = this.glideLog * share;
     if (Math.abs(this.glideLog - part) < ZOOM_GLIDE_DONE) part = this.glideLog;

@@ -15,7 +15,6 @@ export type ScrollGesture = "zoom" | "pan";
 export interface CameraSnapshot {
   readonly mode: ViewMode;
   readonly scroll: ScrollGesture;
-  readonly scrollDetected: boolean;
 }
 
 export interface WheelInput {
@@ -39,7 +38,7 @@ export interface IEditorCamera {
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
-  wheel(input: WheelInput): void;
+  wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
@@ -64,6 +63,8 @@ const DOM_DELTA_PAGE = 2;
 const LINE_PX = 16;
 const PAGE_PX = 800;
 const WHEEL_ZOOM_PER_PX = 0.0015;
+const WHEEL_ORBIT_SCALE = 0.5;
+const WHEEL_ORBIT_MAX_PX = 60;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
@@ -84,14 +85,8 @@ function wheelPixels(delta: number, deltaMode: number): number {
   return delta;
 }
 
-function looksLikeTrackpad(input: WheelInput): boolean {
-  return (
-    input.deltaMode === 0 &&
-    input.deltaX !== 0 &&
-    input.deltaY !== 0 &&
-    !input.shiftKey &&
-    !input.ctrlKey
-  );
+function clamped(value: number, limit: number): number {
+  return Math.min(Math.max(value, -limit), limit);
 }
 
 function flatBox(rect: LduRect): WorldBox {
@@ -126,7 +121,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
-  private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
+  private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -179,30 +174,49 @@ export class EditorCamera implements IEditorCamera {
     return this.view.groundDirection(rightPx, downPx);
   }
 
-  wheel(input: WheelInput): void {
-    this.applyWheel(input);
+  wheel(input: WheelInput, anchor: Float64Array | null): void {
+    this.applyWheel(input, anchor);
     this.view.apply(this.backend);
   }
 
-  private applyWheel(input: WheelInput): void {
-    if (!this.state.scrollDetected && looksLikeTrackpad(input)) {
-      this.update({ scroll: "pan", scrollDetected: true });
-    }
+  private applyWheel(input: WheelInput, anchor: Float64Array | null): void {
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
+    if (input.altKey && !input.ctrlKey) {
+      this.view.orbit(
+        clamped(-dx * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+        clamped(-dy * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+      );
+      return;
+    }
     if (input.ctrlKey) {
-      this.view.zoomAt(input.ndcX, input.ndcY, dy * PINCH_ZOOM_PER_PX);
+      this.zoomToward(input, anchor, clamped(dy * PINCH_ZOOM_PER_PX, ZOOM_STEP_LOG), false);
       return;
     }
-    if (this.state.scroll === "zoom" || input.deltaMode !== 0) {
-      this.view.glideZoomAt(input.ndcX, input.ndcY, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX);
-      return;
-    }
-    if (input.altKey) {
-      this.view.orbit(-dx, -dy);
+    const zooms = this.state.scroll === "zoom" ? !input.shiftKey : input.deltaMode !== 0;
+    if (zooms) {
+      this.zoomToward(input, anchor, (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX, true);
       return;
     }
     this.view.scrollPan(dx, dy);
+  }
+
+  private zoomToward(
+    input: WheelInput,
+    anchor: Float64Array | null,
+    logScale: number,
+    glide: boolean,
+  ): void {
+    if (anchor && this.state.mode === "orbit") {
+      const x = anchor[0] ?? 0;
+      const y = anchor[1] ?? 0;
+      const z = anchor[2] ?? 0;
+      if (glide) this.view.glideZoomAbout(x, y, z, logScale);
+      else this.view.zoomAboutPoint(x, y, z, logScale);
+      return;
+    }
+    if (glide) this.view.glideZoomAt(input.ndcX, input.ndcY, logScale);
+    else this.view.zoomAt(input.ndcX, input.ndcY, logScale);
   }
 
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
@@ -227,7 +241,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   setScroll(scroll: ScrollGesture): void {
-    this.update({ scroll, scrollDetected: true });
+    this.update({ scroll });
   }
 
   focus(box: WorldBox): void {

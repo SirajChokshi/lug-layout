@@ -417,6 +417,7 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasCursor,
   type DragKind,
   type IInputController,
   type InputMode,

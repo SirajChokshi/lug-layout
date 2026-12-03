@@ -208,6 +208,7 @@ const GHOST_HIT_COLOR = 0xffc400;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
 const SELECTION_COLOR = 0xff8c00;
+const HOVER_COLOR = 0x2f8fe8;
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
@@ -681,6 +682,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     CAMERA_FAR_LDU,
   );
   private readonly selectionGroup = addContainerGroup(this.scene);
+  private readonly hoverGroup = addContainerGroup(this.scene);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -726,6 +728,11 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
+  private hoverObjects: Anchored[] = [];
+  private readonly hoverMaterial = new LineBasicNodeMaterial({
+    color: HOVER_COLOR,
+    depthTest: false,
+  });
   private readonly selectionEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly selectionMaterial = new LineBasicNodeMaterial({
     color: SELECTION_COLOR,
@@ -1521,6 +1528,18 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     );
   }
 
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.changed = true;
+    this.hoverObjects = this.outlineBoxes(
+      this.hoverGroup,
+      this.hoverObjects,
+      boxes,
+      this.selectionEdges,
+      this.hoverMaterial,
+      SELECTION_RENDER_ORDER,
+    );
+  }
+
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     if (markers === this.markers) return;
     this.changed = true;
@@ -2289,6 +2308,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       ghost.updateMatrixWorld(true);
     }
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
+    for (const anchored of this.hoverObjects) this.positionAnchored(anchored);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);

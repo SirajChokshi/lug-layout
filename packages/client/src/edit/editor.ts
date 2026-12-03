@@ -624,6 +624,7 @@ export interface EditorSnapshot
   readonly selectionRefusal: string | null;
   readonly selectionFilter: SelectionFilter;
   readonly keyboardCursor: LatticeCell | null;
+  readonly hoverPick: string | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -756,6 +757,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   chooseItem(id: string | null): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
+  surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
+  surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
   commitKeyboard(eventTimeMs: number): void;
   releaseKeyboard(): void;
@@ -1701,6 +1704,7 @@ export class Editor implements IEditor, IEditedWorld {
     selectionRefusal: null,
     selectionFilter: ANY_SELECTION,
     keyboardCursor: null,
+    hoverPick: null,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -1814,6 +1818,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
   private readonly cellNdc = new Float64Array(2);
+  private readonly probeRay = new Float64Array(RAY_FLOATS);
+  private hoveredMember: SelectionMember | null = null;
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
@@ -2104,8 +2110,72 @@ export class Editor implements IEditor, IEditedWorld {
       patch.labels === undefined && labelsNeedUpdate(before, next)
         ? { ...next, labels: this.labelsOf(next) }
         : next;
+    if (this.hoveredMember !== null && !this.picksOnHover(this.state)) {
+      this.hoveredMember = null;
+      this.backend.setHoverBoxes([]);
+      this.state = { ...this.state, hoverPick: null };
+    }
     this.showGhostVerdict();
     for (const listener of this.listeners) listener();
+  }
+
+  private picksOnHover(state: EditorSnapshot): boolean {
+    return state.mode === "select" && state.gesture === null && !this.playView;
+  }
+
+  private showHoverPick(): void {
+    const picked = this.picksOnHover(this.state) ? this.pickOnRay(this.ray) : null;
+    const whole = picked === null ? [] : this.selectableWhole([picked]);
+    const member = whole.length > 0 ? picked : null;
+    const last = this.hoveredMember;
+    if (member === last || (member !== null && last !== null && sameMember(member, last))) return;
+    this.hoveredMember = member;
+    this.backend.setHoverBoxes(boxesOf(whole, this.views));
+    this.update({ hoverPick: member === null ? null : this.memberItem(member) });
+  }
+
+  private memberItem(member: SelectionMember): string | null {
+    switch (member.kind) {
+      case "model":
+        return member.model.placeable.id;
+      case "track":
+        return this.pieceView(member.placement).item;
+      case "train":
+        return this.trainView(member.train)?.item ?? null;
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
+  surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean {
+    const ray = this.probeRay;
+    this.backend.rayThrough(ndcX, ndcY, ray);
+    const t = this.nearestSurface(ray);
+    if (t === Number.POSITIVE_INFINITY) return false;
+    out[0] = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+    out[1] = (ray[1] ?? 0) + (ray[4] ?? 0) * t;
+    out[2] = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+    return true;
+  }
+
+  surfaceAtPointer(out: Float64Array): boolean {
+    return this.surfaceAt(this.pointerNdcX, this.pointerNdcY, out);
+  }
+
+  private nearestSurface(ray: Float64Array): number {
+    const layers = this.layers.table();
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const model of this.placed.models()) {
+      if (layers.isHidden(model.handle.layer)) continue;
+      nearest = Math.min(nearest, model.rayHit(ray));
+    }
+    const train = this.railYard.pick(ray);
+    if (train) nearest = Math.min(nearest, train.t);
+    const piece = this.trackWorld.drawing()?.pieceOnRay(ray, layers) ?? null;
+    if (piece) nearest = Math.min(nearest, piece.distance);
+    return nearest;
   }
 
   private labelsOf(state: EditorSnapshot): ReadonlyArray<LabelView> {
@@ -4463,6 +4533,7 @@ export class Editor implements IEditor, IEditedWorld {
   private aimed(): void {
     const ndcX = this.pointerNdcX;
     const ndcY = this.pointerNdcY;
+    this.showHoverPick();
     if (noteToolOf(this.state.mode) !== null) {
       this.notes.hover(this.hovering ? this.notePointer(ndcX, ndcY) : null);
     }
@@ -4518,6 +4589,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerLeave(): void {
     this.hovering = false;
+    if (this.hoveredMember !== null) {
+      this.hoveredMember = null;
+      this.backend.setHoverBoxes([]);
+      this.update({ hoverPick: null });
+    }
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
     this.assist.leave();
@@ -4812,15 +4888,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pickAt(ndcX: number, ndcY: number): SelectionMember | null {
     this.backend.rayThrough(ndcX, ndcY, this.ray);
-    return this.pickOnRay();
+    return this.pickOnRay(this.ray);
   }
 
   private pickBelow(x: number, z: number): SelectionMember | null {
     this.downRay(x, z);
-    return this.pickOnRay();
+    return this.pickOnRay(this.ray);
   }
 
-  private pickOnRay(): SelectionMember | null {
+  private pickOnRay(ray: Float64Array): SelectionMember | null {
     const layers = this.layers.table();
     const filter = this.state.selectionFilter;
     let best: PlacedModel | null = null;
@@ -4828,16 +4904,15 @@ export class Editor implements IEditor, IEditedWorld {
     for (const model of this.placed.models()) {
       const { layer } = model.handle;
       if (layers.isHidden(layer) || !filterTakes(filter, "model", layer)) continue;
-      const t = model.rayHit(this.ray);
+      const t = model.rayHit(ray);
       if (t < bestT) {
         bestT = t;
         best = model;
       }
     }
-    const train = filterTakes(filter, "train", null) ? this.railYard.pick(this.ray) : null;
+    const train = filterTakes(filter, "train", null) ? this.railYard.pick(ray) : null;
     const drawing = this.trackWorld.drawing();
-    const pieceHit =
-      filter.kinds === "models" ? null : (drawing?.pieceOnRay(this.ray, layers) ?? null);
+    const pieceHit = filter.kinds === "models" ? null : (drawing?.pieceOnRay(ray, layers) ?? null);
     const trackHit =
       pieceHit && filterTakes(filter, "track", drawing?.pieceLayer(pieceHit.placement) ?? null)
         ? pieceHit

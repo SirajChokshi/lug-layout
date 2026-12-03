@@ -884,17 +884,24 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
         detail: snapshot.selectionRefusal ?? selectDetail(snapshot),
-        hints: [
-          gesture("Click", "select"),
-          key("cursor-commit", "select here"),
-          key("cursor-forward", "keyboard cursor"),
-          key("select-next", "next"),
-          gesture("Drag", "box-select"),
-          key("paste", "paste"),
-          key("open-palette", "find a part"),
-          key("draw-track", "draw track"),
-          key("show-shortcuts", "all shortcuts"),
-        ],
+        hints:
+          snapshot.keyboardCursor === null
+            ? [
+                gesture("Click", "select"),
+                gesture("Drag", "box-select"),
+                gesture("Right-drag", "orbit"),
+                key("cursor-forward", "keyboard cursor"),
+                key("paste", "paste"),
+                key("open-palette", "find a part"),
+                key("draw-track", "draw track"),
+                key("show-shortcuts", "all shortcuts"),
+              ]
+            : [
+                key("cursor-commit", "select here"),
+                key("cursor-forward", "move the cursor"),
+                key("select-next", "next"),
+                key("cancel", "hide the cursor"),
+              ],
       };
     }
     default: {

@@ -875,6 +875,8 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
+  backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -888,6 +890,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["ground"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
     ],
     [
       [],
@@ -898,6 +901,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 210", "at x 10"],
       ["ground"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
     ],
   ]);
 });

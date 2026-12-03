@@ -55,7 +55,10 @@ export interface Marquee {
   readonly height: number;
 }
 
+export type CanvasCursor = "pick" | "aim" | null;
+
 export interface InputSnapshot {
+  readonly cursor: CanvasCursor;
   readonly drag: DragKind | null;
   readonly spaceHeld: boolean;
   readonly marquee: Marquee | null;
@@ -130,19 +133,28 @@ function leavesField(focus: KeyFocus, key: string): boolean {
 @injectable()
 export class InputController implements IInputController {
   private readonly listeners = new Set<() => void>();
-  private state: InputSnapshot = { drag: null, spaceHeld: false, marquee: null };
+  private state: InputSnapshot = { cursor: null, drag: null, spaceHeld: false, marquee: null };
   private shell: InputShell | null = null;
   private drag: Drag | null = null;
   private altDown = false;
   private lastNdcX = 0;
   private lastNdcY = 0;
+  private readonly surface = new Float64Array(3);
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(TRAIN_PLAY) private readonly play: ITrainPlay,
     @inject(HOTBAR) private readonly hotbar: IHotbar,
-  ) {}
+  ) {
+    editor.subscribe(() => this.publish({ cursor: this.cursorFor() }));
+  }
+
+  private cursorFor(): CanvasCursor {
+    const { mode, hoverPick } = this.editor.snapshot();
+    if (mode === "select") return hoverPick === null ? null : "pick";
+    return "aim";
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -161,6 +173,7 @@ export class InputController implements IInputController {
     const next = { ...this.state, ...patch };
     const { state } = this;
     if (
+      next.cursor === state.cursor &&
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
       next.marquee === state.marquee
@@ -414,7 +427,8 @@ export class InputController implements IInputController {
   }
 
   wheel(input: WheelInput): void {
-    this.camera.wheel(input);
+    const anchored = this.editor.surfaceAt(input.ndcX, input.ndcY, this.surface);
+    this.camera.wheel(input, anchored ? this.surface : null);
     this.hover(input.ndcX, input.ndcY);
   }
 
