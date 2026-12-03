@@ -8,6 +8,7 @@ pub use brick_compile::connect::{patch_path, verified_patch_paths};
 use brick_compile::flatten::Library;
 
 pub mod errata;
+pub mod ldconfig;
 pub mod rails;
 pub mod shipped;
 
