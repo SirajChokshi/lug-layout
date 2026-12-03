@@ -63,6 +63,11 @@ function turnDegrees(sixteenths: number): string {
   return String(Number(((sixteenths * FULL_TURN_DEGREES) / ZETA16_ORDER).toFixed(1)));
 }
 
+function notLdrawText(count: number | undefined): string {
+  if (count === undefined) return "it isn't an LDraw file";
+  return count === 1 ? "one of its lines isn't LDraw" : `${count} of its lines aren't LDraw`;
+}
+
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -297,7 +302,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
   },
   [CORE_REASON.emptyFile]: "the file is empty",
-  [CORE_REASON.notLdraw]: "it isn't an LDraw file: none of its lines are LDraw",
+  [CORE_REASON.notLdraw]: ({ count }) => notLdrawText(count),
   [CORE_REASON.damagedLines]: ({ count }) =>
     count === 1
       ? "one of its part lines is damaged, so it draws nothing"
