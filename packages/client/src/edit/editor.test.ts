@@ -6697,12 +6697,12 @@ it("imports several files a builder picks at once and reports every one in one o
     reasons: [
       ["lug:import-refused", ["empty.ldr"]],
       ["lug:not-a-model-file", ["shopping-list.txt"]],
-      ["lug:part-not-in-library", ["99999zz.dat"]],
+      ["lug:part-not-in-library", ["my-shed.ldr", "99999zz.dat"]],
       ["lug:world-file", ["my-world.brr.zip"]],
       ["lug:held-of-imported", ["my-shed.ldr", "my-wall.ldr"]],
     ],
   });
-  expect(latest?.text.detail).toContain("99999zz.dat is not in the LDraw library");
+  expect(latest?.text.detail).toContain("my-shed.ldr: 99999zz.dat is not in the LDraw library");
   expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in your hotbar");
 }, 120_000);
 
