@@ -4,7 +4,13 @@ import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts"
 import { REASON } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
-import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
+import type {
+  EditorSnapshot,
+  IEditor,
+  ModelImportView,
+  ReplacedCopiesView,
+  ReplaceOfferView,
+} from "./editor.ts";
 import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
@@ -15,7 +21,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "load";
+type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "load" | "unloaded";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -60,12 +66,33 @@ function settled(view: ModelImportView): boolean {
   return view.status !== "importing" && view.status !== "checking";
 }
 
-export function modelImportText(view: ModelImportView): string {
+function importText(view: ModelImportView): string {
   if (view.outcome !== undefined && settled(view)) return spokenText(view.outcome.text);
   return statusText(view);
 }
 
+export function modelImportText(view: ModelImportView): string {
+  const status = importText(view);
+  return view.replaced === undefined ? status : `${status}. ${replacedText(view.replaced)}`;
+}
+
+function placedCopies(count: number): string {
+  return `${count} placed ${count === 1 ? "copy" : "copies"}`;
+}
+
+export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferView): string {
+  return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
+}
+
+export function replacedText({ name, replaced, kept }: ReplacedCopiesView): string {
+  const done = `Replaced ${placedCopies(replaced)} of ${name}.`;
+  if (kept.length === 0) return done;
+  const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
+}
+
 export function modelImportWarns(view: ModelImportView): boolean {
+  if ((view.replaced?.kept.length ?? 0) > 0) return true;
   if (view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
@@ -102,6 +129,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private loadNote: string | null = null;
+  private unloadedNote: string | null = null;
   private toldOutcome = 0;
 
   constructor(
@@ -137,7 +165,13 @@ export class NoticeService implements INotices {
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, frameRefusal, loadNote }: EditorSnapshot): void {
+  private notice({
+    modelImport,
+    catalogError,
+    frameRefusal,
+    loadNote,
+    unloadedNote,
+  }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
@@ -158,6 +192,10 @@ export class NoticeService implements INotices {
     if (loadNote !== this.loadNote) {
       this.loadNote = loadNote;
       this.show("load", loadNote === null ? null : { tone: "note", text: loadNote });
+    }
+    if (unloadedNote !== this.unloadedNote) {
+      this.unloadedNote = unloadedNote;
+      this.show("unloaded", unloadedNote === null ? null : { tone: "warn", text: unloadedNote });
     }
     if (this.shown !== before) this.changed();
   }

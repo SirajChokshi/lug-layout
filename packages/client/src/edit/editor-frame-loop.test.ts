@@ -12,7 +12,12 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_FRAME_LOOP } from "../tokens.ts";
-import type { FrameLoopView, FrameTimes, IEditorFrameLoop } from "./editor-frame-loop.ts";
+import type {
+  EditorStats,
+  FrameLoopView,
+  FrameTimes,
+  IEditorFrameLoop,
+} from "./editor-frame-loop.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 
 const DRAW_CALLS = 7;
@@ -118,6 +123,8 @@ function preparedLoop() {
   const loop = container.get(EDITOR_FRAME_LOOP);
   const published: FrameLoopView[] = [];
   loop.subscribe(() => published.push(loop.view()));
+  const publishedStats: Array<EditorStats | null> = [];
+  loop.subscribeStats(() => publishedStats.push(loop.stats()));
   const canvas: Canvas = { clientWidth: START_WIDTH_PX, clientHeight: START_HEIGHT_PX };
   const failures: unknown[] = [];
   const start = (): void =>
@@ -133,7 +140,18 @@ function preparedLoop() {
     frame();
     await settle();
   };
-  return { loop, backend, canvas, published, failures, start, frame, settledFrame, isScheduled };
+  return {
+    loop,
+    backend,
+    canvas,
+    published,
+    publishedStats,
+    failures,
+    start,
+    frame,
+    settledFrame,
+    isScheduled,
+  };
 }
 
 async function pastFirstFrame() {
@@ -232,8 +250,8 @@ describe("editor frame loop", () => {
     expect(published.map((view) => view.coldStartMs)).toEqual([startMs + RENDER_MS + 3]);
   });
 
-  it("publishes FPS and the backend's frame stats once 500 ms of frames have passed", async () => {
-    const { backend, published, start, settledFrame } = preparedLoop();
+  it("publishes FPS and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
+    const { backend, published, publishedStats, start, settledFrame } = preparedLoop();
     backend.needed = true;
     start();
     await settledFrame();
@@ -242,18 +260,25 @@ describe("editor frame loop", () => {
       vi.advanceTimersByTime(100);
       await settledFrame();
     }
-    const beforeInterval = published.filter((view) => view.stats !== null).length;
+    const beforeInterval = publishedStats.length;
+    const viewsBefore = published.length;
 
     vi.advanceTimersByTime(100);
     await settledFrame();
 
-    const stats = published.at(-1)?.stats;
+    const stats = publishedStats.at(-1);
     const frames = framesAfterFirst + 2;
     const elapsedMs = (framesAfterFirst + 2) * RENDER_MS + (framesAfterFirst + 1) * 100;
-    expect({ beforeInterval, fps: stats?.fps, drawCalls: stats?.drawCalls }).toEqual({
+    expect({
+      beforeInterval,
+      fps: stats?.fps,
+      drawCalls: stats?.drawCalls,
+      viewsPublished: published.length - viewsBefore,
+    }).toEqual({
       beforeInterval: 0,
       fps: (frames * 1000) / elapsedMs,
       drawCalls: DRAW_CALLS,
+      viewsPublished: 0,
     });
   });
 
