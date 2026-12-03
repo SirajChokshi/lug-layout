@@ -28,6 +28,7 @@ pub mod measured_curve;
 pub mod measured_piece;
 pub mod mesh;
 pub mod model;
+pub mod moves;
 pub mod occlusion;
 pub mod pieces;
 pub mod rail_profile;
