@@ -1318,6 +1318,10 @@ const KEPT_REACH = 3;
 const KEPT_REVISION = 4;
 const KEPT_LOADED = 5;
 const KEPT_AIM_SLOTS = 6;
+const SIDE_FROM_NDC_X = 0;
+const SIDE_FROM_PX = 1;
+const SIDE_FROM_WIDTH = 2;
+const SIDE_FROM_SLOTS = 3;
 
 interface KeptHeldAim {
   models: ReadonlyArray<ModelMember> | null;
@@ -2023,6 +2027,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly surface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
   private readonly sideRay = new Float64Array(6);
+  private readonly sideNdcFrom = new Float64Array(SIDE_FROM_SLOTS);
+  private keptSideNdcX: number | null = null;
   private readonly tilePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly tileChoice = placementChoice();
   private readonly groupChoice = placementChoice();
@@ -4341,15 +4347,30 @@ export class Editor implements IEditor, IEditedWorld {
   private screenReachLdu(px: number, planeY: number): number {
     const widthPx = this.canvas?.clientWidth ?? 0;
     if (widthPx <= 0) return 0;
-    const sideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
     const side = this.sideRay;
-    this.backend.rayThrough(sideNdcX, this.pointerNdcY, side);
+    this.backend.rayThrough(this.sideNdcX(px, widthPx), this.pointerNdcY, side);
     const directionY = side[4] ?? 0;
     if (directionY >= 0) return Number.POSITIVE_INFINITY;
     const t = (planeY - (side[1] ?? 0)) / directionY;
     const dx = (side[0] ?? 0) + (side[3] ?? 0) * t - this.hitX;
     const dz = (side[2] ?? 0) + (side[5] ?? 0) * t - this.hitZ;
     return planeHypot(dx, dz);
+  }
+
+  private sideNdcX(px: number, widthPx: number): number {
+    const from = this.sideNdcFrom;
+    if (
+      this.keptSideNdcX === null ||
+      from[SIDE_FROM_NDC_X] !== this.pointerNdcX ||
+      from[SIDE_FROM_PX] !== px ||
+      from[SIDE_FROM_WIDTH] !== widthPx
+    ) {
+      from[SIDE_FROM_NDC_X] = this.pointerNdcX;
+      from[SIDE_FROM_PX] = px;
+      from[SIDE_FROM_WIDTH] = widthPx;
+      this.keptSideNdcX = this.pointerNdcX + (NDC_SPAN * px) / widthPx;
+    }
+    return this.keptSideNdcX;
   }
 
   private aimPick(rot: number, turns: number, mode: PlacementMode): void {
@@ -7143,6 +7164,10 @@ export class Editor implements IEditor, IEditedWorld {
   private aimHeld(held: HeldGroup): GroupPlacement {
     const loaded = this.pinHeldModels(held);
     if (this.heldAimKept(held, loaded) && held.placement !== null) return held.placement;
+    return this.proposeHeld(held);
+  }
+
+  private proposeHeld(held: HeldGroup): GroupPlacement {
     const cursor = { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
     const track = this.heldGroupTrack(held);
     const joined =
