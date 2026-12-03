@@ -377,6 +377,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   padding: 0 var(--space-5) var(--space-6);
   scrollbar-gutter: stable;
 }
