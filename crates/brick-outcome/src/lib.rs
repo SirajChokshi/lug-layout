@@ -14,5 +14,5 @@ pub use reason::{
     Place, Reason, ReasonError, COLLIDES, CONNECTORS_PENDING, NO_SUPPORT, SHAPES_PENDING,
     SHAPE_MISSING,
 };
-pub use remedy::{Remedy, RemedyError, CLEAR, SIXTEENTHS_OF_A_TURN, TURN};
-pub use subject::{Subject, SubjectError, CONNECTOR, MAX_ID_BYTES, PART, PLACEMENT};
+pub use remedy::{Remedy, RemedyError, CLEAR, COPY_AGAIN, SIXTEENTHS_OF_A_TURN, TURN};
+pub use subject::{Subject, SubjectError, CONNECTOR, MAX_ID_BYTES, PART, PLACEMENT, SECTION};

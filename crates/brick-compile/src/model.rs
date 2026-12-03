@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use brick_outcome::{Code, Reason, Subject, CORE};
+
 use crate::affine::Affine;
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::flatten::INHERIT_COLOR;
@@ -14,6 +16,12 @@ const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+
+pub const EMPTY_FILE: Code = Code::new(CORE, "empty-file");
+pub const NOT_LDRAW: Code = Code::new(CORE, "not-ldraw");
+pub const NO_PARTS: Code = Code::new(CORE, "no-parts");
+pub const SUBMODEL_LOOP: Code = Code::new(CORE, "submodel-loop");
+pub const SUBMODEL_TOO_DEEP: Code = Code::new(CORE, "submodel-too-deep");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions {
@@ -189,7 +197,36 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
-    SubmodelCycle { name: String },
+    NotLdraw,
+    NoParts,
+    SubmodelCycle { names: Vec<String> },
+    SubmodelTooDeep { name: String },
+}
+
+impl ModelError {
+    pub fn reason(&self) -> Reason {
+        match self {
+            ModelError::Empty => Reason::new(EMPTY_FILE),
+            ModelError::NotLdraw => Reason::new(NOT_LDRAW),
+            ModelError::NoParts => Reason::new(NO_PARTS),
+            ModelError::SubmodelCycle { names } => sections_reason(SUBMODEL_LOOP, names),
+            ModelError::SubmodelTooDeep { name } => {
+                sections_reason(SUBMODEL_TOO_DEEP, std::slice::from_ref(name))
+                    .counted(MAX_SUBMODEL_DEPTH as u32)
+            }
+        }
+    }
+}
+
+fn sections_reason(code: Code, names: &[String]) -> Reason {
+    names
+        .iter()
+        .filter_map(|name| Subject::section(name).ok())
+        .map(|subject| {
+            let name = subject.id().to_string();
+            subject.named(name)
+        })
+        .fold(Reason::new(code), Reason::about)
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -213,7 +250,15 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
-            ModelError::SubmodelCycle { name } => write!(f, "submodel nesting too deep at {name}"),
+            ModelError::NotLdraw => write!(f, "no line of the file is LDraw"),
+            ModelError::NoParts => write!(f, "the file has no part or geometry lines"),
+            ModelError::SubmodelCycle { names } => {
+                write!(f, "submodels include each other: {}", names.join(" > "))
+            }
+            ModelError::SubmodelTooDeep { name } => write!(
+                f,
+                "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {name}"
+            ),
         }
     }
 }
@@ -222,9 +267,22 @@ struct Section {
     name: String,
     header: Header,
     lines: Vec<Line>,
+    foreign: usize,
 }
 
 impl Section {
+    fn draws(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
+    }
+
     fn has_geometry(&self) -> bool {
         self.lines
             .iter()
@@ -325,9 +383,22 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
                 name: name.clone(),
                 header: file.header,
                 lines: file.lines,
+                foreign: file.foreign + file.unparsed,
             }
         })
         .collect();
+    let draws_nothing = |sections: &[Section]| {
+        if sections.iter().any(|section| section.foreign > 0) {
+            ModelError::NotLdraw
+        } else if source.trim().is_empty() {
+            ModelError::Empty
+        } else {
+            ModelError::NoParts
+        }
+    };
+    if !sections.iter().any(Section::draws) {
+        return Err(draws_nothing(&sections));
+    }
     let index: HashMap<&str, usize> = names
         .iter()
         .enumerate()
@@ -359,7 +430,11 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        ..
     } = out;
+    if instances.is_empty() && loose.is_empty() {
+        return Err(draws_nothing(&sections));
+    }
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
@@ -409,6 +484,7 @@ struct WalkOutput {
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    open: Vec<usize>,
 }
 
 impl WalkOutput {
@@ -468,15 +544,24 @@ fn walk(
     let Some(current) = model.sections.get(section) else {
         return Ok(());
     };
+    if let Some(start) = out.open.iter().position(|&open| open == section) {
+        return Err(ModelError::SubmodelCycle {
+            names: out.open[start..]
+                .iter()
+                .map(|&open| model.names[open].clone())
+                .collect(),
+        });
+    }
     out.reached.insert(section);
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
     }
     if depth > MAX_SUBMODEL_DEPTH {
-        return Err(ModelError::SubmodelCycle {
-            name: current.header.name.clone(),
+        return Err(ModelError::SubmodelTooDeep {
+            name: model.names[section].clone(),
         });
     }
+    out.open.push(section);
     for line in &current.lines {
         let Line::Subfile {
             color: line_color,
@@ -541,6 +626,7 @@ fn walk(
             }),
         }
     }
+    out.open.pop();
     Ok(())
 }
 
@@ -740,6 +826,59 @@ mod tests {
         let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
         assert_eq!(baked.instances[0].matrix.m[3], 10.02);
         assert!(baked.authored_identification.is_none());
+    }
+
+    #[test]
+    fn a_file_that_draws_nothing_says_whether_it_is_empty_not_ldraw_or_only_comments() {
+        let refused = [
+            "",
+            " \n\n",
+            "Milk 2L\nEggs\n",
+            "\u{1}\u{7f}garbage\n",
+            "0 a model of nothing\n0 Author: me\n",
+            "0 FILE main.ldr\n0 Name: main.ldr\n",
+            "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 grid.ldr\n0 FILE grid.ldr\n0 // a layer not drawn yet\n",
+        ]
+        .map(|source| {
+            bake_model(source)
+                .err()
+                .map(|error| error.reason().code().to_string())
+        });
+        assert_eq!(
+            refused,
+            [
+                "core:empty-file",
+                "core:empty-file",
+                "core:not-ldraw",
+                "core:not-ldraw",
+                "core:no-parts",
+                "core:no-parts",
+                "core:no-parts",
+            ]
+            .map(|code| Some(code.to_string()))
+        );
+    }
+
+    #[test]
+    fn submodels_that_include_each_other_are_named_in_the_order_they_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE b.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n";
+        let reason = bake_model(source).err().map(|error| error.reason());
+        let named: Option<Vec<&str>> = reason
+            .as_ref()
+            .map(|reason| reason.subjects().iter().filter_map(Subject::name).collect());
+        assert_eq!(
+            (reason.as_ref().map(|r| r.code().to_string()), named),
+            (
+                Some("core:submodel-loop".to_string()),
+                Some(vec!["a.ldr", "b.ldr"])
+            )
+        );
+    }
+
+    #[test]
+    fn a_submodel_included_twice_on_different_branches_is_no_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        assert_eq!(bake_model(source).map(|baked| baked.instances.len()), Ok(2));
     }
 
     #[test]

@@ -122,6 +122,36 @@
       }
     },
     {
+      "name": "a model file refused because its submodels include each other",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:submodel-loop",
+            "subjects": [
+              { "kind": "core:section", "id": "a.ldr", "name": "a.ldr" },
+              { "kind": "core:section", "id": "b.ldr", "name": "b.ldr" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Studio file refused with what to do about it",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "brick-studio:encrypted",
+            "subjects": [],
+            "remedies": [{ "code": "brick-studio:resave", "subjects": [] }]
+          }
+        ]
+      }
+    },
+    {
       "name": "nothing to do, with skips",
       "outcome": {
         "status": "no-change",

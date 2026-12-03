@@ -1,9 +1,24 @@
 use std::collections::BTreeMap;
 
+use brick_outcome::{Code, Reason, Remedy, COPY_AGAIN};
+use brick_plugin::PluginId;
 use serde_json::Value;
 
-use crate::ldraw::normalize_reference;
+use crate::ldraw::{self, normalize_reference, Line};
 use crate::zip::{ZipArchive, ZipError};
+
+pub const STUDIO: PluginId = PluginId::new("brick-studio");
+pub const EMPTY: Code = Code::new(STUDIO, "empty");
+pub const INCOMPLETE: Code = Code::new(STUDIO, "incomplete");
+pub const LDRAW_TEXT: Code = Code::new(STUDIO, "ldraw-text");
+pub const NOT_STUDIO: Code = Code::new(STUDIO, "not-studio");
+pub const DAMAGED: Code = Code::new(STUDIO, "damaged");
+pub const ENCRYPTED: Code = Code::new(STUDIO, "encrypted");
+pub const NO_MODEL: Code = Code::new(STUDIO, "no-model");
+pub const RESAVE: Code = Code::new(STUDIO, "resave");
+pub const IMPORT_AS_LDRAW: Code = Code::new(STUDIO, "import-as-ldraw");
+
+const ZIP_LOCAL_HEADER: &[u8] = b"PK\x03\x04";
 
 pub const MODEL_ENTRIES: [&str; 2] = ["modelv2.ldr", "model.ldr"];
 const METADATA_ENTRY: &str = "model2.ldr";
@@ -38,14 +53,62 @@ pub struct CustomFile {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StudioError {
+    Empty,
+    Incomplete,
+    LdrawText,
     NotZip(ZipError),
     Encrypted,
     NoModel { entries: Vec<String> },
 }
 
+impl StudioError {
+    pub fn reason(&self) -> Reason {
+        match self {
+            StudioError::Empty => Reason::new(EMPTY).remedied(Remedy::new(COPY_AGAIN)),
+            StudioError::Incomplete => Reason::new(INCOMPLETE).remedied(Remedy::new(COPY_AGAIN)),
+            StudioError::LdrawText => {
+                Reason::new(LDRAW_TEXT).remedied(Remedy::new(IMPORT_AS_LDRAW))
+            }
+            StudioError::NotZip(ZipError::NotZip) => Reason::new(NOT_STUDIO),
+            StudioError::NotZip(error) => Reason::new(DAMAGED)
+                .explained(error.to_string())
+                .remedied(Remedy::new(COPY_AGAIN)),
+            StudioError::Encrypted => Reason::new(ENCRYPTED).remedied(Remedy::new(RESAVE)),
+            StudioError::NoModel { .. } => Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
+        }
+    }
+
+    fn unreadable(bytes: &[u8], error: ZipError) -> StudioError {
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return StudioError::Empty;
+        }
+        if error == ZipError::Truncated || bytes.starts_with(ZIP_LOCAL_HEADER) {
+            return StudioError::Incomplete;
+        }
+        if error == ZipError::NotZip && is_ldraw_text(bytes) {
+            return StudioError::LdrawText;
+        }
+        StudioError::NotZip(error)
+    }
+}
+
+fn is_ldraw_text(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|source| {
+        ldraw::parse(source).lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. } | Line::Triangle { .. } | Line::Quad { .. }
+            )
+        })
+    })
+}
+
 impl std::fmt::Display for StudioError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            StudioError::Empty => write!(f, "the .io file is empty"),
+            StudioError::Incomplete => write!(f, "the .io file's ZIP archive is incomplete"),
+            StudioError::LdrawText => write!(f, "the file is LDraw text, not a Studio .io archive"),
             StudioError::NotZip(error) => write!(f, "not a readable Studio .io file: {error}"),
             StudioError::Encrypted => write!(
                 f,
@@ -167,7 +230,8 @@ fn studio_version(archive: &ZipArchive) -> Option<String> {
 }
 
 pub fn read_io(bytes: &[u8]) -> Result<StudioArchive, StudioError> {
-    let archive = ZipArchive::parse(bytes).map_err(StudioError::NotZip)?;
+    let archive =
+        ZipArchive::parse(bytes).map_err(|error| StudioError::unreadable(bytes, error))?;
     if archive.entries().iter().any(|entry| entry.encrypted) {
         return Err(StudioError::Encrypted);
     }
@@ -320,5 +384,32 @@ mod tests {
             read_io(b"0 FILE plain.ldr\n"),
             Err(StudioError::NotZip(ZipError::NotZip))
         ));
+    }
+
+    #[test]
+    fn unreadable_files_say_whether_they_are_empty_cut_short_ldraw_text_or_something_else() {
+        let whole = archive(
+            &[("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],
+            0,
+        );
+        let cut = &whole[..whole.len() / 2];
+        let errors = [
+            &b""[..],
+            b"  \n",
+            cut,
+            b"0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+            b"Milk 2L\nEggs\n",
+        ]
+        .map(|bytes| read_io(bytes).unwrap_err().reason().code().to_string());
+        assert_eq!(
+            errors,
+            [
+                "brick-studio:empty",
+                "brick-studio:empty",
+                "brick-studio:incomplete",
+                "brick-studio:ldraw-text",
+                "brick-studio:not-studio",
+            ]
+        );
     }
 }

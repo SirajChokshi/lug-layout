@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use brick_outcome::{Code, Reason, CORE};
+
 use crate::affine::{Affine, Vec3};
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 use crate::connect::ShapeError;
@@ -15,7 +17,7 @@ use crate::lattice::{AxisPose, LatticeError, LatticeInstance, LatticeReceptor, M
 use crate::mesh::Mesh;
 use crate::model::ModelInstance;
 use crate::record::{BakeRecord, RecordError};
-use crate::seat::{seat, Seating};
+use crate::seat::{seat, Seating, OFF_GRID};
 use crate::stud_fit::{ReceptorSeats, StudFit};
 use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
@@ -23,6 +25,8 @@ use crate::vehicle::{
     VehicleError,
 };
 use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+
+pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeError {
@@ -111,6 +115,16 @@ impl PartSource {
             PartSource::Compiled(part) => &part.studs,
             PartSource::Recorded(record) => &record.studs,
         }
+    }
+}
+
+impl BakeError {
+    pub fn reason(&self) -> Reason {
+        let code = match self {
+            BakeError::Voxel(_) => OFF_GRID,
+            _ => BAKE_FAILED,
+        };
+        Reason::new(code).explained(self.to_string())
     }
 }
 

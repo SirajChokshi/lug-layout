@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
-import { REASON } from "./outcome-codes.ts";
+import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
+import { REASON, REMEDY } from "./outcome-codes.ts";
 import {
   heldSubject,
   layerSubject,
@@ -94,6 +95,58 @@ it.each<[Reason, string]>([
   [reason(ROAD_REASON.overlap, [], { count: 12 }), "Overlaps 12 studs of road"],
 ])("says %j as a builder reads it", (said, line) => {
   expect(reasonLine(said, held)).toBe(line);
+});
+
+const section = (name: string): Subject => ({ kind: "core:section", id: name, name });
+const copyAgain = [{ code: CORE_REMEDY.copyAgain, subjects: [] }];
+
+it.each<[Reason, string]>([
+  [reason(CORE_REASON.emptyFile), "the file is empty"],
+  [reason(CORE_REASON.notLdraw), "it isn't an LDraw file: none of its lines are LDraw"],
+  [reason(CORE_REASON.noParts), "it has only comments, no parts"],
+  [
+    reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]),
+    "its submodels a.ldr and b.ldr include each other",
+  ],
+  [reason(CORE_REASON.submodelLoop, [section("a.ldr")]), "its submodel a.ldr includes itself"],
+  [
+    reason(CORE_REASON.submodelTooDeep, [section("deep.ldr")], { count: 32 }),
+    "its submodels nest more than 32 deep at deep.ldr",
+  ],
+  [
+    reason(CORE_REASON.offGrid, [], { detail: "at phase [0, 0] the model reaches into 757 studs" }),
+    "its parts sit between studs, so it can't stand on the table's stud grid",
+  ],
+  [
+    reason(CORE_REASON.offGrid, [], { count: 2 }),
+    "its parts sit between studs, so it can't stand on the table's stud grid; 2 parts' connector records couldn't be read",
+  ],
+  [
+    reason(STUDIO_REASON.empty, [], { remedies: copyAgain }),
+    "the file is empty · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.incomplete, [], { remedies: copyAgain }),
+    "the file is incomplete or damaged · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.encrypted, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),
+    "a Studio file imports as one model · export it from Studio as LDraw (.mpd) to import its submodels as a layout",
+  ],
+  [
+    reason(REASON.libraryUnanswered, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "the part library didn't answer for 3001.dat · try again",
+  ],
+])("says what was wrong with a file, and what to do, for %j", (said, line) => {
+  expect(reasonText(said)).toBe(line);
 });
 
 it("keeps R6's own phrases, and reads an unknown code by its detail and leaves an unknown remedy out", () => {

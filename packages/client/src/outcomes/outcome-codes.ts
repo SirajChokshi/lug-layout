@@ -97,6 +97,14 @@ export const REASON = {
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
+  studioLayout: "lug:studio-layout",
+  libraryUnanswered: "lug:library-unanswered",
+  layoutOffPlates: "lug:layout-off-plates",
+} as const;
+
+export const REMEDY = {
+  exportAsLdraw: "lug:export-as-ldraw",
+  tryAgain: "lug:try-again",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

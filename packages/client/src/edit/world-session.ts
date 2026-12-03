@@ -94,9 +94,17 @@ import {
   PLAN_SHEET_SERVICE,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import { reasonFor, settleOutcome, type Change, type Reason } from "@brr/schema/outcome";
+import {
+  PART_SUBJECT,
+  reasonFor,
+  reasonOfError,
+  settleOutcome,
+  type Change,
+  type Reason,
+} from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
 import { errorText } from "./error-text.ts";
@@ -258,7 +266,7 @@ export type ModelImportNotice = "announce" | "quiet";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly cause?: Reason };
 
 const FILE_ACTIONS = {
   reopen: { name: "Reopen the world", done: "Reopened" },
@@ -283,6 +291,17 @@ const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
 
 function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
+}
+
+function failureReason(error: unknown, detail: string): Reason {
+  if (error instanceof PartLibraryUnanswered) {
+    return {
+      code: REASON.libraryUnanswered,
+      subjects: [{ kind: PART_SUBJECT, id: error.part, name: error.part }],
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    };
+  }
+  return reasonOfError(error) ?? failedBecause(detail);
 }
 
 function quotedName(name: string): string {
@@ -1064,7 +1083,7 @@ export class WorldSession implements IWorldSession {
         reportRefused(
           this.outcomes,
           outcomeAction,
-          failedBecause(outcomeDetail(error)),
+          failureReason(error, outcomeDetail(error)),
           "document",
         );
         return false;
@@ -1642,15 +1661,10 @@ export class WorldSession implements IWorldSession {
       true,
       false,
       (error) =>
-        error instanceof PartLibraryUnanswered
-          ? `Couldn't import ${input.name}: the part library didn't answer for ${error.part}. Try again.`
-          : `model import failed: ${errorText(error)}`,
+        `Couldn't import ${input.name}: ${reasonText(failureReason(error, errorText(error)))}`,
       failureKey,
       importAction(input.name, null),
-      (error) =>
-        error instanceof PartLibraryUnanswered
-          ? `the part library didn't answer for ${error.part}. Try again.`
-          : errorText(error),
+      errorText,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }

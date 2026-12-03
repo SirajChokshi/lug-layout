@@ -9,14 +9,21 @@ import {
 import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
+import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
 import { builderName } from "./builder-name.ts";
-import { REASON, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, REMEDY, type ReasonCode } from "./outcome-codes.ts";
 
 export interface ReasonContext {
   readonly held?: string;
 }
 
-type PhrasedCode = ReasonCode | CoreReasonCode | TrackReasonCode | RailReasonCode | RoadReasonCode;
+type PhrasedCode =
+  | ReasonCode
+  | CoreReasonCode
+  | TrackReasonCode
+  | RailReasonCode
+  | RoadReasonCode
+  | StudioReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -166,7 +173,45 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
   [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
+  [REASON.studioLayout]: "a Studio file imports as one model",
+  [REASON.layoutOffPlates]: ({ subjects }) =>
+    `its height isn't a whole number of plates from ${sectionName(subjects[0])}'s`,
+  [REASON.libraryUnanswered]: ({ subjects }) =>
+    `the part library didn't answer for ${sectionName(subjects[0])}`,
+  [CORE_REASON.emptyFile]: "the file is empty",
+  [CORE_REASON.notLdraw]: "it isn't an LDraw file: none of its lines are LDraw",
+  [CORE_REASON.noParts]: "it has only comments, no parts",
+  [CORE_REASON.submodelLoop]: ({ subjects }) => loopText(subjects),
+  [CORE_REASON.submodelTooDeep]: ({ subjects, count }) =>
+    `its submodels nest more than ${count ?? 0} deep at ${sectionName(subjects[0])}`,
+  [CORE_REASON.offGrid]: ({ count }) =>
+    `its parts sit between studs, so it can't stand on the table's stud grid${unreadRecords(count)}`,
+  [CORE_REASON.bakeFailed]: ({ detail }) => `it couldn't be built: ${detail ?? "the bake failed"}`,
+  [CORE_REASON.nothingDrawn]: "nothing in it could be drawn",
+  [STUDIO_REASON.empty]: "the file is empty",
+  [STUDIO_REASON.incomplete]: "the file is incomplete or damaged",
+  [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
+  [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
+  [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
+  [STUDIO_REASON.noModel]: "the Studio file has no model in it",
 };
+
+function sectionName(subject: Subject | undefined): string {
+  return subject?.name ?? subject?.id ?? SOMETHING;
+}
+
+function loopText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length <= 1) return `its submodel ${sectionName(subjects[0])} includes itself`;
+  const names = subjects.map(sectionName);
+  const listed = `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
+  return `its submodels ${listed} include each other`;
+}
+
+function unreadRecords(count: number | undefined): string {
+  if (count === undefined || count === 0) return "";
+  return `; ${count === 1 ? "1 part's connector record" : `${count} parts' connector records`} couldn't be read`;
+}
 
 function turnText(turn: number | undefined): string {
   switch (turn) {
@@ -185,6 +230,13 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [CORE_REMEDY.copyAgain]: () => "download or copy it again",
+  [STUDIO_REMEDY.resave]: () =>
+    "open it in a current Studio, save it again, and import the new file",
+  [STUDIO_REMEDY.importAsLdraw]: () => "rename it to .ldr and import it again",
+  [REMEDY.exportAsLdraw]: () =>
+    "export it from Studio as LDraw (.mpd) to import its submodels as a layout",
+  [REMEDY.tryAgain]: () => "try again",
 };
 
 function isPhrased(code: string): code is PhrasedCode {

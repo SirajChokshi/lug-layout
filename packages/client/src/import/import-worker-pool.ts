@@ -14,6 +14,7 @@ import type {
   WarmCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
@@ -23,9 +24,9 @@ export type ImportWorkerFactory = () => Worker;
 type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 
 function failureFrom(reply: FailedReply): Error {
-  return reply.unansweredPart === undefined
-    ? new Error(reply.message)
-    : new PartLibraryUnanswered(reply.unansweredPart);
+  if (reply.unansweredPart !== undefined) return new PartLibraryUnanswered(reply.unansweredPart);
+  if (reply.reason !== undefined) return new ReasonError(reply.reason, reply.message);
+  return new Error(reply.message);
 }
 
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;

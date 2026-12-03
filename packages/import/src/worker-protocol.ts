@@ -1,5 +1,6 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type { LayoutPart } from "./layout-parts.ts";
@@ -82,7 +83,12 @@ export type ImportWorkerResponse =
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
-  | { readonly kind: "failed"; readonly message: string; readonly unansweredPart?: string };
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      readonly unansweredPart?: string;
+      readonly reason?: Reason;
+    };
 
 export interface ImportWorkerPlaced {
   readonly kind: "placed";
