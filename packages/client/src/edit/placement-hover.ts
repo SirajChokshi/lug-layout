@@ -60,6 +60,31 @@ export interface AssistNeighbourhood {
   readonly plates: number;
 }
 
+export interface SeamFace {
+  readonly partner: PlacedModelView;
+  readonly mated: number;
+  readonly possible: number;
+}
+
+export interface SeamTrackJoin {
+  readonly partner: PlacedModelView | null;
+  readonly ends: number;
+}
+
+export interface SeamTrackMiss {
+  readonly partner: PlacedModelView | null;
+  readonly gapLdu: number;
+  readonly plates: number;
+}
+
+export interface SeamView {
+  readonly faces: ReadonlyArray<SeamFace>;
+  readonly trackJoins: ReadonlyArray<SeamTrackJoin>;
+  readonly trackMisses: ReadonlyArray<SeamTrackMiss>;
+}
+
+export const NO_SEAM: SeamView = { faces: [], trackJoins: [], trackMisses: [] };
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -73,6 +98,7 @@ export interface PlacementHover {
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
   readonly turnRot: number;
+  readonly seam: SeamView;
   readonly mode: PlacementMode;
   readonly magnetised: boolean;
   readonly magnet: MagnetOffset;

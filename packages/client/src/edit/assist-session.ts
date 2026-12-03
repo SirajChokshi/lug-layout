@@ -20,6 +20,7 @@ import type {
   PlacedModelView,
   PlacementHover,
   PlacementMode,
+  SeamView,
 } from "./placement-hover.ts";
 import { refusalText } from "./placement-hover-view.ts";
 
@@ -56,6 +57,12 @@ export interface AssistHost {
     pose: LatticePose,
   ): LiftOffer;
   neighbourhood(): AssistNeighbourhood;
+  seamFit(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    report: MateReport,
+  ): SeamView;
   showGhost(pose: LatticePose): void;
 }
 
@@ -402,6 +409,7 @@ export class AssistSession {
       lifts,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
+      seam: this.host.seamFit(placeable, connected, pose, this.mates),
       mode,
       magnetised: magnet.distanceLdu > 0,
       magnet,

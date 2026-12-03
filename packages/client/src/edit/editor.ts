@@ -83,6 +83,7 @@ import {
   STUD_LDU,
   isLatticePose,
   isRot90,
+  composePose16,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -187,6 +188,7 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { sameFacing, streetFacing, type StreetFacing } from "./street-facing.ts";
+import { seamFit, type SeamPartner } from "./seam-fit.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -195,6 +197,7 @@ import type {
   PlacedModelView,
   PlacementHover,
   PlacementMode,
+  SeamView,
 } from "./placement-hover.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import {
@@ -3476,9 +3479,62 @@ export class Editor implements IEditor, IEditedWorld {
         cells: cellsWithin(this.assistLdu),
         plates: platesWithin(this.assistLdu),
       }),
+      seamFit: (placeable, connected, pose, report) =>
+        this.seamFitAt(placeable, connected, pose, report),
       showGhost: (pose) =>
         this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot),
     };
+  }
+
+  private seamPartner(owner: number): SeamPartner | null {
+    const model = this.searchModels.get(owner);
+    const view = this.placedViewOf(owner);
+    if (!model || !view || !this.connectorTables.loaded(model.placeable)) return null;
+    const connectors = this.connectedOf(model.placeable).model;
+    return {
+      sides: this.heldSides.connectorsOf(model.placeable, connectors),
+      pose: view.pose,
+      view,
+    };
+  }
+
+  private carrierView(placement: number): PlacedModelView | null {
+    const carrier = this.trackWorld.carrierOf(placement);
+    if (!carrier) return null;
+    const { x, z, yPlates, rot } = carrier.handle;
+    return {
+      item: carrier.placeable.id,
+      label: carrier.placeable.label,
+      pose: { x, z, yPlates, rot },
+    };
+  }
+
+  private seamFitAt(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    report: MateReport,
+  ): SeamView {
+    const track = this.trackWorld.modelTrack(placeable);
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    const heldEnds =
+      track && frame
+        ? track.openEnds
+            .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+            .map((end) => ({
+              pose: composePose16(frame, end.pose),
+              yPlates: end.yPlates + pose.yPlates,
+              frame: WORLD_TRACK_FRAME,
+            }))
+        : [];
+    return seamFit({
+      held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
+      report,
+      partner: (owner) => this.seamPartner(owner),
+      heldEnds,
+      openEnds: this.trackWorld.drawing()?.openWorldEnds() ?? [],
+      carrier: (placement) => this.carrierView(placement),
+    });
   }
 
   private heldPoseRefusal(

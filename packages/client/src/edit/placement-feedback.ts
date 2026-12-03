@@ -16,12 +16,15 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type SeamTrackMiss,
+  type SeamView,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { partlyJoined } from "./seam-fit.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
-export type PlacementTone = "fits" | "mates" | "refused" | "pending" | "waiting";
+export type PlacementTone = "fits" | "mates" | "partial" | "refused" | "pending" | "waiting";
 
 export type ConnectorBadge = "inferred";
 
@@ -43,6 +46,8 @@ export type PlacementLineKind =
   | "lifts"
   | "turn"
   | "street"
+  | "partial"
+  | "track"
   | "rails";
 
 export interface PlacementLine {
@@ -402,7 +407,53 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 ? "mates" : "fits";
+  const mated = joined(placement.mates).length > 0 || placement.seam.trackJoins.length > 0;
+  if (!mated) return "fits";
+  return partlyJoined(placement.seam) ? "partial" : "mates";
+}
+
+function partnerName(partner: PlacedModelView | null): string {
+  return partner === null ? "the laid track" : partner.label || partner.item;
+}
+
+function trackEnds(count: number): string {
+  return `${count} ${count === 1 ? "track end" : "track ends"}`;
+}
+
+function missText(miss: SeamTrackMiss): string {
+  const studs = studsText(miss.gapLdu);
+  const aside = `by ${studs} ${studs === "1" ? "stud" : "studs"}`;
+  const height = Math.abs(miss.plates);
+  if (height === 0) return aside;
+  const level = `${height} ${height === 1 ? "plate" : "plates"} ${miss.plates > 0 ? "below" : "above"} it`;
+  return miss.gapLdu === 0 ? level : `${aside}, ${level}`;
+}
+
+function seamLines(seam: SeamView): PlacementLine[] {
+  const lines: PlacementLine[] = [];
+  for (const face of seam.faces) {
+    if (face.mated >= face.possible) continue;
+    lines.push(
+      line(
+        "partial",
+        `Joins at ${face.mated} of ${face.possible} places along ${partnerName(face.partner)}`,
+      ),
+    );
+  }
+  for (const join of seam.trackJoins) {
+    lines.push(
+      line(
+        "track",
+        `${trackEnds(join.ends)} ${verb(join.ends, "joins", "join")} ${partnerName(join.partner)}`,
+      ),
+    );
+  }
+  for (const miss of seam.trackMisses) {
+    const missed =
+      miss.partner === null ? "the laid track" : `${partnerName(miss.partner)}'s track`;
+    lines.push(line("track", `Track misses ${missed} ${missText(miss)}`));
+  }
+  return lines;
 }
 
 function turnToSnap(placement: PlacementHover): boolean {
@@ -423,6 +474,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines);
+    lines.push(...seamLines(placement.seam));
     if (placement.lifted && placement.pose.yPlates > 0) {
       const on = modelNames(placement.restsOn);
       lines.push(
@@ -534,7 +586,7 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
     return { tone: null, hit: null, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone, hit: hit ? hitBox(hit) : null, precise };
+  return { tone: tone === "partial" ? "fits" : tone, hit: hit ? hitBox(hit) : null, precise };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {

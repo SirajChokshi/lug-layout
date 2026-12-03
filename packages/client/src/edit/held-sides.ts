@@ -107,15 +107,24 @@ function sideMarks(
 export class HeldSides {
   private readonly known = new WeakMap<Placeable, GhostSideMarks>();
   private readonly streetsOnly = new WeakMap<Placeable, GhostSideMarks>();
+  private readonly connectors = new WeakMap<Placeable, SideConnectors>();
 
   constructor(private readonly mating: SnapMating) {}
+
+  connectorsOf(placeable: Placeable, model: ModelConnectors): SideConnectors {
+    let sides = this.connectors.get(placeable);
+    if (!sides) {
+      sides = SideConnectors.of(model, this.mating, placeable.cells);
+      this.connectors.set(placeable, sides);
+    }
+    return sides;
+  }
 
   of(placeable: Placeable, model: ModelConnectors | null): GhostSideMarks {
     const cache = model === null ? this.streetsOnly : this.known;
     const known = cache.get(placeable);
     if (known) return known;
-    const connectors =
-      model === null ? null : SideConnectors.of(model, this.mating, placeable.cells);
+    const connectors = model === null ? null : this.connectorsOf(placeable, model);
     const marks = sideMarks(connectors, streetSides(placeable.road));
     cache.set(placeable, marks);
     return marks;

@@ -8093,7 +8093,10 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     ends: editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu]),
     poses: posesOf(editor),
   }).toEqual({
-    first: { at: [1600, CHAIN_ROW_Z], hint: "Magnetic · 0° · Click replaces 1 plate" },
+    first: {
+      at: [1600, CHAIN_ROW_Z],
+      hint: "Magnetic · 0° · Click replaces 1 plate · 1 track end joins the laid track",
+    },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
       at: [2240, CHAIN_ROW_Z],
@@ -8111,6 +8114,46 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
       `${module} 1600,${CHAIN_ROW_Z} y0`,
       `${module} 2240,${CHAIN_ROW_Z} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+it("grades my MILS modules held beside a placed straight by what meets at the seam: a straight copy flush mates with its track joined, and my two-line track module pinned there joins at 1 of its 2 places with its track missing the straight's across the seam", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const trackModule = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  await placer(editor, backend)(straight, 320, 320);
+  const graded = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    const lines = feedback?.lines.map(lineText) ?? [];
+    return {
+      pose: snapshot.hover?.placement?.pose,
+      tone: feedback?.tone,
+      seamLines: lines.filter((said) =>
+        /^(Joins at|Track misses|\d+ track ends? joins?)/u.test(said),
+      ),
+    };
+  };
+
+  expect({
+    flushCopy: await graded(straight, 960, 320),
+    trackModule: await graded(trackModule, 960, 360),
+  }).toEqual({
+    flushCopy: {
+      pose: { x: 960, z: 320, yPlates: 0, rot: 0 },
+      tone: "mates",
+      seamLines: [`1 track end joins ${MY_MILS_STRAIGHT}`],
+    },
+    trackModule: {
+      pose: { x: 960, z: 360, yPlates: 0, rot: 0 },
+      tone: "partial",
+      seamLines: [
+        `Joins at 1 of 2 places along ${MY_MILS_STRAIGHT}`,
+        `Track misses ${MY_MILS_STRAIGHT}'s track by 6 studs, 4 plates below it`,
+      ],
+    },
   });
 }, 120_000);
 
@@ -8404,13 +8447,13 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in",
+        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · 1 track end joins my-mils-corner.ldr",
         placed: 2,
         moves: [none],
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Joins at 1 of 2 places along my-mils-corner.ldr · Track misses my-mils-corner.ldr's track by 9 studs, 4 plates below it",
         placed: 2,
         moves: [none],
       },

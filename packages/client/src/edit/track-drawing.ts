@@ -536,6 +536,11 @@ export interface TrackEndView {
   readonly headingRadians: number;
 }
 
+export interface OwnedTrackEnd {
+  readonly end: TrackEnd;
+  readonly placement: number;
+}
+
 export interface TrackRouteView {
   readonly from: TrackEndView;
   readonly to: TrackEndView;
@@ -980,6 +985,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private ownedEndList: ReadonlyArray<OwnedTrackEnd> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1334,6 +1340,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   openEnds(): ReadonlyArray<TrackEndView> {
     this.openEndViews ??= this.openList.map((end) => endView(end.pose, end.frame, end.yPlates));
     return this.openEndViews;
+  }
+
+  openWorldEnds(): ReadonlyArray<OwnedTrackEnd> {
+    this.ownedEndList ??= this.ends.map((pose, index) => ({
+      end: { pose, yPlates: this.endPlates[index] ?? 0, frame: WORLD_TRACK_FRAME },
+      placement: this.endOwners[index] ?? 0,
+    }));
+    return this.ownedEndList;
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -3566,6 +3580,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
+    this.ownedEndList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;

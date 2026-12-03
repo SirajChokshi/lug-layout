@@ -68,6 +68,7 @@ const REFUSED: PlacementHover = {
   turnMates: [],
   turnJoints: 0,
   turnRot: 1,
+  seam: { faces: [], trackJoins: [], trackMisses: [] },
   mode: "assist",
   magnetised: false,
   magnet: { dxLdu: 0, dzLdu: 0, dyPlates: 0, distanceLdu: 0 },

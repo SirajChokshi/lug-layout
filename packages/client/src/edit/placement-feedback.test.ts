@@ -6,7 +6,7 @@ import {
   placementFeedback,
   type PlacementView,
 } from "./placement-feedback.ts";
-import { distinctJoints } from "./placement-hover.ts";
+import { NO_SEAM, distinctJoints } from "./placement-hover.ts";
 import { refusalText } from "./placement-hover-view.ts";
 import type {
   ConnectorKindView,
@@ -141,6 +141,7 @@ function hover(
         turnMates: [],
         turnJoints: distinctJoints(placement.turnMates ?? []),
         turnRot: 0,
+        seam: NO_SEAM,
         mode: "assist",
         magnetised: false,
         magnet: { dxLdu: 0, dzLdu: 0, dyPlates: 0, distanceLdu: 0 },
@@ -519,4 +520,91 @@ it("says the street side's facing while the held model is refused too, before th
     "Street side faces away from you",
     `${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`,
   ]);
+});
+
+const CORNER = model("my-mils-corner.ldr", 640);
+
+it.each([
+  {
+    name: "every pin on the shared side in its hole, and the track ends joined",
+    seam: {
+      faces: [{ partner: PINNED, mated: 2, possible: 2 }],
+      trackJoins: [{ partner: PINNED, ends: 1 }],
+      trackMisses: [],
+    },
+    tone: "mates",
+    lines: [
+      "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+      "1 track end joins custom-modular-pinned",
+    ],
+  },
+  {
+    name: "one of the two pins its side could take, staggered along the neighbour",
+    seam: { faces: [{ partner: PINNED, mated: 1, possible: 2 }], trackJoins: [], trackMisses: [] },
+    pins: 1,
+    tone: "partial",
+    lines: [
+      "1 pin hole lines up flush with custom-modular-pinned, 1 pin goes in",
+      "Joins at 1 of 2 places along custom-modular-pinned",
+    ],
+  },
+  {
+    name: "every pin in, but its track ends two studs off the neighbour's",
+    seam: {
+      faces: [{ partner: PINNED, mated: 2, possible: 2 }],
+      trackJoins: [],
+      trackMisses: [{ partner: PINNED, gapLdu: 40, plates: 0 }],
+    },
+    tone: "partial",
+    lines: [
+      "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+      "Track misses custom-modular-pinned's track by 2 studs",
+    ],
+  },
+  {
+    name: "track ends joining laid track on one side and missing a corner module's by a stud on the other",
+    seam: {
+      faces: [],
+      trackJoins: [{ partner: null, ends: 2 }],
+      trackMisses: [{ partner: CORNER, gapLdu: 20, plates: 0 }],
+    },
+    tone: "partial",
+    lines: [
+      "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+      "2 track ends join the laid track",
+      "Track misses my-mils-corner.ldr's track by 1 stud",
+    ],
+  },
+] as const)("grades a held module's seam: $name", (row) => {
+  const { seam, tone, lines } = row;
+  const pins = "pins" in row ? row.pins : 2;
+  const view = hover({ mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], pins, [PINNED])], seam });
+
+  expect({ ...read(view), ghost: read(view).ghost?.tone }).toEqual({
+    tone,
+    lines,
+    ghost: tone === "partial" ? "fits" : tone,
+  });
+});
+
+it("reads track ends that join with no other connector as a mate, and a near miss alone as a plain fit that says so", () => {
+  const joinedOnly = hover({
+    seam: { faces: [], trackJoins: [{ partner: null, ends: 1 }], trackMisses: [] },
+  });
+  const missOnly = hover({
+    seam: { faces: [], trackJoins: [], trackMisses: [{ partner: null, gapLdu: 30, plates: 0 }] },
+  });
+
+  expect({ joinedOnly: read(joinedOnly), missOnly: read(missOnly) }).toEqual({
+    joinedOnly: {
+      tone: "mates",
+      lines: ["1 track end joins the laid track"],
+      ghost: { tone: "mates", hit: null, precise: false },
+    },
+    missOnly: {
+      tone: "fits",
+      lines: ["Track misses the laid track by 1.5 studs"],
+      ghost: { tone: "fits", hit: null, precise: false },
+    },
+  });
 });

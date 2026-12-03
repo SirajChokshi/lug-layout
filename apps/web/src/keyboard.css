@@ -447,6 +447,10 @@
   --tone: var(--status-ok);
 }
 
+.placement-chip[data-tone="partial"] {
+  --tone: var(--status-warn);
+}
+
 .placement-chip[data-tone="refused"] {
   --tone: var(--status-danger);
 }
