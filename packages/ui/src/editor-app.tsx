@@ -34,7 +34,7 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -129,6 +129,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
         {
           held,
           hover: snapshot.hover,
+          engine: snapshot.engine,
           placementMode: snapshot.placementMode,
           placementModeOverride: snapshot.placementModeOverride,
           latencies: snapshot.latencies,
@@ -181,6 +182,10 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
       {JSON.stringify(plans.materialize())}
     </pre>
   );
+}
+
+function revealFocused(event: FocusEvent<HTMLElement>): void {
+  event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 export function EditorApp({
@@ -313,7 +318,7 @@ export function EditorApp({
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
         </header>
-        <div className="toolstrip">
+        <div className="toolstrip" onFocus={revealFocused}>
           <PlacementToolbar
             editor={editor}
             snapshot={snapshot}
