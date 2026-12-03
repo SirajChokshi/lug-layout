@@ -1,5 +1,6 @@
 import type { ServiceIdentifier } from "inversify";
 import type { IAssetCache } from "./asset-cache.ts";
+import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import type { IWorldLocks } from "./world-locks.ts";
@@ -20,3 +21,6 @@ export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",
 );
 export const ASSET_CACHE: ServiceIdentifier<IAssetCache> = Symbol.for("brr.storage.AssetCache");
+export const IMPORT_COMPACTOR: ServiceIdentifier<IImportCompactor> = Symbol.for(
+  "brr.storage.ImportCompactor",
+);
