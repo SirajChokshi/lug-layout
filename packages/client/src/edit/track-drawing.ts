@@ -2216,13 +2216,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     for (let k = 0; k < skipped.length; k++) cleared.push(skipped[k] ?? NO_OBSTACLE);
     for (;;) {
       const hit = field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, cleared);
-      if (!field.isTrack(hit)) return hit;
-      if (!this.heldClearOf(field.trackPlacement(hit), joined.includes(hit), meets)) return hit;
+      if (!field.isTrack(hit) || !joined.includes(hit)) return hit;
+      if (!this.heldClearOf(field.trackPlacement(hit), meets)) return hit;
       cleared.push(hit);
     }
   }
 
-  private heldClearOf(placement: number, joined: boolean, meets: HeldMeets): boolean {
+  private heldClearOf(placement: number, meets: HeldMeets): boolean {
     const known = this.heldVerdicts.get(placement);
     if (known !== undefined) return known;
     const combined = this.combined;
@@ -2234,9 +2234,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       part !== undefined &&
       combined.rise(placement) === 0 &&
       combined.frame(placement).id === WORLD_TRACK_FRAME.id;
-    const clear = posable
-      ? !meets(part, combined.pose(placement), combined.yPlates(placement))
-      : joined;
+    const clear = !posable || !meets(part, combined.pose(placement), combined.yPlates(placement));
     this.heldVerdicts.set(placement, clear);
     return clear;
   }
