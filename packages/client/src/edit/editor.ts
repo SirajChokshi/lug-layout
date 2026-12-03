@@ -4190,8 +4190,16 @@ export class Editor implements IEditor, IEditedWorld {
     pick.cells = cellsWithin(reach);
     pick.plates = platesWithin(reach);
     pick.yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ);
-    pick.x = this.hoverX + nearestStud(this.topFaceShift[0] ?? 0);
-    pick.z = this.hoverZ + nearestStud(this.topFaceShift[1] ?? 0);
+    pick.x = this.onTopFaceX(this.hoverX);
+    pick.z = this.onTopFaceZ(this.hoverZ);
+  }
+
+  private onTopFaceX(cellX: number): number {
+    return cellX + nearestStud(this.topFaceShift[0] ?? 0);
+  }
+
+  private onTopFaceZ(cellZ: number): number {
+    return cellZ + nearestStud(this.topFaceShift[1] ?? 0);
   }
 
   private aimedYPlates(
@@ -6845,9 +6853,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private cursorShift(held: HeldGroup): { readonly dx: number; readonly dz: number } {
-    if (held.kind !== "move") {
-      return { dx: nearestStud(this.hitX - held.grabX), dz: nearestStud(this.hitZ - held.grabZ) };
-    }
     const aim = this.aimedAt(held.exempt);
     return { dx: nearestStud(aim.x - held.grabX), dz: nearestStud(aim.z - held.grabZ) };
   }
@@ -6859,8 +6864,8 @@ export class Editor implements IEditor, IEditedWorld {
   } {
     const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
     return {
-      x: this.hitX + (this.topFaceShift[0] ?? 0),
-      z: this.hitZ + (this.topFaceShift[1] ?? 0),
+      x: this.onTopFaceX(nearestStud(this.hitX)),
+      z: this.onTopFaceZ(nearestStud(this.hitZ)),
       yPlates,
     };
   }
