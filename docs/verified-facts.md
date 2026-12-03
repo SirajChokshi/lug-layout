@@ -307,7 +307,7 @@ The bundle ships them as the manifest's `trackBrushes`. `cli.ts bundle` fails wh
 
 **A brush whose straight and curve are in two systems.** The 12V straight and curve don't interlock within the residual (*Track systems*), so neither system has both a straight and a curve. The track tool then draws with one kit from the brush's systems together, keyed by its straight's system; joins still read only exact poses.
 
-**4.5V has no pieces yet.** Its straight 3228bc01 reads from its rails and passes the gate, but no 4.5V curve has an end (*Track gate*), and by component evidence 12V sets hold 3228bc01's parts too (two 3228b and 767), so the brush rule couldn't give it one brush. It isn't in the palette.
+**4.5V has no pieces** (decided Dec 2, 2026, pending owner review). Its straight 3228bc01 reads from its rails and passes the gate, and no 4.5V curve has an end (*Track gate*). By component evidence two brushes claim the straight: the sets holding every one of its components (3228b and 767) are the 4.5V sets 7720-1, 7822-1 and 7850-1 and the 12V sets 7740-1, 7834-1, 7730-1 and 7862-1. Even with the 12V inserts claiming their rails first, 7862-1 (two 3228b, two 767, no insert) holds a whole 3228bc01, so the brush rule stops on it, and it isn't in the palette. Giving it to 4.5V needs a new rule for brush derivation, which is the owner's call.
 
 ## Track read from a part's own geometry
 
@@ -346,6 +346,8 @@ Such a piece is badged derived at import. It and its connectors are `unverified`
 | 53400c04 | four 53400 |
 | 74747c04 | four 74747 |
 | 3241ac04 | four 3241ac01 |
+
+**3241ac04's curves don't reach the field at import** (decided Dec 2, 2026, pending owner review). The survey identifies each placement's translation, but a piece's pose is that placement composed with the piece's own frame. 3241ac01's frame, read from its insert's end face (3241a sits at three decimals in its file), is 0.00027 and 0.00045 LDU off the ideal R40 point (74747's is 0.00002 off). Composed with 3241ac04's three-decimal placements, the four curve poses lie 0.00065, 0.00085, 0.0003 and 0.0007 LDU off the ζ₁₆ field, three of them beyond the 0.0005 residual. So a model that places 3241ac04, such as 7740-1, reads as track, but each quarter's curves join only one another, in a run frame, and not the straights or the next quarter. Curves laid with the 12V brush are on the field and close a loop.
 
 **Library parts the builder derives.** Over the 385 surveyed parts outside the catalog with the bundle's pool:
 - 2859c00 and 2861c00 derive switches in system 74746.
