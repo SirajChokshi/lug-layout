@@ -763,7 +763,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
-    this.importer.warmCompiler(this.lod).catch(() => {
+    this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
   }
@@ -959,11 +959,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       titleOf: (partId) => titles.get(partId),
       colorOf: (code) => this.bundleColors.find((color) => color.code === code),
     });
+    const author = model.sections[0]?.author.trim() ?? "";
     const asFile = (label: string): ResolvedListing => ({
       label,
       shortLabel: null,
       color: null,
-      numbered: file.number === PLAIN_NUMBER ? null : { name: label, number: file.number },
+      numbered:
+        file.number === PLAIN_NUMBER
+          ? null
+          : { name: label, number: file.number, ...(author === "" ? {} : { author }) },
       officialSet: naming.officialSet,
     });
     switch (facts.kind) {
