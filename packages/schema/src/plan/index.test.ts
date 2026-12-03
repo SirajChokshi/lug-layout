@@ -10,6 +10,7 @@ import {
   type TrackRecordV1,
 } from "../world/index.ts";
 import {
+  PLAN_SCHEMA_VERSION,
   PLAN_SHEET_FILE,
   planArchiveFiles,
   planManifest,
@@ -106,7 +107,7 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
   });
 
-  it("still read a plan file written at schema 1", () => {
+  it("still read a plan file written at schema 1, migrated to the latest schema", () => {
     const {
       rooms: _rooms,
       aisles: _aisles,
@@ -117,14 +118,20 @@ describe("plan archive files", () => {
     const obstacles = footprint.obstacles.filter((obstacle) => obstacle.kind === undefined);
     const v1 = { ...plan, footprint: { ...footprint, obstacles } };
     const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 1, plan: v1 }));
-    expect(read.ok && read.value.manifest.plan).toEqual(v1);
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v1,
+    ]);
   });
 
-  it("still read a plan file written at schema 2, before tables could be one top or ends be marked", () => {
+  it("still read a plan file written at schema 2, before tables could be one top or ends be marked, migrated to the latest schema with its venue kept", () => {
     const { joinedTables: _joined, markedEnds: _ends, ...footprint } = plan.footprint;
     const v2 = { ...plan, footprint };
     const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2, plan: v2 }));
-    expect(read.ok && read.value.manifest.plan).toEqual(v2);
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v2,
+    ]);
   });
 
   it.each([
