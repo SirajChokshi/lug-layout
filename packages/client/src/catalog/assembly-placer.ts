@@ -1,7 +1,8 @@
 import { inject, injectable } from "inversify";
 import type { IEditor } from "../edit/editor.ts";
 import { EDITOR } from "../tokens.ts";
-import type { SetAssemblyView } from "./set-assemblies.ts";
+import { pinnedBytes } from "./omr-set-placer.ts";
+import { assemblyFileText, assemblyLabel, type SetAssemblyView } from "./set-assemblies.ts";
 
 export interface AssemblyPlacementView {
   readonly pending: string | null;
@@ -19,7 +20,7 @@ export class AssemblyPlacer implements IAssemblyPlacer {
   private readonly listeners = new Set<() => void>();
   private state: AssemblyPlacementView = { pending: null, refused: null };
 
-  constructor(@inject(EDITOR) private readonly editor: Pick<IEditor, "pickSetPiece">) {}
+  constructor(@inject(EDITOR) private readonly editor: Pick<IEditor, "pickLibraryModel">) {}
 
   view(): AssemblyPlacementView {
     return this.state;
@@ -33,7 +34,17 @@ export class AssemblyPlacer implements IAssemblyPlacer {
   async place(assembly: SetAssemblyView): Promise<boolean> {
     if (this.state.pending !== null) return false;
     this.set({ pending: assembly.item, refused: null });
-    const outcome = await this.editor.pickSetPiece(assembly.set, assembly.name);
+    const { url, sha256, name } = assembly.file;
+    const downloaded = await pinnedBytes({ url, sha256, file: name });
+    if (typeof downloaded === "string") {
+      this.set({ pending: null, refused: { item: assembly.item, reason: downloaded } });
+      return false;
+    }
+    const text = assemblyFileText(new TextDecoder().decode(downloaded), assembly);
+    const outcome = await this.editor.pickLibraryModel({
+      name: `${assemblyLabel(assembly.title, assembly.setLabel)}.mpd`,
+      bytes: new TextEncoder().encode(text),
+    });
     this.set({
       pending: null,
       refused: outcome.kind === "refused" ? { item: assembly.item, reason: outcome.reason } : null,

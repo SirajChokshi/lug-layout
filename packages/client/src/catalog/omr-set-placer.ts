@@ -17,17 +17,25 @@ export interface IOmrSetPlacer {
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
-async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | string> {
+export interface PinnedDownload {
+  readonly url: string;
+  readonly sha256: string;
+  readonly file: string;
+  readonly bytes?: number;
+}
+
+export async function pinnedBytes(pin: PinnedDownload): Promise<Uint8Array | string> {
   let response: Response;
   try {
-    response = await fetch(model.url);
+    response = await fetch(pin.url);
   } catch (error) {
     return `its LDraw model couldn't be downloaded: ${errorText(error)}`;
   }
   if (!response.ok) return `its LDraw model couldn't be downloaded (HTTP ${response.status})`;
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const pinned = bytes.length === model.bytes && (await contentSha256(bytes)) === model.sha256;
-  return pinned ? bytes : `the downloaded ${model.file} isn't the file its SHA-256 pins`;
+  const sized = pin.bytes === undefined || bytes.length === pin.bytes;
+  const pinned = sized && (await contentSha256(bytes)) === pin.sha256;
+  return pinned ? bytes : `the downloaded ${pin.file} isn't the file its SHA-256 pins`;
 }
 
 @injectable()

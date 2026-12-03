@@ -2,12 +2,12 @@ import { isCustomPartId } from "@brr/schema/bundle";
 import { partItemId, partTitle } from "../edit/placeable.ts";
 import { colorDisplayName } from "./palette-index.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
+import { ASSEMBLY_FILE, ASSEMBLY_META, assemblyItemId, assemblyTitle } from "./set-assemblies.ts";
 
 export type CatalogListing =
   | { readonly kind: "part"; readonly item: string }
   | { readonly kind: "variant"; readonly item: string }
   | { readonly kind: "assembly"; readonly item: string }
-  | { readonly kind: "copy"; readonly item: string }
   | { readonly kind: "generated" };
 
 export type ImportListing =
@@ -20,6 +20,12 @@ export type ImportListing =
       readonly color: CatalogColorView;
     }
   | { readonly kind: "variant"; readonly sourceTag: string; readonly sourceName: string }
+  | {
+      readonly kind: "assembly";
+      readonly item: string;
+      readonly label: string;
+      readonly shortLabel: string;
+    }
   | { readonly kind: "generated"; readonly label: string };
 
 export interface ImportFacts {
@@ -43,6 +49,10 @@ const FRAME_VARIANT_HEADER = new RegExp(
   "u",
 );
 const HEADER_LINE = /^[ \t]*0[ \t]+(?!FILE\b)\S/u;
+const ASSEMBLY_HEAD = new RegExp(
+  `^\\s*0[ \\t]+FILE[ \\t]+${ASSEMBLY_FILE.replace(".", "\\.")}[ \\t]*\\r?\\n[ \\t]*0[ \\t]+(?<label>.+?)[ \\t]*\\r?\\n[ \\t]*0[ \\t]+Name:[^\\n]*\\n[ \\t]*0[ \\t]+${ASSEMBLY_META}[ \\t]+(?<set>\\S+)[ \\t]+(?<name>.+?)[ \\t]*\\r?(?:\\n|$)`,
+  "u",
+);
 const APP_AUTHORED = new RegExp(`^[ \\t]*0[ \\t]+Author:[ \\t]+${APP_AUTHOR}[ \\t]*$`, "mu");
 const TITLE_LINE = /^[ \t]*0[ \t]+(?<title>(?![!~])(?!Name:|Author:|FILE\b)\S.*?)[ \t]*$/mu;
 const INHERITED_COLOURS: ReadonlySet<number> = new Set([16, 24]);
@@ -72,8 +82,22 @@ function hasOwnHeader(text: string): boolean {
     .some((line) => HEADER_LINE.test(line) && !FRAME_VARIANT_HEADER.test(line));
 }
 
+function assemblyListing(text: string): ImportListing | null {
+  const found = ASSEMBLY_HEAD.exec(text)?.groups;
+  const [label, set, name] = [found?.["label"], found?.["set"], found?.["name"]];
+  if (label === undefined || set === undefined || name === undefined) return null;
+  return {
+    kind: "assembly",
+    item: assemblyItemId(set, name),
+    label,
+    shortLabel: assemblyTitle(name),
+  };
+}
+
 export function importListing(facts: ImportFacts): ImportListing {
   const text = facts.text ?? "";
+  const assembly = assemblyListing(text);
+  if (assembly !== null) return assembly;
   const variant = FRAME_VARIANT_FILE.exec(text)?.groups;
   const part = hasOwnHeader(text) ? null : singlePart(facts);
   if (part !== null) return part;

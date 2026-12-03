@@ -7,7 +7,7 @@ import {
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { importRef, PIECE_REF_PREFIX } from "@brr/schema/world";
+import { importRef } from "@brr/schema/world";
 import {
   SCENE_BACKEND,
   THUMBNAIL_RENDERER,
@@ -37,7 +37,6 @@ import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogRow } from "./catalog-results.ts";
 import { catalogItemOf } from "./catalog-listing.ts";
-import { YOUR_MODELS } from "./library-shelves.ts";
 import type { SetAssemblyView } from "./set-assemblies.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
@@ -1257,7 +1256,7 @@ describe("parts library", () => {
 });
 
 describe("assemblies from a set", () => {
-  it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and holds one as a piece of the set's own pinned file, listed as that assembly, with the set's file listed as the set and nothing under Your models", async () => {
+  it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and places one from the set's own pinned file opened at that sub-model, listed as that assembly and not under Your models", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -1272,15 +1271,9 @@ describe("assemblies from a set", () => {
       );
     const [first] = found;
     if (first === undefined) throw new Error("no assembly of 2150-1 matched");
-    const palette = decodedOrThrow(
-      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
-      "palette",
-    );
-    const station = palette.models.find((model) => `omr:${model.name}` === first.set);
-    if (!station) throw new Error(`the palette pins no ${first.set}`);
-    const setFile = await readFile(new URL(station.file, PINNED_OMR));
+    const setFile = await readFile(new URL("2150-1.mpd", PINNED_OMR));
     vi.stubGlobal("fetch", async (url: string) =>
-      url === station.source ? new Response(setFile) : new Response(null, { status: 404 }),
+      url === first.file.url ? new Response(setFile) : new Response(null, { status: 404 }),
     );
 
     const placed = await container.get(ASSEMBLY_PLACER).place(first);
@@ -1291,26 +1284,17 @@ describe("assemblies from a set", () => {
       sets: [...new Set(found.map((assembly) => assembly.setLabel))],
       placed,
       held: heldItem(editor.snapshot())?.item === view?.id,
-      piece: view?.id.startsWith(PIECE_REF_PREFIX),
       shelf: view?.shelf,
       label: view?.label,
       parts: view?.parts,
-      yours: editor.snapshot().catalog.filter((item) => item.shelf?.id === YOUR_MODELS.id).length,
-      wholeFileListedAs: editor
-        .snapshot()
-        .catalog.filter((item) => item.listing?.kind === "copy")
-        .map(catalogItemOf),
     }).toEqual({
       titles: Array.from({ length: 8 }, (_, n) => `2150 - minifig ${n + 1}`),
       sets: ["2150-1 Train Station (1996)"],
       placed: true,
       held: true,
-      piece: true,
       shelf: null,
       label: "2150 - minifig 1, from 2150-1 Train Station (1996)",
       parts: first.parts,
-      yours: 0,
-      wholeFileListedAs: [first.set],
     });
   }, 120_000);
 });
