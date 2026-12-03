@@ -32,6 +32,7 @@ export type EditorActionId =
   | "next-track-choice"
   | "previous-track-choice"
   | "close-track-loop"
+  | "toggle-smart-track"
   | "raise-track"
   | "lower-track"
   | "raise-track-brick"
@@ -259,6 +260,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "o" }],
     keywords: "close loop gap join complete oval circuit ends",
+  },
+  {
+    id: "toggle-smart-track",
+    title: "Smart track",
+    group: "Edit",
+    keys: [{ key: "s" }],
+    keywords: "crossing switch turnout crossover junction diamond",
   },
   {
     id: "raise-track",
@@ -666,6 +674,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "toggle-joins") return snapshot.showJoins;
+  if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
   return false;
@@ -718,6 +727,17 @@ export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undef
       throw new Error(`unhandled play command ${String(unhandled)}`);
     }
   }
+}
+
+function armsAnEnd(snapshot: EditorSnapshot): boolean {
+  const track = snapshot.track;
+  return (
+    snapshot.mode === "track" &&
+    track != null &&
+    track.held == null &&
+    track.drag == null &&
+    track.openEnds > 0
+  );
 }
 
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
@@ -776,12 +796,13 @@ export function commandEnabled(
     case "flip-switch":
       return snapshot.track?.held?.mirror != null;
     case "next-connector":
-      return snapshot.track?.held != null || previewsLibraryPiece(snapshot);
-    case "extend-straight":
+      return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot);
     case "extend-left":
+      return snapshot.track?.extend != null && !snapshot.readOnly;
+    case "extend-straight":
     case "extend-right":
     case "extend-preview":
-      return snapshot.track?.extend != null && !snapshot.readOnly;
+      return (snapshot.track?.extend != null || armsAnEnd(snapshot)) && !snapshot.readOnly;
     case "next-track-choice":
     case "previous-track-choice":
       return (
@@ -855,6 +876,8 @@ export function commandEnabled(
       return snapshot.mode === "place" && !snapshot.readOnly;
     case "close-zone":
       return snapshot.noteTool?.draft === "polygon";
+    case "toggle-smart-track":
+      return snapshot.track !== null && !snapshot.readOnly;
     case "raise-track":
     case "raise-track-brick":
       return snapshot.mode === "track" && !snapshot.readOnly;
@@ -975,6 +998,9 @@ export function runEditorAction(
       return;
     case "close-track-loop":
       editor.closeTrackLoop(null, eventTimeMs);
+      return;
+    case "toggle-smart-track":
+      editor.setSmartTrack(editor.snapshot().track?.smart !== true);
       return;
     case "raise-track":
       editor.raiseTrack(1);

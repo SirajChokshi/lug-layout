@@ -30,6 +30,7 @@ import type {
 } from "../edit/track-drawing.ts";
 import { trackBlockText } from "../edit/track-drag.ts";
 import type {
+  InLineGap,
   TrackChoicePiece,
   TrackChoiceView,
   TrackExtendView,
@@ -113,6 +114,14 @@ function opensText(joins: number): string {
   return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
 }
 
+function trackEnds(joins: number): string {
+  return counted(joins, "track end", "track ends");
+}
+
+function joinsText(joins: number): string {
+  return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -128,7 +137,7 @@ function gestureView(drag: GestureView): HintView {
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -139,7 +148,8 @@ function gestureView(drag: GestureView): HintView {
       return {
         tone: drag.refusal === null ? "place" : "warn",
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal,
+        detail:
+          drag.refusal ?? (drag.trackJoins > 0 ? `Joins ${trackEnds(drag.trackJoins)}` : null),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -169,6 +179,7 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
+const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -226,12 +237,26 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
+function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+  const parts = [
+    detail,
+    replaces > 0 ? replacedText(replaces, 0) : null,
+    noFit ? NO_PART_FITS : null,
+  ];
+  const shown = parts.filter((part): part is string => part !== null);
+  return shown.length === 0 ? null : shown.join("; ");
+}
+
 function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
+  const { replaces, noFit } = drag;
   switch (drag.closure) {
     case "exact":
-      return withOverhangs({ tone: "track", title, detail: "joins exactly" }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        overhangs,
+      );
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
@@ -245,12 +270,16 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
+        const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withOverhangs(
-          { tone: "warn", title, detail: `stops short: would ${trackBlockText(drag.blocked)}` },
+          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
           overhangs,
         );
       }
-      return withOverhangs({ tone: "track", title, detail: null }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
+        overhangs,
+      );
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -319,7 +348,22 @@ function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlockView | null):
   }
 }
 
+function studCount(studs: number): string {
+  return `${studs} ${studs === 1 ? "stud" : "studs"}`;
+}
+
+function inLineText({ straights, leftoverStuds, straightStuds }: InLineGap): string {
+  const straight = `a straight is ${studCount(straightStuds)}`;
+  if (straights === 0) return `shorter than a straight: ${straight}`;
+  const whole = `${straights} ${straights === 1 ? "straight" : "straights"}`;
+  return `${studCount(leftoverStuds)} more than ${whole}, and ${straight}`;
+}
+
 export function unjoinedText(unjoined: UnjoinedEndView): string {
+  const { inLine } = unjoined;
+  if (inLine && unjoined.refusal === "impossible") {
+    return `end ${studCount(inLine.studs)} ahead in line: ${inLineText(inLine)}`;
+  }
   const studs = Math.round(unjoined.studs);
   return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
@@ -347,7 +391,11 @@ export function libraryPieceEndText({ end, ends }: TrackChoicePiece): string {
   return `end ${end + 1} of ${ends}`;
 }
 
+const FAN_OUT =
+  "every next piece would cross the track laid there: drop the next switch into this siding to fan out a yard ladder";
+
 function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string | null {
+  if (extend.fansOut) return FAN_OUT;
   if (extend.unjoined) return unjoinedText(extend.unjoined);
   if (choice.blocked) return `would ${trackBlockText(choice.blocked)}`;
   if (choice.joinsEnd) return "joins exactly";
@@ -375,10 +423,10 @@ function extendView(
     ...(released ?? shown),
     hints: [
       gesture("Click", "lay it"),
-      key("extend-straight", "straight"),
-      key("extend-left", "left"),
-      key("extend-right", "right"),
-      key("extend-preview", choice?.joinsEnd ? "join" : "lay it"),
+      key("extend-straight", "lay a straight"),
+      key("extend-left", "lay a left curve"),
+      key("extend-right", "lay a right curve"),
+      key("extend-preview", choice?.joinsEnd ? "join" : "lay the shown piece"),
       key("next-connector", "next end"),
       key("next-track-choice", "other choices"),
       key("undo", "undo"),
@@ -492,10 +540,11 @@ function releaseMessage(
     };
   }
   if (block === null || track.lastCommit === "joined") return null;
+  const would = `would ${trackBlockText(block)}`;
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: `would ${trackBlockText(block)}`,
+    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
   };
 }
 
@@ -724,8 +773,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track.overhangs);
       const closable = (track?.loops.closures.length ?? 0) > 0;
+      const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),
+        ...(endsOpen ? [key("next-connector", "pick an open end")] : []),
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         key("undo", "undo"),
         key("draw-track", "done"),
@@ -734,7 +785,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: "track",
         title: "Drawing track",
-        detail: null,
+        detail: endsOpen ? "Click an open end, or press Q or W, to extend it" : null,
         hints,
       };
     }

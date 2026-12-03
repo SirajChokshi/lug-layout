@@ -55,6 +55,13 @@ const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const INITIAL_STRAND_CANDIDATES = 64;
+const LAID_TRACK_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const NO_CONNECTOR_TABLES: ReadonlyArray<ConnectorTable | null> = [];
+const NO_PART_INSTANCES: PartInstances = {
+  count: 0,
+  partIndex: new Int32Array(0),
+  matrices: new Float64Array(0),
+};
 
 function bearsAcrossItsAxis(axis: number): boolean {
   return axis !== AXIS_FREE && axisDimension(axis) !== Y;
@@ -128,6 +135,9 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
+  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors;
+  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void;
+  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   clear(): void;
   search(
     model: ModelConnectors,
@@ -517,6 +527,7 @@ export class PlacementSearch implements IPlacementSearch {
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
   private standing = NO_PLACEMENT;
+  private laidTrack: ModelConnectors | null = null;
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -613,6 +624,21 @@ export class PlacementSearch implements IPlacementSearch {
     this.records[placement] = placed;
   }
 
+  trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
+    return ModelConnectors.fromParts(NO_CONNECTOR_TABLES, NO_PART_INSTANCES, this.mating, ends);
+  }
+
+  setLaidTrack(ends: ReadonlyArray<TrackEnd>): void {
+    if (this.laidTrack) this.solver.remove(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
+    this.laidTrack = ends.length === 0 ? null : this.trackModel(ends);
+    if (this.laidTrack) this.solver.insert(this.laidTrack, LAID_TRACK_POSE, NO_PARTNER);
+    this.edits++;
+  }
+
+  rankTrackJoins(track: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
+    this.solver.rank(track, window, out);
+  }
+
   remove(placement: number): void {
     const placed = this.placed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
@@ -626,12 +652,13 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   clear(): void {
-    if (this.placed.size > 0) {
+    if (this.placed.size > 0 || this.laidTrack) {
       this.volumes.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.placed.clear();
       this.grids.clear();
+      this.laidTrack = null;
       this.edits++;
     }
     this.records.length = 0;
