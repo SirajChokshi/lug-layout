@@ -227,7 +227,7 @@ export function BomPanel({
   return (
     <section className="bom" aria-label="Parts list">
       <h2>Parts list</h2>
-      <div className="bom-controls">
+      <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
         <label>
           <input
             type="radio"
