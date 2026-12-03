@@ -3500,6 +3500,42 @@ it("lists an official set's LSynth string and a user's own LSynth hose once each
   });
 }, 240_000);
 
+it("lists a user's own LSynth hose once, never its segments, in a parts list built while the model it was placed from is still being checked", async () => {
+  const importer = new GatedModelImporter();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  const text = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText("my-fuel-pump.ldr", text));
+  await editor.importModelFile({ name: "my-fuel-pump.ldr", bytes: new TextEncoder().encode(text) });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  const status = editor.snapshot().modelImport?.status;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    status,
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
+    segmentsCounted: bom.ldraw
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+      .map((line) => `${line.quantity}× ${line.part}`),
+  }).toEqual({
+    status: "checking",
+    hosesAndStrings: [[1, "HOSE_FLEXIBLE_8.5L", "my-fuel-pump.ldr", 50]],
+    segmentsCounted: [],
+  });
+}, 240_000);
+
 function partsLine(svg: string): string | undefined {
   return sheetTexts(svg).find((text) => text.startsWith("Parts list:"));
 }

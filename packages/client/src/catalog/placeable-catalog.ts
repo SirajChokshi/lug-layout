@@ -825,6 +825,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     const added = await this.addPlaceable(file, placedModel(first), first, await naming);
+    this.lsynthById.set(added.placeable.id, first.lsynth);
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
