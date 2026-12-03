@@ -14,6 +14,7 @@ import {
   type PlacementRegion,
   type PlanRegion,
   type UnmappedLine,
+  type UnloadedLine,
 } from "@brr/client";
 import { useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
@@ -202,6 +203,30 @@ function useLiveList(
   return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
 }
 
+function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
+  if (lines.length === 0) return null;
+  const placements = lines.reduce((sum, line) => sum + line.quantity, 0);
+  return (
+    <details className="bom-unloaded" data-unloaded={placements} open>
+      <summary className="plan-errors">
+        {integer.format(placements)} {placements === 1 ? "placement" : "placements"} not loaded
+      </summary>
+      <p>
+        The world file holds {placements === 1 ? "a placement" : "placements"} this catalog has no
+        part or colour for, so {placements === 1 ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The plain CSV lists {placements === 1 ? "it" : "them"}.
+      </p>
+      <ul>
+        {lines.map((line) => (
+          <li key={`${line.ref}-${line.ldrawColor}`} data-part={line.ref}>
+            {line.quantity}× {line.label}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function UnmappedLines({
   catalog,
   name,
@@ -289,7 +314,7 @@ export function BomPanel({
             {glanceText(bom, error, updating)}
           </span>
         </summary>
-        <div className="bom-controls">
+        <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
           <label>
             <input
               type="radio"
@@ -355,6 +380,7 @@ export function BomPanel({
         {error && <p className="error">{error}</p>}
         {bom && (
           <>
+            <UnloadedLines lines={bom.unloaded} />
             {bom.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
             <dl>
               <div>

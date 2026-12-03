@@ -46,6 +46,13 @@ export function sceneRegion(scope: BomScope): PlacementRegion | null {
   }
 }
 
+export interface UnloadedLine {
+  readonly ref: string;
+  readonly ldrawColor: number;
+  readonly label: string;
+  readonly quantity: number;
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
@@ -53,9 +60,25 @@ export interface BomInput {
   readonly vehicles: number;
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
   readonly names: PartNames;
+}
+
+const UNLOADED_SOURCE = "world file";
+const UNLOADED_REASON =
+  "couldn't be loaded: the catalog has no such part or colour, so its parts aren't counted";
+
+function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<UncountedItem> {
+  return unloaded.map((line) => ({
+    source: UNLOADED_SOURCE,
+    item: line.ref,
+    ldrawColor: line.ldrawColor,
+    quantity: line.quantity,
+    why: "notLoaded" as const,
+    reason: UNLOADED_REASON,
+  }));
 }
 
 function countedColors(
@@ -130,6 +153,7 @@ export interface BillOfMaterials {
   readonly splitAssemblies: number;
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
+  readonly unloaded: ReadonlyArray<UnloadedLine>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -222,10 +246,16 @@ export class BomService implements IBomService {
       splitAssemblies: splitAssemblies(ldraw, crosswalk),
       ldraw,
       uncounted: input.uncounted,
+      unloaded: input.unloaded,
       shopping: input.shopping,
       tables: input.tables,
       names: input.names,
-      ...catalogViews(resolveLines(ldraw, crosswalk), input.uncounted, crosswalk, disclaimer),
+      ...catalogViews(
+        resolveLines(ldraw, crosswalk),
+        [...input.uncounted, ...unloadedItems(input.unloaded)],
+        crosswalk,
+        disclaimer,
+      ),
     };
   }
 

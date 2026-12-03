@@ -169,6 +169,7 @@ export class ModelScene implements IModelScene {
       vehicles: 0,
       counter,
       uncounted: notDrawnItems(this.modelName, loaded.notDrawn, placements),
+      unloaded: [],
       shopping: null,
       tables: null,
       names: NO_PART_NAMES,
