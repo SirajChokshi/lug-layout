@@ -219,10 +219,13 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
   expect(field("sheet-name").value).toBe("Main plan");
 });
 
+function savedLine(): string | null {
+  return screen.queryByText(/^Saved /u)?.textContent ?? null;
+}
+
 it("clears what the last download saved when a sheet is added or deleted, as it does when another sheet is chosen", async () => {
   setUp();
   const download = screen.getByRole("button", { name: "Download sheet" });
-  const savedLine = () => screen.queryByText(/^Saved /u)?.textContent ?? null;
 
   fireEvent.click(download);
   await screen.findByText(/^Saved /u);
