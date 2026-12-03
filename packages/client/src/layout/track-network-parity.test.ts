@@ -127,7 +127,8 @@ function modelOf(random: Seeded): ModelConnectors {
     }
   });
   const open = ends.filter((end) => !ends.some((other) => posesJoin16(end.pose, other.pose)));
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, open);
+  const doubled = random.below(5) === 0 ? open.slice(0, 2) : [];
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, [...open, ...doubled]);
 }
 
 function latticePose(random: Seeded): LatticePose {

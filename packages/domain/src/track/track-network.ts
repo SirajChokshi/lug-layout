@@ -180,6 +180,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   private heldEnds: ReadonlyArray<NetworkHeldEnd> = [];
   private heldTurned: Int32Array = new Int32Array(0);
   private heldHeading: Uint8Array = new Uint8Array(0);
+  private heldCrowded: Uint8Array = new Uint8Array(0);
 
   get current(): TrackNetworkIndex {
     return this;
@@ -301,6 +302,16 @@ export class TrackNetwork implements TrackNetworkIndex {
         this.heldHeading[rot * ends.length + e] = turned.heading;
       });
     }
+    this.heldCrowded = Uint8Array.from(ends, (end, e) =>
+      ends.some(
+        (other, o) =>
+          o !== e &&
+          other.yPlates === end.yPlates &&
+          other.pose.position.every((coefficient, k) => coefficient === end.pose.position[k]),
+      )
+        ? 1
+        : 0,
+    );
   }
 
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
@@ -310,6 +321,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     for (let t = 0; t < Math.min(window.turns, QUARTER_TURNS); t++) {
       const rot = (window.rot + t) % QUARTER_TURNS;
       for (let e = 0; e < ends; e++) {
+        if (this.heldCrowded[e] === 1) continue;
         const at = (rot * ends + e) * COEFFICIENTS;
         const facing = ((this.heldHeading[rot * ends + e] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
         const bucket = this.byHeading[facing] ?? [];
@@ -451,7 +463,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   private joinable(e: number, pose: LatticePose, except: number): number {
     const end = this.heldEnds[e];
     const frame = latticeNetworkFrame(pose);
-    if (!end || !frame) return NONE;
+    if (!end || !frame || this.heldCrowded[e] === 1) return NONE;
     this.writeKey(composePose16(frame, end.pose), end.yPlates + pose.yPlates, WORLD_NETWORK_FRAME);
     if (this.pointLive(except) !== 1) return NONE;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
