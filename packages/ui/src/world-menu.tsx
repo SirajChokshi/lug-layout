@@ -117,7 +117,11 @@ function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
       {view.report && (
         <details className="model-import-report">
           <summary>Import report</summary>
-          <ImportReportDetails report={view.report} studio={view.studio}>
+          <ImportReportDetails
+            report={view.report}
+            studio={view.studio}
+            refused={view.status === "refused"}
+          >
             <RealElementsRow view={view.realElements} />
             {view.numbered && (
               <div>

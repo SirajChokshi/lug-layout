@@ -13,7 +13,7 @@ import type {
   StudioSourceRequest,
   WarmCompilerRequest,
 } from "@brr/import";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -23,10 +23,20 @@ export type ImportWorkerFactory = () => Worker;
 
 type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 
-function failureFrom(reply: FailedReply): Error {
-  if (reply.unansweredPart !== undefined) return new PartLibraryUnanswered(reply.unansweredPart);
-  if (reply.reason !== undefined) return new ReasonError(reply.reason, reply.message);
-  return new Error(reply.message);
+function failureFrom({ message, libraryFailure, reason }: FailedReply): Error {
+  if (libraryFailure === undefined) {
+    return reason === undefined ? new Error(message) : new ReasonError(reason, message);
+  }
+  switch (libraryFailure.kind) {
+    case "unanswered":
+      return new PartLibraryUnanswered(libraryFailure.part);
+    case "unserved":
+      return new PartLibraryUnserved(libraryFailure.part);
+    default: {
+      const unhandled: never = libraryFailure.kind;
+      throw new Error(`unhandled part library failure ${String(unhandled)}`);
+    }
+  }
 }
 
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;

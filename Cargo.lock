@@ -48,6 +48,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-layout"
+version = "0.1.0"
+dependencies = [
+ "brick-plugin",
+]
+
+[[package]]
+name = "brick-layout-wasm"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+ "brick-plugin",
+ "lug-engine",
+]
+
+[[package]]
 name = "brick-outcome"
 version = "0.1.0"
 dependencies = [
@@ -76,6 +92,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "lug-engine"
 version = "0.1.0"
 dependencies = [
+ "brick-layout",
  "brick-plugin",
 ]
 
