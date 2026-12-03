@@ -51,6 +51,7 @@ import {
   extractTopLevelParts,
   readElementsAndRelationships,
   readInventoryTables,
+  readPartCategories,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
@@ -203,6 +204,7 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
@@ -489,6 +491,7 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     sameComponents: native.sameComponents,
     crosswalk,
     ldrawParts: crosswalkInputs.ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
     existence,
     ...(await readInventoryTables(catalog, catalogRoot)),

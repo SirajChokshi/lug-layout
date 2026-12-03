@@ -10,6 +10,7 @@ import type {
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
   BASE_LAYER_ID,
+  MANIFEST_FILE,
   decodeTrackPosition,
   encodeTrackPosition,
   type TrackRecordV2,
@@ -226,6 +227,7 @@ interface SystemKit extends TrackSystemView {
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
 const END_PICK_FLOOR_LDU = 3 * STUD_LDU;
+const NAMED_UNALLOWED_PIECES = 3;
 const HEADING_COS = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.cos(heading * HEADING_RADIANS),
 );
@@ -766,7 +768,29 @@ function endView(end: Pose16, frame: TrackFrame, yPlates: number): TrackEndView 
 }
 
 export function thirdPartyRefusal(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
-  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it.`;
+  return `${thirdPartyReason(piece, provenance)}.`;
+}
+
+function thirdPartyReason(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
+  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it`;
+}
+
+interface UnallowedPiece {
+  readonly label: string;
+  readonly vendor: string;
+}
+
+function andList(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function unallowedThirdPartyText(laid: ReadonlyArray<UnallowedPiece>): string {
+  const named = laid.slice(0, NAMED_UNALLOWED_PIECES).map((piece) => piece.label);
+  const more = laid.length - named.length;
+  const pieces = andList(more > 0 ? [...named, `${more} more`] : named);
+  const vendors = andList([...new Set(laid.map((piece) => piece.vendor))]);
+  return `doesn't allow third-party parts, but the world lays ${pieces} from ${vendors}. Set "allowThirdParty": true in ${MANIFEST_FILE} and import the world again`;
 }
 
 function pieceSpec(piece: TrackPiece): TrackPieceSpec {
@@ -1043,6 +1067,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private laidEndList: ReadonlyArray<TrackEnd> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1405,6 +1430,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   openEnds(): ReadonlyArray<TrackEndView> {
     this.openEndViews ??= this.openList.map((end) => endView(end.pose, end.frame, end.yPlates));
     return this.openEndViews;
+  }
+
+  openEndsJoining(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<number> {
+    const joined: number[] = [];
+    for (const end of ends) {
+      for (const index of this.openEndsAt(endKeyOf(end.pose, end.yPlates))) {
+        const open = this.ends[index];
+        if (open && posesJoin16(open, end.pose) && !joined.includes(index)) joined.push(index);
+      }
+    }
+    return joined.toSorted((a, b) => a - b);
+  }
+
+  laidEnds(): ReadonlyArray<TrackEnd> {
+    this.laidEndList ??= this.unjoinedLaidEnds();
+    return this.laidEndList;
+  }
+
+  private unjoinedLaidEnds(): ReadonlyArray<TrackEnd> {
+    const graph = this.graph;
+    const laid = this.layout.count;
+    const ends: TrackEnd[] = [];
+    for (let end = 0; end < graph.endCount; end++) {
+      const placement = graph.endPlacement[end] ?? laid;
+      if (placement >= laid) continue;
+      const partner = graph.endPartner[end] ?? NO_END;
+      if (partner !== NO_END && (graph.endPlacement[partner] ?? laid) < laid) continue;
+      ends.push({
+        pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
+        yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
+        frame: WORLD_TRACK_FRAME,
+      });
+    }
+    return ends;
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -3849,6 +3908,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
+    this.laidEndList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
@@ -4590,9 +4650,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return records.flatMap((record) => {
       const piece = this.pieceByRef(record.ref)?.piece;
       return piece?.thirdParty
-        ? [{ path: `track ${record.index}`, message: thirdPartyRefusal(piece, piece.thirdParty) }]
+        ? [{ path: `track ${record.index}`, message: thirdPartyReason(piece, piece.thirdParty) }]
         : [];
     });
+  }
+
+  unallowedThirdParty(records: ReadonlyArray<TrackRecordV2>): Issue | null {
+    const laid = records.flatMap((record): ReadonlyArray<UnallowedPiece> => {
+      const piece = this.byPieceId.get(record.ref)?.piece;
+      return piece?.thirdParty
+        ? [{ label: `${piece.title} #${record.index + 1}`, vendor: piece.thirdParty.vendor }]
+        : [];
+    });
+    return laid.length === 0
+      ? null
+      : { path: MANIFEST_FILE, message: unallowedThirdPartyText(laid) };
   }
 
   laidThirdParty(): number {
