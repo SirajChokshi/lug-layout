@@ -4005,6 +4005,29 @@ it("says what a gesture did or why it didn't: a table moved out from under a mod
   });
 }, 120_000);
 
+const LONE_STRAIGHT_Z = 4_800;
+
+it("says it closed the loop only for the edit that closes one, never for deleting a lone straight beside a closed oval", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  drawOval(editor, backend);
+  const closing = saidLast(outcomes)?.headline;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-160, LONE_STRAIGHT_Z], [160, LONE_STRAIGHT_Z]);
+  editor.chooseItem(null);
+  const lone = saidLast(outcomes)?.headline;
+  selectAt(editor, backend, 0, LONE_STRAIGHT_Z);
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+
+  expect({ closing, lone, deleted }).toEqual({
+    closing: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    deleted: { status: "applied", headline: "Deleted 1 track piece", detail: null },
+  });
+  expect(editor.dump().trackEnds).toEqual([]);
+}, 120_000);
+
 function drawnPartCentres(
   backend: HeadlessBackend,
   parts: ReadonlyArray<PartShapeAsset>,
