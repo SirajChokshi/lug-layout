@@ -1,0 +1,659 @@
+use crate::path::{excess, fast_excess, Ahead, Excess, Path};
+use crate::real::{Point, Real};
+use crate::section::{Bogie, Guide, LocalBox, Rigid, Section};
+
+const MAX_DEPTH: u32 = 56;
+const SMALLEST_STEP: f64 = 1e-12;
+const STEER_RATIO: f64 = 0.75;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl WorldBox {
+    pub fn meets_plan(&self, other: &WorldBox) -> bool {
+        self.min[0] < other.max[0]
+            && other.min[0] < self.max[0]
+            && self.min[2] < other.max[2]
+            && other.min[2] < self.max[2]
+    }
+
+    pub fn meets(&self, other: &WorldBox) -> bool {
+        self.meets_plan(other) && self.min[1] < other.max[1] && other.min[1] < self.max[1]
+    }
+
+    pub fn hull(&self, other: &WorldBox) -> WorldBox {
+        WorldBox {
+            min: [0, 1, 2].map(|axis| self.min[axis].min(other.min[axis])),
+            max: [0, 1, 2].map(|axis| self.max[axis].max(other.max[axis])),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailBand {
+    pub low: Real,
+    pub high: Real,
+    pub slope: f64,
+}
+
+impl RailBand {
+    pub fn level(top: f64) -> RailBand {
+        RailBand {
+            low: Real::exact(top),
+            high: Real::exact(top),
+            slope: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    pub path: Path,
+    pub rear_end: f64,
+    pub open_end: bool,
+    pub rail: RailBand,
+    pub min_radius: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    Clear,
+    Conflict { s: f64 },
+    Unsure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Config {
+    Feasible {
+        rear_lead: Option<(f64, f64)>,
+        front: (f64, f64),
+        front_lead: Option<(f64, f64)>,
+    },
+    Infeasible,
+    Unsure,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    centre: Point,
+    axis: Point,
+    mid: [f64; 2],
+}
+
+struct Placed<'a> {
+    frame: Frame,
+    rigid: &'a Rigid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Contact {
+    Apart,
+    Overlap,
+    Unsure,
+}
+
+fn pivot(bogie: &Bogie, trail: Point, lead: Point) -> Point {
+    let d = lead.minus(trail);
+    let [u, w] = bogie.pivot_offset();
+    let spacing = Real::exact(bogie.spacing());
+    let offset = d
+        .scale(Real::exact(u))
+        .plus(d.perp().scale(Real::exact(w)))
+        .scale(Real::ONE.over(spacing));
+    lead.plus(trail).scale(Real::exact(0.5)).plus(offset)
+}
+
+fn signed_like(magnitude: Real, like: Real) -> Real {
+    if like.certainly_positive() {
+        magnitude
+    } else if like.certainly_negative() {
+        magnitude.negated()
+    } else {
+        magnitude.negated().hull(magnitude)
+    }
+}
+
+fn on_unit_circle(along: Real, across: Real) -> Real {
+    let bound = signed_like(Real::ONE.minus(across.square()).sqrt(), along);
+    let lo = along.lo().max(bound.lo());
+    let hi = along.hi().min(bound.hi());
+    if lo <= hi {
+        Real::between(lo, hi)
+    } else {
+        along
+    }
+}
+
+fn unit_axis(d: Point, spacing: f64) -> Point {
+    let length = Real::exact(spacing);
+    let x = d.x.over(length);
+    let z = d.z.over(length);
+    let x = on_unit_circle(x, z);
+    let z = on_unit_circle(z, x);
+    Point { x, z }
+}
+
+fn fast_pivot(bogie: &Bogie, trail: [f64; 2], lead: [f64; 2]) -> [f64; 2] {
+    let dx = lead[0] - trail[0];
+    let dz = lead[1] - trail[1];
+    let [u, w] = bogie.pivot_offset();
+    let spacing = bogie.spacing();
+    [
+        (lead[0] + trail[0]) / 2.0 + (u * dx - w * dz) / spacing,
+        (lead[1] + trail[1]) / 2.0 + (u * dz + w * dx) / spacing,
+    ]
+}
+
+fn frame(front: Point, rear: Point, spacing: f64, mid: [f64; 2]) -> Frame {
+    Frame {
+        centre: front.plus(rear).scale(Real::exact(0.5)),
+        axis: unit_axis(front.minus(rear), spacing),
+        mid,
+    }
+}
+
+fn ends(values: &[Real]) -> (Real, Real) {
+    let mut low = Real::between(f64::INFINITY, f64::INFINITY);
+    let mut high = Real::between(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut first = true;
+    for value in values {
+        if first {
+            low = *value;
+            high = *value;
+            first = false;
+            continue;
+        }
+        low = Real::between(low.lo().min(value.lo()), low.hi().min(value.hi()));
+        high = Real::between(high.lo().max(value.lo()), high.hi().max(value.hi()));
+    }
+    (low, high)
+}
+
+fn axis_apart(low: Real, high: Real, from: f64, to: f64) -> bool {
+    high.hi() <= from || to <= low.lo()
+}
+
+fn axis_overlap(low: Real, high: Real, from: f64, to: f64) -> bool {
+    low.hi() < to && from < high.lo()
+}
+
+fn plan_contact(frame: &Frame, local: [f64; 4], world: &WorldBox) -> (bool, bool) {
+    let [bx0, bx1, bz0, bz1] = local;
+    if bx0 >= bx1 || bz0 >= bz1 {
+        return (false, false);
+    }
+    let Frame { centre, axis, mid } = *frame;
+    let mx = Real::exact(mid[0]);
+    let mz = Real::exact(mid[1]);
+    let mut world_x = [Real::ZERO; 4];
+    let mut world_z = [Real::ZERO; 4];
+    for (corner, (bx, bz)) in [(bx0, bz0), (bx1, bz0), (bx0, bz1), (bx1, bz1)]
+        .into_iter()
+        .enumerate()
+    {
+        let ex = Real::exact(bx).minus(mx);
+        let ez = Real::exact(bz).minus(mz);
+        world_x[corner] = centre.x.plus(ex.times(axis.x)).minus(ez.times(axis.z));
+        world_z[corner] = centre.z.plus(ex.times(axis.z)).plus(ez.times(axis.x));
+    }
+    let mut local_x = [Real::ZERO; 4];
+    let mut local_z = [Real::ZERO; 4];
+    let [ox0, _, oz0] = world.min;
+    let [ox1, _, oz1] = world.max;
+    for (corner, (qx, qz)) in [(ox0, oz0), (ox1, oz0), (ox0, oz1), (ox1, oz1)]
+        .into_iter()
+        .enumerate()
+    {
+        let dx = Real::exact(qx).minus(centre.x);
+        let dz = Real::exact(qz).minus(centre.z);
+        local_x[corner] = dx.times(axis.x).plus(dz.times(axis.z)).plus(mx);
+        local_z[corner] = dz.times(axis.x).minus(dx.times(axis.z)).plus(mz);
+    }
+    let checks = [
+        (ends(&world_x), ox0, ox1),
+        (ends(&world_z), oz0, oz1),
+        (ends(&local_x), bx0, bx1),
+        (ends(&local_z), bz0, bz1),
+    ];
+    let apart = checks
+        .iter()
+        .any(|&((low, high), from, to)| axis_apart(low, high, from, to));
+    let overlap = checks
+        .iter()
+        .all(|&((low, high), from, to)| axis_overlap(low, high, from, to));
+    (apart, overlap && !apart)
+}
+
+struct Lean {
+    plan: f64,
+    rise: f64,
+}
+
+fn lean(rigid: &Rigid, mid: [f64; 2], slope: f64) -> Lean {
+    if slope == 0.0 {
+        return Lean {
+            plan: 0.0,
+            rise: 0.0,
+        };
+    }
+    let outline = rigid.outline();
+    let along = (outline.min[0] - mid[0])
+        .abs()
+        .max((outline.max[0] - mid[0]).abs());
+    let height = outline.min[1].abs().max(outline.max[1].abs());
+    Lean {
+        plan: height * slope + along * slope * slope / 2.0,
+        rise: along * slope,
+    }
+}
+
+fn box_contact(
+    placed: &Placed<'_>,
+    local: &LocalBox,
+    world: &WorldBox,
+    rail: &RailBand,
+    lean: &Lean,
+) -> Contact {
+    let bottom_low = rail.low.plus(Real::exact(local.min[1] - lean.rise));
+    let top_high = rail.high.plus(Real::exact(local.max[1] + lean.rise));
+    if top_high.hi() <= world.min[1] || world.max[1] <= bottom_low.lo() {
+        return Contact::Apart;
+    }
+    let top_low = rail.low.plus(Real::exact(local.max[1] - lean.rise));
+    let bottom_high = rail.high.plus(Real::exact(local.min[1] + lean.rise));
+    let rises = world.min[1] < top_low.lo() && bottom_high.hi() < world.max[1];
+    let grown = [
+        local.min[0] - lean.plan,
+        local.max[0] + lean.plan,
+        local.min[2] - lean.plan,
+        local.max[2] + lean.plan,
+    ];
+    let (apart, overlap) = plan_contact(&placed.frame, grown, world);
+    if apart {
+        return Contact::Apart;
+    }
+    let overlap = if lean.plan == 0.0 {
+        overlap
+    } else {
+        let shrunk = [
+            local.min[0] + lean.plan,
+            local.max[0] - lean.plan,
+            local.min[2] + lean.plan,
+            local.max[2] - lean.plan,
+        ];
+        plan_contact(&placed.frame, shrunk, world).1
+    };
+    if overlap && rises {
+        Contact::Overlap
+    } else {
+        Contact::Unsure
+    }
+}
+
+fn rigid_contact(placed: &Placed<'_>, world: &WorldBox, rail: &RailBand) -> Contact {
+    let lean = lean(placed.rigid, placed.frame.mid, rail.slope);
+    if box_contact(placed, placed.rigid.outline(), world, rail, &lean) == Contact::Apart {
+        return Contact::Apart;
+    }
+    let mut unsure = false;
+    for local in placed.rigid.boxes() {
+        match box_contact(placed, local, world, rail, &lean) {
+            Contact::Overlap => return Contact::Overlap,
+            Contact::Unsure => unsure = true,
+            Contact::Apart => {}
+        }
+    }
+    if unsure {
+        Contact::Unsure
+    } else {
+        Contact::Apart
+    }
+}
+
+pub struct Sweep<'a> {
+    window: &'a Window,
+    section: &'a Section,
+}
+
+impl<'a> Sweep<'a> {
+    pub fn new(window: &'a Window, section: &'a Section) -> Sweep<'a> {
+        Sweep { window, section }
+    }
+
+    pub fn steerable(&self) -> bool {
+        self.section.longest_chord() * STEER_RATIO < self.window.min_radius
+    }
+
+    fn beyond(&self) -> Config {
+        if self.window.open_end {
+            Config::Unsure
+        } else {
+            Config::Infeasible
+        }
+    }
+
+    fn configure(&self, s: f64) -> Config {
+        let path = &self.window.path;
+        let section = self.section;
+        let trail = path.point(s);
+        let (rear_point, from, rear_lead) = match section.rear() {
+            Guide::Axle { .. } => (trail, s, None),
+            Guide::Bogie(index) => {
+                let bogie = section.bogie(index);
+                match path.ahead(trail, s, bogie.spacing()) {
+                    Ahead::Found { lo, hi } => {
+                        (pivot(bogie, trail, path.piece(lo, hi)), lo, Some((lo, hi)))
+                    }
+                    Ahead::Beyond => return self.beyond(),
+                    Ahead::Unsure => return Config::Unsure,
+                }
+            }
+        };
+        let span = section.span();
+        match section.front() {
+            Guide::Axle { .. } => match path.ahead(rear_point, from, span) {
+                Ahead::Found { lo, hi } => Config::Feasible {
+                    rear_lead,
+                    front: (lo, hi),
+                    front_lead: None,
+                },
+                Ahead::Beyond => self.beyond(),
+                Ahead::Unsure => Config::Unsure,
+            },
+            Guide::Bogie(index) => {
+                let bogie = section.bogie(index);
+                let rear_fast = rear_point.mid();
+                let found = path.solve(
+                    from,
+                    |t| {
+                        let trail = path.fast_point(t);
+                        let lead = path.fast_point(path.fast_ahead(trail, t, bogie.spacing())?);
+                        Some(fast_excess(fast_pivot(bogie, trail, lead), rear_fast, span))
+                    },
+                    |t| {
+                        let trail = path.point(t);
+                        match path.ahead(trail, t, bogie.spacing()) {
+                            Ahead::Found { lo, hi } => Excess::Value(excess(
+                                pivot(bogie, trail, path.piece(lo, hi)),
+                                rear_point,
+                                span,
+                            )),
+                            Ahead::Beyond => Excess::Beyond,
+                            Ahead::Unsure => Excess::Unsure,
+                        }
+                    },
+                );
+                let (lo, hi) = match found {
+                    Ahead::Found { lo, hi } => (lo, hi),
+                    Ahead::Beyond => return self.beyond(),
+                    Ahead::Unsure => return Config::Unsure,
+                };
+                let first = path.ahead(path.point(lo), lo, bogie.spacing());
+                let last = path.ahead(path.point(hi), hi, bogie.spacing());
+                match (first, last) {
+                    (Ahead::Found { lo: lead_lo, .. }, Ahead::Found { hi: lead_hi, .. }) => {
+                        Config::Feasible {
+                            rear_lead,
+                            front: (lo, hi),
+                            front_lead: Some((lead_lo, lead_hi)),
+                        }
+                    }
+                    (Ahead::Unsure, _) | (_, Ahead::Unsure) => Config::Unsure,
+                    _ => self.beyond(),
+                }
+            }
+        }
+    }
+
+    fn placed(
+        &self,
+        a: f64,
+        b: f64,
+        start: Config,
+        finish: Config,
+    ) -> Option<[Option<Placed<'a>>; 3]> {
+        let path = &self.window.path;
+        let end = path.end();
+        let Config::Feasible {
+            rear_lead,
+            front,
+            front_lead,
+        } = start
+        else {
+            return None;
+        };
+        let (last_rear_lead, last_front, last_front_lead) = match finish {
+            Config::Feasible {
+                rear_lead,
+                front,
+                front_lead,
+            } => (
+                rear_lead.map_or(end, |r| r.1),
+                front.1,
+                front_lead.map_or(end, |r| r.1),
+            ),
+            _ => (end, end, end),
+        };
+        let section = self.section;
+        let rear_trail = path.piece(a, b);
+        let rear_lead_piece = rear_lead.map(|r| path.piece(r.0, last_rear_lead));
+        let front_trail = path.piece(front.0, last_front);
+        let front_lead_piece = front_lead.map(|r| path.piece(r.0, last_front_lead));
+        let guide_point = |guide: Guide, trail: Point, lead: Option<Point>| -> Option<Point> {
+            match guide {
+                Guide::Axle { .. } => Some(trail),
+                Guide::Bogie(index) => lead.map(|lead| pivot(section.bogie(index), trail, lead)),
+            }
+        };
+        let rear_point = guide_point(section.rear(), rear_trail, rear_lead_piece)?;
+        let front_point = guide_point(section.front(), front_trail, front_lead_piece)?;
+        let body = Placed {
+            frame: frame(front_point, rear_point, section.span(), section.mid()),
+            rigid: section.body(),
+        };
+        let bogie_placed =
+            |guide: Guide, trail: Point, lead: Option<Point>| -> Option<Placed<'a>> {
+                let Guide::Bogie(index) = guide else {
+                    return None;
+                };
+                let bogie = section.bogie(index);
+                let rigid = bogie.rigid.as_ref()?;
+                let [u, w] = bogie.pivot_offset();
+                Some(Placed {
+                    frame: frame(lead?, trail, bogie.spacing(), [-u, -w]),
+                    rigid,
+                })
+            };
+        Some([
+            Some(body),
+            bogie_placed(section.front(), front_trail, front_lead_piece),
+            bogie_placed(section.rear(), rear_trail, rear_lead_piece),
+        ])
+    }
+
+    fn contact(placed: &[Option<Placed<'_>>; 3], world: &WorldBox, rail: &RailBand) -> Contact {
+        let mut unsure = false;
+        for rigid in placed.iter().flatten() {
+            match rigid_contact(rigid, world, rail) {
+                Contact::Overlap => return Contact::Overlap,
+                Contact::Unsure => unsure = true,
+                Contact::Apart => {}
+            }
+        }
+        if unsure {
+            Contact::Unsure
+        } else {
+            Contact::Apart
+        }
+    }
+
+    pub fn check(&self, boxes: &[WorldBox], budget: &mut u32) -> Outcome {
+        self.check_range(0.0, self.window.rear_end, boxes, budget)
+    }
+
+    pub fn check_range(&self, a: f64, b: f64, boxes: &[WorldBox], budget: &mut u32) -> Outcome {
+        if boxes.is_empty() {
+            return Outcome::Clear;
+        }
+        if !self.steerable() {
+            return Outcome::Unsure;
+        }
+        let live: Vec<usize> = (0..boxes.len()).collect();
+        let start = self.configure(a);
+        let finish = self.configure(b);
+        self.examine(a, b, start, finish, &live, boxes, 0, budget)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn examine(
+        &self,
+        a: f64,
+        b: f64,
+        start: Config,
+        finish: Config,
+        live: &[usize],
+        boxes: &[WorldBox],
+        depth: u32,
+        budget: &mut u32,
+    ) -> Outcome {
+        if *budget == 0 {
+            return Outcome::Unsure;
+        }
+        *budget -= 1;
+        let splittable = depth < MAX_DEPTH && b - a > SMALLEST_STEP * b.abs().max(1.0);
+        let mut still = Vec::new();
+        match (start, finish) {
+            (Config::Infeasible, _) => return Outcome::Clear,
+            (Config::Unsure, _) | (_, Config::Unsure) => still.extend_from_slice(live),
+            _ => {
+                let Some(placed) = self.placed(a, b, start, finish) else {
+                    return Outcome::Unsure;
+                };
+                for &index in live {
+                    match Self::contact(&placed, &boxes[index], &self.window.rail) {
+                        Contact::Overlap => return Outcome::Conflict { s: a },
+                        Contact::Unsure => still.push(index),
+                        Contact::Apart => {}
+                    }
+                }
+            }
+        }
+        if still.is_empty() {
+            return Outcome::Clear;
+        }
+        if !splittable {
+            return Outcome::Unsure;
+        }
+        let middle = a + (b - a) / 2.0;
+        let centre = self.configure(middle);
+        let left = self.examine(a, middle, start, centre, &still, boxes, depth + 1, budget);
+        if let Outcome::Conflict { .. } = left {
+            return left;
+        }
+        let right = self.examine(middle, b, centre, finish, &still, boxes, depth + 1, budget);
+        match (left, right) {
+            (_, Outcome::Conflict { .. }) => right,
+            (Outcome::Clear, Outcome::Clear) => Outcome::Clear,
+            _ => Outcome::Unsure,
+        }
+    }
+
+    pub fn bounds(&self, a: f64, b: f64) -> Option<WorldBox> {
+        let start = self.configure(a);
+        let finish = self.configure(b);
+        if let Config::Infeasible = start {
+            return None;
+        }
+        let placed = match (start, finish) {
+            (Config::Unsure, _) | (_, Config::Unsure) => None,
+            _ => self.placed(a, b, start, finish),
+        };
+        let rail = &self.window.rail;
+        let Some(placed) = placed else {
+            return self.coarse(a, b);
+        };
+        let mut hull: Option<WorldBox> = None;
+        for rigid in placed.iter().flatten() {
+            let lean = lean(rigid.rigid, rigid.frame.mid, rail.slope);
+            let outline = rigid.rigid.outline();
+            let world = outline_bounds(&rigid.frame, outline, rail, &lean);
+            hull = Some(hull.map_or(world, |h| h.hull(&world)));
+        }
+        hull
+    }
+
+    fn coarse(&self, a: f64, b: f64) -> Option<WorldBox> {
+        let path = &self.window.path;
+        let reach = self.section.reach();
+        let piece = path.piece(a, path.end().min(b + 1.0));
+        let outline = self.section.body().outline();
+        let rail = &self.window.rail;
+        Some(WorldBox {
+            min: [
+                piece.x.lo() - reach,
+                rail.low.lo() + outline.min[1] - reach * rail.slope,
+                piece.z.lo() - reach,
+            ],
+            max: [
+                piece.x.hi() + reach,
+                rail.high.hi() + outline.max[1] + reach * rail.slope,
+                piece.z.hi() + reach,
+            ],
+        })
+    }
+
+    pub fn outline_at(&self, s: f64) -> Option<Vec<[f64; 8]>> {
+        let config = self.configure(s);
+        let placed = self.placed(s, s, config, config)?;
+        Some(
+            placed
+                .iter()
+                .flatten()
+                .map(|rigid| plan_corners(&rigid.frame, rigid.rigid.outline()))
+                .collect(),
+        )
+    }
+}
+
+fn plan_corners(frame: &Frame, outline: &LocalBox) -> [f64; 8] {
+    let [cx, cz] = frame.centre.mid();
+    let [ux, uz] = frame.axis.mid();
+    let mut corners = [0.0; 8];
+    let local = [
+        (outline.min[0], outline.min[2]),
+        (outline.max[0], outline.min[2]),
+        (outline.max[0], outline.max[2]),
+        (outline.min[0], outline.max[2]),
+    ];
+    for (k, (bx, bz)) in local.into_iter().enumerate() {
+        let ex = bx - frame.mid[0];
+        let ez = bz - frame.mid[1];
+        corners[2 * k] = cx + ex * ux - ez * uz;
+        corners[2 * k + 1] = cz + ex * uz + ez * ux;
+    }
+    corners
+}
+
+fn outline_bounds(frame: &Frame, outline: &LocalBox, rail: &RailBand, lean: &Lean) -> WorldBox {
+    let Frame { centre, axis, mid } = *frame;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for bx in [outline.min[0] - lean.plan, outline.max[0] + lean.plan] {
+        for bz in [outline.min[2] - lean.plan, outline.max[2] + lean.plan] {
+            let ex = Real::exact(bx).minus(Real::exact(mid[0]));
+            let ez = Real::exact(bz).minus(Real::exact(mid[1]));
+            let x = centre.x.plus(ex.times(axis.x)).minus(ez.times(axis.z));
+            let z = centre.z.plus(ex.times(axis.z)).plus(ez.times(axis.x));
+            min[0] = min[0].min(x.lo());
+            max[0] = max[0].max(x.hi());
+            min[2] = min[2].min(z.lo());
+            max[2] = max[2].max(z.hi());
+        }
+    }
+    min[1] = rail.low.plus(Real::exact(outline.min[1] - lean.rise)).lo();
+    max[1] = rail.high.plus(Real::exact(outline.max[1] + lean.rise)).hi();
+    WorldBox { min, max }
+}
