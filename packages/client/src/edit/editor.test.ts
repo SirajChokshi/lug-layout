@@ -5651,6 +5651,47 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   expect(roadJoin.every((issue) => issue.severity === "error")).toBe(true);
 }, 120_000);
 
+it("reports a user's own road plate turned into a mismatch with a palette road plate as the plan's road join rule reports a palette plate, and the printed plan doesn't list road joins for models as a check not made", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  const file = "my-straight-road.ldr";
+  await placer(editor, backend)(DUAL_CARRIAGEWAY, 320, 320);
+  const mine = await importUserFile(
+    editor,
+    file,
+    userRoadFile(file, ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await chosen(editor, mine);
+  editor.rotate(0, 1);
+  backend.aim(320, 960);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  expect(selectAt(editor, backend, 320, 960)?.item).toBe(mine);
+  turnOutcome(editor, 1);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const roadJoin = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "roadJoin")
+    .map((issue) => issue.message.split(" at stud")[0]);
+  const sheet = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+    selection: WHOLE_PLAN_SELECTION,
+    layout: { kind: "whole" },
+    format: "svg",
+  });
+  const printed = sheetTexts(new TextDecoder().decode(sheet.bytes));
+
+  expect({
+    mismatchedCells: editor.snapshot().roads.mismatchedCells,
+    roadJoin: roadJoin.toSorted(),
+    roadJoinsNotChecked: printed.filter((line) => /road joins/iu.test(line)),
+  }).toEqual({
+    mismatchedCells: 4,
+    roadJoin: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    roadJoinsNotChecked: [],
+  });
+}, 120_000);
+
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
   "nudge-right",
