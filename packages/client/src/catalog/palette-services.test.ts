@@ -539,7 +539,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
+  it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -564,6 +564,7 @@ describe("palette search over the editor's catalog", () => {
         ],
       ]),
     ).toEqual([
+      ["Your models", [wagons]],
       ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
       ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
       [
@@ -581,7 +582,6 @@ describe("palette search over the editor's catalog", () => {
           "omr:10016-1 (not placeable)",
         ],
       ],
-      ["Your models", [wagons]],
     ]);
   }, 120_000);
 
