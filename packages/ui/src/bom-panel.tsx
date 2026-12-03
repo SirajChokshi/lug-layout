@@ -153,12 +153,16 @@ function scopeKeyOf(
     case "region":
       return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
     case "plan":
-      return `${kind}:${plan?.id ?? ""}`;
+      return planScopeKey(plan?.id ?? "");
     default: {
       const unhandled: never = kind;
       throw new Error(`unhandled scope ${String(unhandled)}`);
     }
   }
+}
+
+function planScopeKey(planId: string): string {
+  return `plan:${planId}`;
 }
 
 interface LiveList {
