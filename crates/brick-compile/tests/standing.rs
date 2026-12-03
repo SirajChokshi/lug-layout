@@ -62,6 +62,37 @@ fn under(root: &Path) -> Pinned {
     Pinned(files)
 }
 
+fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
+    let root = repo(".cache/ldraw-library");
+    let mut pending: Vec<String> = parts.iter().map(|part| format!("parts/{part}")).collect();
+    while let Some(path) = pending.pop() {
+        if library.0.contains_key(&path) {
+            continue;
+        }
+        let bytes = fs::read(root.join(&path)).unwrap_or_else(|e| {
+            panic!("{path} is in the pinned library; run `pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches`: {e}")
+        });
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.first() != Some(&"1") || fields.len() < 15 {
+                continue;
+            }
+            let name = fields[14..].join(" ").replace('\\', "/").to_lowercase();
+            let reference = ["parts/", "p/"]
+                .iter()
+                .map(|folder| format!("{folder}{name}"))
+                .find(|candidate| {
+                    library.0.contains_key(candidate) || root.join(candidate).is_file()
+                })
+                .unwrap_or_else(|| panic!("{path} refers to {name}, which the library has"));
+            pending.push(reference);
+        }
+        library.0.insert(path, text);
+    }
+    library
+}
+
 fn json(path: &str) -> serde_json::Value {
     serde_json::from_slice(&fs::read(repo(path)).expect("readable repo file")).expect("JSON")
 }
@@ -100,6 +131,13 @@ impl Bench {
                 ["depthBelowTopLdu"]
                 .as_f64()
                 .expect("the table plane depth"),
+        }
+    }
+
+    fn with_library_parts(self, parts: &[&str]) -> Bench {
+        Bench {
+            library: with_library_closure(self.library, parts),
+            ..self
         }
     }
 
@@ -625,4 +663,37 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
         "{:?}",
         lattice.seat_offset
     );
+}
+
+#[test]
+fn new_style_minifig_legs_and_a_whole_figure_on_them_seat_on_both_foot_sockets_a_quarter_ldu_from_the_files_frame(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let legs = bench.seated(&one("73200bpn7.dat"), BakeOptions::default());
+    let figure = bench.seated(
+        "0 A figure on new-style legs
+1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 32 0 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+",
+        BakeOptions::default(),
+    );
+
+    assert!(
+        figure.exact.is_ok(),
+        "the stud between the legs frames the figure by today's phases"
+    );
+    for (name, summary) in [("legs", &legs), ("figure", &figure)] {
+        let lattice = summary.lattice.as_ref().expect("its feet seat it");
+        assert_eq!(
+            (
+                lattice.seat_offset,
+                lattice.phase_layer_votes,
+                lattice.phase_layer_agreeing
+            ),
+            ([0.0, -0.25], 2, 2),
+            "{name} stands on both foot sockets"
+        );
+        assert_eq!(lattice.phase_layer_y, lattice.aabb_min[1], "{name}");
+    }
 }
