@@ -46,12 +46,11 @@ export class ProjectedTransparentOrder {
     partSpheres: readonly [Sphere, ...Sphere[]],
     items: number,
   ): number {
-    if (camera.reversedDepth || camera instanceof ArrayCamera) {
-      throw new Error("reversed depth and array cameras aren't reproduced");
-    }
+    if (camera instanceof ArrayCamera) throw new Error("array cameras aren't reproduced");
     this.reserve(items);
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.setPlanes(camera.coordinateSystem);
+    this.setPlanes(camera.coordinateSystem, camera.reversedDepth);
+    const depthSign = camera.reversedDepth ? -1 : 1;
     const parts = partSpheres.length;
     let visibleCount = 0;
     for (let first = 0; first < items; first += parts) {
@@ -60,10 +59,12 @@ export class ProjectedTransparentOrder {
         const part = partSpheres[item - first];
         if (!part || !this.inFrustum(this.bounds.copy(part).applyMatrix4(this.world))) continue;
         const centre = part.center;
-        this.clipZ[item] = this.clip
-          .set(centre.x, centre.y, centre.z, 1)
-          .applyMatrix4(this.world)
-          .applyMatrix4(this.projScreen).z;
+        this.clipZ[item] =
+          depthSign *
+          this.clip
+            .set(centre.x, centre.y, centre.z, 1)
+            .applyMatrix4(this.world)
+            .applyMatrix4(this.projScreen).z;
         this.visible[visibleCount++] = item;
       }
     }
@@ -71,7 +72,7 @@ export class ProjectedTransparentOrder {
     return visibleCount;
   }
 
-  private setPlanes(coordinateSystem: CoordinateSystem): void {
+  private setPlanes(coordinateSystem: CoordinateSystem, reversedDepth: boolean): void {
     const me = this.projScreen.elements;
     const me0 = me[0] ?? 0;
     const me1 = me[1] ?? 0;
@@ -93,6 +94,11 @@ export class ProjectedTransparentOrder {
     this.setPlane(LEFT_PLANE, me3 + me0, me7 + me4, me11 + me8, me15 + me12);
     this.setPlane(BOTTOM_PLANE, me3 + me1, me7 + me5, me11 + me9, me15 + me13);
     this.setPlane(TOP_PLANE, me3 - me1, me7 - me5, me11 - me9, me15 - me13);
+    if (reversedDepth) {
+      this.setPlane(FAR_PLANE, me2, me6, me10, me14);
+      this.setPlane(NEAR_PLANE, me3 - me2, me7 - me6, me11 - me10, me15 - me14);
+      return;
+    }
     this.setPlane(FAR_PLANE, me3 - me2, me7 - me6, me11 - me10, me15 - me14);
     if (coordinateSystem === WebGLCoordinateSystem) {
       this.setPlane(NEAR_PLANE, me3 + me2, me7 + me6, me11 + me10, me15 + me14);

@@ -95,7 +95,7 @@ function threesDrawOrder(
         index: Number(object.userData["index"]),
         groupOrder,
         renderOrder: object.renderOrder,
-        z,
+        z: camera.reversedDepth ? -z : z,
       }),
   };
   const pipeline = new StandardDrawingPipeline();
@@ -146,6 +146,12 @@ function webGpuCuttingCamera(random: () => number): Camera {
   return camera;
 }
 
+function reversed(camera: PerspectiveCamera | OrthographicCamera): Camera {
+  Object.assign(camera, { _reversedDepth: true });
+  camera.updateProjectionMatrix();
+  return camera;
+}
+
 function levelOrthographicCamera(random: () => number): Camera {
   const camera = new OrthographicCamera(-1600, 1600, 300, -300, 0, 1500);
   const x = (random() - 0.5) * 2000;
@@ -156,7 +162,7 @@ function levelOrthographicCamera(random: () => number): Camera {
   return camera;
 }
 
-function planCamera(random: () => number): Camera {
+function planCamera(random: () => number): OrthographicCamera {
   const camera = new OrthographicCamera(-1600, 1600, 900, -900, 20, 100_000);
   const x = (random() - 0.5) * 2000;
   const z = (random() - 0.5) * 2000;
@@ -166,7 +172,7 @@ function planCamera(random: () => number): Camera {
   return camera;
 }
 
-it("culls and orders items exactly as three's drawing pipeline and the transparent sort do for one group and render order, with ties, plan views, near and far planes that cut the items, and WebGPU clip space", () => {
+it("culls and orders items exactly as three's drawing pipeline and the transparent sort do for one group and render order, with ties, plan views, near and far planes that cut the items, WebGPU clip space and a reversed depth buffer", () => {
   const random = seeded(0x5eed);
   const order = new ProjectedTransparentOrder();
   const mismatches: string[] = [];
@@ -179,6 +185,9 @@ it("culls and orders items exactly as three's drawing pipeline and the transpare
       cuttingCamera(random),
       webGpuCuttingCamera(random),
       levelOrthographicCamera(random),
+      reversed(perspectiveCamera(random)),
+      reversed(cuttingCamera(random)),
+      reversed(planCamera(random)),
     ];
     for (const camera of cameras) {
       const visible = order.project(camera, worlds, PART_SPHERES, count);
@@ -200,6 +209,6 @@ it("refuses array cameras, whose culling it doesn't reproduce", () => {
   const worlds = new Float64Array(16);
 
   expect(() => order.project(new ArrayCamera(), worlds, PART_SPHERES, 2)).toThrow(
-    "reversed depth and array cameras aren't reproduced",
+    "array cameras aren't reproduced",
   );
 });
