@@ -12221,6 +12221,55 @@ describe.each([
   }, 120_000);
 });
 
+it("extends the open ends of a user's file of 9V straights by the parts' real solids: a straight runs on past a plate resting beside the rails over the next sleeper, by click and by drag, and stays blocked by a brick standing on the rail line", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const file = await importUserFile(
+    editor,
+    "my-gantry-siding.ldr",
+    userRoadFile("my-gantry-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) throw new Error("my-gantry-siding.ldr has no east and west open ends");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const straightAt = async (end: { readonly xLdu: number; readonly zLdu: number }) => {
+    backend.aim(end.xLdu, end.zLdu);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    });
+    await Promise.resolve();
+    return editor.snapshot().track?.extend?.choices.find((choice) => choice.kind === "straight");
+  };
+
+  const eastStraight = await straightAt(east);
+  const westStraight = await straightAt(west);
+  backend.aim(east.xLdu, east.zLdu);
+  editor.pointerMove(0, 0);
+  editor.extendTrack("straight", 0);
+  const clicked = editor.dump().laidTrack.length;
+  editor.undo(0);
+  dragTrack(editor, backend, [east.xLdu, east.zLdu], [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu]);
+  const dragged = editor.dump().laidTrack.length;
+
+  expect(eastStraight?.blocked).toBeNull();
+  expect(westStraight?.blocked).toEqual({ kind: "model", label: "my-gantry-siding.ldr", unseated: false });
+  expect(clicked).toBe(1);
+  expect(dragged).toBe(3);
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;

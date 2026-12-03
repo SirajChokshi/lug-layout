@@ -112,6 +112,7 @@ import {
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
   type NetworkMember,
+  type ClearedBlock,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -251,6 +252,7 @@ const BETWEEN_CANDIDATES = 3;
 const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
+const NO_SKIPPED: ReadonlyArray<number> = [];
 const NO_OWNERS: ReadonlySet<number> = new Set();
 const PIECE_BOX_FLOATS = 6;
 
@@ -391,6 +393,13 @@ export interface LiftedPiece {
   readonly yPlates: number;
   readonly rise: number;
 }
+
+export type ModelMeets = (
+  owner: number,
+  part: KitPart,
+  placement: Pose16,
+  yPlates: number,
+) => boolean;
 
 export type SolidRects = (
   bottomLdu: number,
@@ -795,6 +804,24 @@ function writeMatrix(
   out[o + 11] = z - originZ;
 }
 
+export function writePieceSolidMatrix(
+  out: Float64Array,
+  part: KitPart,
+  placement: Pose16,
+  yPlates: number,
+): void {
+  const { x, z, c, s } = partTransform(placement, part.piece.partFrame);
+  out.fill(0);
+  out[0] = c;
+  out[2] = -s;
+  out[3] = x;
+  out[5] = 1;
+  out[7] = part.yLdu + yPlates * PLATE_LDU;
+  out[8] = s;
+  out[10] = c;
+  out[11] = z;
+}
+
 function partCentre(placed: Placed): { readonly x: number; readonly z: number } {
   const { x, z } = partTransform(placed.placement, placed.part.piece.partFrame);
   return { x, z };
@@ -1034,6 +1061,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private lastPreviewLabels: ReadonlyArray<LabelView> = [];
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
+  private modelMeets: ModelMeets | null = null;
 
   constructor(
     { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
@@ -1209,6 +1237,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       throw new RangeError(`a ramp can't rise ${plates} plates a piece`);
     if (plates === this.risePerPiece) return;
     this.risePerPiece = plates;
+    this.endsChanged();
+  }
+
+  setModelMeets(meets: ModelMeets | null): void {
+    this.modelMeets = meets;
+    this.endsChanged();
+  }
+
+  modelSolidsChanged(): void {
     this.endsChanged();
   }
 
@@ -1551,7 +1588,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       from,
       band.field,
       band.pending,
+      (field) => this.clearedBlock(field),
     );
+  }
+
+  private clearedBlock(field: DragField): ClearedBlock | null {
+    const meets = this.modelMeets;
+    if (!meets) return null;
+    return (blocker, move, end) => {
+      const owner = field.solidOwner(blocker);
+      const placed = owner === NO_OBSTACLE ? undefined : layMoves(end, [move]).placed[0];
+      if (!placed || meets(owner, this.movePart(move), placed.placement, this.dragPlates)) {
+        return null;
+      }
+      return field.ownedIds(NO_PLACEMENTS, new Set([owner]));
+    };
   }
 
   setBands(source: SupportBandAt): void {
@@ -1823,14 +1874,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
     const at = zeta16ToStuds(placement.position);
-    const blocker = field.clearance.blockerExcept(
-      outline,
-      box,
-      at.x * STUD_LDU,
-      at.z * STUD_LDU,
-      joined,
-      this.skippedIds(field, moving, movingOwners),
-    );
+    const skipping = this.skippedIds(field, moving, movingOwners);
+    const blockerSkipping = (skipped: ReadonlyArray<number>): number =>
+      field.clearance.blockerExcept(
+        outline,
+        box,
+        at.x * STUD_LDU,
+        at.z * STUD_LDU,
+        joined,
+        skipped.length === 0 ? skipping : [...Array.from(skipping), ...skipped],
+      );
+    const blocker =
+      rise === 0
+        ? this.meetingBlocker(field, part, placement, yPlates, blockerSkipping)
+        : blockerSkipping(NO_SKIPPED);
     return field.describe(blocker);
   }
 
@@ -2295,13 +2352,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const raised = this.raisedBlock(start, startPlates, [move], heights);
     if (raised) return raised.block;
     const { field } = this.bands.laying(startPlates, startPlates);
-    const blocker = field.clearance.pieceBlocker(
-      this.movePart(move).outline,
-      placed.placement,
-      field.pieceOwner(this.endOwners[from]),
-      joins === null ? NO_OBSTACLE : field.pieceOwner(this.endOwners[joins]),
+    const part = this.movePart(move);
+    const exceptA = field.pieceOwner(this.endOwners[from]);
+    const exceptB = joins === null ? NO_OBSTACLE : field.pieceOwner(this.endOwners[joins]);
+    const blocker = this.meetingBlocker(field, part, placed.placement, startPlates, (skipped) =>
+      field.clearance.pieceBlocker(part.outline, placed.placement, exceptA, exceptB, skipped),
     );
     return field.describe(blocker);
+  }
+
+  private meetingBlocker(
+    field: DragField,
+    part: KitPart,
+    placement: Pose16,
+    yPlates: number,
+    blockerSkipping: (skipped: ReadonlyArray<number>) => number,
+  ): number {
+    const skipped: number[] = [];
+    for (;;) {
+      const blocker = blockerSkipping(skipped);
+      const owner = field.solidOwner(blocker);
+      const meets = this.modelMeets;
+      if (owner === NO_OBSTACLE || !meets || meets(owner, part, placement, yPlates)) return blocker;
+      skipped.push(...field.ownedIds(NO_PLACEMENTS, new Set([owner])));
+    }
   }
 
   moveDrag(hitX: number, hitZ: number): void {

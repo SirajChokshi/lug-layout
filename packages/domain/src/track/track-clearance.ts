@@ -423,10 +423,19 @@ export class TrackClearance {
     return this.add(Float64Array.of(minX, minZ, maxX, minZ, maxX, maxZ, minX, maxZ));
   }
 
-  pieceBlocker(outline: Float64Array, placement: Pose16, exceptA: number, exceptB: number): number {
+  pieceBlocker(
+    outline: Float64Array,
+    placement: Pose16,
+    exceptA: number,
+    exceptB: number,
+    skipped: ArrayLike<number> = NO_IDS,
+  ): number {
     const placed = placedOutline(outline, placement);
     outlineBox(placed, this.pieceBox, 0);
-    return this.blocker(placed, this.pieceBox, 0, 0, 0, exceptA, exceptB);
+    const pair = this.joinedPair;
+    pair[0] = exceptA;
+    pair[1] = exceptB;
+    return this.firstOverlap(placed, this.pieceBox, 0, 0, 0, this, pair, skipped);
   }
 
   blocker(
@@ -437,11 +446,12 @@ export class TrackClearance {
     z: number,
     exceptA: number,
     exceptB: number,
+    skipped: ArrayLike<number> = NO_IDS,
   ): number {
     const pair = this.joinedPair;
     pair[0] = exceptA;
     pair[1] = exceptB;
-    return this.firstOverlap(outline, box, boxAt, x, z, this, pair, NO_IDS);
+    return this.firstOverlap(outline, box, boxAt, x, z, this, pair, skipped);
   }
 
   blockerExcept(

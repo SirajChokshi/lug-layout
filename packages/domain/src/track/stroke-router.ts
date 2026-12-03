@@ -2,9 +2,13 @@ import {
   HALF_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER,
+  addZeta16,
   normalizeHeading16,
+  pose16,
   subtractZeta16,
+  zeta16,
   type Pose16,
+  type Zeta16,
 } from "@brr/math";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
 import type { ClosureResult } from "./closure.ts";
@@ -37,10 +41,21 @@ import {
 import { advance, type TrackMove } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 
+function wholeZeta16(coefficients: Float64Array): Zeta16 {
+  return zeta16(Array.from(coefficients, (coefficient) => BigInt(coefficient)));
+}
+
+export type ClearedBlock = (
+  blocker: number,
+  move: TrackMove,
+  end: Pose16,
+) => ArrayLike<number> | null;
+
 export interface StrokeSite {
   readonly clearance: TrackClearance;
   readonly support: SupportSite;
   readonly startOwner: number;
+  readonly cleared?: ClearedBlock;
 }
 
 export interface StrokeGoal {
@@ -167,15 +182,22 @@ export class StrokeRouter {
         const nextHeading = normalizeHeading16(heading + frame.turn);
         const lands =
           final !== null && nextHeading === finalHeading && sameCoefficients(next, final);
-        const hit = outlines.blocker(
-          clearance,
-          frame,
-          heading,
-          x,
-          z,
-          count === 0 ? site.startOwner : mark + count - 1,
-          lands && goal ? goal.owner : NO_OBSTACLE,
-        );
+        const exceptA = count === 0 ? site.startOwner : mark + count - 1;
+        const exceptB = lands && goal ? goal.owner : NO_OBSTACLE;
+        let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
+        const cleared = site.cleared;
+        if (hit !== NO_OBSTACLE && hit < mark && cleared) {
+          const end = pose16(addZeta16(start.position, wholeZeta16(coefficients)), heading);
+          const skipped: number[] = [];
+          for (
+            let skip = cleared(hit, frame.move, end);
+            skip !== null && hit !== NO_OBSTACLE;
+            skip = hit === NO_OBSTACLE || hit >= mark ? null : cleared(hit, frame.move, end)
+          ) {
+            for (let k = 0; k < skip.length; k++) skipped.push(skip[k] ?? NO_OBSTACLE);
+            hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB, skipped);
+          }
+        }
         if (hit !== NO_OBSTACLE) {
           blocked = frame.move;
           blocker = hit >= mark ? RUN_CROSSING : hit;
