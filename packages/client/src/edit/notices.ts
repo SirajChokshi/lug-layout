@@ -11,7 +11,11 @@ import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
-const FAILURES: ReadonlySet<string> = new Set([REASON.failed, REASON.libraryUnanswered]);
+const FAILURES: ReadonlySet<string> = new Set([
+  REASON.failed,
+  REASON.libraryUnanswered,
+  REASON.libraryUnserved,
+]);
 
 export interface Notice {
   readonly id: number;
