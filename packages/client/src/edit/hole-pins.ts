@@ -25,6 +25,7 @@ import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
 import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
+import { errorText } from "./error-text.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
 import { inventoryCounts, producedColors } from "./produced-colors.ts";
 import { StalePlacements } from "./stale-placements.ts";
@@ -39,6 +40,8 @@ const NEAR_MARGIN_SIXTEENTHS = 16;
 const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const POSE_WORDS = 4;
 const POOL_SLICE_MS = 8;
+const BOX_ENDS = 2;
+const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
 export interface PinPart {
   readonly part: string;
@@ -83,7 +86,12 @@ export interface IHoleWorld {
   clear(): void;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
-  countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null;
+  countPoses(
+    model: FaceColumns,
+    poses: Int32Array,
+    count: number,
+    moving: number | null,
+  ): Uint32Array | null;
 }
 
 export interface IHolePins extends IHoleWorld {
@@ -180,41 +188,64 @@ function localBox(model: FaceColumns): LocalBox | null {
   };
 }
 
-function unionRegion(a: KernelRegion | null, b: KernelRegion): KernelRegion {
-  if (a === null) return b;
-  return {
-    min: [Math.min(a.min[0], b.min[0]), Math.min(a.min[1], b.min[1]), Math.min(a.min[2], b.min[2])],
-    max: [Math.max(a.max[0], b.max[0]), Math.max(a.max[1], b.max[1]), Math.max(a.max[2], b.max[2])],
-  };
+interface WidenedRegion extends KernelRegion {
+  readonly min: [number, number, number];
+  readonly max: [number, number, number];
+}
+
+interface HeldQuery {
+  placement: number;
+  part: number;
+  pose: LatticePose;
+}
+
+function emptyRegion(): WidenedRegion {
+  return { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+}
+
+function clearRegion(region: WidenedRegion): void {
+  region.min[0] = Infinity;
+  region.min[1] = Infinity;
+  region.min[2] = Infinity;
+  region.max[0] = -Infinity;
+  region.max[1] = -Infinity;
+  region.max[2] = -Infinity;
+}
+
+function widenAround(
+  region: WidenedRegion,
+  box: LocalBox,
+  x: number,
+  z: number,
+  yPlates: number,
+  rot: number,
+): void {
+  const turn = rot as Rot90;
+  const cos = rot90Cos(turn);
+  const sin = rot90Sin(turn);
+  const dx = x * SIXTEENTHS_PER_LDU;
+  const dz = z * SIXTEENTHS_PER_LDU;
+  const dy = yPlates * PLATE_SIXTEENTHS;
+  for (let i = 0; i < BOX_ENDS; i++) {
+    const across = i === 0 ? box.min[0] : box.max[0];
+    for (let j = 0; j < BOX_ENDS; j++) {
+      const along = j === 0 ? box.min[2] : box.max[2];
+      const worldX = cos * across + sin * along + dx;
+      const worldZ = cos * along - sin * across + dz;
+      region.min[0] = Math.min(region.min[0], worldX - NEAR_MARGIN_SIXTEENTHS);
+      region.max[0] = Math.max(region.max[0], worldX + NEAR_MARGIN_SIXTEENTHS);
+      region.min[2] = Math.min(region.min[2], worldZ - NEAR_MARGIN_SIXTEENTHS);
+      region.max[2] = Math.max(region.max[2], worldZ + NEAR_MARGIN_SIXTEENTHS);
+    }
+  }
+  region.min[1] = Math.min(region.min[1], box.min[1] + dy - NEAR_MARGIN_SIXTEENTHS);
+  region.max[1] = Math.max(region.max[1], box.max[1] + dy + NEAR_MARGIN_SIXTEENTHS);
 }
 
 function regionAround(box: LocalBox, pose: LatticePose): KernelRegion {
-  const rot = pose.rot as Rot90;
-  const cos = rot90Cos(rot);
-  const sin = rot90Sin(rot);
-  const xs: number[] = [];
-  const zs: number[] = [];
-  for (const x of [box.min[0], box.max[0]]) {
-    for (const z of [box.min[2], box.max[2]]) {
-      xs.push(cos * x + sin * z);
-      zs.push(-sin * x + cos * z);
-    }
-  }
-  const dx = pose.x * SIXTEENTHS_PER_LDU;
-  const dy = pose.yPlates * PLATE_SIXTEENTHS;
-  const dz = pose.z * SIXTEENTHS_PER_LDU;
-  return {
-    min: [
-      Math.min(...xs) + dx - NEAR_MARGIN_SIXTEENTHS,
-      box.min[1] + dy - NEAR_MARGIN_SIXTEENTHS,
-      Math.min(...zs) + dz - NEAR_MARGIN_SIXTEENTHS,
-    ],
-    max: [
-      Math.max(...xs) + dx + NEAR_MARGIN_SIXTEENTHS,
-      box.max[1] + dy + NEAR_MARGIN_SIXTEENTHS,
-      Math.max(...zs) + dz + NEAR_MARGIN_SIXTEENTHS,
-    ],
-  };
+  const region = emptyRegion();
+  widenAround(region, box, pose.x, pose.z, pose.yPlates, pose.rot);
+  return region;
 }
 
 export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
@@ -253,6 +284,9 @@ export class HolePins implements IHolePins {
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
+  private readonly near = emptyRegion();
+  private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
+  private counts = new Uint32Array(0);
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -309,39 +343,57 @@ export class HolePins implements IHolePins {
     const kernel = this.kernel;
     const box = this.boxOf(model);
     if (!kernel || box === null) return 0;
-    const near = regionAround(box, pose);
+    const near = this.nearAround(box, pose);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return 0;
-    const placement = moving ?? HELD_PLACEMENT;
-    const count = kernel.countHeld({ placement, part, pose }, near);
+    const count = kernel.countHeld(this.heldQuery(moving ?? HELD_PLACEMENT, part, pose), near);
     return count === "unknown-part" ? 0 : count;
   }
 
-  countPoses(model: FaceColumns, poses: Int32Array, moving: number | null): Uint32Array | null {
+  countPoses(
+    model: FaceColumns,
+    poses: Int32Array,
+    count: number,
+    moving: number | null,
+  ): Uint32Array | null {
     const kernel = this.kernel;
     const box = this.boxOf(model);
-    if (!kernel || box === null) return null;
-    let near: KernelRegion | null = null;
-    for (let at = 0; at + POSE_WORDS <= poses.length; at += POSE_WORDS) {
-      const pose = {
-        x: poses[at] ?? 0,
-        z: poses[at + 1] ?? 0,
-        yPlates: poses[at + 2] ?? 0,
-        rot: poses[at + 3] ?? 0,
-      };
-      near = unionRegion(near, regionAround(box, pose));
+    if (!kernel || box === null || count === 0) return null;
+    const near = this.near;
+    clearRegion(near);
+    for (let at = 0; at < count * POSE_WORDS; at += POSE_WORDS) {
+      widenAround(
+        near,
+        box,
+        poses[at] ?? 0,
+        poses[at + 1] ?? 0,
+        poses[at + 2] ?? 0,
+        poses[at + 3] ?? 0,
+      );
     }
-    if (near === null) return null;
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    const counts = kernel.countHeldPoses(
-      { placement: moving ?? HELD_PLACEMENT, part },
-      poses,
-      near,
-    );
+    if (this.counts.length < count) this.counts = new Uint32Array(count);
+    const held = this.heldQuery(moving ?? HELD_PLACEMENT, part, ORIGIN_POSE);
+    const counts = kernel.countHeldPoses(held, poses, count, near, this.counts);
     return counts === "unknown-part" ? null : counts;
+  }
+
+  private nearAround(box: LocalBox, pose: LatticePose): KernelRegion {
+    const near = this.near;
+    clearRegion(near);
+    widenAround(near, box, pose.x, pose.z, pose.yPlates, pose.rot);
+    return near;
+  }
+
+  private heldQuery(placement: number, part: number, pose: LatticePose): HeldQuery {
+    const held = this.held;
+    held.placement = placement;
+    held.part = part;
+    held.pose = pose;
+    return held;
   }
 
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
@@ -378,11 +430,11 @@ export class HolePins implements IHolePins {
     const kernel = this.kernel;
     const box = this.boxOf(model);
     if (!kernel || box === null) return null;
-    const near = regionAround(box, pose);
+    const near = this.nearAround(box, pose);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    const proposals = kernel.proposeHeld({ placement, part, pose }, near);
+    const proposals = kernel.proposeHeld(this.heldQuery(placement, part, pose), near);
     return proposals === "unknown-part" ? null : proposals;
   }
 
@@ -407,7 +459,11 @@ export class HolePins implements IHolePins {
     placements: ReadonlyArray<PinPlacement>,
     studsChecked: StudsChecked,
   ): Promise<void> {
-    await Promise.all(placements.map((placement) => this.prepared(placement, studsChecked)));
+    const outcomes = await Promise.allSettled(
+      placements.map((placement) => this.prepared(placement, studsChecked)),
+    );
+    const failed = outcomes.find((outcome) => outcome.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   private async open(): Promise<boolean> {
@@ -469,15 +525,22 @@ export class HolePins implements IHolePins {
   }
 
   private async importPin(placement: PinPlacement, studsChecked: StudsChecked): Promise<void> {
-    const added = await this.session.addModelFile(placement.file, "quiet");
-    if (added.kind === "refused") {
+    try {
+      const added = await this.session.addModelFile(placement.file, "quiet");
+      if (added.kind === "refused") {
+        this.refused.add(placement.key);
+        return;
+      }
+      await studsChecked(added.item);
+      const refId = this.catalog.itemRefId(added.item);
+      if (refId === null) this.refused.add(placement.key);
+      else this.refs.set(placement.key, refId);
+    } catch (error: unknown) {
       this.refused.add(placement.key);
-      return;
+      throw new Error(`${placement.pin.title} can't be added: ${errorText(error)}`, {
+        cause: error,
+      });
     }
-    await studsChecked(added.item);
-    const refId = this.catalog.itemRefId(added.item);
-    if (refId === null) this.refused.add(placement.key);
-    else this.refs.set(placement.key, refId);
   }
 
   private async measurePool(): Promise<ReadonlyArray<{ table: ConnectorTable; pin: PinPart }>> {

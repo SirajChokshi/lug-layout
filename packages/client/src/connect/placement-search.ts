@@ -955,14 +955,19 @@ export class PlacementSearch implements IPlacementSearch {
         if (memo.dense[slot] !== UNKNOWN) continue;
         memo.dense[slot] = this.solver.denseVotes(model, counted);
         this.levelSlots[fresh] = slot;
-        this.levelPoses.set([counted.x, counted.z, yPlates, rot], fresh * POSE_WORDS);
+        const word = fresh * POSE_WORDS;
+        this.levelPoses[word] = counted.x;
+        this.levelPoses[word + 1] = counted.z;
+        this.levelPoses[word + 2] = yPlates;
+        this.levelPoses[word + 3] = rot;
         fresh++;
       }
     }
     if (fresh === 0) return;
     const bridged = this.holes.countPoses(
       model,
-      this.levelPoses.subarray(0, fresh * POSE_WORDS),
+      this.levelPoses,
+      fresh,
       this.moving === NO_PLACEMENT ? null : this.moving,
     );
     if (!bridged) return;

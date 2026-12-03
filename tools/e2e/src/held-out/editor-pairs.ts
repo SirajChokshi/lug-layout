@@ -378,7 +378,12 @@ export class EditorPath {
   lastPlacement(): Pose {
     const { placements, refs } = this.editor.dump();
     let last = placements.x.length - 1;
-    while (last > 0 && refs[placements.refId[last] ?? -1] !== this.heldItem) last--;
+    while (last >= 0 && refs[placements.refId[last] ?? -1] !== this.heldItem) last--;
+    if (last < 0) {
+      throw new Error(
+        `no placement in the world is of the held item ${this.heldItem ?? "(nothing held)"}`,
+      );
+    }
     return {
       x: placements.x[last] ?? 0,
       z: placements.z[last] ?? 0,

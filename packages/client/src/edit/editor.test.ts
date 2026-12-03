@@ -198,6 +198,7 @@ import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
+import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -8941,6 +8942,118 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
     pose: { x: -640, z: 0, yPlates: 0, rot: 2 },
     added: 7,
     pins: PIN_COLUMNS.map((z) => `-320,${z} in 0`).toSorted(),
+  });
+}, 120_000);
+
+it("constructs no typed array once warm while my own module with empty Technic holes, held with the pins plugin live, counts the hole world's fresh cells pointer move by pointer move", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  await container.get(HOLE_PINS).start();
+  await chosen(editor, module);
+  const sweep = async (fromX: number, z: number) => {
+    let offered = 0;
+    for (let x = fromX; x <= fromX + 22 * STUD_LDU; x += STUD_LDU) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledPins(editor, frame);
+      if (hover?.placement?.bridges.some((bridge) => bridge.pin !== null)) offered++;
+    }
+    return offered;
+  };
+  const besideTheCopy = await sweep(560, -2 * STUD_LDU);
+  const beyondItsHoles = 1_600;
+  await sweep(beyondItsHoles, 0);
+  const constructed = await typedArraysConstructedDuring(async () => {
+    await sweep(beyondItsHoles, 4 * STUD_LDU);
+  });
+
+  expect({ constructed, pinsOfferedBesideTheCopy: besideTheCopy > 0 }).toEqual({
+    constructed: 0,
+    pinsOfferedBesideTheCopy: true,
+  });
+}, 240_000);
+
+const PIN_IMPORT_FAILURE = "the pin's import stopped";
+const GENERATED_PIN_FILE = / turned \d+ at .+\.ldr$/u;
+
+function pinImportsThrowAfter(session: IWorldSession, released: Promise<void>): IWorldSession {
+  return new Proxy(session, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      if (property !== "addModelFile") return value.bind(target);
+      return async (file: ModelFileInput, notice: ModelImportNotice) => {
+        if (!GENERATED_PIN_FILE.test(file.name)) return value.call(target, file, notice);
+        await released;
+        throw new Error(PIN_IMPORT_FAILURE);
+      };
+    },
+  });
+}
+
+it("a click queued while the parts for my own module's lined-up empty holes are still being added settles once their import throws: the module places once without the parts that couldn't be added, the notice names the part and why, and the holes then read as no pin fitting rather than still finding pins", async () => {
+  const released = Promise.withResolvers<void>();
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+      const session = bound.get(WORLD_SESSION);
+      bound.rebind(WORLD_SESSION).toConstantValue(pinImportsThrowAfter(session, released.promise));
+    },
+  );
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await container.get(HOLE_PINS).start();
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const pending = toolHints(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  released.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+  const placed = groupedPoses(editor);
+  const { refusedClicks, catalogError } = editor.snapshot();
+  editor.undo(0);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await settledPins(editor, frame);
+
+  expect({
+    pending,
+    queued,
+    placed,
+    refusedClicks,
+    catalogError,
+    afterwards: toolHints(editor.snapshot()).detail,
+  }).toEqual({
+    pending: `Magnetic · 0° · Finding pins to join ${PIN_HOLE_MODULE}`,
+    queued: true,
+    placed: [`${module} 0,0 in none`, `${module} 640,0 in none`],
+    refusedClicks: 0,
+    catalogError: expect.stringMatching(
+      new RegExp(`^\\S.* can't be added: ${PIN_IMPORT_FAILURE}$`, "u"),
+    ),
+    afterwards: `Magnetic · 0° · Pin holes line up with ${PIN_HOLE_MODULE}, but no pin fits`,
   });
 }, 120_000);
 
