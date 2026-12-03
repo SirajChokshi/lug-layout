@@ -890,6 +890,13 @@ function runRoot(runs: Int32Array, piece: number): number {
   return root;
 }
 
+const NO_BODY: ReadonlyArray<number> = [];
+const NO_RUN = -1;
+
+function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 function joinRuns(runs: Int32Array, a: number, b: number): void {
   const first = runRoot(runs, a);
   const second = runRoot(runs, b);
@@ -988,6 +995,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private overhangMoves: ReadonlyArray<TrackMove> = [];
   private overhangTables = -1;
   private overhangVerdicts = new Uint8Array(0);
+  private selectedBody: ReadonlyArray<number> = NO_BODY;
+  private runScratch = new Int32Array(0);
+  private bodyMarks = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
   private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
   private readonly reachPieces = new Int32Array(REACH_CANDIDATES);
@@ -4190,9 +4200,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.writeRuns(delta);
   }
 
+  selectBody(pieces: ReadonlyArray<number>): boolean {
+    const laid = this.layout.count;
+    if (this.runScratch.length < laid) this.runScratch = new Int32Array(laid * 2);
+    this.rootRuns(this.runScratch, laid);
+    const body = this.spansRuns(this.runScratch, pieces, laid)
+      ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b)
+      : NO_BODY;
+    if (sameNumbers(body, this.selectedBody)) return false;
+    this.selectedBody = body;
+    return true;
+  }
+
+  writeRunBodies(delta: PlanDelta): void {
+    this.writeRuns(delta);
+  }
+
   private writeRuns(delta: PlanDelta): void {
     const laid = this.layout.count;
     const runs = delta.writeTrackRuns(laid);
+    this.rootRuns(runs, laid);
+    if (this.spansRuns(runs, this.selectedBody, laid)) this.joinBody(runs, laid);
+  }
+
+  private rootRuns(runs: Int32Array, laid: number): void {
     for (let p = 0; p < laid; p++) runs[p] = p;
     const { endStart, endPlacement, endPartner } = this.graph;
     for (let p = 0; p < laid; p++) {
@@ -4204,6 +4235,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
+  }
+
+  private spansRuns(runs: Int32Array, pieces: ReadonlyArray<number>, laid: number): boolean {
+    let run = NO_RUN;
+    for (const piece of pieces) {
+      if (piece >= laid) continue;
+      const own = runs[piece] ?? piece;
+      if (run === NO_RUN) run = own;
+      else if (own !== run) return true;
+    }
+    return false;
+  }
+
+  private joinBody(runs: Int32Array, laid: number): void {
+    if (this.bodyMarks.length < laid) this.bodyMarks = new Uint8Array(laid * 2);
+    const marks = this.bodyMarks;
+    marks.fill(0, 0, laid);
+    let body = laid;
+    for (const piece of this.selectedBody) {
+      if (piece >= laid) continue;
+      marks[piece] = 1;
+      body = Math.min(body, piece);
+    }
+    let rest = NO_RUN;
+    for (let p = 0; p < laid; p++) {
+      if (marks[p] === 1 || runs[p] !== body) continue;
+      if (rest === NO_RUN) rest = p;
+      runs[p] = rest;
+    }
+    for (let p = 0; p < laid; p++) if (marks[p] === 1) runs[p] = body;
   }
 
   private addReversingRows(rows: TrackIssueRows): void {

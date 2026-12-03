@@ -1334,6 +1334,18 @@ function reachSource(region: PlanRegion): string {
     : "every table edge you can stand at";
 }
 
+export function laidTrackSeamIssue(
+  ctx: PlanRegionContext,
+  placement: PlanPlacement,
+  outline: TrackOutline,
+): PlanIssue | null {
+  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
+    outlines: placement.run ?? [outline],
+    footing: null,
+    keepsConnections: null,
+  });
+}
+
 export function placementIssues(
   ctx: PlanRegionContext,
   placement: PlanPlacement,
@@ -1412,11 +1424,7 @@ export function placementIssues(
   const anchor = placement.anchor ?? NO_ANCHOR;
   const scratch = listScratch;
   if (outline !== null) {
-    const crossing = outlineSeamIssue(ctx, key, label, [outline], {
-      outlines: placement.run ?? [outline],
-      footing: null,
-      keepsConnections: null,
-    });
+    const crossing = laidTrackSeamIssue(ctx, placement, outline);
     if (crossing) out.push(crossing);
   } else {
     if (shape !== null && ctx.seams.edges.length > 0) {
