@@ -161,7 +161,7 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
-  addNextTable(planId: string): string;
+  addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
@@ -924,14 +924,17 @@ export class PlanService implements IPlanService {
     return id;
   }
 
-  addNextTable(planId: string): string {
+  addNextTable(planId: string): string | null {
+    const plan = this.regionOf(planId);
+    const rect = plan && nextTableRect(plan);
+    if (!rect) return null;
     let tableId = "";
     this.editRegion(
       planId,
-      (plan) => {
-        const typeId = plan.footprint.tables.at(-1)?.typeId;
+      (region) => {
+        const typeId = region.footprint.tables.at(-1)?.typeId;
         const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        const drawn = withDrawnTable(plan, nextTableRect(plan), type);
+        const drawn = withDrawnTable(region, rect, type);
         tableId = drawn.tableId;
         return drawn.region;
       },

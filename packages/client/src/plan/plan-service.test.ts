@@ -189,3 +189,50 @@ it("adds each new table the size of the last, beside it in the room and clear of
     ],
   });
 });
+
+it("adds no table when every free spot on a plan's room rectangles is taken, rather than one outside their walls", () => {
+  const plans = planService();
+  const planId = plans.createPlan({
+    name: "Walled",
+    roomWidthMm: 3840,
+    roomDepthMm: 1536,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 1920, depth: 768 },
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1920, depth: 768 },
+    heightMm: 800,
+  });
+  const added = plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect({ added, tables: tables?.map(({ rect }) => rect) }).toEqual({
+    added: null,
+    tables: [{ x: 0, z: 0, width: 1920, depth: 768 }],
+  });
+});
+
+it("starts a plan's first table clear of a pillar at the room's corner when the table doesn't fit the room", () => {
+  const plans = planService();
+  const planId = plans.createPlan({
+    name: "Small",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    kind: "pillar",
+  });
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
+});

@@ -39,8 +39,8 @@ function* gridSpots(floors: ReadonlyArray<LduRect>, size: TableSize): Generator<
   }
 }
 
-export function nextTableRect(region: PlanRegion): LduRect {
-  const { tables, obstacles } = region.footprint;
+export function nextTableRect(region: PlanRegion): LduRect | null {
+  const { tables, obstacles, rooms } = region.footprint;
   const tops = tables.map((table) => mmRectInWorld(region, table.rect));
   const blocked = [
     ...tops,
@@ -69,8 +69,11 @@ export function nextTableRect(region: PlanRegion): LduRect {
   for (const candidate of gridSpots(floors, size)) {
     if (free(candidate)) return candidate;
   }
+  const wallsFixed = rooms.length > 0;
+  if (wallsFixed) return null;
   const room = roomRect(region);
-  if (!last) return sized(room.minX, room.minZ, size);
+  const corner = sized(room.minX, room.minZ, size);
+  if (!last && !blocked.some((other) => rectsOverlap(other, corner))) return corner;
   const pastEverything = Math.max(room.maxX, ...blocked.map((other) => other.maxX));
-  return sized(onGrid(pastEverything), last.minZ, size);
+  return sized(onGrid(pastEverything), last?.minZ ?? room.minZ, size);
 }

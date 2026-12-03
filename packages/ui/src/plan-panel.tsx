@@ -454,6 +454,16 @@ const TableRow = memo(function TableRow({
   );
 });
 
+const ADD_TABLE_HINT =
+  "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).";
+const ADD_TABLE_FLOOR_FULL =
+  "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
+
+interface FloorFull {
+  readonly planId: string;
+  readonly tables: number;
+}
+
 function TablesEditor({
   editor,
   drawing,
@@ -471,6 +481,13 @@ function TablesEditor({
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
 }) {
+  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
+  const tables = plan.footprint.tables.length;
+  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
+  const addTable = () => {
+    const added = plans.addNextTable(plan.id);
+    setFloorFull(added === null ? { planId: plan.id, tables } : null);
+  };
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -491,11 +508,11 @@ function TablesEditor({
           plans={plans}
         />
       ))}
-      <button type="button" data-action="add-table" onClick={() => plans.addNextTable(plan.id)}>
+      <button type="button" data-action="add-table" onClick={addTable}>
         Add table
       </button>
-      <p className="plan-meta" data-add-table-hint>
-        Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).
+      <p className="plan-meta" data-add-table-hint aria-live="polite" data-refused={refused}>
+        {refused ? ADD_TABLE_FLOOR_FULL : ADD_TABLE_HINT}
       </p>
     </section>
   );
