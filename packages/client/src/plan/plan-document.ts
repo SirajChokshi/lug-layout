@@ -13,9 +13,43 @@ import {
 export const PLAN_LAYER_NAME = "Tables";
 export const NO_PLANS: PlanState = { regions: [], activePlanId: null, tableTypes: [] };
 
-const SAVED_PLAN_ID = "saved-plan";
+const PLAN_ID_PREFIX = "plan";
 const PLAN_LAYERS_UNKEPT =
   "lies on another plan layer than the first plan, which this editor can't keep yet";
+
+export function planIdAt(index: number): string {
+  return `${PLAN_ID_PREFIX}-${index}`;
+}
+
+export function tableIdOf(planId: string, number: number): string {
+  return `${planId}-table-${number}`;
+}
+
+export function venueItemIdOf(planId: string, list: VenueList, index: number): string {
+  return `${planId}-${list}-${index}`;
+}
+
+export function withPlanIds(region: PlanRegion, index: number): PlanRegion {
+  const id = planIdAt(index);
+  const { footprint } = region;
+  return {
+    ...region,
+    id,
+    footprint: {
+      ...footprint,
+      tables: footprint.tables.map((table) => ({ ...table, id: tableIdOf(id, table.number) })),
+      rooms: footprint.rooms.map((room, i) => ({ ...room, id: venueItemIdOf(id, "rooms", i) })),
+      obstacles: footprint.obstacles.map((obstacle, i) => ({
+        ...obstacle,
+        id: venueItemIdOf(id, "obstacles", i),
+      })),
+      aisles: footprint.aisles.map((aisle, i) => ({
+        ...aisle,
+        id: venueItemIdOf(id, "aisles", i),
+      })),
+    },
+  };
+}
 
 export function planRecord(region: PlanRegion): PlanRecordV2 {
   const { rooms, tables, obstacles, aisles, roomWidthMm, roomDepthMm } = region.footprint;
@@ -74,7 +108,7 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
 }
 
 function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
-  const id = `${SAVED_PLAN_ID}-${index}`;
+  const id = planIdAt(index);
   const { footprint } = record;
   return {
     id,
@@ -84,12 +118,12 @@ function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
     footprint: {
       roomWidthMm: footprint.roomWidthMm,
       roomDepthMm: footprint.roomDepthMm,
-      tables: footprint.tables.map(({ type, ...table }, i) => ({
-        id: `${id}-table-${i}`,
+      tables: footprint.tables.map(({ type, ...table }) => ({
+        id: tableIdOf(id, table.number),
         ...table,
         ...(type === undefined ? {} : { typeId: type }),
       })),
-      ...venueOf(footprint, (list, i) => `${id}-${list}-${i}`),
+      ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
     },
     maxOverhangMm: record.maxOverhangMm,
     maxReachMm: record.maxReachMm,
