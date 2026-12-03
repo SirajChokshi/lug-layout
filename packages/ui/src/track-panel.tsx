@@ -1,5 +1,6 @@
 import {
   TOO_STEEP,
+  commandSpec,
   heightText,
   libraryPieceEndText,
   lowClearanceText,
@@ -18,6 +19,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const LISTED_GAPS = 8;
@@ -426,6 +428,7 @@ export function TrackHeightPanel({
           </button>
         ))}
       </div>
+      <SmartTrackToggle editor={editor} snapshot={snapshot} />
       <label className="track-height-row">
         <input
           type="checkbox"
@@ -455,6 +458,32 @@ function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: 
 
 function builtPiersText(count: number): string {
   return `Built ${integer.format(count)} ${count === 1 ? "pier" : "piers"} under the last run.`;
+}
+
+function SmartTrackToggle({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  const smart = snapshot.track?.smart === true;
+  const { title, keys } = commandSpec("toggle-smart-track");
+  return (
+    <div className="track-height-row">
+      <button
+        type="button"
+        aria-pressed={smart}
+        aria-keyshortcuts={keys[0]?.key}
+        data-action="toggle-smart-track"
+        disabled={snapshot.readOnly}
+        title={`${title} (${shortcutText("toggle-smart-track")})`}
+        onClick={() => editor.setSmartTrack(!smart)}
+      >
+        {title}
+      </button>
+    </div>
+  );
 }
 
 function piecesText(count: number): string {

@@ -19,12 +19,14 @@ import {
   PLACEABLE_CATALOG,
   PLAN_SERVICE,
   RAIL_YARD,
+  SMART_TRACK_STORE,
   TRACK_WORLD,
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
+import type { ISmartTrackStore } from "./smart-track-store.ts";
 import type { DragTargetView } from "./track-drag.ts";
 import {
   RAMP_RATES,
@@ -111,6 +113,7 @@ export interface TrackView {
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlockView | null;
   readonly lastWithheld: JoinWithheld | null;
+  readonly lastNoFit: boolean;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
   readonly unsupported: number | null;
@@ -122,6 +125,7 @@ export interface TrackView {
   readonly height: TrackHeightView;
   readonly preview: TrackPreviewSupport | null;
   readonly lastPiers: number;
+  readonly smart: boolean;
 }
 
 export interface TrackHeightView {
@@ -168,6 +172,7 @@ export type LayOrigin =
       readonly firstLaid: number;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
+      readonly noFit: boolean;
     }
   | {
       readonly kind: "extension";
@@ -233,7 +238,13 @@ export interface ITrackEditSession {
     hitZ: number,
   ): TrackEditView | null;
   repaint(trackMode: boolean, hovering: boolean, hitX: number, hitZ: number): TrackEditView | null;
-  beginDrag(hitX: number, hitZ: number, latticeX: number, latticeZ: number): void;
+  beginDrag(
+    hitX: number,
+    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
+    thirdParty: boolean,
+  ): void;
   moveDrag(hitX: number, hitZ: number): TrackEditView;
   endDrag(
     hit: boolean,
@@ -274,6 +285,7 @@ export interface ITrackEditSession {
   nextConnector(): void;
   mirror(): string | null;
   resizeHeld(step: 1 | -1): boolean;
+  setSmart(on: boolean): void;
 }
 
 const TRACK_TOOL_PREFIX = "track:";
@@ -485,6 +497,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlockView | null = null;
   private lastWithheld: JoinWithheld | null = null;
+  private lastNoFit = false;
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastPiers = 0;
   private buildPiers = true;
@@ -524,6 +537,8 @@ export class TrackEditSession implements ITrackEditSession {
   private trackCommit: TrackCommitResult | null = null;
   private trackBlock: TrackBlockView | null = null;
   private trackWithheld: JoinWithheld | null = null;
+  private trackNoFit = false;
+  private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
   private trackDrag: TrackDragView | null = null;
@@ -542,6 +557,7 @@ export class TrackEditSession implements ITrackEditSession {
   private blockedSnap: PieceSnap | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
+  private smartOn: boolean;
 
   constructor(
     @inject(TRACK_WORLD) private readonly trackWorld: ITrackWorld,
@@ -553,7 +569,16 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingOn">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tableRegions">,
-  ) {}
+    @inject(SMART_TRACK_STORE) private readonly smartStore: ISmartTrackStore,
+  ) {
+    this.smartOn = smartStore.load();
+  }
+
+  setSmart(on: boolean): void {
+    if (on === this.smartOn) return;
+    this.smartOn = on;
+    this.smartStore.save(on);
+  }
 
   start(): ReadonlyArray<CatalogItemView> {
     const track = this.trackWorld.drawing();
@@ -762,15 +787,26 @@ export class TrackEditSession implements ITrackEditSession {
     return this.refreshPreview(trackMode, hovering, hitX, hitZ);
   }
 
-  beginDrag(hitX: number, hitZ: number, latticeX: number, latticeZ: number): void {
+  beginDrag(
+    hitX: number,
+    hitZ: number,
+    latticeX: number,
+    latticeZ: number,
+    thirdParty: boolean,
+  ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     this.trackWorld.setObstacles();
-    track.beginDrag(hitX, hitZ, latticeX, latticeZ);
+    track.setSmart(this.smartOn);
+    track.beginDrag(hitX, hitZ, latticeX, latticeZ, {
+      canLift: (piece) => this.lockedLayerName(piece) === null && this.trainOn(piece) === null,
+      thirdParty,
+    });
     this.trackPress = { x: latticeX, z: latticeZ };
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
+    this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -830,12 +866,14 @@ export class TrackEditSession implements ITrackEditSession {
             firstLaid,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
+            noFit: outcome.noFit,
           },
         },
       };
     }
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
+    this.lastNoFit = outcome.noFit;
     return { kind: "settled" };
   }
 
@@ -850,6 +888,7 @@ export class TrackEditSession implements ITrackEditSession {
     const plan = track.extensionPlan();
     if (!plan) return NOTHING;
     this.lastWithheld = null;
+    this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -934,6 +973,7 @@ export class TrackEditSession implements ITrackEditSession {
     track.closer.preview(null);
     this.lastBlock = null;
     this.lastWithheld = null;
+    this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -953,6 +993,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
+    this.lastNoFit = false;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -1111,6 +1152,7 @@ export class TrackEditSession implements ITrackEditSession {
       case "drag":
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
+        this.lastNoFit = origin.noFit;
         return;
       case "extension":
       case "loop":
@@ -1585,6 +1627,8 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastCommit === this.trackCommit &&
       this.lastBlock === this.trackBlock &&
       this.lastWithheld === this.trackWithheld &&
+      this.lastNoFit === this.trackNoFit &&
+      this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
       drag === this.trackDrag &&
@@ -1625,6 +1669,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastCommit: this.lastCommit,
       lastBlock: this.lastBlock,
       lastWithheld: this.lastWithheld,
+      lastNoFit: this.lastNoFit,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
       unsupported,
@@ -1644,6 +1689,7 @@ export class TrackEditSession implements ITrackEditSession {
       solve,
       preview,
       lastPiers: this.lastPiers,
+      smart: this.smartOn,
     };
     this.lastTrack = view;
     this.trackDrawing = track;
@@ -1655,6 +1701,8 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackCommit = this.lastCommit;
     this.trackBlock = this.lastBlock;
     this.trackWithheld = this.lastWithheld;
+    this.trackNoFit = this.lastNoFit;
+    this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;
     this.trackDrag = drag;
