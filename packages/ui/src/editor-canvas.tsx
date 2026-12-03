@@ -3,7 +3,7 @@ import type {
   IEditor,
   IInputController,
   IPaletteDrag,
-  PointerInput,
+  ScreenRect,
 } from "@brr/client";
 import { useEffect, useRef } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
@@ -13,29 +13,62 @@ import { LAYOUT_ID } from "./skip-links.tsx";
 const LAYOUT_LABEL =
   "Layout. Arrow keys move the keyboard cursor, Shift moves it 8 studs, Enter places or selects at it, and ] and [ step through placements.";
 
-function ndc(canvas: HTMLCanvasElement, event: MouseEvent): readonly [number, number] {
-  const rect = canvas.getBoundingClientRect();
-  return [
-    ((event.clientX - rect.left) / rect.width) * 2 - 1,
-    1 - ((event.clientY - rect.top) / rect.height) * 2,
-  ];
+const TOUCH = "touch";
+
+interface ViewRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
-function pointerInput(canvas: HTMLCanvasElement, event: MouseEvent): PointerInput {
-  const [ndcX, ndcY] = ndc(canvas, event);
-  return {
-    pointerId: event instanceof PointerEvent ? event.pointerId : 0,
-    button: event.button,
-    clientX: event.clientX,
-    clientY: event.clientY,
-    ndcX,
-    ndcY,
-    shiftKey: event.shiftKey,
-    ctrlKey: event.ctrlKey,
-    metaKey: event.metaKey,
-    altKey: event.altKey,
-    timeStampMs: event.timeStamp,
-  };
+interface CanvasPointer {
+  pointerId: number;
+  touch: boolean;
+  button: number;
+  clientX: number;
+  clientY: number;
+  ndcX: number;
+  ndcY: number;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  timeStampMs: number;
+  readonly view: ScreenRect;
+}
+
+function readView(canvas: HTMLCanvasElement, view: ViewRect): void {
+  const rect = canvas.getBoundingClientRect();
+  view.left = rect.left;
+  view.top = rect.top;
+  view.right = rect.right;
+  view.bottom = rect.bottom;
+}
+
+function ndcX(view: ScreenRect, clientX: number): number {
+  return ((clientX - view.left) / (view.right - view.left)) * 2 - 1;
+}
+
+function ndcY(view: ScreenRect, clientY: number): number {
+  return 1 - ((clientY - view.top) / (view.bottom - view.top)) * 2;
+}
+
+function readPointer(pointer: CanvasPointer, event: MouseEvent): CanvasPointer {
+  const isPointer = event instanceof PointerEvent;
+  pointer.pointerId = isPointer ? event.pointerId : 0;
+  pointer.touch = isPointer && event.pointerType === TOUCH;
+  pointer.button = event.button;
+  pointer.clientX = event.clientX;
+  pointer.clientY = event.clientY;
+  pointer.ndcX = ndcX(pointer.view, event.clientX);
+  pointer.ndcY = ndcY(pointer.view, event.clientY);
+  pointer.shiftKey = event.shiftKey;
+  pointer.ctrlKey = event.ctrlKey;
+  pointer.metaKey = event.metaKey;
+  pointer.altKey = event.altKey;
+  pointer.timeStampMs = event.timeStamp;
+  return pointer;
 }
 
 function gestureScale(event: Event): number | null {
@@ -93,21 +126,40 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
     const canvas = canvasRef.current;
     if (!canvas) return;
     let gestureLastScale = 1;
+    const view: ViewRect = { left: 0, top: 0, right: 1, bottom: 1 };
+    readView(canvas, view);
+    const resized = new ResizeObserver(() => readView(canvas, view));
+    resized.observe(canvas);
+    const pointer: CanvasPointer = {
+      pointerId: 0,
+      touch: false,
+      button: 0,
+      clientX: 0,
+      clientY: 0,
+      ndcX: 0,
+      ndcY: 0,
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      timeStampMs: 0,
+      view,
+    };
     const onPointerDown = (event: PointerEvent): void => {
-      if (input.pointerDown(pointerInput(canvas, event))) {
+      readView(canvas, view);
+      if (input.pointerDown(readPointer(pointer, event))) {
         canvas.setPointerCapture(event.pointerId);
       }
     };
     const onPointerMove = (event: PointerEvent): void => {
-      input.pointerMove(pointerInput(canvas, event));
+      input.pointerMove(readPointer(pointer, event));
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-      input.pointerUp(pointerInput(canvas, event), event.type === "pointercancel");
+      input.pointerUp(readPointer(pointer, event), event.type === "pointercancel");
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
-      const [x, y] = ndc(canvas, event);
       input.wheel({
         deltaX: event.deltaX,
         deltaY: event.deltaY,
@@ -115,8 +167,8 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         shiftKey: event.shiftKey,
-        ndcX: x,
-        ndcY: y,
+        ndcX: ndcX(view, event.clientX),
+        ndcY: ndcY(view, event.clientY),
       });
     };
     const onGestureStart = (event: Event): void => {
@@ -131,7 +183,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
       gestureLastScale = scale;
     };
     const onDoubleClick = (event: MouseEvent): void => {
-      input.doubleClick(pointerInput(canvas, event));
+      input.doubleClick(readPointer(pointer, event));
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
     const onLeave = (): void => input.pointerLeave();
@@ -144,13 +196,13 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-      const [x, y] = ndc(canvas, event);
-      input.hover(x, y);
+      input.hover(ndcX(view, event.clientX), ndcY(view, event.clientY));
     };
     const onDrop = (event: DragEvent): void => {
       if (carriesFiles(event)) {
         event.preventDefault();
-        const [x, y] = ndc(canvas, event);
+        const x = ndcX(view, event.clientX);
+        const y = ndcY(view, event.clientY);
         void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
           if (!imported) return;
           input.hover(x, y);
@@ -160,8 +212,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
       }
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
-      const [x, y] = ndc(canvas, event);
-      paletteDrag.drop(x, y, event.timeStamp);
+      paletteDrag.drop(ndcX(view, event.clientX), ndcY(view, event.clientY), event.timeStamp);
     };
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
@@ -177,6 +228,7 @@ export function EditorCanvas({ editor, input, paletteDrag, options }: EditorCanv
     canvas.addEventListener("dragleave", onLeave);
     canvas.addEventListener("drop", onDrop);
     return () => {
+      resized.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
