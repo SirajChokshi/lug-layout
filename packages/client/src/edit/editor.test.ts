@@ -79,6 +79,7 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  decodeWorldShard,
   noteShardEntry,
   noteShards,
   shardEntry,
@@ -3042,6 +3043,52 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     "0 0 -1 0 1 0 1 0 0 at 100 0 -20",
     "0 0 -1 0 1 0 1 0 0 at 100 24 -20",
   ]);
+}, 240_000);
+
+const HALF_STUD_LAYOUT = [
+  "0 FILE half-stud-layout.ldr",
+  "0 A user's layout with a tower set half a stud off the brick beside it",
+  "0 Author: lug-layout test",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 16 150 0 30 1 0 0 0 1 0 0 0 1 tower.ldr",
+  "0 FILE tower.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 2 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("moves a layout's piece that sits off the stud grid onto it, says by how much, and saves every piece it drops", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+
+  const held = await editor.importLayoutFile({
+    name: "half-stud-layout.ldr",
+    bytes: new TextEncoder().encode(HALF_STUD_LAYOUT),
+  });
+  const notice = editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const [stored] = await repository.list();
+  const read = await repository.read(stored?.id ?? "");
+  const shards = read.ok ? read.value.shards : [];
+
+  expect(held).toBe(true);
+  expect(shards.flatMap((shard) => shard.placements)).toHaveLength(2);
+  expect(
+    shards.flatMap((shard, i) => {
+      const decoded = decodeWorldShard(shard, `shard ${i}`);
+      return decoded.ok ? [] : decoded.issues;
+    }),
+  ).toEqual([]);
+  expect(notice).toMatchObject({
+    status: "held",
+    reason: "Moved onto the stud grid: tower.ldr by 10 LDU in x and 10 LDU in z.",
+  });
+  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect(editor.snapshot().world?.save).toBe("saved");
 }, 240_000);
 
 function drawTable(

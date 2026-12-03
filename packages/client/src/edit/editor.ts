@@ -81,7 +81,10 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isPlacementPose,
   isRot90,
+  isStudLatticeLdu,
+  offStudLatticeLdu,
   pose16Equals,
   zeta16ToStuds,
   type Pose16,
@@ -1353,14 +1356,32 @@ interface LayoutPiece {
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
+  readonly moved: ReadonlyArray<string>;
   readonly leftOut: ReadonlyArray<string>;
+}
+
+function nearestStudLatticeLdu(ldu: number): number {
+  return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
+}
+
+function lduText(ldu: number): string {
+  return `${Number(Math.abs(ldu).toFixed(4))} LDU`;
+}
+
+function movedText(label: string, dx: number, dz: number): string {
+  const along = [
+    ...(dx === 0 ? [] : [`${lduText(dx)} in x`]),
+    ...(dz === 0 ? [] : [`${lduText(dz)} in z`]),
+  ];
+  return `${label} by ${along.join(" and ")}`;
 }
 
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const [anchor] = pieces;
-  if (!anchor) return { members: [], leftOut: [] };
+  if (!anchor) return { members: [], moved: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const members: ModelMember[] = [];
+  const moved: string[] = [];
   const leftOut: string[] = [];
   for (const { refId, placeable } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
@@ -1372,8 +1393,13 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       );
       continue;
     }
-    const x = anchorX - shiftX + 0;
-    const z = anchorZ - shiftZ + 0;
+    const authoredX = anchorX - shiftX;
+    const authoredZ = anchorZ - shiftZ;
+    const x = nearestStudLatticeLdu(authoredX);
+    const z = nearestStudLatticeLdu(authoredZ);
+    if (x !== authoredX || z !== authoredZ) {
+      moved.push(movedText(placeable.label, x - authoredX, z - authoredZ));
+    }
     const pose = {
       refId,
       colorId: placeable.worldColor,
@@ -1393,8 +1419,27 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       ...member,
       pose: { ...member.pose, yPlates: member.pose.yPlates + resting },
     })),
+    moved,
     leftOut,
   };
+}
+
+function layoutHeldReason(moved: ReadonlyArray<string>, omitted: string): string | null {
+  const notes = [
+    ...(moved.length === 0 ? [] : [`Moved onto the stud grid: ${moved.join("; ")}.`]),
+    ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
+  ];
+  return notes.length === 0 ? null : notes.join(" ");
+}
+
+function offLatticeRefusal(label: string, pose: PlacementPose): string {
+  const off = [
+    ...(isStudLatticeLdu(pose.x) ? [] : [`${lduText(offStudLatticeLdu(pose.x))} in x`]),
+    ...(isStudLatticeLdu(pose.z) ? [] : [`${lduText(offStudLatticeLdu(pose.z))} in z`]),
+  ];
+  return off.length === 0
+    ? `${label} can't be placed at that height or turn.`
+    : `${label} would sit ${off.join(" and ")} off the stud grid, so it can't be placed there.`;
 }
 
 function firstByPlacement(
@@ -2629,7 +2674,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
       else pieces.push(piece);
     }
-    const { members, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
+    const { members, moved, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
     const omitted = [...unplaced, ...leftOut].join("; ");
     const [frame] = members;
     if (!frame) {
@@ -2637,7 +2682,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ modelImport: { ...layout, status: "refused", reason } });
       return false;
     }
-    const reason = omitted === "" ? null : `Left out: ${omitted}.`;
+    const reason = layoutHeldReason(moved, omitted);
     this.update({ modelImport: { ...layout, status: "held", reason } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
@@ -6843,6 +6888,9 @@ export class Editor implements IEditor, IEditedWorld {
       const member = members[index];
       if (!pose || !member) continue;
       const { placeable, component } = member;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
+        return refusedAt(placeable.id, pose, offLatticeRefusal(placeable.label, pose));
+      }
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
@@ -7733,6 +7781,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   retrySave(): Promise<void> {
     return this.session.retrySave();
+  }
+
+  discardUnsavedEdits(): Promise<boolean> {
+    return this.session.discardUnsavedEdits();
   }
 
   exportWorld(): Promise<ExportedWorld> {
