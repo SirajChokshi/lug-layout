@@ -165,6 +165,26 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
     finder.insert(model, pose, owner);
     placed.push([model, pose, owner]);
   }
+  const joining = new CandidatePoses();
+  for (let owner = 100; owner < 104; owner++) {
+    const model = modelOf(random);
+    joining.clear();
+    finder.propose(
+      model,
+      { x: 0, z: 0, yPlates: 0, rot: 0, cells: 60, plates: 2, turns: 4 },
+      joining,
+    );
+    const at = joining.count === 0 ? -1 : random.below(joining.count);
+    if (at < 0) continue;
+    const pose = {
+      x: joining.x[at] ?? 0,
+      z: joining.z[at] ?? 0,
+      yPlates: joining.yPlates[at] ?? 0,
+      rot: joining.rot[at] ?? 0,
+    };
+    finder.insert(model, pose, owner);
+    placed.push([model, pose, owner]);
+  }
   const removed = placed[random.below(placed.length)];
   if (removed) finder.remove(removed[0], removed[1], removed[2]);
   const proposals: string[] = [];
@@ -206,6 +226,17 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
     const elsewhere = latticePose(random);
     counts.push(finder.count(held, elsewhere));
   }
+  for (const [model, pose, owner] of placed) {
+    if (owner === removed?.[2]) continue;
+    counts.push(finder.count(model, pose));
+    report.clear();
+    finder.mates(model, pose, report);
+    for (let m = 0; m < report.count; m++) {
+      mates.push(
+        `placed ${owner}:${report.connector[m]}:${report.partner[m]}:${report.partnerInstance[m]}`,
+      );
+    }
+  }
   return {
     proposals,
     counts,
@@ -218,7 +249,7 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
 }
 
 describe("the track network in the layout module and its TypeScript twin", () => {
-  it("answer every held query, open end and join alike over seeded runs of real catalog track, laid and carried by models", async () => {
+  it("answer every held query, placed models asked about in place, open ends and joins alike over seeded runs of real catalog track, laid and carried by models", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
     let proposed = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {

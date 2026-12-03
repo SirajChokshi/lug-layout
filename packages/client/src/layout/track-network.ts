@@ -113,25 +113,26 @@ export class TrackNetworkService implements ITrackNetwork {
     this.index.hold(ends);
   }
 
-  propose(window: NetworkWindow, out: CandidatePoses): void {
-    this.index.propose(window, out);
+  propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
+    this.index.propose(window, except, out);
   }
 
-  count(pose: LatticePose): number {
-    return this.index.count(pose);
+  count(pose: LatticePose, except: number): number {
+    return this.index.count(pose, except);
   }
 
-  mates(pose: LatticePose, out: NetworkMates): void {
-    this.index.mates(pose, out);
+  mates(pose: LatticePose, except: number, out: NetworkMates): void {
+    this.index.mates(pose, except, out);
   }
 
   joinsPart(
     pose: LatticePose,
+    except: number,
     instance: number,
     partner: number,
     partnerInstance: number,
   ): boolean {
-    return this.index.joinsPart(pose, instance, partner, partnerInstance);
+    return this.index.joinsPart(pose, except, instance, partner, partnerInstance);
   }
 
   openEnds(): ReadonlyArray<NetworkEndRef> {

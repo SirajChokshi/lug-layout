@@ -16,6 +16,7 @@ import { QUARTER_TURNS } from "../connect/lattice-frame.ts";
 export const LAID_TRACK_OWNER = 0xffffffff;
 export const NO_TRACK_INSTANCE = 0xffffffff;
 export const WORLD_NETWORK_FRAME = 0;
+export const NO_EXCEPT = -1;
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const HEADING_KEY = COEFFICIENTS;
@@ -100,10 +101,16 @@ export interface TrackNetworkIndex {
   remove(owner: number, piece: number): void;
   removeOwner(owner: number): number;
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void;
-  propose(window: NetworkWindow, out: CandidatePoses): void;
-  count(pose: LatticePose): number;
-  mates(pose: LatticePose, out: NetworkMates): void;
-  joinsPart(pose: LatticePose, instance: number, partner: number, partnerInstance: number): boolean;
+  propose(window: NetworkWindow, except: number, out: CandidatePoses): void;
+  count(pose: LatticePose, except: number): number;
+  mates(pose: LatticePose, except: number, out: NetworkMates): void;
+  joinsPart(
+    pose: LatticePose,
+    except: number,
+    instance: number,
+    partner: number,
+    partnerInstance: number,
+  ): boolean;
   openEnds(): ReadonlyArray<NetworkEndRef>;
   joins(): number;
 }
@@ -260,7 +267,7 @@ export class TrackNetwork implements TrackNetworkIndex {
     }
   }
 
-  propose(window: NetworkWindow, out: CandidatePoses): void {
+  propose(window: NetworkWindow, except: number, out: CandidatePoses): void {
     const reach = (window.cells + NEAR_MISS_STUDS) * STUD_LDU;
     const reachSquared = reach * reach;
     const ends = this.heldEnds.length;
@@ -272,7 +279,7 @@ export class TrackNetwork implements TrackNetworkIndex {
         const bucket = this.byHeading[facing] ?? [];
         for (let b = 0; b < bucket.length; b++) {
           const slot = bucket[b] ?? 0;
-          if ((this.slotCount[slot] ?? 0) === 0) continue;
+          if (this.liveExcept(slot, except) === 0) continue;
           if (!this.offAxisEqual(slot, at)) continue;
           const x =
             ((this.slotPosition[slot * COEFFICIENTS + REAL_AXIS] ?? 0) -
@@ -284,29 +291,30 @@ export class TrackNetwork implements TrackNetworkIndex {
             STUD_LDU;
           const dx = x - window.x;
           const dz = z - window.z;
-          if (dx * dx + dz * dz > reachSquared || !this.slotOpen(slot)) continue;
+          if (dx * dx + dz * dz > reachSquared || !this.slotOpen(slot, except)) continue;
           out.add(x, z, (this.slotY[slot] ?? 0) - (this.heldEnds[e]?.yPlates ?? 0), rot);
         }
       }
     }
   }
 
-  count(pose: LatticePose): number {
+  count(pose: LatticePose, except: number): number {
     let n = 0;
     for (let e = 0; e < this.heldEnds.length; e++) {
-      const across = this.joinable(e, pose);
-      if (across !== NONE) n += this.slotCount[across] ?? 0;
+      const across = this.joinable(e, pose, except);
+      if (across !== NONE) n += this.liveExcept(across, except);
     }
     return n;
   }
 
-  mates(pose: LatticePose, out: NetworkMates): void {
+  mates(pose: LatticePose, except: number, out: NetworkMates): void {
     out.clear();
     for (let e = 0; e < this.heldEnds.length; e++) {
-      const across = this.joinable(e, pose);
+      const across = this.joinable(e, pose, except);
       if (across === NONE) continue;
       const heldInstance = this.heldEnds[e]?.instance ?? NO_TRACK_INSTANCE;
       for (let h = this.slotHead[across] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
+        if (this.holderOwner[h] === except) continue;
         out.push(e, this.holderOwner[h] ?? 0, heldInstance, this.holderInstance[h] ?? 0);
       }
     }
@@ -314,13 +322,15 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   joinsPart(
     pose: LatticePose,
+    except: number,
     instance: number,
     partner: number,
     partnerInstance: number,
   ): boolean {
+    if (partner === except) return false;
     for (let e = 0; e < this.heldEnds.length; e++) {
       if (this.heldEnds[e]?.instance !== instance) continue;
-      const across = this.joinable(e, pose);
+      const across = this.joinable(e, pose, except);
       if (across === NONE) continue;
       for (let h = this.slotHead[across] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
         if (this.holderOwner[h] === partner && this.holderInstance[h] === partnerInstance) {
@@ -341,7 +351,7 @@ export class TrackNetwork implements TrackNetworkIndex {
         const slots = pieces.get(piece);
         if (!slots) continue;
         for (let end = 0; end < slots.length; end++) {
-          if (this.slotOpen(slots[end] ?? 0)) open.push({ owner, piece, end });
+          if (this.slotOpen(slots[end] ?? 0, NO_EXCEPT)) open.push({ owner, piece, end });
         }
       }
     }
@@ -361,26 +371,35 @@ export class TrackNetwork implements TrackNetworkIndex {
     return pairs;
   }
 
-  private joinable(e: number, pose: LatticePose): number {
+  private joinable(e: number, pose: LatticePose, except: number): number {
     const end = this.heldEnds[e];
     const frame = latticeNetworkFrame(pose);
     if (!end || !frame) return NONE;
     this.writeKey(composePose16(frame, end.pose), end.yPlates + pose.yPlates, WORLD_NETWORK_FRAME);
-    if (this.liveAt() > 0) return NONE;
+    if (this.liveAt(except) > 0) return NONE;
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
     const across = this.index.get(this.key);
-    return across === MISSING || (this.slotCount[across] ?? 0) === 0 ? NONE : across;
+    return across === MISSING || this.liveExcept(across, except) === 0 ? NONE : across;
   }
 
-  private slotOpen(slot: number): boolean {
+  private slotOpen(slot: number, except: number): boolean {
     this.copySlotKey(slot);
     this.key[HEADING_KEY] = ((this.key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
-    return this.liveAt() === 0;
+    return this.liveAt(except) === 0;
   }
 
-  private liveAt(): number {
+  private liveAt(except: number): number {
     const slot = this.index.get(this.key);
-    return slot === MISSING ? 0 : (this.slotCount[slot] ?? 0);
+    return slot === MISSING ? 0 : this.liveExcept(slot, except);
+  }
+
+  private liveExcept(slot: number, except: number): number {
+    let live = this.slotCount[slot] ?? 0;
+    if (except === NO_EXCEPT) return live;
+    for (let h = this.slotHead[slot] ?? NONE; h !== NONE; h = this.holderNext[h] ?? NONE) {
+      if (this.holderOwner[h] === except) live--;
+    }
+    return live;
   }
 
   private offAxisEqual(slot: number, heldAt: number): boolean {

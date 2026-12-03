@@ -306,7 +306,7 @@ impl TrackNetwork {
         members.sort_unstable_by_key(|(member, _)| **member);
         for (member, slots) in members {
             for (end, &slot) in slots.iter().enumerate() {
-                if self.is_open(slot) {
+                if self.is_open(slot, None) {
                     out.push(EndRef {
                         member: *member,
                         end: u32::try_from(end).unwrap_or(NONE),
@@ -334,6 +334,7 @@ impl TrackNetwork {
         &self,
         held: &HeldTrack,
         window: Window,
+        except: Option<u32>,
         out: &mut Vec<LatticePose>,
         probes: &mut NetworkProbes,
     ) {
@@ -348,7 +349,7 @@ impl TrackNetwork {
                 let facing = heading_index(at.heading + HALF_TURN);
                 for &slot in &self.by_heading[usize::from(facing)] {
                     probes.slots_scanned += 1;
-                    if self.slot_count[slot as usize] == 0 {
+                    if self.live_except(slot, except) == 0 {
                         continue;
                     }
                     let key = self.slot_key[slot as usize];
@@ -357,7 +358,7 @@ impl TrackNetwork {
                     };
                     let dx = x * STUD - wx;
                     let dz = z * STUD - wz;
-                    if dx * dx + dz * dz > reach_squared || !self.is_open(slot) {
+                    if dx * dx + dz * dz > reach_squared || !self.is_open(slot, except) {
                         continue;
                     }
                     let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
@@ -375,24 +376,33 @@ impl TrackNetwork {
         }
     }
 
-    pub fn count(&self, held: &HeldTrack, pose: LatticePose) -> u32 {
+    pub fn count(&self, held: &HeldTrack, pose: LatticePose, except: Option<u32>) -> u32 {
         let mut n = 0;
         for end in 0..held.len() {
-            if let Some(across) = self.joinable(held, end, pose) {
-                n += self.slot_count[across as usize];
+            if let Some(across) = self.joinable(held, end, pose, except) {
+                n += self.live_except(across, except);
             }
         }
         n
     }
 
-    pub fn mates(&self, held: &HeldTrack, pose: LatticePose, out: &mut Vec<Mate>) {
+    pub fn mates(
+        &self,
+        held: &HeldTrack,
+        pose: LatticePose,
+        except: Option<u32>,
+        out: &mut Vec<Mate>,
+    ) {
         out.clear();
         for end in 0..held.len() {
-            let Some(across) = self.joinable(held, end, pose) else {
+            let Some(across) = self.joinable(held, end, pose, except) else {
                 continue;
             };
             let held_instance = held.ends[end].instance;
             self.each_holder(across, |holder| {
+                if Some(holder.member.owner) == except {
+                    return;
+                }
                 out.push(Mate {
                     held_end: u32::try_from(end).unwrap_or(NONE),
                     owner: holder.member.owner,
@@ -407,15 +417,16 @@ impl TrackNetwork {
         &self,
         held: &HeldTrack,
         pose: LatticePose,
+        except: Option<u32>,
         instance: u32,
         partner: u32,
         partner_instance: u32,
     ) -> bool {
         (0..held.len()).any(|end| {
-            if held.ends[end].instance != instance {
+            if held.ends[end].instance != instance || Some(partner) == except {
                 return false;
             }
-            let Some(across) = self.joinable(held, end, pose) else {
+            let Some(across) = self.joinable(held, end, pose, except) else {
                 return false;
             };
             let mut found = false;
@@ -426,23 +437,41 @@ impl TrackNetwork {
         })
     }
 
-    fn joinable(&self, held: &HeldTrack, end: usize, pose: LatticePose) -> Option<u32> {
+    fn joinable(
+        &self,
+        held: &HeldTrack,
+        end: usize,
+        pose: LatticePose,
+        except: Option<u32>,
+    ) -> Option<u32> {
         let key = held.placed(end, pose)?;
-        if self.live_at(&key) > 0 {
+        if self.live_at(&key, except) > 0 {
             return None;
         }
         let across = *self.index.get(&key.facing())?;
-        (self.slot_count[across as usize] > 0).then_some(across)
+        (self.live_except(across, except) > 0).then_some(across)
     }
 
-    fn live_at(&self, key: &Key) -> u32 {
+    fn live_except(&self, slot: u32, except: Option<u32>) -> u32 {
+        let mut live = self.slot_count[slot as usize];
+        if let Some(owner) = except {
+            self.each_holder(slot, |holder| {
+                if holder.member.owner == owner {
+                    live -= 1;
+                }
+            });
+        }
+        live
+    }
+
+    fn live_at(&self, key: &Key, except: Option<u32>) -> u32 {
         self.index
             .get(key)
-            .map_or(0, |&slot| self.slot_count[slot as usize])
+            .map_or(0, |&slot| self.live_except(slot, except))
     }
 
-    fn is_open(&self, slot: u32) -> bool {
-        self.live_at(&self.slot_key[slot as usize].facing()) == 0
+    fn is_open(&self, slot: u32, except: Option<u32>) -> bool {
+        self.live_at(&self.slot_key[slot as usize].facing(), except) == 0
     }
 
     fn each_holder(&self, slot: u32, mut visit: impl FnMut(&Holder)) {
@@ -720,6 +749,7 @@ mod tests {
                 turns: 1,
                 cells: 2,
             },
+            None,
             &mut out,
             &mut probes,
         );
@@ -727,13 +757,14 @@ mod tests {
         network.mates(
             &held,
             LatticePose::new(320, 0, 0, QuarterTurn::R0),
+            None,
             &mut mates,
         );
 
         assert_eq!(out, [LatticePose::new(320, 0, 0, QuarterTurn::R0)]);
-        assert_eq!(network.count(&held, out[0]), 1);
+        assert_eq!(network.count(&held, out[0], None), 1);
         assert_eq!(
-            network.count(&held, LatticePose::new(300, 0, 0, QuarterTurn::R0)),
+            network.count(&held, LatticePose::new(300, 0, 0, QuarterTurn::R0), None),
             0
         );
         assert_eq!(
@@ -745,8 +776,8 @@ mod tests {
                 instance: 4
             }]
         );
-        assert!(network.joins_part(&held, out[0], 0, 9, 4));
-        assert!(!network.joins_part(&held, out[0], 1, 9, 4));
+        assert!(network.joins_part(&held, out[0], None, 0, 9, 4));
+        assert!(!network.joins_part(&held, out[0], None, 1, 9, 4));
     }
 
     #[test]
@@ -769,15 +800,47 @@ mod tests {
                 turns: 1,
                 cells: 1,
             },
+            None,
             &mut out,
             &mut NetworkProbes::default(),
         );
 
         assert!(out.is_empty());
         assert_eq!(
-            network.count(&held, LatticePose::new(320, 0, 0, QuarterTurn::R0)),
+            network.count(&held, LatticePose::new(320, 0, 0, QuarterTurn::R0), None),
             0
         );
+    }
+
+    #[test]
+    fn a_placed_model_asked_about_in_place_sees_its_partners_past_its_own_ends() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 3, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &second)
+            .unwrap();
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let at = LatticePose::new(320, 0, 0, QuarterTurn::R0);
+        let mut mates = Vec::new();
+        network.mates(&held, at, Some(2), &mut mates);
+
+        assert_eq!(network.count(&held, at, None), 0);
+        assert_eq!(network.count(&held, at, Some(2)), 1);
+        assert_eq!(
+            mates,
+            [Mate {
+                held_end: 0,
+                owner: 1,
+                held_instance: 0,
+                instance: 3
+            }]
+        );
+        assert!(network.joins_part(&held, at, Some(2), 0, 1, 3));
+        assert!(!network.joins_part(&held, at, Some(1), 0, 1, 3));
     }
 
     #[test]
@@ -796,6 +859,7 @@ mod tests {
                 turns: 4,
                 cells: 64,
             },
+            None,
             &mut out,
             &mut NetworkProbes::default(),
         );
@@ -815,6 +879,7 @@ mod tests {
                 turns: 4,
                 cells: 2,
             },
+            None,
             &mut far,
             &mut NetworkProbes::default(),
         );

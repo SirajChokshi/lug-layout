@@ -158,7 +158,13 @@ impl State {
         count
     }
 
-    pub fn network_propose(&mut self, pose: Option<LatticePose>, turns: u32, cells: i32) -> i32 {
+    pub fn network_propose(
+        &mut self,
+        pose: Option<LatticePose>,
+        turns: u32,
+        cells: i32,
+        except: Option<u32>,
+    ) -> i32 {
         let Some(pose) = pose else {
             return BAD_POSE;
         };
@@ -173,6 +179,7 @@ impl State {
         network.index.propose(
             held,
             Window { pose, turns, cells },
+            except,
             &mut network.poses,
             &mut network.probes,
         );
@@ -188,7 +195,7 @@ impl State {
         i32::try_from(network.poses.len()).unwrap_or(i32::MAX)
     }
 
-    pub fn network_count(&self, pose: Option<LatticePose>) -> i32 {
+    pub fn network_count(&self, pose: Option<LatticePose>, except: Option<u32>) -> i32 {
         let (Some(pose), Some(held)) = (pose, self.network.held.as_ref()) else {
             return if pose.is_none() {
                 BAD_POSE
@@ -196,10 +203,10 @@ impl State {
                 NOTHING_HELD
             };
         };
-        i32::try_from(self.network.index.count(held, pose)).unwrap_or(i32::MAX)
+        i32::try_from(self.network.index.count(held, pose, except)).unwrap_or(i32::MAX)
     }
 
-    pub fn network_mates(&mut self, pose: Option<LatticePose>) -> i32 {
+    pub fn network_mates(&mut self, pose: Option<LatticePose>, except: Option<u32>) -> i32 {
         let Some(pose) = pose else {
             return BAD_POSE;
         };
@@ -207,7 +214,7 @@ impl State {
         let Some(held) = network.held.as_ref() else {
             return NOTHING_HELD;
         };
-        network.index.mates(held, pose, &mut network.mates);
+        network.index.mates(held, pose, except, &mut network.mates);
         self.out.clear();
         for mate in &network.mates {
             self.out.extend_from_slice(&[
@@ -223,6 +230,7 @@ impl State {
     pub fn network_joins_part(
         &self,
         pose: Option<LatticePose>,
+        except: Option<u32>,
         instance: u32,
         partner: u32,
         partner_instance: u32,
@@ -234,11 +242,14 @@ impl State {
                 NOTHING_HELD
             };
         };
-        i32::from(
-            self.network
-                .index
-                .joins_part(held, pose, instance, partner, partner_instance),
-        )
+        i32::from(self.network.index.joins_part(
+            held,
+            pose,
+            except,
+            instance,
+            partner,
+            partner_instance,
+        ))
     }
 
     pub fn network_open_ends(&mut self) -> i32 {
@@ -259,4 +270,8 @@ impl State {
     pub fn network_members(&self) -> i32 {
         i32::try_from(self.network.index.member_count()).unwrap_or(i32::MAX)
     }
+}
+
+pub fn except_owner(owner: u32, has: u32) -> Option<u32> {
+    (has != 0).then_some(owner)
 }

@@ -603,7 +603,13 @@ export class LayoutKernel {
     return count;
   }
 
-  networkPropose(pose: KernelPose, turns: number, cells: number): Int32Array {
+  networkPropose(
+    pose: KernelPose,
+    turns: number,
+    cells: number,
+    except: number,
+    hasExcept: number,
+  ): Int32Array {
     const count = this.exports.brr_layout_network_propose(
       pose.x,
       pose.z,
@@ -611,6 +617,8 @@ export class LayoutKernel {
       pose.rot,
       turns,
       cells,
+      except,
+      hasExcept,
     );
     if (count < 0) throw this.failure(count);
     return new Int32Array(
@@ -620,14 +628,28 @@ export class LayoutKernel {
     );
   }
 
-  networkCount(pose: KernelPose): number {
-    const count = this.exports.brr_layout_network_count(pose.x, pose.z, pose.yPlates, pose.rot);
+  networkCount(pose: KernelPose, except: number, hasExcept: number): number {
+    const count = this.exports.brr_layout_network_count(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      except,
+      hasExcept,
+    );
     if (count < 0) throw this.failure(count);
     return count;
   }
 
-  networkMates(pose: KernelPose): Uint32Array {
-    const count = this.exports.brr_layout_network_mates(pose.x, pose.z, pose.yPlates, pose.rot);
+  networkMates(pose: KernelPose, except: number, hasExcept: number): Uint32Array {
+    const count = this.exports.brr_layout_network_mates(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      except,
+      hasExcept,
+    );
     if (count < 0) throw this.failure(count);
     return new Uint32Array(
       this.exports.memory.buffer,
@@ -638,6 +660,8 @@ export class LayoutKernel {
 
   networkJoinsPart(
     pose: KernelPose,
+    except: number,
+    hasExcept: number,
     instance: number,
     partner: number,
     partnerInstance: number,
@@ -647,6 +671,8 @@ export class LayoutKernel {
       pose.z,
       pose.yPlates,
       pose.rot,
+      except,
+      hasExcept,
       instance,
       partner,
       partnerInstance,
