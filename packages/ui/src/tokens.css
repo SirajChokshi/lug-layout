@@ -144,7 +144,7 @@
 
   --menubar-height: 28px;
   --toolstrip-height: 32px;
-  --statusbar-height: 22px;
+  --statusbar-height: 28px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;
@@ -160,7 +160,6 @@
     --control-height: 28px;
     --control-height-sm: 24px;
     --control-height-lg: 32px;
-    --statusbar-height: 28px;
   }
 }
 
