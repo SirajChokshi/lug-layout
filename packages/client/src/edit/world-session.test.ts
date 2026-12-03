@@ -177,6 +177,7 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
@@ -230,6 +231,10 @@ class BaseplateWorld implements IEditedWorld {
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
   bomInput(): BomInput {
