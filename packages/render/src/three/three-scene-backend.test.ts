@@ -759,6 +759,33 @@ it.each<ChunkTier>(["near", "mid"])(
   },
 );
 
+it("tiers a chunk that holds only studs, such as the far corner of a baseplate placed in the next chunk, by where its studs are", () => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  const studsOnly: ChunkInstances = {
+    originX: CHUNK_LDU,
+    originZ: CHUNK_LDU,
+    count: 0,
+    partIndex: new Uint16Array(0),
+    colorIndex: new Uint16Array(0),
+    matrices: new Float32Array(0),
+    studs: {
+      count: 1,
+      primitiveIndex: Uint8Array.of(0),
+      colorIndex: Uint16Array.of(0),
+      matrices: Float32Array.from(IDENTITY),
+    },
+  };
+  backend.setChunk(1, studsOnly);
+  const drawnStuds = () => drawnMeshes(backend).filter((mesh) => mesh instanceof StudMesh).length;
+
+  backend.setView(CHUNK_LDU, CLOSE_EYE_LDU, CHUNK_LDU, CHUNK_LDU, 0, CHUNK_LDU + 1);
+  const close = drawnStuds();
+  backend.setView(CHUNK_LDU, DISTANT_EYE_LDU, CHUNK_LDU, CHUNK_LDU, 0, CHUNK_LDU + 1);
+
+  expect({ close, distant: drawnStuds() }).toEqual({ close: 1, distant: 0 });
+});
+
 it("keeps edge ids when colours are appended, and refuses colours that change which colours share an alpha slot", () => {
   const backend = edgeBackend();
   backend.forceTier("near");

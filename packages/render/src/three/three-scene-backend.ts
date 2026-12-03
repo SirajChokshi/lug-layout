@@ -392,6 +392,42 @@ function pageBox(page: InstancePage, partBounds: Float32Array, out: Float64Array
   return out;
 }
 
+interface PlanExtentLdu {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function widenExtent(extent: PlanExtentLdu, x: number, z: number): void {
+  extent.minX = Math.min(extent.minX, x);
+  extent.maxX = Math.max(extent.maxX, x);
+  extent.minZ = Math.min(extent.minZ, z);
+  extent.maxZ = Math.max(extent.maxZ, z);
+}
+
+function pageExtent(page: InstancePage): PlanExtentLdu {
+  const extent: PlanExtentLdu = {
+    minX: Number.POSITIVE_INFINITY,
+    maxX: Number.NEGATIVE_INFINITY,
+    minZ: Number.POSITIVE_INFINITY,
+    maxZ: Number.NEGATIVE_INFINITY,
+  };
+  for (let i = 0; i < page.partCount; i++) {
+    const s = i * MATRIX4_FLOATS;
+    widenExtent(
+      extent,
+      page.originX + (page.matrices[s + TRANSLATION_X] ?? 0),
+      page.originZ + (page.matrices[s + TRANSLATION_Z] ?? 0),
+    );
+  }
+  const studs = page.studTranslations;
+  for (let t = 0; t < studs.length; t += TRANSLATION_FLOATS) {
+    widenExtent(extent, page.originX + (studs[t] ?? 0), page.originZ + (studs[t + 2] ?? 0));
+  }
+  return extent;
+}
+
 function disposeInstancedChildren(layer: Group): void {
   for (const child of layer.children) {
     if (isInstanced(child)) child.dispose();
@@ -1798,18 +1834,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     if (shadowCasters) group.add(shadowCasters);
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minZ = Number.POSITIVE_INFINITY;
-    let maxZ = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < page.partCount; i++) {
-      const x = page.originX + (page.matrices[i * MATRIX4_FLOATS + TRANSLATION_X] ?? 0);
-      const z = page.originZ + (page.matrices[i * MATRIX4_FLOATS + TRANSLATION_Z] ?? 0);
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minZ = Math.min(minZ, z);
-      maxZ = Math.max(maxZ, z);
-    }
+    const extent = pageExtent(page);
     group.updateMatrixWorld(true);
     const record = new ChunkRecord(
       page,
@@ -1820,10 +1845,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       shadowCasters,
       needs,
       this.tiered,
-      minX,
-      maxX,
-      minZ,
-      maxZ,
+      extent.minX,
+      extent.maxX,
+      extent.minZ,
+      extent.maxZ,
       reuse.built,
     );
     return record;
