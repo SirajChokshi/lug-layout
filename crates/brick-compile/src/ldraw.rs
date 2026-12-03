@@ -105,6 +105,24 @@ pub fn title_of(source: &str) -> String {
     String::new()
 }
 
+pub fn header_of(source: &str) -> Header {
+    let mut header = Header {
+        title: title_of(source),
+        ..Header::default()
+    };
+    for raw in source.lines() {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        let Some((kind, rest)) = tokens.split_first() else {
+            continue;
+        };
+        if *kind != "0" {
+            break;
+        }
+        parse_meta(rest, &mut header);
+    }
+    header
+}
+
 fn file_name_of(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
