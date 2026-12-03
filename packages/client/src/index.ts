@@ -77,6 +77,7 @@ export type {
   IEditor,
   LatencySample,
   ModelBakeView,
+  KeptCopyView,
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
@@ -86,6 +87,8 @@ export type {
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ReplacedCopiesView,
+  ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
   PlaceableCoverView,
@@ -424,6 +427,8 @@ export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
   modelImportText,
   modelImportWarns,
+  replaceOfferText,
+  replacedText,
   type INotices,
   type Notice,
   type NoticeTone,
@@ -450,7 +455,12 @@ export {
   type ToolSpeech,
   type ToolTone,
 } from "./commands/tool-hints.ts";
-export type { CommandResult, ItemResult, PaletteResult } from "./commands/command-search.ts";
+export type {
+  CommandResult,
+  ItemResult,
+  PaletteResult,
+  PlacedResult,
+} from "./commands/command-search.ts";
 export type {
   CommandPaletteSnapshot,
   ICommandPaletteSearch,

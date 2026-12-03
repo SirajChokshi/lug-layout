@@ -79,7 +79,7 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   await editor.chooseMode("build");
   await expect(panel).toHaveAttribute("data-play-status", "idle");
-  const buildView = await editor.restingCameraView();
+  const buildView = await editor.restingView();
 
   await editor.chooseMode("play");
   await expect(panel).toHaveAttribute("data-play-status", "running");
@@ -88,7 +88,7 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
   await panel.locator('[data-action="stop-play"]').click();
   await expect(panel).toHaveAttribute("data-play-status", "idle");
   await expect(editor.root).toHaveAttribute("data-shell-mode", "build");
-  expect(await editor.restingCameraView()).toBe(buildView);
+  expect(await editor.restingView()).toBe(buildView);
 
   await editor.startPlay();
   await expect(editor.root).toHaveAttribute("data-shell-mode", "play");

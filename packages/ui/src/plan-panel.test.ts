@@ -236,3 +236,28 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
     { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
   ]);
 });
+
+it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+
+  expect(
+    Array.from(
+      document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
+      (element) => (element.textContent ?? "").split(":")[0],
+    ),
+  ).toEqual([
+    "View from above",
+    "Delete plan",
+    "Plan rules",
+    "Table library",
+    "Tables",
+    "Rooms",
+    "Obstacles",
+    "Aisles",
+    "Print sheets",
+    "Save plan file",
+    "Open plan file",
+  ]);
+});
