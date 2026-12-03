@@ -5,7 +5,6 @@ import {
   TrackClearance,
   WORLD_TRACK_FRAME,
   SYNCHRONOUS_CLEAR_CLOSURE,
-  trackEndsJoin,
   type LayoutKernel,
   type LatticePose,
   type PlacementHandle,
@@ -36,6 +35,7 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  openEndsAmong,
   placedCatalogSubParts,
   withPlacedTrackParts,
   type PlacedTrackSubPart,
@@ -463,7 +463,7 @@ export class TrackWorld implements ITrackWorld {
         ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
       }
     }
-    return ends.filter((end) => !ends.some((other) => other !== end && trackEndsJoin(end, other)));
+    return openEndsAmong(ends);
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {

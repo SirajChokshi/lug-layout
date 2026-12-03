@@ -3778,3 +3778,30 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
     endRows: endRows.length,
   }).toEqual({ pieces: 3, unjoined: [2, 3], endRowsAtUnjoinedPoints: 0, endRows: 1 });
 });
+
+it("lays a piece toward ends that crowd one point without joining any of them, as the track network judges that point, and joins the one end that's alone there", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const across = (repeats: number) => {
+    const toward = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const straight = toward.pieceParts().find((part) => part.piece.id === "ldraw:74746");
+    if (!straight) throw new Error("the 9V straight is not placeable");
+    layPiece(toward, straight.catalogIndex, latticePose(0, 0));
+    const east = eastEnd(toward);
+    const gap = layMoves(east, [toward.kit.straight]).end;
+    for (let copy = 0; copy < repeats; copy++) {
+      layRun(toward, gap, [{ kind: "straight", count: 1 }]);
+    }
+    const from = toward.endPoses().indexOf(east);
+    return {
+      joined: toward.joinedEnd(from, toward.kit.straight) !== null,
+      fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
+    };
+  };
+
+  expect({ alone: across(1), crowded: across(2) }).toEqual({
+    alone: { joined: true, fits: true },
+    crowded: { joined: false, fits: false },
+  });
+});
