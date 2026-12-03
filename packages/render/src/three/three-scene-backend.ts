@@ -87,7 +87,7 @@ import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startWebGpu } from "./webgpu-start.ts";
-import { GroundPlane } from "./ground-plane.ts";
+import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
@@ -705,11 +705,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private readonly ghostGroup = addContainerGroup(this.scene);
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.scene);
-  private readonly ground = new GroundPlane(
-    addContainerGroup(this.scene),
-    SKY_COLOR,
-    CAMERA_FAR_LDU,
-  );
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
   private readonly selectionGroup = addContainerGroup(this.scene);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
@@ -1577,10 +1573,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   setGround(ground: GroundSettings | null): void {
     this.changed = true;
     this.ground.configure(ground);
+    this.scene.backgroundNode = ground ? this.ground.backdrop : null;
     this.aimGround();
   }
 
   private aimGround(): void {
+    this.ground.anchor(this.renderOriginX, this.renderOriginZ);
     const centreX = this.atX - this.renderOriginX;
     const centreZ = this.atZ - this.renderOriginZ;
     if (this.camera === this.orthographic) {
