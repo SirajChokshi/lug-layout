@@ -107,13 +107,27 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
-function sheetSetSaveFailure(error: unknown): string {
-  return `saving the print sheets failed: ${errorText(error)}. They stay in this tab and are saved with the next change.`;
+const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next change.";
+
+function sheetSetSaveFailure(reason: string): string {
+  return `saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
 }
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
 
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+}
+
+function restoredWithoutSheetSetsText(name: string, reason: string): string {
+  return `${restoredWorldText(name)} Saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
+}
+
+interface UnstoredSheetSets {
+  readonly worldId: string;
+  readonly record: StoredSheetSets;
+  readonly reason: string;
+  readonly fileError: string;
+  readonly fileErrorOnceStored: string | null;
 }
 
 function modelImportFailure(file: string, error: unknown): string {
@@ -442,11 +456,7 @@ export class WorldSession implements IWorldSession {
   private lastSaveError: string | null = null;
   private actionFailure: { readonly key: string; readonly fileError: string } | null = null;
   private sheetSetWritesInFlight = 0;
-  private unstoredSheetSets: {
-    readonly worldId: string;
-    readonly record: StoredSheetSets;
-    readonly fileError: string;
-  } | null = null;
+  private unstoredSheetSets: UnstoredSheetSets | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -678,7 +688,7 @@ export class WorldSession implements IWorldSession {
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
         ...(this.saveFailed ? { fileError: null } : {}),
-        ...(restored ? { fileError: restoredWorldText(current.name) } : {}),
+        ...(restored ? { fileError: this.restoredText(current.name) } : {}),
       });
       this.saveFailed = false;
       this.lastSaveError = null;
@@ -871,15 +881,27 @@ export class WorldSession implements IWorldSession {
   }
 
   private sheetSetsUnstored(worldId: string, record: StoredSheetSets, error: unknown): void {
-    const fileError = sheetSetSaveFailure(error);
-    this.unstoredSheetSets = { worldId, record, fileError };
+    const reason = errorText(error);
+    const fileError = sheetSetSaveFailure(reason);
+    this.unstoredSheetSets = { worldId, record, reason, fileError, fileErrorOnceStored: null };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
   }
 
-  private sheetSetsStored(unstored: { readonly fileError: string }): void {
+  private restoredText(name: string): string {
+    const restored = restoredWorldText(name);
+    const unstored = this.unstoredSheetSets;
+    if (unstored === null) return restored;
+    const fileError = restoredWithoutSheetSetsText(name, unstored.reason);
+    this.unstoredSheetSets = { ...unstored, fileError, fileErrorOnceStored: restored };
+    return fileError;
+  }
+
+  private sheetSetsStored(unstored: UnstoredSheetSets): void {
     this.unstoredSheetSets = null;
-    if (this.state.fileError === unstored.fileError) this.update({ fileError: null });
+    if (this.state.fileError === unstored.fileError) {
+      this.update({ fileError: unstored.fileErrorOnceStored });
+    }
     if (this.current && !this.saveFailed && this.state.world?.save === "failed") {
       this.setWorldView(this.current, { save: this.unsavedContent() ? "saving" : "saved" });
     }

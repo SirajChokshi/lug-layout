@@ -50,7 +50,7 @@ import {
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -581,6 +581,57 @@ describe("print sheet sets", () => {
     expect(names).toContain("Yard sheet");
     await vi.waitFor(() =>
       expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, and store them on Retry", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb(factory);
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const name = session.view().world?.name ?? "";
+    await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    const failed = session.view();
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb(factory);
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    const notice = `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+    expect({
+      fileError: failed.fileError,
+      save: failed.world?.save,
+      unsavedEdits: failed.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: retried.fileError,
+      save: retried.world?.save,
+      unsavedEdits: retried.unsavedEdits,
+    }).toEqual({ fileError: notice, save: "saved", unsavedEdits: false });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toContain("Yard sheet"),
     );
   });
 });
