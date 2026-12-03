@@ -626,3 +626,63 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
         lattice.seat_offset
     );
 }
+
+const OMR_FIGURE_WHOLE: &str = r#"0 R2 OMR whole minifig (off-grid origin)
+0 Name: r2-omr-whole.ldr
+0 Author: critic R2-03 from 4557-1 minifig 1
+1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat
+1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat
+1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat
+1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat
+1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat
+1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat
+1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat
+1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat
+"#;
+
+const OMR_FIGURE_LEGS: &str = r#"0 R2 OMR legs (off-grid origin)
+0 Name: r2-omr-legs.ldr
+0 Author: critic R2-03
+1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat
+"#;
+
+const OMR_FIGURE_HEAD: &str = r#"0 R2 OMR head with hair (off-grid origin)
+0 Name: r2-omr-head.ldr
+0 Author: critic R2-03
+1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat
+1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat
+"#;
+
+#[test]
+fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_puts_it_off_the_grid(
+) {
+    let bench = Bench::new();
+    let seated = |text: &str| {
+        let summary = bench.seated(text, BakeOptions::default());
+        assert!(summary.exact.is_err(), "the file's origin is off the grid");
+        let lattice = summary.lattice.expect("it seats");
+        assert!(
+            (lattice.seat_offset[0] - 0.2707).abs() <= 1e-9 && lattice.seat_offset[1] == 0.0,
+            "{:?}",
+            lattice.seat_offset
+        );
+        (
+            lattice.phase,
+            lattice.phase_layer_votes,
+            lattice.phase_layer_agreeing,
+        )
+    };
+
+    let on_both_feet = ([16, 10], 2, 2);
+    assert_eq!(seated(OMR_FIGURE_WHOLE), on_both_feet, "the whole figure");
+    assert_eq!(seated(OMR_FIGURE_LEGS), on_both_feet, "its legs alone");
+    assert_eq!(
+        seated(OMR_FIGURE_HEAD),
+        ([15, 0], 1, 1),
+        "its head alone, by its stud"
+    );
+}
