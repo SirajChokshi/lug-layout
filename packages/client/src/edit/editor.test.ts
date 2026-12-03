@@ -808,7 +808,7 @@ function drawOval(
 const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 
-it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, warns in the plan that its curves' connector poses are unverified, and lays 9V again with the 9V tool", async () => {
+it("draws an oval of 6-wide plastic track with its own tool, every end joined exactly, with no unverified poses in the plan, and lays 9V again with the 9V tool", async () => {
   const { editor, backend, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -848,16 +848,10 @@ it("draws an oval of 6-wide plastic track with its own tool, every end joined ex
   });
   expect(toolStates).toEqual([
     { item: TRACK_ITEM_ID, status: "certified", active: false },
-    { item: PLASTIC_TRACK, status: "unverified", active: true },
+    { item: PLASTIC_TRACK, status: "certified", active: true },
   ]);
-  expect(warnings).toEqual([
-    expect.stringMatching(
-      new RegExp(
-        `^${curves} × 53400 Train Track 6 Studs Wide Curved laid as .*, poses unverified$`,
-        "u",
-      ),
-    ),
-  ]);
+  expect(curves).toBeGreaterThan(0);
+  expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
 }, 120_000);
@@ -9404,6 +9398,162 @@ it("slices assist around the frame's render: a slow render shrinks the slice, ne
     overBudgetAtMostTwiceTheFrames: true,
   });
 }, 240_000);
+
+const ON_TIME_FRAME_GAP_MS = 0;
+const LONG_FRAME_GAP_MS = 1_000;
+const TURNS_WITHOUT_FRAMES = 10_000;
+
+async function turnsToSettleWithoutFrames(editor: IEditor, turns: number): Promise<number> {
+  let turn = 0;
+  while (turn < turns && unsettled(editor.snapshot().hover?.placement)) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    turn++;
+  }
+  return turn;
+}
+
+type SetScene = Awaited<ReturnType<typeof setTwoStudsIntoSet>>;
+type SetAim = (scene: SetScene) => number;
+
+const SET_PLACED_X = 320;
+const SIX_STUDS_INTO_THE_SET_LDU = 6 * STUD_LDU;
+const twoStudsIntoTheSet: SetAim = (scene) => scene.twoStudsIn;
+const sixStudsIntoTheSet: SetAim = () => SET_PLACED_X + SIX_STUDS_INTO_THE_SET_LDU;
+
+async function aimedSetScene(aim: SetAim): Promise<SetScene> {
+  const scene = await setTwoStudsIntoSet();
+  scene.backend.aim(aim(scene), 320);
+  return scene;
+}
+
+async function hoverAfterFramesApart(aim: SetAim, frameGapMs: number, turns: number) {
+  const scene = await aimedSetScene(aim);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+  try {
+    await scene.frame();
+    now += frameGapMs;
+    await scene.frame();
+    scene.editor.pointerMove(0, 0);
+    const startedUnsettled = unsettled(scene.editor.snapshot().hover?.placement);
+    const turnsTaken = await turnsToSettleWithoutFrames(scene.editor, turns);
+    const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+    const framesAfter = await framesToSettle(scene.editor, scene.frame);
+    return {
+      startedUnsettled,
+      turnsTaken,
+      settledWithoutFrames,
+      framesAfter,
+      hover: scene.editor.snapshot().hover,
+    };
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+it.each([
+  ["two studs into the placed set, where it settles accepted", twoStudsIntoTheSet, false],
+  ["six studs into the placed set, where it settles refused", sixStudsIntoTheSet, true],
+])(
+  "keeps an unsettled assist search going between frames while frames run long, leaves it to the frames while they come on time, and settles on the hover a whole search gives either way: a set held %s",
+  async (_label, aim, refused) => {
+    const whole = await aimedSetScene(aim);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const late = await hoverAfterFramesApart(aim, LONG_FRAME_GAP_MS, TURNS_WITHOUT_FRAMES);
+    const onTime = await hoverAfterFramesApart(aim, ON_TIME_FRAME_GAP_MS, late.turnsTaken);
+
+    expect({
+      refused: wholeHover?.refusal != null && wholeHover.placement?.accepted === false,
+      late: {
+        startedUnsettled: late.startedUnsettled,
+        settledWithoutFrames: late.settledWithoutFrames,
+        framesAfter: late.framesAfter,
+        hover: late.hover,
+      },
+      onTime: {
+        startedUnsettled: onTime.startedUnsettled,
+        settledWithoutFrames: onTime.settledWithoutFrames,
+        settledByFrames: onTime.framesAfter > 0,
+        hover: onTime.hover,
+      },
+    }).toEqual({
+      refused,
+      late: {
+        startedUnsettled: true,
+        settledWithoutFrames: true,
+        framesAfter: 0,
+        hover: wholeHover,
+      },
+      onTime: {
+        startedUnsettled: true,
+        settledWithoutFrames: false,
+        settledByFrames: true,
+        hover: wholeHover,
+      },
+    });
+  },
+  240_000,
+);
+
+const FIRST_MODULE_TABLE = { minX: 0, minZ: 0, maxX: 640, maxZ: 640 };
+
+async function setSceneOnPlanTable(aim: SetAim): Promise<SetScene & { readonly planId: string }> {
+  const scene = await aimedSetScene(aim);
+  const plans = scene.container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(FIRST_MODULE_TABLE);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return { ...scene, planId };
+}
+
+it.each([
+  ["frames stay on time, so frame slices finish it", ON_TIME_FRAME_GAP_MS, false],
+  ["frames then come 1 s apart, so between-frame slices finish it", LONG_FRAME_GAP_MS, true],
+])(
+  "settles a held set's paused assist search on a whole search's hover when saving the plan withdraws placed models between two of its slices: %s",
+  async (_label, gapAfterSaveMs, settlesBetweenFrames) => {
+    const whole = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    whole.editor.pointerMove(0, 0);
+    const wholeHover = await settledHover(whole.editor, whole.frame);
+    const scene = await setSceneOnPlanTable(sixStudsIntoTheSet);
+    let now = performance.now();
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => (now += SLOW_CLOCK_STEP_MS));
+    try {
+      await scene.frame();
+      await scene.frame();
+      scene.editor.pointerMove(0, 0);
+      await scene.frame();
+      const unsettledBeforeSave = unsettled(scene.editor.snapshot().hover?.placement);
+      const saved = await scene.editor.exportPlan(scene.planId);
+      const unsettledAfterSave = unsettled(scene.editor.snapshot().hover?.placement);
+      now += gapAfterSaveMs;
+      await scene.frame();
+      await turnsToSettleWithoutFrames(scene.editor, TURNS_WITHOUT_FRAMES);
+      const settledWithoutFrames = !unsettled(scene.editor.snapshot().hover?.placement);
+      expect(scene.editor.snapshot().error).toBeNull();
+      await framesToSettle(scene.editor, scene.frame);
+
+      expect({
+        unsettledBeforeSave,
+        saved: saved !== null,
+        unsettledAfterSave,
+        settledWithoutFrames,
+        hover: scene.editor.snapshot().hover,
+      }).toEqual({
+        unsettledBeforeSave: true,
+        saved: true,
+        unsettledAfterSave: true,
+        settledWithoutFrames: settlesBetweenFrames,
+        hover: wholeHover,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  },
+  240_000,
+);
 
 it("commits the settled assist pose for a click made before the search settles, made at once or queued while the held set's tables load", async () => {
   const setPoses = (editor: IEditor) => posesOf(editor).filter((pose) => pose.startsWith(SET));
