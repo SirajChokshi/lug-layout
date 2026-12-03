@@ -4773,6 +4773,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private madeIn(part: KitPart, color: number): boolean {
+    if (this.brushList.length === 0) return this.colors.nameOfCode(color) !== null;
     return this.brushList.some(
       (brush) => brush.color === color && brush.pieces.includes(part.catalogIndex),
     );

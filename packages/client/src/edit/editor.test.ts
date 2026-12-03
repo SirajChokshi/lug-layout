@@ -958,7 +958,7 @@ it("a piece of another system is held and laid without changing the system the t
   });
 }, 120_000);
 
-it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
+it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, also on a bundle published before track brushes, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
   const { editor, backend, container } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
@@ -973,6 +973,8 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   reopened.editor.chooseItem(TRACK_ITEM_ID);
   reopened.editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
   reopened.editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+  const withoutBrushes = await startEditor([], new PublishedBeforeTrackBrushes());
+  const openedWithoutBrushes = await withoutBrushes.editor.importWorld(bytes);
 
   expect(tool).toBe(DARK_GREY_9V_TRACK);
   expect(laid.length).toBeGreaterThan(0);
@@ -987,6 +989,8 @@ it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys tho
   ]);
   expect(opened).toBe(true);
   expect(reopened.editor.dump().laidTrack).toEqual(laid);
+  expect(openedWithoutBrushes).toBe(true);
+  expect(withoutBrushes.editor.dump().laidTrack).toEqual(laid);
   expect({
     brush: activeBrush(reopened.editor),
     held: reopened.editor.snapshot().track?.held?.item,
