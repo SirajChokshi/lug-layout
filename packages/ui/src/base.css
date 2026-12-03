@@ -57,8 +57,8 @@ body {
   [role="option"],
   [role="tab"]
 ) {
-  min-inline-size: var(--target-min);
-  min-block-size: var(--target-min);
+  min-inline-size: var(--control-min-size);
+  min-block-size: var(--control-min-size);
 }
 
 :where(button) {
