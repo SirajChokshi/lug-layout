@@ -86,6 +86,7 @@ import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
+import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import { GroundPlane } from "./ground-plane.ts";
 import { GuideLines } from "./guide-lines.ts";
@@ -845,7 +846,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private rebaseCount = 0;
   private eyeMovedAt = 0;
   private readonly scratchColor = new Color();
-  private readonly readbackPixel = new Uint8Array(4);
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
     ldrawColor: (code) => this.ldrawColor(code),
@@ -2629,7 +2629,7 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       await device.queue.onSubmittedWorkDone();
     } else {
       const gl = webGl2Context(renderer.backend);
-      gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.readbackPixel);
+      if (gl) await webGlCommandsDone(gl);
     }
     this.throwIfFailed();
   }

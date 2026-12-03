@@ -46,6 +46,7 @@ export interface IEditorCamera {
   setScroll(scroll: ScrollGesture): void;
   focus(box: WorldBox): void;
   fitAll(): void;
+  setFitsPlan(fitsPlan: boolean): void;
   lookAt(x: number, z: number, animate: boolean): void;
   showsGround(x: number, z: number): boolean;
   viewPlan(planId: string): void;
@@ -93,12 +94,13 @@ function flatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
 }
 
-export function fitAllBox(plans: IPlanService): WorldBox {
-  return (
-    placementsBox(plans.placements()) ??
-    union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ??
-    HOME_BOX
-  );
+export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
+  const placed = placementsBox(plans.placements());
+  const active = withActivePlan
+    ? plans.plans().find((plan) => plan.id === plans.activePlanId())
+    : undefined;
+  if (active) return union([flatBox(roomRect(active)), ...(placed ? [placed] : [])]) ?? HOME_BOX;
+  return placed ?? union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ?? HOME_BOX;
 }
 
 function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -122,6 +124,7 @@ export class EditorCamera implements IEditorCamera {
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom" };
+  private fitsPlan = false;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -249,7 +252,11 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans));
+    this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+  }
+
+  setFitsPlan(fitsPlan: boolean): void {
+    this.fitsPlan = fitsPlan;
   }
 
   lookAt(x: number, z: number, animate: boolean): void {
