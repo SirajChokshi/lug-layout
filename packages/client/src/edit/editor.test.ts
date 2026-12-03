@@ -18742,6 +18742,59 @@ it.each([
   120_000,
 );
 
+const MY_CANOPY = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -96 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 4 0 -104 -10 0 0 1 0 1 0 -1 0 0 3023.dat",
+];
+const CANOPY_OVER_A_HIP_PEG_X = FIGURE_X + STUD;
+const CANOPY_OVER_A_HIP_PEG_Z = FIGURE_Z - STUD;
+const BESIDE_THE_OPEN_HIP_PEG_Z = FIGURE_Z + STUD / 2;
+const ONE_HIP_PEG = 1;
+
+it("seats the user's own torso only where every connector it engages is in sight: under the user's own canopy over one hip peg of the user's own legs, a ray down past the open peg never takes the seat on both pegs", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+  );
+  const canopy = await importUserFile(
+    editor,
+    "my-canopy.ldr",
+    userRoadFile("my-canopy.ldr", MY_CANOPY),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-torso-from-a-seat.ldr",
+    userRoadFile("my-torso-from-a-seat.ldr", MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN),
+  );
+  const place = settledPlacer(editor, backend);
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(canopy, CANOPY_OVER_A_HIP_PEG_X, CANOPY_OVER_A_HIP_PEG_Z)).reason).toBeNull();
+
+  await chosen(editor, torso);
+  backend.aim(STUD_UNDER_A_FOOT_X, BESIDE_THE_OPEN_HIP_PEG_Z, STRAIGHT_DOWN);
+  const taken = (await steadyHover(editor, frame))?.placement;
+
+  expect({
+    joints: taken?.joints,
+    partners: [...new Set(taken?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
+  }).toEqual({ joints: ONE_HIP_PEG, partners: [legs] });
+}, 120_000);
+
 const OVAL_SEAM_LDU = 96 * STUD;
 const BEFORE_OVAL_SEAM: LduRect = {
   minX: -140 * STUD,

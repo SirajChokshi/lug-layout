@@ -11,6 +11,7 @@ import {
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
 
 export const FRAME_OFFSET_INTS = 3;
+const HIDDEN_SEAT = -1;
 
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
@@ -90,7 +91,6 @@ export class FrameSnap {
   private readonly turned = new Int32Array(VECTOR_INTS);
   private readonly candidate = new Int32Array(VECTOR_INTS);
   private readonly candidateSeat = new Int32Array(VECTOR_INTS);
-  private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
 
   constructor(private readonly mating: SnapMating) {}
 
@@ -130,8 +130,8 @@ export class FrameSnap {
         const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
         if (facesAwayFrom(ray, facing)) continue;
         const wanted = oppositeAxis(facing);
-        let candidates = 0;
-        let candidateEngaged = 0;
+        let accepted = false;
+        let acceptedEngaged = 0;
         for (let i = 0; i < held.count; i++) {
           if (held.gender[i] === model.gender[j]) continue;
           if (rotatedAxis(held.axis[i] ?? 0, rot) !== wanted) continue;
@@ -141,27 +141,25 @@ export class FrameSnap {
           const tx = sx - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0);
           const ty = sy - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0);
           const tz = sz - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0);
-          candidates++;
-          if (candidates === 2) {
-            candidateEngaged = this.engaged(
-              held,
-              rot,
-              model,
-              pose,
-              this.candidateOrigin[X] ?? 0,
-              this.candidateOrigin[Y] ?? 0,
-              this.candidateOrigin[Z] ?? 0,
-              skipsMale,
-            );
+          const engaged = this.engaged(
+            held,
+            rot,
+            model,
+            pose,
+            tx,
+            ty,
+            tz,
+            skipsMale,
+            null,
+            null,
+            p,
+          );
+          if (accepted && engaged <= acceptedEngaged) continue;
+          if (this.engaged(held, rot, model, pose, tx, ty, tz, skipsMale, ray, sight, p) < 0) {
+            continue;
           }
-          if (candidates > 1) {
-            const engaged = this.engaged(held, rot, model, pose, tx, ty, tz, skipsMale);
-            if (engaged <= candidateEngaged) continue;
-            candidateEngaged = engaged;
-          }
-          this.candidateOrigin[X] = tx;
-          this.candidateOrigin[Y] = ty;
-          this.candidateOrigin[Z] = tz;
+          accepted = true;
+          acceptedEngaged = engaged;
           const ox = lattice(cos * tx - sin * tz, STUD_SIXTEENTHS);
           const oy = lattice(ty, PLATE_SIXTEENTHS);
           const oz = lattice(sin * tx + cos * tz, STUD_SIXTEENTHS);
@@ -172,7 +170,7 @@ export class FrameSnap {
           this.candidateSeat[Y] = (ty - oy) / PLATE_SIXTEENTHS;
           this.candidateSeat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
         }
-        if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
+        if (!accepted) continue;
         out.set(this.candidate);
         seat.set(this.candidateSeat);
         best = distance;
@@ -208,6 +206,9 @@ export class FrameSnap {
     ty: number,
     tz: number,
     skipsMale: (shape: number) => boolean,
+    ray: Float64Array | null,
+    sight: SeatSight | null,
+    placed: number,
   ): number {
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
@@ -238,6 +239,12 @@ export class FrameSnap {
           placedY === hy + stepAlong(wanted, Y) * offset &&
           placedZ === hz + stepAlong(wanted, Z) * offset
         ) {
+          if (ray !== null && sight !== null) {
+            const facing = rotatedAxis(model.axis[m] ?? 0, placedRot);
+            if (facesAwayFrom(ray, facing) || !sight.seen(placed, placedX, placedY, placedZ)) {
+              return HIDDEN_SEAT;
+            }
+          }
           engaged++;
           break;
         }
