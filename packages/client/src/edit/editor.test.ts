@@ -14976,7 +14976,7 @@ it("opens a world saved when the baseplate and the 9V straight had their older L
     reopened: true,
     placed: [`${BASEPLATE} 0,0 y0`],
     laid,
-    note: "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    note: "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
   });
 }, 120_000);
 
@@ -15062,7 +15062,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
       reopened: true,
       trains,
       standsWhereItStood: true,
-      note: "2865 is now 74746 (moved in the LDraw library)",
+      note: "Updated from older part numbers (2865 is now 74746).",
     },
     exported: { anchors: ["ldraw:74746"], track: ["ldraw:74746"] },
     roundTripped: { reopened: true, trains, standsWhereItStood: true, note: null },
@@ -15143,6 +15143,204 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
   });
 }, 120_000);
+
+const HAND_EDITED_WORLDS = new URL("../../../test-fixtures/hand-edited-worlds/", import.meta.url);
+
+async function handEditedWorld(name: string): Promise<Uint8Array> {
+  return new Uint8Array(await readFile(new URL(name, HAND_EDITED_WORLDS)));
+}
+
+function trainLoopEditor(storage: IDBFactory) {
+  return startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(storage);
+  });
+}
+
+async function openedHandEdited(storage: IDBFactory, name: string) {
+  const started = await trainLoopEditor(storage);
+  const imported = await started.editor.importWorld(await handEditedWorld(name));
+  const repository = started.container.get(WORLD_REPOSITORY);
+  const source = await repository.readArchive(await handEditedWorld(name));
+  if (!source.ok) throw new Error(issueText(source.issues));
+  return { ...started, imported, repository, source: source.value };
+}
+
+function unknownTrackIn(shards: ReadonlyArray<WorldShardV2>) {
+  return shards
+    .flatMap((shard) => shard.track)
+    .filter((record) => record.ref === "ldraw:2859c01x")
+    .map(({ index: _index, ...record }) => record);
+}
+
+function unloadedOf(editor: IEditor) {
+  const { unloaded, labels } = editor.snapshot();
+  return {
+    listed: unloaded.map(({ id, label }) => [id, label]),
+    marked: labels.filter((label) => label.kind === "unloaded").map((label) => label.text),
+  };
+}
+
+describe("worlds the round-2 critic hand-edited", () => {
+  it("opens the world with a track piece no catalog has: lays the other 31, keeps the unknown one in the world file where it lay, lists and marks it, and says which piece", async () => {
+    const opened = await openedHandEdited(new IDBFactory(), "club-unknown-track.brr.zip");
+    const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+
+    expect({
+      imported: opened.imported,
+      laid: opened.editor.dump().laidTrack.length,
+      trains: trainsOf(opened.editor),
+      note: opened.editor.snapshot().unloadedNote,
+      ...unloadedOf(opened.editor),
+      kept: unknownTrackIn(exported.value.shards),
+      indices: exported.value.shards
+        .flatMap((shard) => shard.track.map((record) => record.index))
+        .toSorted((a, b) => a - b),
+    }).toEqual({
+      imported: true,
+      laid: 31,
+      trains: [[LOCOMOTIVE, true]],
+      note: "1 track piece couldn't be loaded: 2859c01x. It's kept in the world file but not drawn or counted.",
+      listed: [["track 0", "track piece 2859c01x at stud 79, 36"]],
+      marked: ["Not loaded: track piece 2859c01x"],
+      kept: unknownTrackIn(opened.source.shards),
+      indices: Array.from({ length: 32 }, (_, i) => i),
+    });
+  }, 240_000);
+
+  it("opens the world whose locomotive is in a colour no catalog has, keeps the train in the world file off the rails, lists it, and names the colour rather than the set", async () => {
+    const opened = await openedHandEdited(new IDBFactory(), "club-unknown-loco-colour.brr.zip");
+    const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+
+    expect({
+      imported: opened.imported,
+      laid: opened.editor.dump().laidTrack.length,
+      trains: trainsOf(opened.editor),
+      note: opened.editor.snapshot().unloadedNote,
+      ...unloadedOf(opened.editor),
+      kept: exported.value.manifest.consists,
+    }).toEqual({
+      imported: true,
+      laid: 32,
+      trains: [],
+      note: "1 train couldn't be loaded: 10133-1 in colour 9999. It's kept in the world file but not drawn or counted.",
+      listed: [["train 0", "train 10133-1 in colour 9999"]],
+      marked: [],
+      kept: opened.source.manifest.consists,
+    });
+  }, 240_000);
+
+  it("lists the placements the world couldn't load with where each stands, marks each there, and deletes one from the stored world while the rest stay listed after a reload", async () => {
+    const storage = new IDBFactory();
+    const opened = await openedHandEdited(storage, "club-unknown2.brr.zip");
+    const before = unloadedOf(opened.editor);
+    const id = opened.editor.snapshot().world?.id ?? "";
+    const storedUnknown = async () => {
+      const stored = await opened.repository.read(id);
+      return stored.ok
+        ? stored.value.shards
+            .flatMap((shard) => shard.placements)
+            .filter(
+              (placement) =>
+                placement.color === 9999 ||
+                placement.ref.includes("99999") ||
+                placement.ref === "ldraw:3811zz",
+            )
+            .map(({ ref, color, x, z }) => `${ref}@${color} ${x},${z}`)
+            .toSorted()
+        : [];
+    };
+    const storedBefore = await storedUnknown();
+
+    opened.editor.removeUnloaded("placement 0");
+    await vi.waitFor(async () =>
+      expect(await storedUnknown()).toHaveLength(storedBefore.length - 1),
+    );
+    const after = unloadedOf(opened.editor);
+    const reloaded = await trainLoopEditor(storage);
+    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+
+    const afterDeleting = {
+      listed: [
+        ["placement 0", "99999 in Red at stud -30, 5"],
+        ["placement 1", "3811 in colour 9999 at stud 0, 0"],
+        ["placement 2", "3811zz in Green at stud 0, 32"],
+      ],
+      marked: [
+        "Not loaded: 99999 in Red",
+        "Not loaded: 3811 in colour 9999",
+        "Not loaded: 3811zz in Green",
+      ],
+    };
+    expect({
+      before,
+      storedBefore,
+      after,
+      stored: await storedUnknown(),
+      reloaded: unloadedOf(reloaded.editor),
+    }).toEqual({
+      before: {
+        listed: [
+          ["placement 0", "99999-1 in Red at stud -32, 32"],
+          ["placement 1", "99999 in Red at stud -30, 5"],
+          ["placement 2", "3811 in colour 9999 at stud 0, 0"],
+          ["placement 3", "3811zz in Green at stud 0, 32"],
+        ],
+        marked: [
+          "Not loaded: 99999-1 in Red",
+          "Not loaded: 99999 in Red",
+          "Not loaded: 3811 in colour 9999",
+          "Not loaded: 3811zz in Green",
+        ],
+      },
+      storedBefore: [
+        "ldraw:3811@9999 0,0",
+        "ldraw:3811zz@2 0,640",
+        "ldraw:99999@4 -600,100",
+        "omr:99999-1@4 -640,640",
+      ],
+      after: afterDeleting,
+      stored: ["ldraw:3811@9999 0,0", "ldraw:3811zz@2 0,640", "ldraw:99999@4 -600,100"],
+      reloaded: afterDeleting,
+    });
+  }, 240_000);
+
+  it("writes the current part numbers into the stored world when it opens one saved under older numbers, so the note that says so shows once", async () => {
+    const storage = new IDBFactory();
+    const opened = await openedHandEdited(storage, "club-moved-parts.brr.zip");
+    const note = opened.editor.snapshot().loadNote;
+    const id = opened.editor.snapshot().world?.id ?? "";
+    const storedRefs = async () => {
+      const stored = await opened.repository.read(id);
+      if (!stored.ok) return [];
+      const placed = stored.value.shards.flatMap((shard) => shard.placements.map(({ ref }) => ref));
+      const laid = stored.value.shards.flatMap((shard) => shard.track.map(({ ref }) => ref));
+      const anchors = (stored.value.manifest.consists ?? []).map((consist) => consist.track.ref);
+      return [...new Set([...placed, ...laid, ...anchors])].toSorted();
+    };
+    await vi.waitFor(async () => expect(await storedRefs()).not.toContain("ldraw:262"));
+    const reloaded = await trainLoopEditor(storage);
+    await vi.waitFor(() => expect(reloaded.editor.snapshot().world?.id).toBe(id));
+
+    expect({
+      imported: opened.imported,
+      note,
+      stored: await storedRefs(),
+      reloaded: {
+        note: reloaded.editor.snapshot().loadNote,
+        placed: posesOf(reloaded.editor).length,
+        laid: reloaded.editor.dump().laidTrack.length,
+        trains: trainsOf(reloaded.editor),
+      },
+    }).toEqual({
+      imported: true,
+      note: "Updated from older part numbers (262 is now 3811, 2865 is now 74746, 2867 is now 74747).",
+      stored: ["ldraw:3811", "ldraw:74746", "ldraw:74747"],
+      reloaded: { note: null, placed: 21, laid: 32, trains: [[LOCOMOTIVE, true]] },
+    });
+  }, 240_000);
+});
 
 it("opens a world whose kept placement resolves once the catalog gains its colour, though a newer placement now stands on the same spot, dropping and moving nothing and reporting the overlap", async () => {
   const storage = new IDBFactory();

@@ -1134,6 +1134,10 @@ button.plan-issue:hover {
   fill: var(--text-secondary);
 }
 
+.scene-label[data-kind="unloaded"] .scene-label-pill {
+  fill: var(--status-danger);
+}
+
 .note-texts {
   position: fixed;
   inset: 0;
@@ -1613,6 +1617,26 @@ footer a {
 
 .world-status {
   flex-shrink: 0;
+}
+
+.world-unloaded summary {
+  color: var(--status-danger);
+  font-weight: var(--weight-strong);
+}
+
+.world-unloaded ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.world-unloaded li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .world-status[data-save="failed"],

@@ -2129,6 +2129,17 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 
+## Hand-edited worlds
+
+World archives the round-2 product critic made by exporting this repository's own Train loop starter (`apps/web/starters/train-loop`) and editing its manifest and shards, to open worlds that name parts, track, trains or numbers this app's catalog lacks. They hold no third-party content and are under this repository's terms.
+
+| File | What was edited | SHA-256 |
+|---|---|---|
+| `packages/test-fixtures/hand-edited-worlds/club-moved-parts.brr.zip` | Train loop with its baseplates as `ldraw:262` and its 9V straights and curves as `ldraw:2865` and `ldraw:2867`, the older LDraw numbers | `905f188fea6f4cf9fe0e212ecd704881347454c7e7caafd0f910d2ec9b7dfbae` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown2.brr.zip` | Train loop with two baseplates made unloadable (colour 9999, part `ldraw:3811zz`) and two placements the catalog lacks (`ldraw:99999`, `omr:99999-1`) | `9b617c2c8427f563196df0fe49f607a9722e235432733dd739268cd75a8f723b` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown-loco-colour.brr.zip` | Train loop with its locomotive `omr:10133-1` in colour 9999 | `a17b3b665cc8471a60da406f5a17265c57e4413b6cef201290a3d7a0d91fb402` |
+| `packages/test-fixtures/hand-edited-worlds/club-unknown-track.brr.zip` | Train loop with one track piece replaced by `ldraw:2859c01x`, which no catalog has | `d42f0516315b9fdbbc6f8b5c659e0003562956eafebeeaddc106915f14d38f63` |
+
 ## BlueBrick maps
 
 BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/test-fixtures/bluebrick/sources.json`. Each published map is committed byte for byte as its source holds it at the commit linked, under the licence named, with the full licence text beside it. BlueBrick is © Alban Nanty and free software under GPL-3.0; these maps were saved with it and aren't part of it.

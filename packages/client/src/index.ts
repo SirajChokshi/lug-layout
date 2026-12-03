@@ -91,6 +91,8 @@ export type {
   ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
+  UnloadedPlace,
+  UnloadedView,
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
