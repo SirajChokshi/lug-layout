@@ -404,11 +404,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
+  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
   const shown = withOverhangs(
     {
       tone: blocked || outOfStep !== null ? "warn" : "place",
       title: `Holding ${held.label}`,
-      detail: fit !== null && outOfStep !== null ? `${fit}; ${outOfStep}` : (outOfStep ?? fit),
+      detail: notes.length > 0 ? notes.join("; ") : null,
     },
     track.overhangs,
   );

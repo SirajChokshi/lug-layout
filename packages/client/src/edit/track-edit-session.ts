@@ -82,6 +82,7 @@ export type TrackCommitResult =
 export interface TrackPieceView {
   readonly item: string;
   readonly label: string;
+  readonly otherBrush: string | null;
   readonly resizable: boolean;
   readonly snapped: boolean;
   readonly replaces: number;
@@ -376,6 +377,7 @@ type HeldSource =
   | {
       readonly kind: "blueprint";
       readonly blueprint: TrackBlueprint;
+      readonly system: string;
       readonly size: number;
       readonly hand: number;
     };
@@ -420,9 +422,17 @@ function extentStuds(track: TrackDrawing, { pieces }: TrackArrangement): string 
   return `${studsText(maxX - minX)} × ${studsText(maxZ - minZ)}`;
 }
 
+function otherBrushText(track: TrackDrawing, { pieces }: TrackArrangement): string | null {
+  const active = track.activeBrush;
+  const held = pieces.flatMap(({ piece }) => track.brushOf(piece) ?? []);
+  const other = held.find((brush) => brush.id !== active?.id);
+  if (!other) return null;
+  return `${other.name} track, not the ${active?.name ?? "system"} you draw with`;
+}
+
 function heldBlueprintLabel(
   track: TrackDrawing,
-  { blueprint, size, hand }: BlueprintSource,
+  { blueprint, size, hand, system }: BlueprintSource,
   arrangement: TrackArrangement,
 ): string {
   const label = BLUEPRINT_LABELS[blueprint];
@@ -430,7 +440,7 @@ function heldBlueprintLabel(
     case "oval":
       return `${label} · ${size} a side · ${extentStuds(track, arrangement)}`;
     case "double-oval": {
-      const crossover = track.blueprint("crossover", 0, hand);
+      const crossover = track.blueprint("crossover", 0, hand, system);
       const apart = crossover ? ` · ${linesApartStuds(crossover)} apart` : "";
       return `${label} · inner ${size} a side${apart} · ${extentStuds(track, arrangement)}`;
     }
@@ -644,16 +654,13 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track) return false;
     const pieceIndex = this.trackPieceIndex(track, id);
     const blueprint = blueprintOf(track, id);
-    const system =
-      trackToolSystem(id) ??
-      blueprint?.system ??
-      (pieceIndex === null
-        ? null
-        : (track.brushOf(pieceIndex)?.system ?? track.pieceByIndex(pieceIndex).piece.system));
-    if (system === null) return false;
-    if (!track.useSystem(system) && pieceIndex === null) return false;
-    const brush = track.activeBrush;
-    if (brush !== null && brush.system === system) this.brushStore.save(brush.id);
+    const tool = trackToolSystem(id);
+    if (tool === null && blueprint === null && pieceIndex === null) return false;
+    if (tool !== null) {
+      if (!track.useSystem(tool)) return false;
+      const brush = track.activeBrush;
+      if (brush !== null) this.brushStore.save(brush.id);
+    }
     const source: HeldSource | null = blueprint
       ? {
           kind: "blueprint",
@@ -1304,7 +1311,7 @@ export class TrackEditSession implements ITrackEditSession {
       case "piece":
         return track.arrangementOfPiece(source.catalogIndex);
       case "blueprint":
-        return track.blueprint(source.blueprint, source.size, source.hand);
+        return track.blueprint(source.blueprint, source.size, source.hand, source.system);
       default: {
         const unhandled: never = source;
         throw new Error(`unhandled held source ${String(unhandled)}`);
@@ -1330,7 +1337,7 @@ export class TrackEditSession implements ITrackEditSession {
   private heldItem(track: TrackDrawing, source: HeldSource): string {
     return source.kind === "piece"
       ? `${TRACK_PIECE_PREFIX}${track.pieceByIndex(source.catalogIndex).piece.id}`
-      : blueprintId(source.blueprint, track.activeSystem);
+      : blueprintId(source.blueprint, source.system);
   }
 
   private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
@@ -1560,7 +1567,8 @@ export class TrackEditSession implements ITrackEditSession {
       item:
         source.kind === "piece"
           ? track.pieceByIndex(source.catalogIndex).piece.id
-          : blueprintId(source.blueprint, track.activeSystem),
+          : blueprintId(source.blueprint, source.system),
+      otherBrush: otherBrushText(track, held.arrangement),
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)

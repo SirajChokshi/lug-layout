@@ -2860,8 +2860,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     }
   }
 
-  blueprint(blueprint: TrackBlueprint, size: number, hand: number): TrackArrangement | null {
-    return this.blueprintIn(this.active, blueprint, size, hand);
+  blueprint(
+    blueprint: TrackBlueprint,
+    size: number,
+    hand: number,
+    system = this.active.system,
+  ): TrackArrangement | null {
+    const kit = this.systemKits.get(system);
+    return kit ? this.blueprintIn(kit, blueprint, size, hand) : null;
   }
 
   private blueprintIn(

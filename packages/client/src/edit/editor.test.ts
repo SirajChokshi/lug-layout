@@ -834,29 +834,44 @@ class MemoryTrackBrushStore implements ITrackBrushStore {
   }
 }
 
-it("a single piece picked from the library hands the track tool its brush, and the brush last chosen is the one a new editor draws with", async () => {
+it("a piece of another system is held and laid without changing the system the track tool draws with, the held piece names its system, the open end it leaves extends in the tool's system and joins exactly, and a new editor draws with the system last picked", async () => {
   const store = new MemoryTrackBrushStore();
   const remembering = (container: Container) => {
     container.rebind(TRACK_BRUSH_STORE).toConstantValue(store);
   };
-  const { editor } = await startEditor([], undefined, [], remembering);
+  const { editor, backend, container } = await startEditor([], undefined, [], remembering);
+  const camera = container.get(EDITOR_CAMERA);
   const opened = activeBrush(editor);
   editor.chooseItem(TRACK_ITEM_ID);
-  editor.chooseItem("track-piece:ldraw:53401");
-  const afterPlasticPiece = activeBrush(editor);
-  editor.chooseItem("track-piece:ldraw:32087");
-  const afterCrossing = activeBrush(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:53401`);
+  const heldPlastic = editor.snapshot().track?.held?.otherBrush ?? null;
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const whileLaying = activeBrush(editor);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const [end] = editor.dump().trackEnds;
+  if (!end) throw new Error("the laid plastic straight has no open end");
+  backend.aim(end.xLdu, end.zLdu);
+  editor.pointerMove(0, 0);
+  editor.extendTrack("straight", 0);
+  const laid = editor.dump().laidTrack.map(({ ref }) => ref);
+  const joins = editor.snapshot().track?.joins;
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:32087`);
+  const heldCrossing = editor.snapshot().track?.held?.otherBrush ?? null;
   editor.chooseItem(null);
   editor.chooseTrackBrush(PLASTIC_BRUSH);
   const chosenOutsideTheTool = { brush: activeBrush(editor), mode: editor.snapshot().mode };
   const reopened = await startEditor([], undefined, [], remembering);
 
-  expect({ opened, afterPlasticPiece, afterCrossing, chosenOutsideTheTool }).toEqual({
+  expect({ opened, heldPlastic, whileLaying, heldCrossing, chosenOutsideTheTool }).toEqual({
     opened: NINE_VOLT_BRUSH,
-    afterPlasticPiece: PLASTIC_BRUSH,
-    afterCrossing: NINE_VOLT_BRUSH,
+    heldPlastic: "RC / Powered Up track, not the 9V you draw with",
+    whileLaying: NINE_VOLT_BRUSH,
+    heldCrossing: null,
     chosenOutsideTheTool: { brush: PLASTIC_BRUSH, mode: "select" },
   });
+  expect({ laid, joins }).toEqual({ laid: ["ldraw:53401", "ldraw:74746"], joins: 1 });
   expect({ brush: activeBrush(reopened.editor), tool: activeTool(reopened.editor) }).toEqual({
     brush: PLASTIC_BRUSH,
     tool: PLASTIC_TRACK,
