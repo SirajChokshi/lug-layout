@@ -148,6 +148,18 @@ it.each<[Reason, string]>([
     }),
     "the part library didn't answer for 3001.dat · try again",
   ],
+  [
+    reason(REASON.libraryUnserved, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "the part library didn't serve 3001.dat · try again",
+  ],
+  [
+    reason(REASON.libraryBusy, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryInAMinute, subjects: [] }],
+    }),
+    "the part library is busy and didn't send 3001.dat · try again in a minute",
+  ],
 ])("says what was wrong with a file, and what to do, for %j", (said, line) => {
   expect(reasonText(said)).toBe(line);
 });

@@ -15,6 +15,7 @@ const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
   REASON.libraryUnanswered,
   REASON.libraryUnserved,
+  REASON.libraryBusy,
 ]);
 
 export interface Notice {
