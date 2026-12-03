@@ -38,6 +38,7 @@ import {
   type PlanTable,
   type PlanVenue,
   type PlateHeights,
+  type SeamTally,
   type TableTop,
   type TableType,
   type VenueItems,
@@ -129,6 +130,7 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
@@ -191,6 +193,7 @@ interface UncheckedIssues {
 
 const HEX_RADIX = 16;
 const HEX_COLOR_DIGITS_FROM = 1;
+const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
@@ -452,6 +455,11 @@ export class PlanService implements IPlanService {
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
   }
 
+  seamTally(planId: string): SeamTally {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? NO_SEAMS_MET : this.evaluation.seamTally(index);
+  }
+
   contains(planId: string, row: number): boolean {
     const index = this.indexOf(planId);
     return !this.evaluation.unchecked() && this.evaluation.isInside(index, row);
@@ -534,6 +542,7 @@ export class PlanService implements IPlanService {
         obstacles: ctx.obstacles,
         inside,
         issues: evaluation.issues(index),
+        seams: evaluation.seamTally(index),
       };
     });
     const sandboxPlacements: PlacementKey[] = [];
