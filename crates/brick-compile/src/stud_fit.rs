@@ -45,6 +45,7 @@ impl StudFit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReceptorSeats {
     seats: HashSet<(usize, [i64; 3])>,
+    roots: HashSet<[i64; 3]>,
 }
 
 impl ReceptorSeats {
@@ -63,8 +64,20 @@ impl ReceptorSeats {
                         Some((index, [x?, y?, z?]))
                     })
             })
-            .collect();
-        ReceptorSeats { seats }
+            .collect::<HashSet<_>>();
+        let roots = seats.iter().map(|&(_, root)| root).collect();
+        ReceptorSeats { seats, roots }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seats.is_empty()
+    }
+
+    pub fn taken(&self, stud_root: Vec3) -> bool {
+        match stud_root.map(sixteenths) {
+            [Some(x), Some(y), Some(z)] => self.roots.contains(&[x, y, z]),
+            _ => false,
+        }
     }
 
     pub fn seats(&self, instance: usize, stud_root: Vec3) -> bool {
