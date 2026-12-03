@@ -400,21 +400,23 @@ function TrackSection({
   const tools = items.filter(
     (item) => item.group !== TRACK_PIECE_GROUP && item.group !== TRACK_BLUEPRINT_GROUP,
   );
-  if (track === null || chosen === null) {
+  if (track !== null && chosen === null) {
     return (
-      <Section id="track" title="Track" count={`${track?.brushes.length ?? 0} systems`}>
+      <Section id="track" title="Track" count={`${track.brushes.length} systems`}>
         <p className="palette-hint" data-track-category-prompt="">
           Pick a track system to see its pieces
         </p>
-        {track && <TrackCategories track={track} editor={editor} snapshot={snapshot} />}
+        <TrackCategories track={track} editor={editor} snapshot={snapshot} />
       </Section>
     );
   }
   return (
     <Section id="track" title="Track" count={`${pieces.length} pieces`}>
-      <TrackCategories track={track} editor={editor} snapshot={snapshot} />
-      {chosen.thirdPartyVendor !== null && <ThirdPartyToggle editor={editor} snapshot={snapshot} />}
-      {pieces.length === 0 && (
+      {track && <TrackCategories track={track} editor={editor} snapshot={snapshot} />}
+      {(chosen === null || chosen.thirdPartyVendor !== null) && (
+        <ThirdPartyToggle editor={editor} snapshot={snapshot} />
+      )}
+      {chosen !== null && pieces.length === 0 && (
         <p className="palette-hint" data-track-category-empty={chosen.brush}>
           {chosen.pieces === 0
             ? `No ${chosen.label} pieces are in the catalog yet`

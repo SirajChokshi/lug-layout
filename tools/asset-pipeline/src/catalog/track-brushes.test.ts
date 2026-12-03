@@ -49,10 +49,10 @@ const COLORS_CSV = [
   "72,Dark Bluish Gray,6C6E68,False,1,1,2004,2026",
 ].join("\n");
 
-const LDCONFIG = [
-  "0 !COLOUR Dark_Grey CODE 8 VALUE #6D6E5C EDGE #333333",
-  "0 !COLOUR Dark_Bluish_Grey CODE 72 VALUE #646464 EDGE #333333",
-].join("\n");
+const LDRAW_COLORS = [
+  { code: 8, name: "Dark_Grey" },
+  { code: 72, name: "Dark_Bluish_Grey" },
+];
 
 function piece(id: string, kind: BrushPiece["kind"], system: string): BrushPiece {
   return { id: `ldraw:${id}`, ldraw: id, kind, system, datText: `0 Train Track ${id}\n` };
@@ -73,7 +73,7 @@ function inputs(pieces: ReadonlyArray<BrushPiece> = PIECES) {
     inventoryPartsCsv: INVENTORY_PARTS_CSV,
     elementsCsv: ELEMENTS_CSV,
     colorsCsv: COLORS_CSV,
-    ldconfig: LDCONFIG,
+    ldrawColors: LDRAW_COLORS,
     pieces,
     displayColors: new Map([["9001", 72]]),
   };

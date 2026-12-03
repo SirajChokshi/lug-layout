@@ -1,6 +1,7 @@
 import {
   ASSET_FETCHER,
   CATALOG_API_BASE_URL,
+  DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
@@ -137,6 +138,17 @@ class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
     if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
     return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
+  }
+}
+
+class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const manifest: Record<string, unknown> = JSON.parse(text);
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "trackBrushes")),
+    );
   }
 }
 
@@ -456,6 +468,26 @@ describe("palette search over the editor's catalog", () => {
       chosen: "12V",
       rows: [],
     });
+  }, 120_000);
+
+  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track tool and every track piece", async () => {
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBeforeTrackBrushes());
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const { track, rows } = sectionOf(search, "track");
+
+    expect(track).toBe(null);
+    expect(rowKeys(rows)).toEqual(
+      expect.arrayContaining([
+        trackToolId("ldraw:74746"),
+        trackToolId("ldraw:53401"),
+        ...["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
+          (part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`,
+        ),
+      ]),
+    );
   }, 120_000);
 
   it("counts the third-party pieces a search matches while the world leaves third-party track off, and lists them, tagged with their vendor's system, once it's on", async () => {
