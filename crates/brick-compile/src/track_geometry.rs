@@ -18,6 +18,7 @@ use crate::measured_curve::{measure_curve, CurveMeasurement};
 use crate::measured_piece::{
     build_measured_curve, measured_curve_faces, MeasuredOutcome, MeasuredReason,
 };
+use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::rolling::RollingSurface;
@@ -147,9 +148,11 @@ fn derivation(value: &Derivation) -> Value {
             pivot_x,
             pivot_z,
             turn,
+            line,
+            text,
             stated_in,
         } => {
-            let mut row = json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn });
+            let mut row = json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn, "line": line, "text": text });
             if let Some(file) = stated_in {
                 row["statedIn"] = json!(file);
             }
@@ -278,19 +281,18 @@ fn rotation_point_of<L: Library>(
     tree: &PlacementTree,
     source: &str,
 ) -> Option<RotationPoint> {
-    if let Some((x, z)) = help_rotation_point(source) {
-        return Some(RotationPoint {
-            x,
-            z,
-            stated_in: None,
-        });
+    if let Some(point) = help_rotation_point(source) {
+        return Some(point);
     }
     tree.nodes.iter().skip(1).find_map(|node| {
-        let [x, y, z] = help_rotation_centre(file_source(library, &node.file)?)?;
+        let stated = help_rotation_centre(file_source(library, &node.file)?)?;
+        let [x, y, z] = stated.centre;
         let world = &node.float_world;
         Some(RotationPoint {
             x: world[0] * x + world[1] * y + world[2] * z + world[9],
             z: world[6] * x + world[7] * y + world[8] * z + world[11],
+            line: stated.line,
+            text: stated.text,
             stated_in: Some(node.file.clone()),
         })
     })
@@ -584,6 +586,7 @@ pub fn track_geometry<L: Library, V: Library>(
         }
         "import-pieces" => import_pieces(request, &mut geometry),
         "library-survey" => Ok(library_survey(request, &mut geometry)),
+        "library-moves" => Ok(library_moves(request, library)),
         other => Err(format!("unknown op {other}")),
     }
 }
@@ -699,6 +702,16 @@ fn catalog_files(request: &Value) -> Vec<String> {
         .iter()
         .map(|part| format!("{part}.dat").to_lowercase())
         .collect()
+}
+
+fn library_moves<L: Library>(request: &Value, library: &L) -> Value {
+    let rows: Vec<Value> = strings(request, "parts")
+        .iter()
+        .filter_map(|part| {
+            moved_target(library, part).map(|target| json!({ "part": part, "movedTo": target }))
+        })
+        .collect();
+    json!(rows)
 }
 
 fn library_survey<L: Library>(request: &Value, geometry: &mut Geometry<L>) -> Value {

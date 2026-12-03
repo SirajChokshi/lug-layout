@@ -1,6 +1,7 @@
 import {
   NamedTrackSystem,
   rebrickableThemeBrushId,
+  type LibraryMoves,
   type Palette,
   type PaletteTrackBrush,
   type PaletteTrackBrushColor,
@@ -84,9 +85,23 @@ export function shortcutProducedColors(
   }));
 }
 
-export async function readShortcut(ldrawRoot: string, ldraw: string): Promise<BrushPiece | null> {
+export type MovedParts = ReadonlyMap<string, string>;
+
+function partNumberOf(ref: string): string {
+  return ref.slice(ref.indexOf(NAMESPACE_MARK) + 1);
+}
+
+export function movedParts(moves: LibraryMoves): MovedParts {
+  return new Map(moves.moves.map((move) => [partNumberOf(move.part), partNumberOf(move.movedTo)]));
+}
+
+export async function readShortcut(
+  ldrawRoot: string,
+  ldraw: string,
+  moved: MovedParts,
+): Promise<BrushPiece | null> {
   const datText = await readFile(join(ldrawRoot, "parts", `${ldraw}.dat`), "utf8");
-  const listed = shortcutComponents(datText);
+  const listed = shortcutComponents(datText, moved);
   if (listed.length === 0) return null;
   const components = await Promise.all(
     listed.map(async (part) => ({
@@ -151,15 +166,18 @@ const SHORTCUT_PARTS = " + ";
 const SHORTCUT = /^0\s+!LDRAW_ORG\s+Shortcut\b/mu;
 const SUBFILE_LINE = /^1\s+(\d+)\s+(?:\S+\s+){12}(\S+)\s*$/u;
 const PART_EXTENSION = /\.dat$/iu;
+const NAMESPACE_MARK = ":";
 
 export function shortcutComponents(
   datText: string,
+  moved: MovedParts,
 ): ReadonlyArray<{ ldraw: string; color: number }> {
   if (!SHORTCUT.test(datText)) return [];
   return datText.split(LINE_FEED).flatMap((line) => {
     const match = SUBFILE_LINE.exec(line.trim());
     if (!match?.[1] || !match[2]) return [];
-    return [{ ldraw: match[2].replace(PART_EXTENSION, "").toLowerCase(), color: Number(match[1]) }];
+    const listed = match[2].replace(PART_EXTENSION, "").toLowerCase();
+    return [{ ldraw: moved.get(listed) ?? listed, color: Number(match[1]) }];
   });
 }
 
@@ -636,6 +654,7 @@ export async function readTrackBrushInputs(
   ldrawRoot: string,
   pieces: ReadonlyArray<Omit<BrushPiece, "datText">>,
   displayColors: ReadonlyMap<string, number>,
+  moved: MovedParts,
 ): Promise<TrackBrushInputs> {
   return {
     themesCsv: await verifiedText(rebrickableDirectory, SET_EXPORT.themes),
@@ -649,7 +668,7 @@ export async function readTrackBrushInputs(
       pieces.map(async (piece) => {
         const datText = await readFile(join(ldrawRoot, "parts", `${piece.ldraw}.dat`), "utf8");
         const components = await Promise.all(
-          shortcutComponents(datText).map(async (part) => ({
+          shortcutComponents(datText, moved).map(async (part) => ({
             ...part,
             datText: await readFile(join(ldrawRoot, "parts", `${part.ldraw}.dat`), "utf8"),
           })),

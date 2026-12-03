@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { bundleTrackBrushes, deriveTrackBrushes, type BrushPiece } from "./track-brushes.ts";
+import {
+  bundleTrackBrushes,
+  deriveTrackBrushes,
+  shortcutComponents,
+  type BrushPiece,
+} from "./track-brushes.ts";
 
 const THEMES_CSV = [
   "id,name,parent_id",
@@ -277,6 +282,19 @@ it("stops on a system two brushes' sets hold equally often, naming both and the 
   ).toThrow(
     "track system ldraw:s200: the sets of Insert track and Plain track hold its pieces most often, 2 sets each; give it one brush",
   );
+});
+
+it("reads a shortcut's components through the library's moves, so a renumbered stub counts as the part it moved to", () => {
+  const datText = [
+    "0 Train Track Straight (Complete)",
+    "0 !LDRAW_ORG Shortcut",
+    "1 16 0 0 50 1 0 0 0 1 0 0 0 1 r1.dat",
+    "1 8 0 16 0 0 0 1 0 1 0 -1 0 0 OLD.dat",
+  ].join("\n");
+  expect(shortcutComponents(datText, new Map([["old", "z1"]]))).toEqual([
+    { ldraw: "r1", color: 16 },
+    { ldraw: "z1", color: 8 },
+  ]);
 });
 
 const CATALOG = [

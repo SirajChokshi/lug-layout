@@ -1233,49 +1233,22 @@
     {
       "id": "4515",
       "group": "slope",
-      "status": "officialCA",
-      "header": {
-        "title": "Slope Brick 10 6 x 8",
-        "author": "James Jessiman",
-        "ldrawOrg": "Part UPDATE 2010-02",
-        "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
-        "keywords": [],
-        "movedTo": null
-      },
-      "dependencyFiles": 21,
+      "status": "absent",
+      "header": null,
+      "dependencyFiles": null,
       "missingDependencies": [],
       "unofficialDependencies": [],
-      "ldcad": {
-        "patchedFiles": [
-          "s/4515s01.dat"
-        ],
-        "trainTrackSnapLines": 0,
-        "studPrimitiveOnly": false
-      }
+      "ldcad": null
     },
     {
       "id": "3297",
       "group": "slope",
-      "status": "officialCA",
-      "header": {
-        "title": "Slope Brick 33 3 x 4",
-        "author": "James Jessiman",
-        "ldrawOrg": "Part UPDATE 2009-03",
-        "license": "Licensed under CC BY 4.0 : see CAreadme.txt",
-        "keywords": [],
-        "movedTo": null
-      },
-      "dependencyFiles": 16,
+      "status": "absent",
+      "header": null,
+      "dependencyFiles": null,
       "missingDependencies": [],
       "unofficialDependencies": [],
-      "ldcad": {
-        "patchedFiles": [
-          "s/3297s01.dat",
-          "stud.dat"
-        ],
-        "trainTrackSnapLines": 0,
-        "studPrimitiveOnly": false
-      }
+      "ldcad": null
     },
     {
       "id": "3811",

@@ -50,6 +50,8 @@ pub enum Derivation {
         pivot_x: f64,
         pivot_z: f64,
         turn: i64,
+        line: usize,
+        text: String,
         stated_in: Option<String>,
     },
 }
@@ -58,6 +60,8 @@ pub enum Derivation {
 pub struct RotationPoint {
     pub x: f64,
     pub z: f64,
+    pub line: usize,
+    pub text: String,
     pub stated_in: Option<String>,
 }
 
@@ -203,9 +207,9 @@ pub fn signed_turn(heading: i64) -> i64 {
     }
 }
 
-pub fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
+pub fn help_rotation_point(source: &str) -> Option<RotationPoint> {
     const KEY: &str = "rotation point is at ";
-    for raw in source.split('\n') {
+    for (index, raw) in source.split('\n').enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
             continue;
@@ -226,14 +230,26 @@ pub fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
         if x.is_empty() || y.is_empty() || z.is_empty() {
             continue;
         }
-        return Some((x.parse().unwrap_or(f64::NAN), z.parse().unwrap_or(f64::NAN)));
+        return Some(RotationPoint {
+            x: x.parse().unwrap_or(f64::NAN),
+            z: z.parse().unwrap_or(f64::NAN),
+            line: index + 1,
+            text: raw.trim().to_string(),
+            stated_in: None,
+        });
     }
     None
 }
 
-pub fn help_rotation_centre(source: &str) -> Option<[f64; 3]> {
+pub struct HelpRotationCentre {
+    pub centre: [f64; 3],
+    pub line: usize,
+    pub text: String,
+}
+
+pub fn help_rotation_centre(source: &str) -> Option<HelpRotationCentre> {
     const KEY: [&str; 2] = ["ROTATION", "CENTER"];
-    source.split('\n').find_map(|raw| {
+    source.split('\n').enumerate().find_map(|(index, raw)| {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
             return None;
@@ -245,7 +261,11 @@ pub fn help_rotation_centre(source: &str) -> Option<[f64; 3]> {
             .map(|token| token.parse::<f64>())
             .collect::<Result<_, _>>()
             .ok()?;
-        Some([numbers[0], numbers[1], numbers[2]])
+        Some(HelpRotationCentre {
+            centre: [numbers[0], numbers[1], numbers[2]],
+            line: index + 1,
+            text: raw.trim().to_string(),
+        })
     })
 }
 
@@ -280,12 +300,14 @@ fn arc_from_help(
         residual_ldu: residual_ldu(&position, exit),
         position,
         heading,
-        certified: false,
+        certified: rotation.stated_in.is_none(),
         derivation: Derivation::ArcFromHelp {
             radius_studs,
             pivot_x,
             pivot_z,
             turn,
+            line: rotation.line,
+            text: rotation.text.clone(),
             stated_in: rotation.stated_in.clone(),
         },
     })
