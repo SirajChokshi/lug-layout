@@ -35,7 +35,14 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FocusEvent,
+} from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -206,6 +213,10 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
   );
 }
 
+function revealFocused(event: FocusEvent<HTMLElement>): void {
+  event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function EditorApp({
   editor,
   camera,
@@ -344,7 +355,7 @@ export function EditorApp({
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <span className="menubar-title">{snapshot.world?.name}</span>
         </header>
-        <div className="toolstrip">
+        <div className="toolstrip" onFocus={revealFocused}>
           <PlacementToolbar
             editor={editor}
             snapshot={snapshot}
