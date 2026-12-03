@@ -1451,6 +1451,11 @@ interface ImportBatch {
   cancelled: boolean;
 }
 
+interface PendingCheck {
+  readonly announced: boolean;
+  readonly skips: Promise<ImportSkips>;
+}
+
 interface StartedImport {
   readonly chosen: string | null;
   readonly offered: boolean;
@@ -2182,6 +2187,7 @@ export class Editor implements IEditor, IEditedWorld {
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
+  private readonly pendingChecks = new Map<string, PendingCheck>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly realElements: RealElementsCheck;
@@ -2594,9 +2600,12 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      if (announced && this.studsLanding.has(id)) {
-        this.rejoinCheckingImport(file, id);
-        return { kind: "added", item: id, joined: true };
+      const pending = this.pendingChecks.get(id);
+      if (announced && pending !== undefined) {
+        this.rejoinCheckingImport(file, id, pending.announced);
+        return pending.announced
+          ? { kind: "added", item: id, joined: true }
+          : { kind: "added", item: id, skips: pending.skips };
       }
       if (announced) this.showAlreadyImported(file, id);
       return { kind: "added", item: id, already: true };
@@ -2625,8 +2634,8 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private rejoinCheckingImport(file: LibraryImport, item: string): void {
-    this.rejoinedNames.set(item, file.name);
+  private rejoinCheckingImport(file: LibraryImport, item: string, reportedByOwner: boolean): void {
+    if (reportedByOwner) this.rejoinedNames.set(item, file.name);
     const refId = this.catalog.itemRefId(item);
     const pending = refId === null ? null : this.catalog.placeables()[refId];
     const listed = this.state.catalog.find((entry) => entry.id === item);
@@ -2712,9 +2721,14 @@ export class Editor implements IEditor, IEditedWorld {
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
+        const skips = outcome.checked.then(checkedSkips);
         this.studsLanding.set(outcome.item.id, landed);
-        void landed.finally(() => this.studsLanding.delete(outcome.item.id));
-        return { kind: "added", item: outcome.item.id, skips: outcome.checked.then(checkedSkips) };
+        this.pendingChecks.set(outcome.item.id, { announced, skips });
+        void landed.finally(() => {
+          this.studsLanding.delete(outcome.item.id);
+          this.pendingChecks.delete(outcome.item.id);
+        });
+        return { kind: "added", item: outcome.item.id, skips };
       }
       default: {
         const unhandled: never = outcome;
