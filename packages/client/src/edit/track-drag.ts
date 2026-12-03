@@ -315,6 +315,7 @@ export class TrackDrag {
     this.smartRoute = smart;
     this.runStart = smart?.start ?? start;
     if (smart) {
+      this.goal = smart.goal ?? this.goal;
       this.closure = smart.closure;
       this.moves = smart.moves;
       this.blockedMove = smart.blockedMove;

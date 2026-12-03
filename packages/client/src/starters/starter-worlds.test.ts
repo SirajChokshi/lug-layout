@@ -53,6 +53,7 @@ import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
@@ -451,6 +452,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function unloadedWarning(editor: IEditor): string | null {
+  const { unloaded } = editor.snapshot();
+  return unloaded === null ? null : reasonText(unloaded);
+}
+
 it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
@@ -504,7 +510,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
   });
 }, 120_000);
 
-it("refuses a starter that places a part the bundle doesn't carry, keeps the open world and says why", async () => {
+it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
 
@@ -514,9 +520,17 @@ it("refuses a starter that places a part the bundle doesn't carry, keeps the ope
     opened,
     welcome: starters.view().open,
     world: editor.snapshot().world?.name,
-    stored: (await repository.list()).map((entry) => entry.name),
-  }).toEqual({ opened: false, welcome: true, world: "World 1", stored: ["World 1"] });
-  expect(starters.view().error).toContain("ldraw:99999");
+    stored: (await repository.list()).map((entry) => entry.name).toSorted(),
+    placed: placed(editor),
+    note: unloadedWarning(editor),
+  }).toEqual({
+    opened: true,
+    welcome: false,
+    world: "Loop and brick",
+    stored: ["Loop and brick", "World 1"],
+    placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
+    note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
+  });
 }, 120_000);
 
 it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {

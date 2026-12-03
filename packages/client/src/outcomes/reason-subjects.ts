@@ -35,6 +35,10 @@ export function partSubject(id: string, name: string): Subject {
   return { kind: PART_SUBJECT, id, name };
 }
 
+export function colourSubject(code: number, name: string): Subject {
+  return { kind: SUBJECT.colour, id: String(code), name };
+}
+
 export function sameSubject(a: Subject | undefined, b: Subject | undefined): boolean {
   if (!a || !b) return a === b;
   return a.kind === b.kind && a.id === b.id && a.name === b.name;

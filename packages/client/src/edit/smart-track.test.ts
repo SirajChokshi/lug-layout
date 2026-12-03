@@ -5,8 +5,16 @@ import {
   type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_END, crossingOf } from "@brr/domain";
-import { STUD_LDU, planeHypot, pose16, posesJoin16, zeta16, type Pose16 } from "@brr/math";
+import { NO_END, crossingOf, turnoutOf } from "@brr/domain";
+import {
+  STUD_LDU,
+  planeHypot,
+  pose16,
+  posesJoin16,
+  zeta16,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -31,6 +39,7 @@ import {
 import type { SupportBandAt } from "./track-bands.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -131,6 +140,50 @@ function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>) {
   layout.applyTrack(outcome.change);
   const laid = outcome.change.lay.map((at) => bundle.trackCatalog.pieces[at.piece]?.id ?? "");
   return { view, outcome, laid, before };
+}
+
+function isTurnout(id: string): boolean {
+  const piece = bundle.trackCatalog.pieces.find((candidate) => candidate.id === id);
+  if (!piece) return false;
+  return turnoutOf({ id, connectors: piece.connectors.map((c) => c.pose) }, piece.routes) !== null;
+}
+
+function onLaidPiece(layout: TrackDrawing, pick: number): StudPoint {
+  const piece = layout.laidPieceView(Math.floor(pick * layout.pieceCount));
+  return [piece.xLdu / STUD_LDU, piece.zLdu / STUD_LDU];
+}
+
+function crossoverSpacingStuds(): number {
+  const layout = drawing(false);
+  const crossover = layout.blueprint("crossover", 0, 0);
+  if (!crossover) throw new Error("the 9V crossover blueprint is not offered");
+  const zs = crossover.pieces
+    .filter(({ piece }) => isTurnout(bundle.trackCatalog.pieces[piece]?.id ?? ""))
+    .map(({ placement }) => zeta16ToStuds(placement.position).z);
+  return Math.round(Math.max(...zs) - Math.min(...zs));
+}
+
+function laidTurnouts(
+  layout: TrackDrawing,
+): ReadonlyArray<{ readonly id: string; readonly zStuds: number }> {
+  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPieceView(p))
+    .filter((piece) => isTurnout(piece.piece))
+    .map((piece) => ({ id: piece.piece, zStuds: piece.zLdu / STUD_LDU }));
+}
+
+function lineToLine(apart: number) {
+  const layout = drawing(true);
+  layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+  layLine(layout, [0, apart], 0, LINE_STRAIGHTS);
+  const drawn = stroke(
+    layout,
+    polyline([
+      [20, 0.4],
+      [60, apart / 2],
+      [100, apart - 0.4],
+    ]),
+  );
+  return { drawn, layout, faults: endsJoinedOrOpen(layout, allPieces(layout)) };
 }
 
 function allPieces(layout: TrackDrawing): ReadonlyArray<number> {
@@ -303,8 +356,11 @@ it(
       ),
     ).toEqual([]);
     expect(first.laid.filter(isCrossing)).toHaveLength(1);
-    expect(first.view).toMatchObject({ noFit: true, blocked: { kind: "track" } });
-    expect(first.outcome).toMatchObject({ noFit: true, blocked: { kind: "track" } });
+    expect(first.view).toMatchObject({ noFit: true, blocked: { code: TRACK_REASON.crossesPiece } });
+    expect(first.outcome).toMatchObject({
+      noFit: true,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(
       endsJoinedOrOpen(
         outOfStep,
@@ -362,7 +418,11 @@ it(
     const view = layout.dragView();
     const outcome = layout.endDrag();
 
-    expect(view).toMatchObject({ noFit: false, replaces: 0, blocked: { kind: "track" } });
+    expect(view).toMatchObject({
+      noFit: false,
+      replaces: 0,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(outcome.change.lift).toEqual([]);
   },
   TIMEOUT_MS,
@@ -391,6 +451,155 @@ it(
         Array.from({ length: layout.pieceCount }, (_v, p) => p),
       ),
     ).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke pressed on laid track lays the catalog switch whose branch leaves on the stroke's side in place of the straights it fits, and the run follows the stroke from its branch",
+  () => {
+    const sides = [40, -40].map((side) => {
+      const layout = drawing(true);
+      layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+      const left = stroke(
+        layout,
+        polyline([
+          [40, 0.5],
+          [70, side / 4],
+          [110, side],
+        ]),
+      );
+      const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+      return {
+        left,
+        faults: endsJoinedOrOpen(layout, all),
+        turnouts: laidTurnouts(layout),
+        openEnds: layout.openEnds().length,
+      };
+    });
+
+    for (const { left, faults, turnouts, openEnds } of sides) {
+      expect(left.view).toMatchObject({ replaces: 2, noFit: false, blocked: null });
+      expect(
+        left.outcome.change.lift.map((at) => bundle.trackCatalog.pieces[at.piece]?.id),
+      ).toEqual([STRAIGHT, STRAIGHT]);
+      expect(turnouts).toHaveLength(1);
+      expect(left.laid.length).toBeGreaterThan(2);
+      expect(faults).toEqual([]);
+      expect(openEnds).toBe(3);
+    }
+    expect(sides[0]?.turnouts[0]?.id).not.toBe(sides[1]?.turnouts[0]?.id);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke from open ground that ends on laid track merges into it through the catalog switch it fits, joining exactly",
+  () => {
+    const layout = drawing(true);
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+    const merged = stroke(
+      layout,
+      polyline([
+        [10, -50],
+        [50, -14],
+        [80, 0.5],
+      ]),
+    );
+    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+
+    expect(merged.view).toMatchObject({ closure: "exact", replaces: 2, noFit: false });
+    expect(merged.outcome.goal).not.toBeNull();
+    expect(laidTurnouts(layout)).toHaveLength(1);
+    expect(endsJoinedOrOpen(layout, all)).toEqual([]);
+    expect(layout.openEnds()).toHaveLength(3);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing stops short saying no part fits",
+  () => {
+    const spacing = crossoverSpacingStuds();
+    const exact = lineToLine(spacing);
+    const wider = lineToLine(spacing + 8);
+
+    expect(exact.drawn.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
+    expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
+    expect(exact.layout.openEnds()).toHaveLength(4);
+    expect(exact.faults).toEqual([]);
+    expect(wider.drawn.view).toMatchObject({
+      noFit: true,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
+    expect(wider.drawn.outcome.change.lift).toHaveLength(2);
+    expect(wider.faults).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a second crossover drawn across the first, the other half of a scissors, needs a crossing no pinned part has, so it stops short saying no part fits",
+  () => {
+    const spacing = crossoverSpacingStuds();
+    const layout = drawing(true);
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+    layLine(layout, [0, spacing], 0, LINE_STRAIGHTS);
+    stroke(
+      layout,
+      polyline([
+        [20, 0.4],
+        [60, spacing / 2],
+        [100, spacing - 0.4],
+      ]),
+    );
+    const second = stroke(
+      layout,
+      polyline([
+        [100, 0.4],
+        [60, spacing / 2],
+        [20, spacing - 0.4],
+      ]),
+    );
+    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+
+    expect(second.view).toMatchObject({ noFit: true, closure: null });
+    expect(second.laid.filter(isCrossing)).toEqual([]);
+    expect(endsJoinedOrOpen(layout, all)).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "on a user's own track layout read from their .ldr and laid as track, a stroke branches off one line, and one from line to line composes a crossover",
+  async () => {
+    const leaving = drawing(true);
+    await usersYardLaid(leaving);
+    const left = stroke(
+      leaving,
+      polyline([
+        [40, 0.4],
+        [60, 14],
+        [90, 40],
+      ]),
+    );
+    const crossing = drawing(true);
+    await usersYardLaid(crossing);
+    const over = stroke(
+      crossing,
+      polyline([
+        [4, -31.6],
+        [30, -16],
+        [60, -0.4],
+      ]),
+    );
+
+    expect(left.view).toMatchObject({ replaces: 2, noFit: false });
+    expect(laidTurnouts(leaving)).toHaveLength(1);
+    expect(endsJoinedOrOpen(leaving, allPieces(leaving))).toEqual([]);
+    expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: false });
+    expect(laidTurnouts(crossing)).toHaveLength(2);
+    expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
   },
   TIMEOUT_MS,
 );
@@ -429,7 +638,7 @@ it(
       const faults = endsJoinedOrOpen(layout, allPieces(layout));
       layout.applyTrack({ lift: outcome.change.lay, lay: outcome.change.lift });
 
-      expect(outcome.blocked).toMatchObject({ kind: "model" });
+      expect(outcome.blocked).toMatchObject({ code: TRACK_REASON.runsInto });
       expect(crossing).toMatchObject({ yPlates: 0, rise: 0 });
       expect(outcome.change.lift.map((at) => [at.index, at.piece])).toEqual([
         [crossed, pieceIndex(STRAIGHT)],
@@ -442,11 +651,12 @@ it(
 );
 
 it(
-  "every piece a smart stroke lays, over generated lines, an oval and a user's own layout, has each end joined exactly or reported open",
+  "every piece a smart stroke lays, over generated lines, an oval and a user's own layout, starting, crossing or ending on laid track, has each end joined exactly or reported open",
   async () => {
     const random = seeded(PROPERTY_SEED);
     const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     let crossings = 0;
+    let switches = 0;
     let strokes = 0;
     const faults: string[] = [];
     const layouts = [
@@ -465,9 +675,13 @@ it(
         coordinate(),
         coordinate(),
       ]);
+      const onTrack = onLaidPiece(layout, random());
+      if (i % 3 === 1) corners[0] = onTrack;
+      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
       const { outcome, laid, before } = stroke(layout, polyline(corners));
       strokes++;
       crossings += laid.filter(isCrossing).length;
+      switches += laid.filter(isTurnout).length;
       const first = before - outcome.change.lift.length;
       const touched = Array.from({ length: layout.pieceCount }, (_v, p) => p).filter(
         (p) => p >= first,
@@ -477,6 +691,7 @@ it(
 
     expect(strokes).toBe(PROPERTY_STROKES);
     expect(crossings).toBeGreaterThan(0);
+    expect(switches).toBeGreaterThan(0);
     expect(faults).toEqual([]);
   },
   TIMEOUT_MS,

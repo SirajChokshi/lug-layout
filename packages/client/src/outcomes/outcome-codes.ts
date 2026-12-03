@@ -40,6 +40,7 @@ export const REASON = {
   partUnofficial: "lug:part-unofficial",
   partRefused: "lug:part-refused",
   unknownColour: "lug:unknown-colour",
+  placementsUnloaded: "lug:placements-unloaded",
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",

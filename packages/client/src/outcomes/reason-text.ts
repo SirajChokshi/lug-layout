@@ -10,7 +10,7 @@ import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { builderName } from "./builder-name.ts";
-import { REASON, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
 export interface ReasonContext {
   readonly held?: string;
@@ -56,6 +56,46 @@ function namesOf(subjects: ReadonlyArray<Subject>): string {
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
 }
 
+function partsInColours(subjects: ReadonlyArray<Subject>): ReadonlyArray<string> {
+  const listed: string[] = [];
+  for (let at = 0; at < subjects.length; at++) {
+    const subject = subjects[at];
+    const colour = subjects[at + 1];
+    if (!subject) continue;
+    const part = subject.name ?? subject.id;
+    if (subject.kind === SUBJECT.part && colour?.kind === SUBJECT.colour) {
+      listed.push(`${part} in ${colour.name ?? colour.id}`);
+      at++;
+    } else {
+      listed.push(part);
+    }
+  }
+  return listed;
+}
+
+function byCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function tallied(entries: ReadonlyArray<string>): string {
+  const counts = new Map<string, number>();
+  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
+  return [...counts.keys()]
+    .toSorted(byCodePoint)
+    .map((entry) => {
+      const count = counts.get(entry) ?? 1;
+      return count === 1 ? entry : `${entry} ×${count}`;
+    })
+    .join(", ");
+}
+
+function unloadedText({ subjects, count }: Reason): string {
+  const entries = partsInColours(subjects);
+  const placements = count ?? entries.length;
+  const kept = placements === 1 ? "It's kept" : "They're kept";
+  return `${counted(placements, "placement", "placements")} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
+}
+
 function isAre(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 1 ? "is" : "are";
 }
@@ -73,6 +113,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
     `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
+  [REASON.placementsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
   [REASON.alreadyImported]: "it's already in Your models, so it's held again",
