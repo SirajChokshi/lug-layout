@@ -88,6 +88,7 @@ import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
+import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
@@ -859,13 +860,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
     const webGpuFailure = webGpu?.kind === "failed" ? webGpu.reason : null;
-    const renderer = new WebGPURenderer({
-      canvas: config.canvas,
-      antialias: config.antialias,
-      forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
-      ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
-    });
-    await renderer.init();
+    const renderer = await startRetryingRefusedContexts(
+      config.canvas,
+      () =>
+        new WebGPURenderer({
+          canvas: config.canvas,
+          antialias: config.antialias,
+          forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+          ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
+        }),
+    );
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;

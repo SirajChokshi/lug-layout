@@ -423,7 +423,7 @@ It reads the package indexes and records with `ConnectorRecords`, the loader the
 
 **Which record a part gets.** The bundle's, whenever the bundle's packages list the part or refuse its record; otherwise the pinned library's. A custom part from the user's own file gets the records the import infers for it (*Shadow library at import*). Other parts neither lists get none, such as primitives used as parts like `stud.dat`, and so do custom parts when the import has no shadow library or no primitive table. The import report lists them under *Without connector records*, and lists every part whose record was refused or couldn't be read under *Connector records refused or unreadable*, with the reason.
 
-**Held-out.** The held-out workflow runs `library-connectors --check`, and its harness reads `dist/library-connectors` from disk.
+**Held-out.** The held-out workflow restores `dist/library-connectors` from the Actions cache under `library-connector-records-` and the SHA-256 of `library-connectors.json`, the key CI's `library-connectors` job saves the records under once its `--check` passes. Only on a miss does it run `library-connectors --check` itself. Its harness reads `dist/library-connectors` from disk.
 
 **E2E.** CI's `library-connectors` job caches the records it checked against the pin and uploads them as an artifact, and each e2e shard restores them into `dist/library-connectors` (from the cache, or the artifact when the cache misses) before building the app, so library parts outside the bundle carry their connectors there as they do in a deployed app.
 

@@ -2391,9 +2391,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private nearestSurface(ray: Float64Array): number {
     const layers = this.layers.table();
+    const models = this.placed.models();
     let nearest = Number.POSITIVE_INFINITY;
-    for (const model of this.placed.models()) {
-      if (layers.isHidden(model.handle.layer)) continue;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (!model || layers.isHidden(model.handle.layer)) continue;
       nearest = Math.min(nearest, model.rayHit(ray));
     }
     if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
