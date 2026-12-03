@@ -76,5 +76,6 @@ export interface PlanSheet {
   readonly placements: ReadonlyArray<SheetPlacement>;
   readonly partsList: SheetPartsList | null;
   readonly verdict: SheetVerdict;
+  readonly tableShortfalls: ReadonlyArray<string>;
   readonly disclaimer: string;
 }

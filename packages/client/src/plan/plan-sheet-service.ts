@@ -124,17 +124,18 @@ function sheetProblems(
     }));
 }
 
-function tableShortProblems(
-  region: PlanRegion,
-  types: ReadonlyArray<TableType>,
-): ReadonlyArray<SheetProblem> {
+function tableShortfalls(region: PlanRegion, types: ReadonlyArray<TableType>): string[] {
   return tableNeeds(region, types)
     .types.filter((need) => need.toGet > 0)
-    .map((need) => ({
-      severity: "warning",
-      message: `Tables owned: ${tableShortText(need)}`,
-      numbers: [],
-    }));
+    .map(tableShortText);
+}
+
+function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<SheetProblem> {
+  return shortfalls.map((shortfall) => ({
+    severity: "warning",
+    message: `Tables owned: ${shortfall}`,
+    numbers: [],
+  }));
 }
 
 function partsListOf(source: IBomSource, planId: string): SheetPartsList {
@@ -282,6 +283,7 @@ export class PlanSheetService implements IPlanSheetService {
       });
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
+    const shortfalls = tableShortfalls(region, plans.tableTypes());
     return {
       name: region.name,
       event: sheetEvent(this.events.event()),
@@ -303,10 +305,13 @@ export class PlanSheetService implements IPlanSheetService {
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
       partsList: unchecked === null ? partsListOf(source, planId) : null,
-      verdict: this.verdictOf(planId, unchecked, [
-        ...sheetProblems(issues, numberOf),
-        ...tableShortProblems(region, plans.tableTypes()),
-      ]),
+      verdict: this.verdictOf(
+        planId,
+        unchecked,
+        [...sheetProblems(issues, numberOf), ...shortfallProblems(shortfalls)],
+        shortfalls.length,
+      ),
+      tableShortfalls: shortfalls,
       disclaimer: this.disclaimer,
     };
   }
@@ -315,11 +320,13 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     unchecked: string | null,
     problems: ReadonlyArray<SheetProblem>,
+    shortfalls: number,
   ): SheetVerdict {
     const plans = this.plans;
+    const tally = issueTally(plans.issues(planId));
     return {
       buildable: buildableAsPlanned(plans, planId),
-      issues: issueTally(plans.issues(planId)),
+      issues: { ...tally, warnings: tally.warnings + shortfalls },
       unmeasured: plans.unmeasuredCount(planId),
       notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
       unchecked,

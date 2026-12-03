@@ -434,7 +434,8 @@ interface ScheduleColumn {
 type ScheduleRow =
   | { readonly kind: "title" }
   | { readonly kind: "header" }
-  | { readonly kind: "table"; readonly index: number };
+  | { readonly kind: "table"; readonly index: number }
+  | { readonly kind: "shortfall"; readonly text: string };
 
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
@@ -496,6 +497,10 @@ export class TableSchedule implements KeyTable {
       { kind: "title" },
       { kind: "header" },
       ...tables.map((_, index): ScheduleRow => ({ kind: "table", index })),
+      ...sheet.tableShortfalls.map((shortfall): ScheduleRow => ({
+        kind: "shortfall",
+        text: `Tables owned: ${shortfall}`,
+      })),
     ];
   }
 
@@ -568,6 +573,14 @@ export class TableSchedule implements KeyTable {
           },
         ];
       }
+      case "shortfall":
+        return [
+          text(
+            [0, y],
+            this.typeface.fitted(row.text, keyType.type.smallMm, this.widthMm),
+            keyType.smallBold,
+          ),
+        ];
       default: {
         const unhandled: never = row;
         throw new Error(`unhandled schedule row ${String(unhandled)}`);

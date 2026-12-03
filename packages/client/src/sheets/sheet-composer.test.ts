@@ -136,6 +136,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
       unchecked: null,
       problems: [],
     },
+    tableShortfalls: [],
     disclaimer: "Not affiliated with any brick maker.",
   };
 }

@@ -14825,7 +14825,7 @@ function sheetPaths(svg: string, kind: string): string[] {
     .map((match) => match[2] ?? "");
 }
 
-it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key", async () => {
+it("lists a library table placed more often than the club owns it as a warning after a plan sheet's key, counts it with the plan's warnings and closes the table plan's schedule with it", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType({
@@ -14839,12 +14839,30 @@ it("lists a library table placed more often than the club owns it as a warning a
   if (!added.ok) throw new Error("the table type was refused");
   const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 4500, maxZ: 1900 }, added.value);
   plans.drawTable({ minX: 4800, minZ: 0, maxX: 9300, maxZ: 1900 }, added.value);
-  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  const sheets = container.get(PLAN_SHEET_SERVICE);
+  const texts = sheetTexts(sheets.printable(editor, planId));
   const issues = texts.slice(texts.indexOf("Plan issues") + 1, texts.indexOf("Not checked yet"));
-
-  expect(issues.join(" ").replaceAll(/\s+/gu, " ")).toBe(
-    "· Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get",
+  const tablePlan = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table plan");
+  if (!tablePlan) throw new Error("a plan has a table plan sheet set");
+  const { layout, ...selection } = tablePlan;
+  const scheduled = await sheets.download(editor, planId, { selection, layout, format: "svg" });
+  const zip = await readZip(scheduled.bytes);
+  const schedule = (zip.ok ? [...zip.value.values()] : [scheduled.bytes]).flatMap((bytes) =>
+    sheetTexts(new TextDecoder().decode(bytes)),
   );
+
+  expect({
+    issues: issues.join(" ").replaceAll(/\s+/gu, " "),
+    verdict: texts.find((text) => text.endsWith("checks not made yet")),
+    schedule: schedule.filter((text) => text.startsWith("Tables owned")),
+  }).toEqual({
+    issues: "· Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get",
+    verdict: `1 warning · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    schedule: ["Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
+  });
 });
 
 it("prints the event's title, dates, club, venue, author and notes in a plan sheet's title block once they're set, and the title block as before while they aren't", async () => {
@@ -15379,7 +15397,7 @@ it("prints a user's own baseplate and the user's shop built on it in their own c
     colours: ["#80c295", "#da8080", "#fafafa"],
     footprints: 2,
     roadway: false,
-    legend: ["Model in its own colours, lightened, boxed by its footprint"],
+    legend: ["Model in its own colours, lightened"],
   });
 }, 120_000);
 
