@@ -539,7 +539,7 @@ describe("print sheet sets", () => {
       unsavedEdits: failed.unsavedEdits,
     }).toEqual({
       fileError:
-        "saving the print sheets failed: The quota has been exceeded. They stay in this tab and are saved with the next change.",
+        "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
       unsavedEdits: true,
     });
     expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });

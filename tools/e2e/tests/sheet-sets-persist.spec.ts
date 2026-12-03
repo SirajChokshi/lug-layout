@@ -105,7 +105,7 @@ test("a sheet set added while the browser's storage is full says it wasn't saved
 
   const world = page.locator("details.world-menu");
   await expect(world.locator("p.error")).toHaveText(
-    "saving the print sheets failed: The quota has been exceeded. They stay in this tab and are saved with the next change.",
+    "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
   );
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
