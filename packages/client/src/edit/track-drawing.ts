@@ -963,6 +963,13 @@ function runRoot(runs: Int32Array, piece: number): number {
   return root;
 }
 
+const NO_BODY: ReadonlyArray<number> = [];
+const NO_RUN = -1;
+
+function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 function joinRuns(runs: Int32Array, a: number, b: number): void {
   const first = runRoot(runs, a);
   const second = runRoot(runs, b);
@@ -978,6 +985,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private readonly byDef = new Map<string, KitPart>();
   private readonly byCatalogIndex = new Map<number, KitPart>();
   private readonly byPieceId = new Map<string, KitPart>();
+  private readonly movedPieceIds = new Map<string, string>();
   private readonly outlines = new Map<number, Float64Array>();
   private readonly framedScratch = new Map<number, Float64Array>();
   readonly pieceSet: TrackPieceSet;
@@ -1062,6 +1070,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private overhangMoves: ReadonlyArray<TrackMove> = [];
   private overhangTables = -1;
   private overhangVerdicts = new Uint8Array(0);
+  private selectedBody: ReadonlyArray<number> = NO_BODY;
+  private runScratch = new Int32Array(0);
+  private bodyMarks = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
   private readonly nearPieceDistances = new Float64Array(BETWEEN_CANDIDATES);
   private readonly reachPieces = new Int32Array(REACH_CANDIDATES);
@@ -1189,6 +1200,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (inKit) this.byDef.set(piece.id, kitPart);
       this.byCatalogIndex.set(catalogIndex, kitPart);
       this.byPieceId.set(piece.id, kitPart);
+      for (const old of part.movedFrom ?? []) this.movedPieceIds.set(old, piece.id);
       placeable.push([catalogIndex, piece]);
     });
     this.pieceSet = new TrackPieceSet(placeable);
@@ -1538,6 +1550,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return [...lines.values()].filter(
       (line) => line.count > 0 || this.kitParts().some((k) => k.piece.part === line.piece),
     );
+  }
+
+  meetsOpenEnd(end: Pose16, yPlates: number): boolean {
+    return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
+      const open = this.ends[index];
+      return open !== undefined && posesJoin16(open, end);
+    });
   }
 
   private openEndsAt(key: string): ReadonlyArray<number> {
@@ -4437,9 +4456,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     this.writeRuns(delta);
   }
 
+  selectBody(pieces: ReadonlyArray<number>): boolean {
+    const laid = this.layout.count;
+    if (this.runScratch.length < laid) this.runScratch = new Int32Array(laid * 2);
+    this.rootRuns(this.runScratch, laid);
+    const body = this.spansRuns(this.runScratch, pieces, laid)
+      ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b)
+      : NO_BODY;
+    if (sameNumbers(body, this.selectedBody)) return false;
+    this.selectedBody = body;
+    return true;
+  }
+
+  writeRunBodies(delta: PlanDelta): void {
+    this.writeRuns(delta);
+  }
+
   private writeRuns(delta: PlanDelta): void {
     const laid = this.layout.count;
     const runs = delta.writeTrackRuns(laid);
+    this.rootRuns(runs, laid);
+    if (this.spansRuns(runs, this.selectedBody, laid)) this.joinBody(runs, laid);
+  }
+
+  private rootRuns(runs: Int32Array, laid: number): void {
     for (let p = 0; p < laid; p++) runs[p] = p;
     const { endStart, endPlacement, endPartner } = this.graph;
     for (let p = 0; p < laid; p++) {
@@ -4451,6 +4491,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       }
     }
     for (let p = 0; p < laid; p++) runs[p] = runRoot(runs, p);
+  }
+
+  private spansRuns(runs: Int32Array, pieces: ReadonlyArray<number>, laid: number): boolean {
+    let run = NO_RUN;
+    for (const piece of pieces) {
+      if (piece >= laid) continue;
+      const own = runs[piece] ?? piece;
+      if (run === NO_RUN) run = own;
+      else if (own !== run) return true;
+    }
+    return false;
+  }
+
+  private joinBody(runs: Int32Array, laid: number): void {
+    if (this.bodyMarks.length < laid) this.bodyMarks = new Uint8Array(laid * 2);
+    const marks = this.bodyMarks;
+    marks.fill(0, 0, laid);
+    let body = laid;
+    for (const piece of this.selectedBody) {
+      if (piece >= laid) continue;
+      marks[piece] = 1;
+      body = Math.min(body, piece);
+    }
+    let rest = NO_RUN;
+    for (let p = 0; p < laid; p++) {
+      if (marks[p] === 1 || runs[p] !== body) continue;
+      if (rest === NO_RUN) rest = p;
+      runs[p] = rest;
+    }
+    for (let p = 0; p < laid; p++) if (marks[p] === 1) runs[p] = body;
   }
 
   private addReversingRows(rows: TrackIssueRows): void {
@@ -4629,7 +4699,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (record.index !== position) {
         issues.push({ path: `track ${record.index}`, message: `is out of order at ${position}` });
       }
-      if (!this.byPieceId.has(record.ref)) {
+      if (this.pieceByRef(record.ref) === undefined) {
         issues.push({
           path: `track ${record.index}`,
           message: `"${record.ref}" isn't a placeable track piece`,
@@ -4642,7 +4712,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           message: `rises to ${record.yPlates + rise} plates, outside the int16 plate range`,
         });
       }
-      const ends = this.byPieceId.get(record.ref)?.def.connectors.length ?? 0;
+      const ends = this.pieceByRef(record.ref)?.def.connectors.length ?? 0;
       if (rise !== 0 && ends !== RAMP_CONNECTORS) {
         issues.push({
           path: `track ${record.index}`,
@@ -4652,7 +4722,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     });
     if (issues.length > 0) return { ok: false, issues };
     const lay = records.flatMap((record, index) => {
-      const part = this.byPieceId.get(record.ref);
+      const part = this.pieceByRef(record.ref);
       if (!part) return [];
       const pose = pose16(decodeTrackPosition(record.position), record.heading);
       const rise = record.rise ?? 0;
@@ -4665,9 +4735,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return { ok: true, value: lay };
   }
 
+  movedPieceId(ref: string): string | null {
+    return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
+  }
+
+  private pieceByRef(ref: string): KitPart | undefined {
+    return this.byPieceId.get(ref) ?? this.byPieceId.get(this.movedPieceIds.get(ref) ?? ref);
+  }
+
   thirdPartyIssues(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue> {
     return records.flatMap((record) => {
-      const piece = this.byPieceId.get(record.ref)?.piece;
+      const piece = this.pieceByRef(record.ref)?.piece;
       return piece?.thirdParty
         ? [{ path: `track ${record.index}`, message: thirdPartyRefusal(piece, piece.thirdParty) }]
         : [];

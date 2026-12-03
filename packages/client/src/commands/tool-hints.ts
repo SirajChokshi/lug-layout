@@ -74,6 +74,7 @@ type HintView = HintBody & Partial<PlaceSpeechView>;
 const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
+const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -708,6 +709,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   }
   if (snapshot.status === "error") {
     return { tone: "warn", title: "The editor couldn't start", detail: snapshot.error, hints: [] };
+  }
+  if (snapshot.status === "stopped") {
+    return { tone: "warn", title: STOPPED_TITLE, detail: snapshot.error, hints: [] };
   }
   switch (snapshot.mode) {
     case "place": {
