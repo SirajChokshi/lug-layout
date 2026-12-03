@@ -79,7 +79,7 @@ export interface PlacementHost<Group> {
 }
 
 export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type QuerySlice = "pointer" | "frame" | "commit";
+export type QuerySlice = "pointer" | "frame" | "between" | "commit";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
@@ -158,6 +158,7 @@ function frameSliceDeadlineMs(frameStartMs: number): number {
 function sliceDeadlineMs(slice: QuerySlice, startedMs: number): number {
   switch (slice) {
     case "pointer":
+    case "between":
       return startedMs + SLICE_MS;
     case "frame":
       return frameSliceDeadlineMs(startedMs);
@@ -232,6 +233,10 @@ export class PlacementQuery<Group> {
     return this.shownYPlates;
   }
 
+  get searching(): boolean {
+    return !this.idle();
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -262,6 +267,12 @@ export class PlacementQuery<Group> {
     return this.idle() ? "restart" : "quiet";
   }
 
+  between(startMs: number): QueryFrameOutcome {
+    if (this.idle()) return "quiet";
+    if (this.continue(startMs, "between")) return "published";
+    return this.idle() ? "restart" : "quiet";
+  }
+
   commit(): void {
     this.continue(performance.now(), "commit");
   }
@@ -284,14 +295,14 @@ export class PlacementQuery<Group> {
     return this.phase === "idle";
   }
 
-  private searching<T>(subject: PlacementSubject, during: () => T): T {
+  private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
     const withheld = withheldOf(subject);
     return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
     const { model, volumes, boxes, technic, studs } = subject.connected;
-    return this.searching(subject, () =>
+    return this.withoutWithheld(subject, () =>
       this.search.begin(
         model,
         volumes,
@@ -368,7 +379,7 @@ export class PlacementQuery<Group> {
   private advance(subject: PlacementSubject, deadlineMs: number): boolean {
     if (this.ticket === SETTLED_AT_ONCE) return true;
     const ticket = this.ticket;
-    const step = this.searching(subject, () => this.search.advance(ticket, deadlineMs));
+    const step = this.withoutWithheld(subject, () => this.search.advance(ticket, deadlineMs));
     switch (step) {
       case "running":
         return false;
@@ -482,10 +493,10 @@ export class PlacementQuery<Group> {
     }
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
-    this.searching(subject, () => this.search.evaluate(connected.model, pose, this.mates));
+    this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
     const mates = this.host.mateCounts(this.mates);
     const joints = this.mates.jointCount;
-    const restsOn = this.searching(subject, () => this.host.restsOn(connected, pose));
+    const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const settled = stage !== "provisional";
     this.shownShapesWait = false;
     this.shownYPlates = pose.yPlates;

@@ -254,7 +254,9 @@ import {
   type LiftOffer,
   type MovedGroup,
   type PlacementHost,
+  type QueryFrameOutcome,
 } from "../placement/placement-query.ts";
+import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
   CursorPick,
@@ -1821,6 +1823,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pointerNdcY = 0;
   private assistLdu = 0;
   private readonly query: PlacementQuery<GroupPlacement>;
+  private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
   private shownVerdict: GhostVerdict | null = null;
   private dropping = false;
   private readonly verdictShownFor: {
@@ -3381,6 +3384,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const startedMs = performance.now();
+    this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
       this.showFrameRefusal(null);
       return;
@@ -3395,6 +3399,7 @@ export class Editor implements IEditor, IEditedWorld {
       { kind: "pointer", aim: this.pick },
       startedMs,
     );
+    if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
   }
 
@@ -3463,6 +3468,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly frameWork = (startMs: number): void => {
+    this.betweenFrames.frame(startMs);
     this.assistFrame(startMs);
     this.loopScanFrame(startMs);
   };
@@ -3474,7 +3480,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private assistFrame(startMs: number): void {
-    const outcome = this.query.frame(startMs);
+    this.showAssist(this.query.frame(startMs));
+    if (this.query.searching) this.betweenFrames.continueIfSlow();
+  }
+
+  private assistBetweenFrames(): boolean {
+    this.showAssist(this.query.between(performance.now()));
+    return this.query.searching;
+  }
+
+  private showAssist(outcome: QueryFrameOutcome): void {
     const gesture = this.gesture;
     const moving =
       this.queried !== null && (gesture?.kind === "move" || gesture?.kind === "paste")
@@ -6606,6 +6621,7 @@ export class Editor implements IEditor, IEditedWorld {
     const frame = held.frameModel === null ? undefined : held.models[held.frameModel];
     if (!frame) throw new Error("a moved group lost the model it is held by");
     this.queried = held;
+    this.betweenFrames.cancel();
     this.assistLdu = this.assistReachLdu();
     const reachLdu = subject.mode === "assist" ? this.assistLdu : PRECISE_RADIUS;
     const heightFixed = held.pieces.length > 0;
@@ -6623,6 +6639,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       performance.now(),
     );
+    if (this.query.searching) this.betweenFrames.continueIfSlow();
     return (
       this.query.group ??
       this.placeGroup(held, this.shiftedTargets(held, cursor), this.snapsGroupToRoads())
