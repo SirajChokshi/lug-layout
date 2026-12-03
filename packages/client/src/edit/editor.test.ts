@@ -3938,6 +3938,96 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
   });
 }, 120_000);
 
+it("says what a gesture did or why it didn't: a table moved out from under a model, a typed move to where the selection is or off the world, a refused click, a click with Draw track, and the piece that closes a loop", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 320, 320);
+  const label = selectAt(editor, backend, 320, 320)?.label ?? "";
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const table = plans.plans().find((plan) => plan.id === planId)?.footprint.tables[0]?.name ?? "";
+  plans.placeTable(planId, tableId, { minX: 2560, minZ: 0, maxX: 3840, maxZ: 640 });
+  const tableMoved = saidLast(outcomes);
+
+  selectAt(editor, backend, 320, 320);
+  const here = editor.snapshot().selection?.pivotStuds ?? { x: 0, z: 0 };
+  editor.moveSelectionTo(here.x, here.z, 0);
+  const typedHere = saidLast(outcomes);
+  editor.moveSelectionTo(2 ** 40, here.z, 0);
+  const typedOffWorld = saidLast(outcomes);
+  const refusedClick = await place(BASEPLATE, 320, 320);
+  const clickRefused = saidLast(outcomes);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(-3200, -3200);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const trackClick = saidLast(outcomes);
+  editor.chooseItem(null);
+  drawOval(editor, backend);
+  const closed = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect(refusedClick.placements).toBe(1);
+  expect({ tableMoved, typedHere, typedOffWorld, clickRefused, trackClick, closed }).toEqual({
+    tableMoved: {
+      status: "applied",
+      headline: `Moved ${table}`,
+      detail: `${label} no longer stands on a table`,
+    },
+    typedHere: {
+      status: "no-change",
+      headline: "Move to",
+      detail: "the selection is already there",
+    },
+    typedOffWorld: {
+      status: "refused",
+      headline: "Move to",
+      detail: "that's outside the world's range",
+    },
+    clickRefused: {
+      status: "refused",
+      headline: `Place ${label}`,
+      detail: refusedClick.reason,
+    },
+    trackClick: {
+      status: "no-change",
+      headline: "Draw track",
+      detail: "drag across the table to lay track, or click an open end's arrow to extend it",
+    },
+    closed: {
+      status: "applied",
+      headline: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+      detail: null,
+    },
+  });
+}, 120_000);
+
+const LONE_STRAIGHT_Z = 4_800;
+
+it("says it closed the loop only for the edit that closes one, never for deleting a lone straight beside a closed oval", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  drawOval(editor, backend);
+  const closing = saidLast(outcomes)?.headline;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-160, LONE_STRAIGHT_Z], [160, LONE_STRAIGHT_Z]);
+  editor.chooseItem(null);
+  const lone = saidLast(outcomes)?.headline;
+  selectAt(editor, backend, 0, LONE_STRAIGHT_Z);
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+
+  expect({ closing, lone, deleted }).toEqual({
+    closing: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    deleted: { status: "applied", headline: "Deleted 1 track piece", detail: null },
+  });
+  expect(editor.dump().trackEnds).toEqual([]);
+}, 120_000);
+
 function drawnPartCentres(
   backend: HeadlessBackend,
   parts: ReadonlyArray<PartShapeAsset>,

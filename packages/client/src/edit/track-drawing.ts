@@ -1408,6 +1408,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.openEndViews;
   }
 
+  closedCircuits(): number {
+    const { placementCount, endPlacement, endPartner } = this.graph;
+    const runs = Int32Array.from({ length: placementCount }, (_, p) => p);
+    let joins = 0;
+    let parts = placementCount;
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      joins++;
+      const first = runRoot(runs, endPlacement[end] ?? 0);
+      const second = runRoot(runs, endPlacement[partner] ?? 0);
+      if (first === second) continue;
+      joinRuns(runs, first, second);
+      parts--;
+    }
+    return joins - placementCount + parts;
+  }
+
   openEndsJoining(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<number> {
     const joined: number[] = [];
     for (const end of ends) {
