@@ -15,7 +15,7 @@ import type { CatalogLock } from "./fetch-ldraw.ts";
 
 export const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
 const SHADOW_EXTENSION = ".dat";
-const SHADOW_AUTHORS = "Roland Melkert and the LDCad Shadow Library contributors";
+export const SHADOW_AUTHORS = "Roland Melkert and the LDCad Shadow Library contributors";
 
 export interface PinnedShadowArchive {
   readonly name: string;

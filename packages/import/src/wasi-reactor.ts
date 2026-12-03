@@ -7,6 +7,7 @@ const MAX_RANDOM_BYTES_PER_CALL = 65_536;
 const NANOSECONDS_PER_MILLISECOND = 1_000_000n;
 const NANOSECONDS_PER_MILLISECOND_NUMBER = 1_000_000;
 const CLOCK_MONOTONIC = 1;
+const PROTOCOL_UNSTATED = 0;
 
 class WasiExit {
   constructor(readonly code: number) {}
@@ -21,6 +22,7 @@ interface ReactorExports {
 
 interface Instantiated {
   readonly exports: ReactorExports;
+  readonly protocol: number;
   readonly stderr: string[];
 }
 
@@ -85,7 +87,14 @@ function instantiate(module: WebAssembly.Module): Instantiated {
     },
   };
   const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi });
-  const { memory: exported, _initialize, brr_request, brr_call, brr_response } = instance.exports;
+  const {
+    memory: exported,
+    _initialize,
+    brr_protocol,
+    brr_request,
+    brr_call,
+    brr_response,
+  } = instance.exports;
   if (
     !isMemory(exported) ||
     !isFunction(_initialize) ||
@@ -99,6 +108,7 @@ function instantiate(module: WebAssembly.Module): Instantiated {
   _initialize();
   return {
     stderr,
+    protocol: isFunction(brr_protocol) ? brr_protocol() >>> 0 : PROTOCOL_UNSTATED,
     exports: { memory: exported, request: brr_request, call: brr_call, response: brr_response },
   };
 }
@@ -113,6 +123,10 @@ export class WasiReactor {
 
   get generation(): number {
     return this.instances;
+  }
+
+  get protocol(): number {
+    return this.live.protocol;
   }
 
   call(request: Uint8Array): Uint8Array {

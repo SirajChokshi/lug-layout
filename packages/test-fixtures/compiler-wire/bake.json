@@ -1,0 +1,97 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [145,16],
+      "columnTop": [161,16],
+      "flat": [145,0],
+      "footingCell": [209,32],
+      "footingInstance": [177,32],
+      "footprint": [113,32],
+      "partBoxes": [377,408],
+      "partCell": [241,68],
+      "partInstance": [309,68],
+      "visibleBits": [785,4]
+    },
+    "cover": {
+      "cells": {"bottomY":0.0,"origin":[-40.0,-20.0],"size":[4,2]},
+      "coveredStuds": 5,
+      "keptOpenBelow": 4,
+      "studs": 17
+    },
+    "glyph": [0,113],
+    "instances": 3,
+    "lattice": {
+      "aabb": {"max":[40.0,56.0,20.0],"min":[-40.0,0.0,-20.0]},
+      "phase": [10,10],
+      "phaseLayerAgreeing": 8,
+      "phaseLayerStuds": 8,
+      "phaseLayerY": 24.0
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 1,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "2-4cyli.dat",
+        "2-4edge.dat",
+        "box4t.dat",
+        "box5.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/2-4cyli.dat",
+        "parts/2-4edge.dat",
+        "parts/box4t.dat",
+        "parts/box5.dat"
+      ],
+      "files": [
+        {"bytes":[1070,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1876,480],"path":"p/1-8edge.dat"},
+        {"bytes":[2356,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3899,683],"path":"p/2-4edge.dat"},
+        {"bytes":[4582,963],"path":"p/box4t.dat"},
+        {"bytes":[5545,963],"path":"p/box5.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "records": {
+      "files": [
+        {"bytes":[6508,7978],"reference":"3001.dat"},
+        {"bytes":[14486,149],"reference":"corpus-wide.dat"}
+      ],
+      "key": "compiler-wire-corpus-records",
+      "references": ["3001.dat","corpus-wide.dat"]
+    },
+    "request": {
+      "glyph": true,
+      "keepParts": true,
+      "omrAuthoringIdentification": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [198,3],
+      "faceCaps": [519,21],
+      "faceDirections": [477,21],
+      "faceGenders": [498,21],
+      "faceGroups": [561,64],
+      "faceParts": [201,12],
+      "faceSectionCodes": [713,21],
+      "faceSectionLengths": [902,168],
+      "faceSectionSizes": [734,168],
+      "faceSectionStarts": [625,88],
+      "faceSixteenths": [225,252],
+      "faceSlides": [540,21],
+      "faceStarts": [213,12],
+      "source": [0,198]
+    }
+  }
+}

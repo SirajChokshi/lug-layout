@@ -1,0 +1,45 @@
+{
+  "reply": {
+    "authoredIdentification": {
+      "excludedRotated": {"line":[2],"lineKind":["instance"]},
+      "rows": {
+        "axis": [],
+        "grid": [],
+        "identified": [],
+        "line": [],
+        "lineKind": [],
+        "printed": [],
+        "residual": []
+      },
+      "ruleVersion": 1
+    },
+    "blobs": {
+      "instanceColor": [12,12],
+      "instancePart": [0,12],
+      "instanceSubmodel": [312,12],
+      "instanceTransform": [24,288],
+      "submodelMatrix": [328,96],
+      "submodelParent": [324,4]
+    },
+    "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
+    "instances": 3,
+    "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
+    "parts": ["3001.dat","3024.dat"],
+    "sections": [
+      {
+        "author": "Brick Railroad",
+        "ldrawOrg": null,
+        "license": null,
+        "name": "corpus.mpd",
+        "title": "Compiler wire corpus model"
+      },
+      {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus submodel"}
+    ],
+    "status": "read"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"omrAuthoringIdentification":true,"op":"readModel"},
+    "segments": {"source":[0,441]}
+  }
+}

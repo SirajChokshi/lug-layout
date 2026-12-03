@@ -1,0 +1,76 @@
+{
+  "reply": {
+    "paths": [
+      "3024.dat",
+      "p/3024.dat",
+      "p/8/stud.dat",
+      "p/8/stud10.dat",
+      "p/8/stud15.dat",
+      "p/8/stud2.dat",
+      "p/8/stud2a.dat",
+      "p/8/stud9.dat",
+      "p/stud.dat",
+      "p/stud10.dat",
+      "p/stud15.dat",
+      "p/stud2.dat",
+      "p/stud2a.dat",
+      "p/stud9.dat",
+      "parts/3024.dat",
+      "parts/stud.dat",
+      "parts/stud10.dat",
+      "parts/stud15.dat",
+      "parts/stud2.dat",
+      "parts/stud2a.dat",
+      "parts/stud9.dat",
+      "stud.dat",
+      "stud10.dat",
+      "stud15.dat",
+      "stud2.dat",
+      "stud2a.dat",
+      "stud9.dat"
+    ],
+    "status": "need"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "records": {
+      "files": [
+        {"bytes":[1070,7978],"reference":"3001.dat"},
+        {"bytes":[9048,149],"reference":"corpus-wide.dat"}
+      ],
+      "key": "compiler-wire-corpus-records",
+      "references": ["3001.dat","corpus-wide.dat"]
+    },
+    "request": {
+      "op": "bakeNeeds",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "vehicles": {
+        "railHeads": [
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"}
+        ]
+      }
+    },
+    "segments": {
+      "drawn": [198,3],
+      "faceCaps": [519,21],
+      "faceDirections": [477,21],
+      "faceGenders": [498,21],
+      "faceGroups": [561,64],
+      "faceParts": [201,12],
+      "faceSectionCodes": [713,21],
+      "faceSectionLengths": [902,168],
+      "faceSectionSizes": [734,168],
+      "faceSectionStarts": [625,88],
+      "faceSixteenths": [225,252],
+      "faceSlides": [540,21],
+      "faceStarts": [213,12],
+      "source": [0,198]
+    }
+  }
+}

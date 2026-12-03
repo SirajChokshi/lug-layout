@@ -1,12 +1,11 @@
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { LatticePose } from "./candidate-poses.ts";
-import { AXIS_NEG_Y, AXIS_POS_Y, axisDimension, axisSign } from "./connector-table.ts";
+import { AXIS_CODES, AXIS_NEG_Y, AXIS_POS_Y, axisDimension, axisSign } from "./connector-table.ts";
 
 export const QUARTER_TURNS = 4;
 export const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 export const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
-const AXIS_CODES = 6;
 const X = 0;
 const Z = 2;
 

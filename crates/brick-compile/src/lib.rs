@@ -38,6 +38,7 @@ pub mod road_cells;
 pub mod rolling;
 pub mod round;
 pub mod seat;
+pub mod shortcut;
 pub mod stud_fit;
 pub mod studio;
 pub mod surface;
@@ -53,6 +54,9 @@ pub mod trig;
 pub mod vehicle;
 pub mod voxel;
 pub mod wheelset;
+pub mod wire {
+    include!(concat!(env!("OUT_DIR"), "/wire.rs"));
+}
 pub mod zeta16;
 pub mod zip;
 
