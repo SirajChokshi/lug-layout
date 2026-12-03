@@ -5040,9 +5040,7 @@ it.each([
 
     const filling = await withBaseplate();
     await chosen(filling.editor, held);
-    filling.editor.cycleFillGrid();
-    filling.editor.cycleFillGrid();
-    dragFill(filling.editor, filling.backend, [160, 160], [480, 480]);
+    dragFill(filling.editor, filling.backend, [320, 320], [340, 340]);
 
     const moving = await withBaseplate();
     await placer(moving.editor, moving.backend)(held, 1600, 320);
@@ -7876,6 +7874,60 @@ async function myModuleOverFourPlates() {
 }
 
 type ModuleTable = Awaited<ReturnType<typeof myModuleOverFourPlates>>;
+
+it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, one undo step each", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  await place(module, MODULE_AWAY_X, 0);
+  const table = posesOf(editor);
+  const landed = [`${module} 0,0 y0`, `${module} ${MODULE_AWAY_X},0 y0`].toSorted();
+  const outcome = (offered: PlacementHover | null | undefined) => {
+    const result = {
+      offered: offered ? { pose: offered.pose, lifts: offered.lifts.length } : null,
+      poses: posesOf(editor),
+      undoDepth: editor.snapshot().history.undoDepth,
+    };
+    editor.undo(0);
+    return { ...result, undone: posesOf(editor) };
+  };
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    return gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
+  };
+  const depth = editor.snapshot().history.undoDepth;
+
+  await chosen(editor, module);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const pickOffer = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const picked = outcome(pickOffer);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  editor.copySelection();
+  editor.pasteClipboard();
+  const pasteOffer = await heldAt(0, 0);
+  editor.click(0, 0, 0);
+  const pasted = outcome(pasteOffer);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  const dragOffer = await heldAt(0, 0);
+  editor.selectDragEnd(0, 0, 0);
+  const dragged = outcome(dragOffer);
+
+  const replaced = {
+    offered: { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 },
+    poses: landed,
+    undoDepth: depth + 1,
+    undone: table,
+  };
+  expect({ picked, pasted }).toEqual({ picked: replaced, pasted: replaced });
+  expect(dragged).toEqual({ ...replaced, poses: [`${module} 0,0 y0`] });
+}, 120_000);
+
+const MODULE_AWAY_X = 2560;
 
 it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in as one undo step, and a plate held over it is refused", async () => {
   const { editor, module, place, hintAtCentre } = await myModuleOverFourPlates();
@@ -12462,7 +12514,7 @@ function placedPoses(editor: IEditor, refId: number) {
     .toSorted((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
-it("fills a dragged row with a user's model at its own size rounded up to the 8-, 16- or 32-stud grid, each tile resting where a click there would put it", async () => {
+it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     userModel,
@@ -12472,7 +12524,7 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   const refId = catalog.itemRefId(brick) ?? -1;
   await chosen(editor, brick);
   const steps: number[][] = [];
-  for (const _ of [8, 16, 32]) {
+  for (const _ of ["own size", 8, 16, 32]) {
     dragFill(editor, backend, [0, 0], [1300, 10]);
     const xs = placedPoses(editor, refId).map(([x]) => x);
     steps.push(xs.slice(1).map((x, i) => x - (xs[i] ?? 0)));
@@ -12488,7 +12540,13 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
   editor.click(0, 0, 0);
   dragFill(editor, backend, [0, 0], [1300, 10]);
 
-  expect(steps).toEqual([Array(8).fill(160), Array(4).fill(320), Array(2).fill(640)]);
+  expect(steps).toEqual([
+    Array(16).fill(80),
+    Array(8).fill(160),
+    Array(4).fill(320),
+    Array(2).fill(640),
+  ]);
+  expect(row[0]).toEqual([0, 0, 0]);
   expect(placedPoses(editor, refId).filter(([, , y]) => y > 0)).toEqual([[under[0], under[1], 3]]);
   expect(editor.snapshot().lastFill).toEqual({
     item: brick,
@@ -12496,6 +12554,55 @@ it("fills a dragged row with a user's model at its own size rounded up to the 8-
     refused: 0,
     alreadyThere: 0,
     reason: null,
+  });
+}, 120_000);
+
+it("a fill begun where the ghost sits flush beside a field of a user's own baseplates continues it flush, and a fill pressed on one of its plates continues their lattice, counting the plates already there and placing only the new ones", async () => {
+  const userModel = "baseplate-3811";
+  const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const plate = `omr:${userModel}`;
+  await loadCatalogItem(catalog, plate);
+  const refId = catalog.itemRefId(plate) ?? -1;
+  await chosen(editor, plate);
+  dragFill(editor, backend, [0, 0], [900, 900]);
+  const field = placedPoses(editor, refId);
+  backend.aim(1280, 0);
+  editor.pointerMove(0, 0);
+  const beside = (await settledHover(editor, frame))?.placement?.pose ?? null;
+  dragFill(editor, backend, [1280, 0], [1280, 900]);
+  const continued = placedPoses(editor, refId);
+  dragFill(editor, backend, [130, 170], [2200, 900]);
+  const grown = { poses: placedPoses(editor, refId), lastFill: editor.snapshot().lastFill };
+
+  expect(field).toEqual([
+    [0, 0, 0],
+    [640, 0, 0],
+    [0, 640, 0],
+    [640, 640, 0],
+  ]);
+  expect(beside).toEqual({ x: 1280, z: 0, yPlates: 0, rot: 0 });
+  expect(continued).toEqual([
+    [0, 0, 0],
+    [640, 0, 0],
+    [1280, 0, 0],
+    [0, 640, 0],
+    [640, 640, 0],
+    [1280, 640, 0],
+  ]);
+  expect(grown).toEqual({
+    poses: [
+      [0, 0, 0],
+      [640, 0, 0],
+      [1280, 0, 0],
+      [1920, 0, 0],
+      [0, 640, 0],
+      [640, 640, 0],
+      [1280, 640, 0],
+      [1920, 640, 0],
+    ],
+    lastFill: { item: plate, placed: 2, refused: 0, alreadyThere: 6, reason: null },
   });
 }, 120_000);
 
@@ -12507,8 +12614,6 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   expect((await place(BASEPLATE, 960, 320)).placements).toBe(1);
   expect((await place(BASEPLATE, 1640, 320)).placements).toBe(2);
   editor.setPlacementMode("assist");
-  editor.cycleFillGrid();
-  editor.cycleFillGrid();
   const seen = () => {
     const { placements, lastFill, history } = editor.snapshot();
     return {
@@ -12522,7 +12627,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     };
   };
 
-  dragFill(editor, backend, [0, 0], [1900, 10]);
+  dragFill(editor, backend, [320, 320], [1900, 330]);
   const filled = seen();
   editor.undo(0);
   const undone = seen();
@@ -12570,7 +12675,7 @@ it("fills the active plan's tables with a user's model, inside the tables, and t
   };
   editor.undo(0);
 
-  expect(filled).toEqual({ placements: 40, inside: 40, issues: 0 });
+  expect(filled).toEqual({ placements: 320, inside: 320, issues: 0 });
   expect({ placements: editor.snapshot().placements, inside: plans.insideCount(planId) }).toEqual({
     placements: 0,
     inside: 0,
@@ -12584,10 +12689,8 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
     await placer(editor, backend)(DUAL_CARRIAGEWAY, 320, -320);
     editor.setSnapRoads(snapRoads);
     await chosen(editor, ROAD_STRAIGHT);
-    editor.cycleFillGrid();
-    editor.cycleFillGrid();
 
-    dragFill(editor, backend, [0, 0], [1900, 1900]);
+    dragFill(editor, backend, [320, 320], [1620, 1620]);
     const { lastFill, roads, placements } = editor.snapshot();
 
     expect({
@@ -12668,7 +12771,7 @@ it("cancels a fill mid-drag with the part kept in hand, so its release places no
     cancellable: false,
   });
   expect(editor.snapshot().lastFill?.placed).toBe(editor.snapshot().placements);
-  expect(editor.snapshot().placements).toBe(2);
+  expect(editor.snapshot().placements).toBe(3);
 }, 120_000);
 
 const RAISED_ROAD = "ldraw:69958@72";
@@ -14149,7 +14252,7 @@ it("fills a user's track container across a road plate's roadway as track the pl
   };
 
   await chosen(editor, carrier);
-  dragFill(editor, backend, [-1140, 0], [1420, 10]);
+  dragFill(editor, backend, [-460, 0], [1420, 10]);
   await supportChecked(editor);
   const acrossRoadway = outcome();
   editor.undo(0);
