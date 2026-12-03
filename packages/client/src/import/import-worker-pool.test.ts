@@ -231,6 +231,35 @@ it("cancelling stops a hung import and the one queued behind it, terminates the 
   await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
+it("settles the pool's other requests in flight when an import is cancelled, as a crash does, instead of leaving them waiting on the worker it stopped", async () => {
+  const { pool, primary } = poolOfFakes();
+  const hung = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const unanswered = [
+    pool.rollingDiagnostics({ baseUrl: "unused", index: "unused" } as never, ["3001"]),
+    pool.layoutParts({ compilerUrl: "unused", fileName: "my-yard.ldr", text: "" } as never),
+    pool.studioSource({
+      compilerUrl: "unused",
+      fileName: "my-yard.io",
+      bytes: new Uint8Array(),
+    } as never),
+  ].map((request) =>
+    request.then(
+      () => "answered",
+      (error: unknown) => String(error),
+    ),
+  );
+
+  pool.cancelImports();
+
+  await expect(hung).rejects.toThrow("the import was cancelled");
+  expect(await Promise.all(unanswered)).toEqual([
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+  ]);
+});
+
 function placement(name: string): PlacedImport {
   return { partIds: [name] } as unknown as PlacedImport;
 }
