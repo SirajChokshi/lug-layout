@@ -6072,6 +6072,48 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
   });
 }, 240_000);
 
+function hintLine(editor: IEditor): string {
+  const { title, detail } = toolHints(editor.snapshot());
+  return detail === null ? title : `${title} · ${detail}`;
+}
+
+it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widths only while that lay is the last edit standing: Esc letting go of the end clears the line, Ctrl+Z leaves it off, and Ctrl+Y of that lay brings it back", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 40 * STUD]);
+  const laid = hintLine(editor);
+  runEditorAction(editor, camera, "select-tool", 0);
+  const letGo = { mode: editor.snapshot().mode, hint: hintLine(editor) };
+  runEditorAction(editor, camera, "undo", 0);
+  const undone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+  runEditorAction(editor, camera, "redo", 0);
+  const redone = {
+    crossings: laidRefs(editor).includes(NINE_VOLT_CROSSING),
+    hint: hintLine(editor),
+  };
+
+  expect(laid).toBe(`Laid · ${crossingInSixWide}`);
+  expect(letGo.mode).toBe("track");
+  expect(letGo.hint).not.toContain(crossingInSixWide);
+  expect(undone.crossings).toBe(false);
+  expect(undone.hint).not.toContain(crossingInSixWide);
+  expect(redone).toEqual({ crossings: true, hint: `Laid · ${crossingInSixWide}` });
+}, 240_000);
+
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);

@@ -265,7 +265,8 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
-  finishLay(lay: TrackLayRequest): void;
+  finishLay(lay: TrackLayRequest, laid: TrackChange): void;
+  edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
@@ -487,6 +488,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
   private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
+  private readonly layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -649,12 +651,14 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
     this.lastBlock = null;
+    this.lastMismatched = NO_MISMATCHES;
     return true;
   }
 
   drop(): void {
     const track = this.trackWorld.drawing();
     this.held = null;
+    this.lastMismatched = NO_MISMATCHES;
     track?.cancelDrag();
     track?.extension.drop();
     this.showGhost(null);
@@ -928,7 +932,13 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   dropExtension(): boolean {
+    this.lastMismatched = NO_MISMATCHES;
     return this.trackWorld.drawing()?.extension.drop() ?? false;
+  }
+
+  edited(redone: TrackChange | null): void {
+    this.lastMismatched =
+      redone === null ? NO_MISMATCHES : (this.layMismatches.get(redone) ?? NO_MISMATCHES);
   }
 
   scanLoops(deadlineMs: number): TrackEditView | null {
@@ -1090,11 +1100,12 @@ export class TrackEditSession implements ITrackEditSession {
     return layer?.locked ? layer.name : null;
   }
 
-  finishLay(lay: TrackLayRequest): void {
+  finishLay(lay: TrackLayRequest, laid: TrackChange): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
     this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
+    if (this.lastMismatched.length > 0) this.layMismatches.set(laid, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
     switch (origin.kind) {
