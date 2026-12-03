@@ -110,6 +110,14 @@ const copyAgain = [{ code: CORE_REMEDY.copyAgain, subjects: [] }];
 it.each<[Reason, string]>([
   [reason(CORE_REASON.emptyFile), "the file is empty"],
   [reason(CORE_REASON.notLdraw), "it isn't an LDraw file: none of its lines are LDraw"],
+  [
+    reason(CORE_REASON.damagedLines, [], { count: 1 }),
+    "one of its part lines is damaged, so it draws nothing",
+  ],
+  [
+    reason(CORE_REASON.damagedLines, [], { count: 2 }),
+    "2 of its part lines are damaged, so it draws nothing",
+  ],
   [reason(CORE_REASON.noParts), "it has only comments, no parts"],
   [
     reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]),

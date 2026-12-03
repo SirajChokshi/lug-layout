@@ -19,6 +19,7 @@ const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 pub const EMPTY_FILE: Code = Code::new(CORE, "empty-file");
 pub const NOT_LDRAW: Code = Code::new(CORE, "not-ldraw");
+pub const DAMAGED_LINES: Code = Code::new(CORE, "damaged-lines");
 pub const NO_PARTS: Code = Code::new(CORE, "no-parts");
 pub const SUBMODEL_LOOP: Code = Code::new(CORE, "submodel-loop");
 pub const SUBMODEL_TOO_DEEP: Code = Code::new(CORE, "submodel-too-deep");
@@ -198,6 +199,7 @@ pub struct InlinePart {
 pub enum ModelError {
     Empty,
     NotLdraw,
+    DamagedLines { count: usize },
     NoParts,
     SubmodelCycle { names: Vec<String> },
     SubmodelTooDeep { name: String },
@@ -208,6 +210,9 @@ impl ModelError {
         match self {
             ModelError::Empty => Reason::new(EMPTY_FILE),
             ModelError::NotLdraw => Reason::new(NOT_LDRAW),
+            ModelError::DamagedLines { count } => {
+                Reason::new(DAMAGED_LINES).counted(u32::try_from(*count).unwrap_or(u32::MAX))
+            }
             ModelError::NoParts => Reason::new(NO_PARTS),
             ModelError::SubmodelCycle { names } => sections_reason(SUBMODEL_LOOP, names),
             ModelError::SubmodelTooDeep { name } => {
@@ -251,6 +256,9 @@ impl std::fmt::Display for ModelError {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
             ModelError::NotLdraw => write!(f, "no line of the file is LDraw"),
+            ModelError::DamagedLines { count } => {
+                write!(f, "{count} part or geometry lines are damaged LDraw lines")
+            }
             ModelError::NoParts => write!(f, "the file has no part or geometry lines"),
             ModelError::SubmodelCycle { names } => {
                 write!(f, "submodels include each other: {}", names.join(" > "))
@@ -268,6 +276,8 @@ struct Section {
     header: Header,
     lines: Vec<Line>,
     foreign: usize,
+    damaged: usize,
+    ldraw_lines: usize,
     source_lines: Vec<usize>,
     first_line: usize,
 }
@@ -396,7 +406,9 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 name: name.clone(),
                 header: file.header,
                 lines: file.lines,
-                foreign: file.foreign + file.unparsed,
+                foreign: file.foreign,
+                damaged: file.unparsed,
+                ldraw_lines: file.ldraw_lines,
                 source_lines: file.source_lines,
                 first_line,
             }
@@ -423,7 +435,11 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         return Err(ModelError::Empty);
     }
     let draws_nothing = |sections: &[Section]| {
-        if sections.iter().any(|section| section.foreign > 0) {
+        let damaged: usize = sections.iter().map(|section| section.damaged).sum();
+        let no_ldraw = sections.iter().all(|section| section.ldraw_lines == 0);
+        if damaged > 0 {
+            ModelError::DamagedLines { count: damaged }
+        } else if no_ldraw && sections.iter().any(|section| section.foreign > 0) {
             ModelError::NotLdraw
         } else if source.trim().is_empty() {
             ModelError::Empty
@@ -1031,6 +1047,29 @@ mod tests {
                 "core:no-parts",
             ]
             .map(|code| Some(code.to_string()))
+        );
+    }
+
+    #[test]
+    fn damaged_part_and_geometry_lines_are_refused_as_damaged_ldraw_lines_not_as_a_file_that_is_not_ldraw(
+    ) {
+        let refused = [
+            "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
+            "3 16 0 0 0 1 0 0 0 1\n",
+            "0 my part\nshopping list\n2 24 0 0 0 1 1\n4 16 0 0 0\n",
+        ]
+        .map(|source| {
+            bake_model(source)
+                .err()
+                .map(|error| (error.reason().code().to_string(), error.reason().count()))
+        });
+        assert_eq!(
+            refused,
+            [
+                Some(("core:damaged-lines".to_string(), Some(1))),
+                Some(("core:damaged-lines".to_string(), Some(1))),
+                Some(("core:damaged-lines".to_string(), Some(2))),
+            ]
         );
     }
 
