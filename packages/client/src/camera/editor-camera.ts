@@ -3,7 +3,7 @@ import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } 
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { placementsBox } from "../plan/placements-box.ts";
+import { placementBoxes, placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { ViewCamera, type GroundDirection, type ViewMode } from "./view-camera.ts";
 
@@ -31,6 +31,7 @@ export interface WheelInput {
 
 export interface IEditorCamera {
   subscribe(listener: () => void): () => void;
+  subscribeFraming(listener: () => void): () => void;
   snapshot(): CameraSnapshot;
   resize(widthPx: number, heightPx: number): void;
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
@@ -122,6 +123,7 @@ function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
 @injectable()
 export class EditorCamera implements IEditorCamera {
   private readonly listeners = new Set<() => void>();
+  private readonly framingListeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "zoom", scrollDetected: false };
@@ -134,6 +136,15 @@ export class EditorCamera implements IEditorCamera {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  subscribeFraming(listener: () => void): () => void {
+    this.framingListeners.add(listener);
+    return () => this.framingListeners.delete(listener);
+  }
+
+  private framed(): void {
+    for (const listener of this.framingListeners) listener();
   }
 
   snapshot(): CameraSnapshot {
@@ -230,10 +241,14 @@ export class EditorCamera implements IEditorCamera {
 
   focus(box: WorldBox): void {
     this.view.frame(box);
+    this.framed();
   }
 
   fitAll(): void {
-    this.view.frame(fitAllBox(this.plans));
+    const boxes = placementBoxes(this.plans.placements());
+    if (boxes.length > 0) this.view.frameBoxes(boxes);
+    else this.view.frame(fitAllBox(this.plans));
+    this.framed();
   }
 
   lookAt(x: number, z: number, animate: boolean): void {

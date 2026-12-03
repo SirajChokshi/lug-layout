@@ -1,6 +1,8 @@
 import {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
+  followTrain,
+  followUntilFramed,
   startPlay,
   type IEditor,
   type IEditorCamera,
@@ -13,10 +15,6 @@ import { shortcutText } from "./keys.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
-
-function followWith(camera: IEditorCamera, play: ITrainPlay, on: boolean): void {
-  play.follow(on ? (x, z) => camera.lookAt(x, z, false) : null);
-}
 
 function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
@@ -56,10 +54,7 @@ export function PlayPanel({
 }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
   const { trains, notRunning } = useEditorSnapshot(editor);
-  useEffect(() => {
-    followWith(camera, play, true);
-    return () => play.follow(null);
-  }, [camera, play]);
+  useEffect(() => followUntilFramed(camera, play), [camera, play]);
   const running = snapshot.status === "running";
   const onRails = trains.filter((train) => train.onRails).length;
   const refusal = running ? null : play.refusal();
@@ -200,7 +195,7 @@ export function PlayPanel({
             <input
               type="checkbox"
               checked={snapshot.following}
-              onChange={(event) => followWith(camera, play, event.target.checked)}
+              onChange={(event) => followTrain(camera, play, event.target.checked)}
             />
             Follow
           </label>
