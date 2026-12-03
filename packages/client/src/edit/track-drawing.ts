@@ -2587,6 +2587,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     return this.pieceSet.label(this.placeablePiece(piece.id).catalogIndex);
   }
 
+  branchEnd(end: number): boolean {
+    const owner = this.endOwners[end];
+    if (owner === undefined) return false;
+    return (this.pieces[this.combined.piece(owner)]?.connectors.length ?? 0) > ENDS_PER_RUN;
+  }
+
   private openEndJoining(end: Pose16, plates: number): number | null {
     const joined = this.ends.findIndex(
       (open, index) => this.endPlates[index] === plates && posesJoin16(end, open),
