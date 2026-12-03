@@ -62,6 +62,10 @@ function itemKind(item: CatalogItemView | undefined): ItemKind {
   }
 }
 
+function hasArea(map: MapTransform): boolean {
+  return map.widthPx > 0 && map.heightPx > 0;
+}
+
 function fitTransform(
   out: MapTransform,
   bounds: LduRect | null,
@@ -269,17 +273,26 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       originX: Number.NaN,
       originZ: Number.NaN,
     };
+    let layerStale = true;
+    const layOut = (): boolean =>
+      fitTransform(
+        map,
+        overview.bounds,
+        footprint[FOOTPRINT_FLOATS - 2] ?? 0,
+        footprint[FOOTPRINT_FLOATS - 1] ?? 0,
+      );
     const fitCanvas = (): void => {
       const pixelRatio = window.devicePixelRatio;
       map.widthPx = canvas.clientWidth;
       map.heightPx = canvas.clientHeight;
-      map.scale = Number.NaN;
       canvas.width = Math.round(map.widthPx * pixelRatio);
       canvas.height = Math.round(map.heightPx * pixelRatio);
       layer.width = canvas.width;
       layer.height = canvas.height;
       layerContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      layerStale = true;
+      if (hasArea(map)) layOut();
     };
     const resizes = new ResizeObserver(fitCanvas);
     resizes.observe(canvas);
@@ -287,22 +300,21 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     let frame = 0;
     const draw = (): void => {
       frame = requestAnimationFrame(draw);
-      if (map.widthPx === 0 || map.heightPx === 0) return;
+      if (!hasArea(map)) return;
       const moved = camera.viewFootprint(footprint);
-      const relayout = fitTransform(
-        map,
-        overview.bounds,
-        footprint[FOOTPRINT_FLOATS - 2] ?? 0,
-        footprint[FOOTPRINT_FLOATS - 1] ?? 0,
-      );
+      const relayout = layOut() || layerStale;
       if (!relayout && !moved) return;
-      if (relayout) drawContent(layerContext, map, overview, plans.placements(), routes, catalog);
+      if (relayout) {
+        drawContent(layerContext, map, overview, plans.placements(), routes, catalog);
+        layerStale = false;
+      }
       context.clearRect(0, 0, map.widthPx, map.heightPx);
       context.drawImage(layer, 0, 0, map.widthPx, map.heightPx);
       drawView(context, map, footprint);
     };
     draw();
-    const toWorld = (event: PointerEvent): readonly [number, number] => {
+    const toWorld = (event: PointerEvent): readonly [number, number] | null => {
+      if (!hasArea(map)) return null;
       const rect = canvas.getBoundingClientRect();
       return [
         map.originX + (event.clientX - rect.left) / map.scale,
@@ -313,15 +325,17 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     let gestureLastScale = 1;
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
+      const target = toWorld(event);
+      if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      const [x, z] = toWorld(event);
-      camera.lookAt(x, z, true);
+      camera.lookAt(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
-      const [x, z] = toWorld(event);
-      camera.lookAt(x, z, false);
+      const target = toWorld(event);
+      if (!target) return;
+      camera.lookAt(target[0], target[1], false);
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
