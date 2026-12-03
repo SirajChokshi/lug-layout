@@ -12219,8 +12219,59 @@ describe.each([
     });
     expect(turned).toMatchObject({ pose: { x: 2 * STUD, z: STUD }, joints: 0 });
   }, 120_000);
+
+  it("constructs no typed array once warm while that file hovers along the run it joins", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    await chosen(editor, file);
+    let joined = 0;
+    const sweep = async () => {
+      for (let step = 0; step <= HOVER_SWEEP_STEPS; step++) {
+        backend.aim((step % 5) * STUD, (step % 3) * STUD - STUD);
+        editor.pointerMove(0, 0);
+        joined += (await settledHover(editor, frame))?.placement?.joints ?? 0;
+      }
+    };
+    await sweep();
+    joined = 0;
+    const constructed = await typedArraysConstructedDuring(sweep);
+
+    expect({ constructed, joinedSomewhere: joined > 0 }).toEqual({
+      constructed: 0,
+      joinedSomewhere: true,
+    });
+  }, 240_000);
 });
 
+const HOVER_SWEEP_STEPS = 24;
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
