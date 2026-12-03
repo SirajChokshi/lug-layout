@@ -1,0 +1,4185 @@
+[
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 2,
+   "curves": 0,
+   "missStuds": 64,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "4:64,0,0,0,-16,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "4:64,0,0,0,-48,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     0,
+     "4:64,0,0,0,-32,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 8
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 0,
+   "curves": 2,
+   "missStuds": 63.17487586347509,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "2:80,0,0,0,-40,0,40,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "11:80,0,0,0,-40,0,0,40",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "10:80,0,0,0,-40,0,40,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 8
+ },
+ {
+  "view": {
+   "pieces": 5,
+   "straights": 1,
+   "curves": 4,
+   "missStuds": 8,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": true
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    0,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "12:184,0,0,0,-40,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "0:128,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "7:144,0,0,40,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "6:144,0,40,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "5:144,40,0,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "4:184,0,0,0,-40,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 12
+ },
+ {
+  "view": {
+   "pieces": 14,
+   "straights": 2,
+   "curves": 12,
+   "missStuds": 53.92336013492561,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": true
+  },
+  "ghost": {
+   "count": 15,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    0,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "4:88,0,0,0,-40,16,16,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "7:128,0,0,40,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "6:128,0,40,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "5:128,40,0,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "4:168,0,0,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "3:128,0,0,0,-40,0,0,-40",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "2:128,0,0,0,-40,0,-40,0",
+     0,
+     0
+    ],
+    [
+     14,
+     1,
+     "1:128,0,0,0,-40,-40,0,0",
+     0,
+     0
+    ],
+    [
+     15,
+     1,
+     "0:128,0,0,0,-80,0,0,0",
+     0,
+     0
+    ],
+    [
+     16,
+     1,
+     "15:128,0,0,-40,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "14:128,0,-40,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "6:128,0,-40,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "13:128,-40,0,0,-40,0,16,0",
+     0,
+     0
+    ],
+    [
+     20,
+     0,
+     "5:128,-40,0,0,-40,0,16,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "12:88,0,0,0,-40,16,16,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 21
+ },
+ {
+  "view": {
+   "pieces": 5,
+   "straights": 5,
+   "curves": 0,
+   "missStuds": 0,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "0:40,0,0,0,8,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "0:-40,0,0,0,8,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     0,
+     "0:-24,0,0,0,8,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     "0:-8,0,0,0,8,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     0,
+     "0:8,0,0,0,8,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     0,
+     "0:24,0,0,0,8,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 11
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 2,
+   "curves": 0,
+   "missStuds": 80,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "4:56,0,0,0,-8,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "4:56,0,0,0,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     "4:56,0,0,0,-24,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 15
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 0,
+   "curves": 2,
+   "missStuds": 105.54994443573048,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "2:64,0,0,0,-40,0,40,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "11:64,0,0,0,-40,0,0,40",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "10:64,0,0,0,-40,0,40,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 15
+ },
+ {
+  "view": {
+   "pieces": 23,
+   "straights": 7,
+   "curves": 16,
+   "missStuds": 0,
+   "closure": "exact",
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": true
+  },
+  "ghost": {
+   "count": 23,
+   "parts": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": "0:128,0,0,0,32,0,0,0",
+   "end": "8:128,0,0,0,32,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "0:128,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     "0:144,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "0:160,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     19,
+     0,
+     "0:176,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     20,
+     0,
+     "0:192,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "0:208,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     22,
+     1,
+     "1:208,0,0,0,40,-40,0,0",
+     0,
+     0
+    ],
+    [
+     23,
+     1,
+     "2:208,0,0,0,40,0,-40,0",
+     0,
+     0
+    ],
+    [
+     24,
+     1,
+     "3:208,0,0,0,40,0,0,-40",
+     0,
+     0
+    ],
+    [
+     25,
+     0,
+     "4:248,0,0,0,40,0,0,0",
+     0,
+     0
+    ],
+    [
+     26,
+     0,
+     "4:248,0,0,0,56,0,0,0",
+     0,
+     0
+    ],
+    [
+     27,
+     1,
+     "4:248,0,0,0,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     28,
+     1,
+     "5:208,40,0,0,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     29,
+     1,
+     "6:208,0,40,0,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     30,
+     1,
+     "7:208,0,0,40,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     31,
+     1,
+     "8:208,0,0,0,112,0,0,0",
+     0,
+     0
+    ],
+    [
+     32,
+     1,
+     "9:208,0,0,0,72,40,0,0",
+     0,
+     0
+    ],
+    [
+     33,
+     1,
+     "10:208,0,0,0,72,0,40,0",
+     0,
+     0
+    ],
+    [
+     34,
+     1,
+     "11:208,0,0,0,72,0,0,40",
+     0,
+     0
+    ],
+    [
+     35,
+     1,
+     "3:128,0,0,0,72,0,0,-40",
+     0,
+     0
+    ],
+    [
+     36,
+     1,
+     "2:128,0,0,0,72,0,-40,0",
+     0,
+     0
+    ],
+    [
+     37,
+     1,
+     "1:128,0,0,0,72,-40,0,0",
+     0,
+     0
+    ],
+    [
+     38,
+     1,
+     "0:128,0,0,0,32,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 38
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 200,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    0
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 3,
+   "curves": 0,
+   "missStuds": 152,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "4:32,0,0,0,-12,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     0,
+     "4:32,0,0,0,-60,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     0,
+     "4:32,0,0,0,-44,0,0,0",
+     0,
+     0
+    ],
+    [
+     26,
+     0,
+     "4:32,0,0,0,-28,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 26
+ },
+ {
+  "view": {
+   "pieces": 6,
+   "straights": 1,
+   "curves": 5,
+   "missStuds": 5.358690989204828,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 6,
+   "parts": [
+    1,
+    0,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "1:20,16,0,0,225,-200,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "0:20,0,0,0,25,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     0,
+     "1:20,0,0,0,65,-40,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "8:20,16,0,0,105,-80,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "0:20,16,0,0,105,-80,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "8:20,16,0,0,185,-160,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "0:20,16,0,0,185,-160,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 12
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 75.58940068782623,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "9:113,0,0,0,4,40,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "8:113,0,0,0,44,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 1,
+   "curves": 1,
+   "missStuds": 133.10999065338274,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    0,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "5:-20,40,0,0,-36,16,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "4:20,0,0,0,-36,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     0,
+     "5:-20,40,0,0,-36,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 25
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 2,
+   "curves": 0,
+   "missStuds": 2.6925824035672523,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "12:-5,0,0,0,-32,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "12:-5,0,0,0,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     0,
+     "12:-5,0,0,0,-16,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 8
+ },
+ {
+  "view": {
+   "pieces": 5,
+   "straights": 1,
+   "curves": 4,
+   "missStuds": 2.229163109933715,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    1,
+    1,
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "10:-18,0,-16,0,84,0,-120,80",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "3:-18,0,0,0,84,0,0,-40",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "2:-18,0,0,0,84,0,-40,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "10:-18,0,0,0,84,0,-40,0",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "10:-18,0,-16,0,84,0,-40,0",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "2:-18,0,-16,0,84,0,-120,80",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 18
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 1,
+   "curves": 2,
+   "missStuds": 123.00017894737363,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "12:40,0,0,0,91,0,0,-80",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "3:80,0,0,0,107,0,0,-40",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "11:80,0,0,0,107,0,0,-40",
+     0,
+     0
+    ],
+    [
+     26,
+     0,
+     "12:40,0,0,0,107,0,0,-80",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 26
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 0,
+   "curves": 3,
+   "missStuds": 3.4412002103695083,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "5:62,-40,80,0,56,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "4:102,0,0,0,56,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "5:62,40,0,0,56,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "13:62,-40,80,0,56,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 9
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 112.6044946647858,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "3:79,0,0,0,-24,0,0,40",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "11:79,0,0,0,-24,0,0,40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 118.74447355561436,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 8,
+   "straights": 1,
+   "curves": 7,
+   "missStuds": 1.9160395928906062,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 8,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "1:33,0,0,80,72,-40,0,-16",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "11:33,0,0,0,72,0,0,40",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "10:33,0,0,0,72,0,40,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "9:33,0,0,0,72,40,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "8:33,0,0,0,112,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "7:33,0,0,40,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     0,
+     "15:33,0,0,40,72,0,0,0",
+     0,
+     0
+    ],
+    [
+     14,
+     1,
+     "15:33,0,0,40,72,0,0,-16",
+     0,
+     0
+    ],
+    [
+     15,
+     1,
+     "0:33,0,0,80,32,0,0,-16",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 59.103326491590806,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "3:90,0,0,0,-34,0,0,40",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "11:90,0,0,0,-34,0,0,40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 134.1118935814419,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 17,
+   "straights": 0,
+   "curves": 17,
+   "missStuds": 10.177628791113266,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 17,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "7:7,0,-80,40,218,-240,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "0:7,0,0,0,18,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "8:7,0,0,0,98,-80,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "0:7,0,0,0,98,-80,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "8:7,0,0,0,178,-160,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "0:7,0,0,0,178,-160,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "8:7,0,0,0,258,-240,0,0",
+     0,
+     0
+    ],
+    [
+     14,
+     1,
+     "7:7,0,0,40,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     15,
+     1,
+     "6:7,0,40,0,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     16,
+     1,
+     "5:7,40,0,0,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "4:47,0,0,0,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     1,
+     "3:7,0,0,0,218,-240,0,-40",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "2:7,0,0,0,218,-240,-40,0",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "1:7,0,0,0,218,-280,0,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "0:7,0,0,0,178,-240,0,0",
+     0,
+     0
+    ],
+    [
+     22,
+     1,
+     "15:7,0,0,-40,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     23,
+     1,
+     "14:7,0,-40,0,218,-240,0,0",
+     0,
+     0
+    ],
+    [
+     24,
+     1,
+     "6:7,0,-40,0,218,-240,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 23
+ },
+ {
+  "view": {
+   "pieces": 4,
+   "straights": 4,
+   "curves": 0,
+   "missStuds": 7.566372975210777,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "4:-7,0,0,0,72,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "4:-7,0,0,0,8,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     "4:-7,0,0,0,24,0,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "4:-7,0,0,0,40,0,0,0",
+     0,
+     0
+    ],
+    [
+     19,
+     0,
+     "4:-7,0,0,0,56,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 17
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 60.29204116219178,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "1:-17,0,0,0,103,-40,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "0:-17,0,0,0,63,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 7,
+   "straights": 2,
+   "curves": 5,
+   "missStuds": 2.1504451407404046,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 7,
+   "parts": [
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "7:74,0,0,-40,-133,160,0,16",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "8:90,0,0,0,-13,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "0:90,0,0,0,-93,80,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     "8:90,0,0,0,-93,80,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "8:74,0,0,0,-93,80,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "0:74,0,0,0,-173,160,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "15:74,0,0,-40,-133,160,0,0",
+     0,
+     0
+    ],
+    [
+     14,
+     0,
+     "7:74,0,0,-40,-133,160,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 13
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 1,
+   "curves": 0,
+   "missStuds": 77.02110100485451,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    0,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "4:68,0,0,0,-5,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "4:68,0,0,0,-21,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 37.23237838226293,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 4,
+   "straights": 1,
+   "curves": 3,
+   "missStuds": 3.161847738473577,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "7:31,0,-80,40,120,0,0,16",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "15:31,0,0,-40,120,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "14:31,0,-40,0,120,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "6:31,0,-40,0,120,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     0,
+     "7:31,0,-80,40,120,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 10
+ },
+ {
+  "view": {
+   "pieces": 6,
+   "straights": 3,
+   "curves": 3,
+   "missStuds": 110.53559109398175,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 7,
+   "parts": [
+    1,
+    1,
+    0,
+    0,
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "11:29,0,-48,0,119,0,-80,40",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "3:29,0,0,0,119,0,0,-40",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "2:29,0,0,0,119,0,-40,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "10:29,0,0,0,119,0,-40,0",
+     0,
+     0
+    ],
+    [
+     19,
+     0,
+     "10:29,0,-16,0,119,0,-40,0",
+     0,
+     0
+    ],
+    [
+     20,
+     0,
+     "10:29,0,-32,0,119,0,-40,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "10:29,0,-48,0,119,0,-40,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 19
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 1,
+   "curves": 2,
+   "missStuds": 109.52287354440217,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "14:-26,0,40,0,-8,0,-16,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "7:-26,0,0,40,-8,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "6:-26,0,40,0,-8,0,0,0",
+     0,
+     0
+    ],
+    [
+     26,
+     0,
+     "14:-26,0,40,0,-8,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 26
+ },
+ {
+  "view": {
+   "pieces": 6,
+   "straights": 0,
+   "curves": 6,
+   "missStuds": 5.630894524280725,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 6,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "2:43,0,0,0,60,80,-40,-80",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "0:43,0,0,0,20,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "1:43,0,0,0,60,-40,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "2:43,0,0,0,60,0,-40,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "10:43,0,0,0,60,0,40,-80",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "9:43,0,0,0,60,40,0,-80",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "1:43,0,0,0,60,40,0,-80",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 12
+ },
+ {
+  "view": {
+   "pieces": 5,
+   "straights": 3,
+   "curves": 2,
+   "missStuds": 35.82537918660757,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    0,
+    0,
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "10:-45,0,0,0,-2,0,-40,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "12:-5,0,0,0,46,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     0,
+     "12:-5,0,0,0,30,0,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     "12:-5,0,0,0,14,0,0,0",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "3:-45,0,0,0,-2,0,0,-40",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "2:-45,0,0,0,-2,0,-40,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 18
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 0,
+   "curves": 2,
+   "missStuds": 97.51694454700164,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "14:-30,0,40,0,63,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "7:-30,0,0,40,63,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "6:-30,0,40,0,63,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 25
+ },
+ {
+  "view": {
+   "pieces": 6,
+   "straights": 0,
+   "curves": 6,
+   "missStuds": 67.81598583585085,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 6,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "10:-40,0,0,0,15,0,40,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "4:0,0,0,0,15,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "5:-40,40,0,0,15,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "6:-40,0,40,0,15,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "7:-40,0,0,40,15,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "8:-40,0,0,0,55,0,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "9:-40,0,0,0,15,40,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 12
+ },
+ {
+  "view": {
+   "pieces": 4,
+   "straights": 0,
+   "curves": 4,
+   "missStuds": 55.997668956115845,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "10:113,0,0,0,42,0,-40,80",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "8:113,0,0,0,82,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "9:113,0,0,0,42,40,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     1,
+     "10:113,0,0,0,42,0,40,0",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "2:113,0,0,0,42,0,-40,80",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 17
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 0,
+   "curves": 3,
+   "missStuds": 136.9843262815887,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "15:38,0,0,120,-62,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "7:38,0,0,40,18,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "15:38,0,0,40,18,0,0,0",
+     0,
+     0
+    ],
+    [
+     26,
+     1,
+     "7:38,0,0,120,-62,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 26
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 117.21439195538046,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "3:40,0,0,0,-25,0,0,40",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "11:40,0,0,0,-25,0,0,40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 7
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 0,
+   "curves": 2,
+   "missStuds": 92.94383791019803,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "14:-22,0,40,0,17,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "7:-22,0,0,40,17,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "6:-22,0,40,0,17,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 15
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 1,
+   "curves": 0,
+   "missStuds": 73.22055722268168,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "12:36,0,0,0,95,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     0,
+     "12:36,0,0,0,111,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 90.97415796032898,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "5:53,40,0,0,-30,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "4:93,0,0,0,-30,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 7
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 1,
+   "curves": 1,
+   "missStuds": 52.20996253298445,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "13:70,-40,0,0,61,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     0,
+     "12:30,0,0,0,77,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "12:30,0,0,0,61,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 15
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 147.6905548774193,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 4,
+   "straights": 2,
+   "curves": 2,
+   "missStuds": 1.7582026972520863,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 4,
+   "parts": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "2:93,0,32,0,25,0,40,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "11:93,0,0,0,25,0,0,40",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "10:93,0,0,0,25,0,40,0",
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     "2:93,0,0,0,25,0,40,0",
+     0,
+     0
+    ],
+    [
+     11,
+     0,
+     "2:93,0,16,0,25,0,40,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 10
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 64.32728814430156,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    0
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 4,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 28.85307609250702,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 74.60263203126797,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "11:63,0,0,0,34,0,0,-40",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "3:63,0,0,0,34,0,0,-40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 7
+ },
+ {
+  "view": {
+   "pieces": 16,
+   "straights": 2,
+   "curves": 14,
+   "missStuds": 60.63732620751501,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 16,
+   "parts": [
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "0:89,-32,0,0,-61,-80,160,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "8:89,0,0,0,99,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "9:89,0,0,0,59,40,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     1,
+     "1:89,0,0,0,59,-40,80,0",
+     0,
+     0
+    ],
+    [
+     19,
+     0,
+     "9:89,0,0,0,59,-40,80,0",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "9:89,-16,0,0,59,-40,80,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "1:89,-16,0,0,59,-120,160,0",
+     0,
+     0
+    ],
+    [
+     22,
+     0,
+     "9:89,-16,0,0,59,-120,160,0",
+     0,
+     0
+    ],
+    [
+     23,
+     1,
+     "0:89,-32,0,0,19,-80,160,0",
+     0,
+     0
+    ],
+    [
+     24,
+     1,
+     "8:89,-32,0,0,19,-80,160,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "9:89,-32,0,0,-21,-40,160,0",
+     0,
+     0
+    ],
+    [
+     26,
+     1,
+     "10:89,-32,0,0,-21,-80,200,0",
+     0,
+     0
+    ],
+    [
+     27,
+     1,
+     "11:89,-32,0,0,-21,-80,160,40",
+     0,
+     0
+    ],
+    [
+     28,
+     1,
+     "12:49,-32,0,0,-21,-80,160,0",
+     0,
+     0
+    ],
+    [
+     29,
+     1,
+     "13:89,-72,0,0,-21,-80,160,0",
+     0,
+     0
+    ],
+    [
+     30,
+     1,
+     "14:89,-32,-40,0,-21,-80,160,0",
+     0,
+     0
+    ],
+    [
+     31,
+     1,
+     "15:89,-32,0,-40,-21,-80,160,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 29
+ },
+ {
+  "view": {
+   "pieces": 11,
+   "straights": 1,
+   "curves": 10,
+   "missStuds": 67.19661553211056,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 11,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "4:41,0,80,0,30,-80,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "7:-15,0,0,40,-50,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "6:-15,0,40,0,-50,0,0,0",
+     0,
+     0
+    ],
+    [
+     26,
+     1,
+     "14:-15,0,40,0,-50,0,0,0",
+     0,
+     0
+    ],
+    [
+     27,
+     1,
+     "15:-15,0,80,-40,-50,0,0,0",
+     0,
+     0
+    ],
+    [
+     28,
+     0,
+     "0:-15,0,80,0,-90,0,0,0",
+     0,
+     0
+    ],
+    [
+     29,
+     1,
+     "0:1,0,80,0,-90,0,0,0",
+     0,
+     0
+    ],
+    [
+     30,
+     1,
+     "8:1,0,80,0,-10,-80,0,0",
+     0,
+     0
+    ],
+    [
+     31,
+     1,
+     "0:1,0,80,0,-10,-80,0,0",
+     0,
+     0
+    ],
+    [
+     32,
+     1,
+     "1:1,0,80,0,30,-120,0,0",
+     0,
+     0
+    ],
+    [
+     33,
+     1,
+     "2:1,0,80,0,30,-80,-40,0",
+     0,
+     0
+    ],
+    [
+     34,
+     1,
+     "3:1,0,80,0,30,-80,0,-40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 34
+ },
+ {
+  "view": {
+   "pieces": 19,
+   "straights": 3,
+   "curves": 16,
+   "missStuds": 160.74720666499098,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 19,
+   "parts": [
+    0,
+    1,
+    1,
+    0,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "12:1,0,0,160,-40,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "0:-7,0,0,0,80,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "7:9,0,0,40,40,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     1,
+     "15:9,0,0,40,40,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     0,
+     "0:9,0,0,80,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     12,
+     1,
+     "7:25,0,0,120,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     13,
+     1,
+     "15:25,0,0,120,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     14,
+     0,
+     "0:25,0,0,160,-80,0,0,0",
+     0,
+     0
+    ],
+    [
+     15,
+     1,
+     "0:41,0,0,160,-80,0,0,0",
+     0,
+     0
+    ],
+    [
+     16,
+     1,
+     "1:41,0,0,160,-40,-40,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "2:41,0,0,160,-40,0,-40,0",
+     0,
+     0
+    ],
+    [
+     18,
+     1,
+     "3:41,0,0,160,-40,0,0,-40",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "4:81,0,0,160,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "5:41,40,0,160,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "6:41,0,40,160,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     22,
+     1,
+     "7:41,0,0,200,-40,0,0,0",
+     0,
+     0
+    ],
+    [
+     23,
+     1,
+     "8:41,0,0,160,0,0,0,0",
+     0,
+     0
+    ],
+    [
+     24,
+     1,
+     "9:41,0,0,160,-40,40,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     1,
+     "10:41,0,0,160,-40,0,40,0",
+     0,
+     0
+    ],
+    [
+     26,
+     1,
+     "11:41,0,0,160,-40,0,0,40",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 25
+ },
+ {
+  "view": {
+   "pieces": 8,
+   "straights": 0,
+   "curves": 8,
+   "missStuds": 86.53900854527974,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 8,
+   "parts": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "0:10,0,0,0,-26,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "8:10,0,0,0,54,0,0,0",
+     0,
+     0
+    ],
+    [
+     17,
+     1,
+     "9:10,0,0,0,14,40,0,0",
+     0,
+     0
+    ],
+    [
+     18,
+     1,
+     "10:10,0,0,0,14,0,40,0",
+     0,
+     0
+    ],
+    [
+     19,
+     1,
+     "11:10,0,0,0,14,0,0,40",
+     0,
+     0
+    ],
+    [
+     20,
+     1,
+     "12:-30,0,0,0,14,0,0,0",
+     0,
+     0
+    ],
+    [
+     21,
+     1,
+     "13:10,-40,0,0,14,0,0,0",
+     0,
+     0
+    ],
+    [
+     22,
+     1,
+     "14:10,0,-40,0,14,0,0,0",
+     0,
+     0
+    ],
+    [
+     23,
+     1,
+     "15:10,0,0,-40,14,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 21
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 35.51408171415952,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ },
+ {
+  "view": {
+   "pieces": 3,
+   "straights": 3,
+   "curves": 0,
+   "missStuds": 1.8027756377319948,
+   "closure": null,
+   "blocked": null,
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    0,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    0
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": null,
+   "withheld": null,
+   "goal": null,
+   "end": "12:40,0,0,0,20,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     0,
+     "12:40,0,0,0,68,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     0,
+     "12:40,0,0,0,52,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     "12:40,0,0,0,36,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 9
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 34.35476677260377,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    0
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 4,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 2,
+   "straights": 1,
+   "curves": 1,
+   "missStuds": 115.21498826164738,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 3,
+   "parts": [
+    1,
+    0,
+    0
+   ],
+   "colors": [
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "5:-14,40,0,0,-36,16,0,0",
+   "lift": [],
+   "lay": [
+    [
+     24,
+     1,
+     "4:26,0,0,0,-36,0,0,0",
+     0,
+     0
+    ],
+    [
+     25,
+     0,
+     "5:-14,40,0,0,-36,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 2,
+  "joins": 25
+ },
+ {
+  "view": {
+   "pieces": 4,
+   "straights": 1,
+   "curves": 3,
+   "missStuds": 85.8817468157545,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 5,
+   "parts": [
+    1,
+    1,
+    0,
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    0,
+    0,
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "13:101,-120,0,0,59,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     8,
+     1,
+     "12:-19,0,0,0,75,0,0,0",
+     0,
+     0
+    ],
+    [
+     9,
+     1,
+     "4:61,-80,0,0,75,0,0,0",
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     "12:61,-80,0,0,75,0,0,0",
+     0,
+     0
+    ],
+    [
+     11,
+     1,
+     "12:61,-80,0,0,59,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 4,
+  "joins": 10
+ },
+ {
+  "view": {
+   "pieces": 1,
+   "straights": 0,
+   "curves": 1,
+   "missStuds": 131.65941490018824,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 2,
+   "parts": [
+    1,
+    1
+   ],
+   "colors": [
+    0,
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": "5:8,40,0,0,-30,0,0,0",
+   "lift": [],
+   "lay": [
+    [
+     16,
+     1,
+     "4:48,0,0,0,-30,0,0,0",
+     0,
+     0
+    ]
+   ]
+  },
+  "openEnds": 6,
+  "joins": 14
+ },
+ {
+  "view": {
+   "pieces": 0,
+   "straights": 0,
+   "curves": 0,
+   "missStuds": 33.380383460949034,
+   "closure": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "fromOpenEnd": false
+  },
+  "ghost": {
+   "count": 1,
+   "parts": [
+    1
+   ],
+   "colors": [
+    1
+   ],
+   "overhangs": 0
+  },
+  "outcome": {
+   "refusal": null,
+   "blocked": {
+    "kind": "track"
+   },
+   "withheld": null,
+   "goal": null,
+   "end": null,
+   "lift": [],
+   "lay": []
+  },
+  "openEnds": 0,
+  "joins": 24
+ }
+]
