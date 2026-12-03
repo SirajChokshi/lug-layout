@@ -1,9 +1,11 @@
+import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
 import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
 import { workerHitsFor } from "../catalog/palette-results.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
+import type { PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
 
 export interface PaletteCommandSpec extends CommandSpec {
@@ -22,7 +24,14 @@ export interface ItemResult {
   readonly recent: boolean;
 }
 
-export type PaletteResult = CommandResult | ItemResult;
+export interface PlacedResult {
+  readonly kind: "placed";
+  readonly item: CatalogItemView;
+  readonly key: PlacementKey;
+  readonly label: string;
+}
+
+export type PaletteResult = CommandResult | ItemResult | PlacedResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -30,6 +39,7 @@ export interface PaletteSources {
   readonly recent: ReadonlyArray<string>;
   readonly remote: CatalogSearchView;
   readonly enabled: (id: CommandId) => boolean;
+  readonly placed: (items: ReadonlySet<string>) => ReadonlyArray<PlacedCopy>;
 }
 
 const TITLE_START_SCORE = 110;
@@ -108,6 +118,15 @@ function itemsInHitOrder(
   return preferred ? [preferred, ...items.filter((item) => item !== preferred)] : items;
 }
 
+function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
+  return {
+    kind: "placed",
+    item,
+    key: copy.key,
+    label: placementLabel(LABEL_AT, item.label, copy.x, copy.z),
+  };
+}
+
 function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   const recent = sources.recent.flatMap((id): ItemResult[] => {
     const item = catalogView(sources.catalog, id);
@@ -163,16 +182,33 @@ export function searchPalette(
     });
   }
   const parsed = LibraryQuery.parse(query);
+  const matched = new Map<string, { readonly item: CatalogItemView; readonly score: number }>();
   for (const hit of sources.index.search(parsed, "all")) {
     const narrowed = hit.items.length < hit.entry.items.length;
     itemsInHitOrder(sources.index, hit.items, narrowed).forEach((item, variant) => {
       const recent = sources.recent.includes(catalogItemOf(item));
       const score = variant === 0 ? hit.score : hit.score - OTHER_COLOR_PENALTY;
+      matched.set(catalogItemOf(item), { item, score });
       scored.push({
         result: { kind: "item", item, recent },
         score: recent ? score + RECENT_BONUS : score,
         order: scored.length,
       });
+    });
+  }
+  const standingFor = new Map(
+    sources.catalog.flatMap((view) => {
+      const item = catalogItemOf(view);
+      return matched.has(item) ? [[view.id, item] as const] : [];
+    }),
+  );
+  for (const copy of sources.placed(new Set(standingFor.keys()))) {
+    const match = matched.get(standingFor.get(copy.item) ?? "");
+    if (!match) continue;
+    scored.push({
+      result: placedResult(match.item, copy),
+      score: match.score,
+      order: scored.length,
     });
   }
   const ranked = scored.toSorted(byScore).map((entry) => entry.result);
