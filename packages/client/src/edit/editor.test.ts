@@ -8911,7 +8911,7 @@ async function milsModuleWithATJunction(editor: IEditor): Promise<string> {
   return importUserFile(editor, MY_MILS_T_JUNCTION, new TextEncoder().encode(junction));
 }
 
-it("counts a held module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends, as placing it leaves 6 open", async () => {
+it("counts a held or selected module's own track ends as the track network does where three of them meet inside it: my own MILS straight with a third straight butting into the joint between its two reads 6 ends held and selected, as placing it leaves 6 open", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const junction = await milsModuleWithATJunction(editor);
   await chosen(editor, junction);
@@ -8920,9 +8920,12 @@ it("counts a held module's own track ends as the track network does where three 
   await settledHover(editor, frame);
   const held = toolHints(editor.snapshot()).detail;
   await placer(editor, backend)(junction, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const selected = selectedJoins(editor).filter((said) => said.startsWith("track joins"));
 
-  expect({ held, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
+  expect({ held, selected, openWhenPlaced: editor.dump().trackEnds.length }).toEqual({
     held: expect.stringMatching(/track joins at 0 of 6 ends$/u),
+    selected: ["track joins at 0 of 6 ends"],
     openWhenPlaced: 6,
   });
 }, 120_000);
