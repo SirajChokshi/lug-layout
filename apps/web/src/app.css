@@ -85,7 +85,6 @@ footer {
   --library-reach: var(--left-column);
   --centre-left: calc(var(--library-reach) + var(--panel-gap));
   --centre-right: calc(var(--side-column) + var(--panel-gap));
-  --side-reach: var(--side-column);
   --hud-dock-height: 66px;
   --hud-hint-row: 18px;
   --hud-hotbar-share: 50%;
@@ -98,10 +97,6 @@ footer {
 
 .editor:has(> .library:is([data-open="false"], [hidden])) {
   --library-reach: 0px;
-}
-
-.editor:has(> .side-panel:is([data-open="false"], [data-sections="folded"])) {
-  --side-reach: 0px;
 }
 
 .chrome,

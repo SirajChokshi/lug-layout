@@ -372,24 +372,26 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
-    test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, across the canvas column wherever the panels end, so Fit all's room for it holds", async ({
+    test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
       page,
     }) => {
       await openEditor(page);
       const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
         page.evaluate(() => {
+          const editor = document.querySelector(".editor");
           const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
           const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
-          const library = document.querySelector(".library");
-          const side = document.querySelector(".side-panel")?.getBoundingClientRect();
-          if (!hud || !footer || !side) return { box: "missing", spansColumn: false };
-          const libraryBox = library?.getBoundingClientRect();
-          const libraryDown = libraryBox && libraryBox.bottom >= footer.top - 1;
-          const left = libraryDown ? libraryBox.right : 0;
-          const right = side.bottom >= footer.top - 1 ? side.left : innerWidth;
+          if (!editor || !hud || !footer) return { box: "missing", spansColumn: false };
+          const library = document.querySelector(".library")?.getBoundingClientRect();
+          const libraryDown = library !== undefined && library.bottom >= footer.top - 1;
+          const left = libraryDown ? library.right : 0;
+          const sideColumn = Number.parseFloat(
+            getComputedStyle(editor).getPropertyValue("--side-column"),
+          );
           return {
             box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
-            spansColumn: Math.abs(hud.left - left) < 1 && Math.abs(hud.right - right) < 1,
+            spansColumn:
+              Math.abs(hud.left - left) < 1 && Math.abs(hud.right - (innerWidth - sideColumn)) < 1,
           };
         });
       const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];

@@ -222,7 +222,7 @@
 .tool-hud {
   --tone: var(--tool-idle);
   position: fixed;
-  right: var(--side-reach);
+  right: var(--side-column);
   bottom: var(--statusbar-height);
   left: var(--library-reach);
   z-index: var(--layer-hud);
