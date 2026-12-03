@@ -2338,9 +2338,10 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private fitOrthographic(): void {
     const camera = this.orthographic;
-    camera.top = this.orthoHalfHeight;
-    camera.bottom = -this.orthoHalfHeight;
-    camera.right = this.orthoHalfHeight * this.aspect;
+    const halfHeight = this.view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
+    camera.top = halfHeight;
+    camera.bottom = -halfHeight;
+    camera.right = halfHeight * this.aspect;
     camera.left = -camera.right;
     writeOrthographicProjection(camera, this.planProjection);
   }

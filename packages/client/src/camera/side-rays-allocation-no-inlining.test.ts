@@ -10,9 +10,15 @@ afterAll(() => {
   setFlagsFromString("--turbo-inlining");
 });
 
-it("casts rays through the sides of a 640 px canvas without allocating once warm even when V8 inlines nothing", () => {
+it("casts rays through the sides of a 640 px canvas, given as two numbers or as an NDC array, without allocating once warm even when V8 inlines nothing", () => {
   expect(sideRaysAllocation()).toEqual({
-    perspective: { bytesPerRay: 0, collections: 0 },
-    plan: { bytesPerRay: 0, collections: 0 },
+    perspective: {
+      numbers: { bytesPerRay: 0, collections: 0 },
+      ndcArray: { bytesPerRay: 0, collections: 0 },
+    },
+    plan: {
+      numbers: { bytesPerRay: 0, collections: 0 },
+      ndcArray: { bytesPerRay: 0, collections: 0 },
+    },
   });
 }, 60_000);
