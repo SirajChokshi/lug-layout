@@ -2822,6 +2822,109 @@ function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: numbe
   editor.click(0, 0, 0);
 }
 
+const MY_STATION_PLATFORM = "my-station-platform.mpd";
+
+function myStationPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_STATION_PLATFORM}`,
+      `0 ${MY_STATION_PLATFORM}, a user's own model`,
+      `0 Name: ${MY_STATION_PLATFORM}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 my platform.ldr",
+      "1 4 -30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 14 10 -24 -30 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "0 FILE my platform.ldr",
+      "0 My platform",
+      "0 Name: my platform.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "0 NOFILE",
+      "0 FILE my figure.ldr",
+      "0 My figure",
+      "0 Name: my figure.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+function selectedPiece(editor: IEditor) {
+  const primary = editor.snapshot().selection?.primary;
+  if (!primary) return null;
+  if (primary.kind === "child") {
+    return {
+      label: primary.label,
+      of: primary.of,
+      path: primary.assembly.path.map((s) => s.label),
+    };
+  }
+  return { label: primary.label, of: null, path: [] };
+}
+
+function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } {
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("nothing is selected");
+  return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
+}
+
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, and says a piece can't be deleted on its own", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const { placements } = editor.dump();
+  const at = { x: placements.x[0] ?? 0, z: placements.z[0] ?? 0 };
+  const click = (x: number, z: number) => {
+    clickGround(editor, backend, x, z);
+    return selectedPiece(editor);
+  };
+
+  const platform = click(at.x, at.z);
+  const whole = click(at.x, at.z);
+  const model = editor.snapshot().selection?.primary;
+  const pieces =
+    model?.kind === "model"
+      ? (model.assembly?.children.map((child) => [child.label, child.parts]) ?? [])
+      : [];
+  const secondFigure = model?.kind === "model" ? model.assembly?.children[2]?.node : undefined;
+  editor.selectInAssembly(secondFigure ?? -1);
+  const figure = boxCentre(editor);
+  click(at.x + 4000, at.z);
+  const clickedFigure = click(figure.x, figure.z);
+  editor.deleteSelection(0);
+  const refusal = editor.snapshot().selectionRefusal;
+  const kept = editor.snapshot().placements;
+  const wholeAgain = click(figure.x, figure.z);
+
+  expect({ platform, whole, pieces, clickedFigure, refusal, kept, wholeAgain }).toEqual({
+    platform: {
+      label: "My platform",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My platform"],
+    },
+    whole: { label: MY_STATION_PLATFORM, of: null, path: [] },
+    pieces: [
+      ["My platform", 1],
+      ["My figure (1)", 2],
+      ["My figure (2)", 2],
+      ["Loose parts", 1],
+    ],
+    clickedFigure: {
+      label: "My figure (2)",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure (2)"],
+    },
+    refusal: `My figure (2) is part of ${MY_STATION_PLATFORM}. Select all of ${MY_STATION_PLATFORM} to delete it.`,
+    kept: 1,
+    wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  });
+}, 240_000);
+
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
     const factory = new IDBFactory();
@@ -6112,6 +6215,7 @@ function refusedBake(fileName: string): ImportResult {
       parent: new Int32Array(),
       matrices: new Float64Array(),
       ofPart: new Int32Array(),
+      names: [],
     },
     compiled: [],
     connectors: [],

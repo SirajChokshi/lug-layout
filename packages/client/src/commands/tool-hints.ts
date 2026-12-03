@@ -785,6 +785,18 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const { selection } = snapshot;
       if (snapshot.gesture) return gestureView(snapshot.gesture);
       const primary = selection?.primary;
+      if (primary?.kind === "child") {
+        return {
+          tone: snapshot.selectionRefusal === null ? "select" : "warn",
+          title: primary.label,
+          detail: snapshot.selectionRefusal ?? `in ${primary.of}`,
+          hints: [
+            gesture("Click it again", `select all of ${primary.of}`),
+            key("focus", "frame"),
+            key("select-tool", "deselect"),
+          ],
+        };
+      }
       if (primary?.kind === "train") {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",

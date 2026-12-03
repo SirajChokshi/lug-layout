@@ -111,6 +111,7 @@ pub enum Reply {
     #[serde(rename = "read")]
     ModelRead {
         sections: Vec<Section>,
+        submodel_names: Vec<String>,
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,

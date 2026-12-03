@@ -72,6 +72,8 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  ASSEMBLY_ROOT,
+  NO_NODE,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -239,6 +241,7 @@ import {
   posedBox,
   posedSeatsStudAt,
   writePosedPartBoxes,
+  NO_PART_HIT,
   type PlacedModel,
   type RebuildReport,
   type StudTotals,
@@ -299,10 +302,13 @@ import {
   type LatticePoint,
 } from "./group-transform.ts";
 import { groupGhost, type GhostMember } from "./group-ghost.ts";
+import { assemblyBox, assemblyLabel, assemblyView } from "./assembly-labels.ts";
 import {
   Selection,
   boxesOf,
   tallyOf,
+  type ChildSelectionView,
+  type ModelSelectionView,
   type SelectionMember,
   type SelectionTally,
   type SelectionView,
@@ -388,6 +394,10 @@ import {
 
 export type { TurnDirection } from "./turn.ts";
 export type {
+  AssemblyChildView,
+  AssemblyStepView,
+  AssemblyView,
+  ChildSelectionView,
   ModelSelectionView,
   SelectionItemView,
   SelectionTally,
@@ -738,6 +748,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  selectInAssembly(node: number): void;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1767,6 +1778,8 @@ export class Editor implements IEditor, IEditedWorld {
     track: () => this.trackWorld.drawing(),
   });
   private readonly views: SelectionViews = {
+    model: (model) => this.modelView(model),
+    child: (model, node) => this.childView(model, node),
     piece: (placement) => this.pieceView(placement),
     train: (train) => this.trainView(train),
     grouping: (members) => this.grouping.summary(members),
@@ -4536,7 +4549,77 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: refusal });
       return;
     }
-    this.select(picked ? [picked] : []);
+    this.select(picked ? [this.clickedInAssembly(picked)] : []);
+  }
+
+  private clickedInAssembly(picked: SelectionMember): SelectionMember {
+    if (picked.kind !== "model" || picked.model.handle.group !== null) return picked;
+    const { model } = picked;
+    const assembly = this.catalog.assembly(model.placeable);
+    const part = model.rayHitPart(this.ray);
+    if (part === NO_PART_HIT || assembly.children(ASSEMBLY_ROOT).length === 0) return picked;
+    const current = this.selection.child;
+    if (current?.model === model && assembly.holds(current.node, part)) {
+      const parent = assembly.parentOf(current.node);
+      return parent === ASSEMBLY_ROOT ? picked : { kind: "child", model, node: parent };
+    }
+    const within = current?.model === model ? assembly.parentOf(current.node) : ASSEMBLY_ROOT;
+    const node = assembly.childHolding(within, part);
+    if (node !== NO_NODE) return { kind: "child", model, node };
+    const top = assembly.childHolding(ASSEMBLY_ROOT, part);
+    return top === NO_NODE ? picked : { kind: "child", model, node: top };
+  }
+
+  selectInAssembly(node: number): void {
+    const [only, second] = this.selection.members;
+    if (second || (only?.kind !== "model" && only?.kind !== "child")) return;
+    const { model } = only;
+    const assembly = this.catalog.assembly(model.placeable);
+    if (!Number.isInteger(node) || node < 0 || node >= assembly.size) return;
+    this.select([
+      node === ASSEMBLY_ROOT ? { kind: "model", model } : { kind: "child", model, node },
+    ]);
+  }
+
+  private modelView(model: PlacedModel): ModelSelectionView {
+    const { handle, placeable } = model;
+    const assembly = this.catalog.assembly(placeable);
+    return {
+      kind: "model",
+      item: placeable.id,
+      label: placeable.label,
+      yPlates: handle.yPlates,
+      rot: handle.rot,
+      box: model.box,
+      assembly:
+        assembly.children(ASSEMBLY_ROOT).length === 0
+          ? null
+          : assemblyView(assembly, ASSEMBLY_ROOT, placeable.label),
+    };
+  }
+
+  private childView(model: PlacedModel, node: number): ChildSelectionView {
+    const { handle, placeable } = model;
+    const assembly = this.catalog.assembly(placeable);
+    return {
+      kind: "child",
+      item: placeable.id,
+      label: assemblyLabel(assembly, node, placeable.label),
+      of: placeable.label,
+      yPlates: handle.yPlates,
+      box: assemblyBox(assembly, node, model.worldPartBoxes()),
+      assembly: assemblyView(assembly, node, placeable.label),
+    };
+  }
+
+  private refusedForChild(verb: string): boolean {
+    const child = this.selection.child;
+    if (!child) return false;
+    const view = this.childView(child.model, child.node);
+    this.update({
+      selectionRefusal: `${view.label} is part of ${view.of}. Select all of ${view.of} to ${verb} it.`,
+    });
+    return true;
   }
 
   toggleSelected(ndcX: number, ndcY: number): void {
@@ -4871,6 +4954,7 @@ export class Editor implements IEditor, IEditedWorld {
   private selectable(member: SelectionMember): boolean {
     switch (member.kind) {
       case "model":
+      case "child":
         return this.selectableModel(member.model);
       case "track":
         return this.selectablePiece(member.placement);
@@ -4886,6 +4970,7 @@ export class Editor implements IEditor, IEditedWorld {
   private memberLayer(member: SelectionMember): number | null {
     switch (member.kind) {
       case "model":
+      case "child":
         return member.model.handle.layer;
       case "track":
         return this.trackWorld.drawing()?.pieceLayer(member.placement) ?? null;
@@ -6026,6 +6111,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.turnHeld(gesture, direction);
       return;
     }
+    if (!this.state.readOnly && this.refusedForChild("turn")) return;
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly) return;
     this.turnSelection(pivot, direction, eventTimeMs);
@@ -6089,6 +6175,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.readOnly || this.gesture) return;
+    if (this.refusedForChild("delete")) return;
     const [train] = this.selection.trains;
     const trainRef = train ? this.consistRefs.get(train) : undefined;
     if (trainRef) {
@@ -6111,6 +6198,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
+    if (!this.state.readOnly && !this.gesture && this.refusedForChild("move")) return;
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot || this.state.readOnly || this.gesture) return;
     const edit = this.groupEdit(this.selection.members, "move");
@@ -6139,6 +6227,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   copySelection(): void {
+    if (this.refusedForChild("copy")) return;
     if (!this.selection.movable) return;
     this.copied = {
       models: this.modelMembers(this.selection.models).map((member) => ({
@@ -6197,6 +6286,7 @@ export class Editor implements IEditor, IEditedWorld {
   private regroupSelection(action: GroupingAction, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
     if (this.selection.members.length === 0 || this.selection.trains.length > 0) return;
+    if (this.refusedForChild(action)) return;
     const members = this.grouping.tagged(this.grouping.withGroups(this.selection.members));
     const change =
       action === "group"

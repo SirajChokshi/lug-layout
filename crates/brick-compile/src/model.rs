@@ -160,6 +160,7 @@ pub struct ModelInstance {
 pub struct SubmodelInstance {
     pub parent: Option<usize>,
     pub matrix: Affine,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +207,10 @@ impl BakedModel {
 
     pub fn submodel_matrices(&self) -> Vec<f64> {
         self.submodels.iter().flat_map(|s| s.matrix.m).collect()
+    }
+
+    pub fn submodel_names(&self) -> Vec<String> {
+        self.submodels.iter().map(|s| s.name.clone()).collect()
     }
 }
 
@@ -520,6 +525,7 @@ fn walk(
                 out.submodels.push(SubmodelInstance {
                     parent: holder,
                     matrix: child_matrix,
+                    name: model.names[child].clone(),
                 });
                 let instance = Some(out.submodels.len() - 1);
                 walk(
@@ -740,6 +746,19 @@ mod tests {
         let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
         assert_eq!(baked.instances[0].matrix.m[3], 10.02);
         assert!(baked.authored_identification.is_none());
+    }
+
+    #[test]
+    fn each_submodel_instance_names_the_file_it_places_under_its_holder() {
+        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Station.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE Station.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 0 0 20 1 0 0 0 1 0 0 0 1 3003.dat\n0 FILE figure.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(
+            baked.submodel_names(),
+            vec!["station.ldr", "figure.ldr", "figure.ldr"]
+        );
+        assert_eq!(baked.submodel_parents(), vec![MODEL_ROOT, 0, MODEL_ROOT]);
+        let holders: Vec<Option<usize>> = baked.instances.iter().map(|i| i.submodel).collect();
+        assert_eq!(holders, vec![Some(1), Some(0), Some(2), None]);
     }
 
     #[test]

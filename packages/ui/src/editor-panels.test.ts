@@ -26,6 +26,7 @@ const SELECTED: ModelSelectionView = {
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+  assembly: null,
 };
 
 function services(): { readonly editor: IEditor; readonly play: PlaySnapshot } {
