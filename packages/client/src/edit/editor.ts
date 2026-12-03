@@ -77,6 +77,7 @@ import {
   GENDER_MALE,
   NO_SHAPE,
   type ModelConnectors,
+  type TrackEnd,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -191,6 +192,7 @@ import {
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
 import {
+  heldOpenEnds,
   heldPieces,
   heldRuns,
   latticeFrame,
@@ -1155,6 +1157,12 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_HELD_TRACK: ReadonlyArray<FramedTrackPiece> = [];
+const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
+const NO_END_TARGETS: ReadonlyArray<number> = [];
+
+function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 interface SolidProbe {
   placeable: Placeable | null;
@@ -2057,6 +2065,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
+  private searchedLaidEnds: ReadonlyArray<TrackEnd> | null = null;
+  private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -3569,6 +3579,7 @@ export class Editor implements IEditor, IEditedWorld {
     check.trackBlock = null;
     if (check.aim && check.aim.kind !== "off") return check;
     const connected = this.connectedOf(placeable);
+    this.searchLaidTrack();
     const pose = this.tilePose;
     pose.x = x;
     pose.z = z;
@@ -3591,6 +3602,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       this.assist.cancel();
+      this.releaseHeldJoins();
       this.railRefusal = null;
       this.railWaiting = null;
       this.showFrameRefusal(null);
@@ -3599,11 +3611,13 @@ export class Editor implements IEditor, IEditedWorld {
     const startedMs = performance.now();
     this.betweenFrames.cancel();
     if (this.placeOnRails(placeable)) {
+      this.releaseHeldJoins();
       this.showFrameRefusal(null);
       return;
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
+    this.searchLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = mode === "assist" && this.catalog.baked(placeable)?.lattice?.framed === true;
     const refusal = framed ? this.followFrame(placeable, connected.model) : null;
@@ -3737,9 +3751,33 @@ export class Editor implements IEditor, IEditedWorld {
         cells: cellsWithin(this.assistLdu),
         plates: platesWithin(this.assistLdu),
       }),
-      showGhost: (pose) =>
-        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot),
+      showGhost: (pose) => {
+        this.backend.placeGhost(pose.x, pose.yPlates * PLATE_LDU, pose.z, pose.rot);
+        this.targetHeldJoins(pose);
+      },
     };
+  }
+
+  private targetHeldJoins(pose: LatticePose): void {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.active && drawing ? this.trackWorld.modelTrack(this.active) : null;
+    const frame = carried?.openEnds.length ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+    const targets =
+      drawing && carried && frame
+        ? drawing.openEndsJoining(heldOpenEnds(carried, frame, pose.yPlates))
+        : NO_END_TARGETS;
+    if (targets.length === 0) {
+      this.releaseHeldJoins();
+      return;
+    }
+    if (!sameNumbers(targets, this.heldJoinTargets)) this.heldJoinTargets = targets;
+    this.tracks.targetEnds(this.heldJoinTargets);
+  }
+
+  private releaseHeldJoins(): void {
+    if (this.heldJoinTargets === NO_END_TARGETS) return;
+    this.heldJoinTargets = NO_END_TARGETS;
+    this.tracks.clearEnds();
   }
 
   private heldPoseRefusal(
@@ -4638,6 +4676,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
     this.assist.leave();
+    this.releaseHeldJoins();
     this.update({ hover: null });
     if (this.state.mode === "table" && this.tables?.unhover()) this.showGuides();
   }
@@ -7044,6 +7083,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
+    this.searchLaidTrack();
     return this.search.withdrawn(
       this.searchIdsOf(edit.exempt),
       () =>
@@ -7788,6 +7828,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchModels.set(id, model);
   }
 
+  private searchLaidTrack(): void {
+    const ends = this.trackWorld.drawing()?.laidEnds() ?? NO_LAID_ENDS;
+    if (ends === this.searchedLaidEnds) return;
+    this.searchedLaidEnds = ends;
+    this.search.setLaidTrack(ends);
+  }
+
   private unsearchable(model: PlacedModel): void {
     const id = this.searchIds.get(model.id);
     if (id === undefined) return;
@@ -8036,6 +8083,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.adoptRestored();
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
     this.search.clear();
+    this.searchedLaidEnds = null;
     this.searchIds.clear();
     this.searchModels.clear();
     this.tracks.clearEnds();
