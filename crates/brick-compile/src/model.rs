@@ -198,7 +198,7 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
-    NotLdraw,
+    NotLdraw { count: usize },
     DamagedLines { count: usize },
     NoParts,
     SubmodelCycle { names: Vec<String> },
@@ -209,9 +209,9 @@ impl ModelError {
     pub fn reason(&self) -> Reason {
         match self {
             ModelError::Empty => Reason::new(EMPTY_FILE),
-            ModelError::NotLdraw => Reason::new(NOT_LDRAW),
+            ModelError::NotLdraw { count } => Reason::new(NOT_LDRAW).counted(line_count(*count)),
             ModelError::DamagedLines { count } => {
-                Reason::new(DAMAGED_LINES).counted(u32::try_from(*count).unwrap_or(u32::MAX))
+                Reason::new(DAMAGED_LINES).counted(line_count(*count))
             }
             ModelError::NoParts => Reason::new(NO_PARTS),
             ModelError::SubmodelCycle { names } => sections_reason(SUBMODEL_LOOP, names),
@@ -221,6 +221,10 @@ impl ModelError {
             }
         }
     }
+}
+
+fn line_count(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 fn sections_reason(code: Code, names: &[String]) -> Reason {
@@ -255,7 +259,7 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
-            ModelError::NotLdraw => write!(f, "no line of the file is LDraw"),
+            ModelError::NotLdraw { count } => write!(f, "{count} lines of the file aren't LDraw"),
             ModelError::DamagedLines { count } => {
                 write!(f, "{count} part or geometry lines are damaged LDraw lines")
             }
@@ -277,7 +281,6 @@ struct Section {
     lines: Vec<Line>,
     foreign: usize,
     damaged: usize,
-    ldraw_lines: usize,
     source_lines: Vec<usize>,
     first_line: usize,
 }
@@ -408,7 +411,6 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 lines: file.lines,
                 foreign: file.foreign,
                 damaged: file.unparsed,
-                ldraw_lines: file.ldraw_lines,
                 source_lines: file.source_lines,
                 first_line,
             }
@@ -436,11 +438,11 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
     }
     let draws_nothing = |sections: &[Section]| {
         let damaged: usize = sections.iter().map(|section| section.damaged).sum();
-        let no_ldraw = sections.iter().all(|section| section.ldraw_lines == 0);
+        let foreign: usize = sections.iter().map(|section| section.foreign).sum();
         if damaged > 0 {
             ModelError::DamagedLines { count: damaged }
-        } else if no_ldraw && sections.iter().any(|section| section.foreign > 0) {
-            ModelError::NotLdraw
+        } else if foreign > 0 {
+            ModelError::NotLdraw { count: foreign }
         } else if source.trim().is_empty() {
             ModelError::Empty
         } else {
@@ -1051,12 +1053,15 @@ mod tests {
     }
 
     #[test]
-    fn damaged_part_and_geometry_lines_are_refused_as_damaged_ldraw_lines_not_as_a_file_that_is_not_ldraw(
+    fn a_file_that_draws_nothing_is_refused_for_damaged_lines_first_then_for_lines_that_are_not_ldraw_then_as_comments_only(
     ) {
         let refused = [
             "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
             "3 16 0 0 0 1 0 0 0 1\n",
             "0 my part\nshopping list\n2 24 0 0 0 1 1\n4 16 0 0 0\n",
+            "0 Shopping\nMilk 2L\nEggs\n",
+            "Milk 2L\nEggs\n",
+            "0 a model of nothing\n0 Author: me\n",
         ]
         .map(|source| {
             bake_model(source)
@@ -1069,6 +1074,9 @@ mod tests {
                 Some(("core:damaged-lines".to_string(), Some(1))),
                 Some(("core:damaged-lines".to_string(), Some(1))),
                 Some(("core:damaged-lines".to_string(), Some(2))),
+                Some(("core:not-ldraw".to_string(), Some(2))),
+                Some(("core:not-ldraw".to_string(), Some(2))),
+                Some(("core:no-parts".to_string(), None)),
             ]
         );
     }

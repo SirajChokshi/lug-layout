@@ -89,7 +89,6 @@ pub struct LdrawFile {
     pub exact: Vec<ExactNumbers>,
     pub unparsed: usize,
     pub foreign: usize,
-    pub ldraw_lines: usize,
 }
 
 pub fn normalize_reference(reference: &str) -> String {
@@ -226,16 +225,12 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut exact = Vec::new();
     let mut unparsed = 0;
     let mut foreign = 0;
-    let mut ldraw_lines = 0;
     let mut first = true;
     for (index, raw) in source.lines().enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let Some((kind, rest)) = tokens.split_first() else {
             continue;
         };
-        if LINE_KINDS.contains(kind) {
-            ldraw_lines += 1;
-        }
         if first && *kind == "0" {
             header.title = rest.join(" ");
             first = false;
@@ -282,7 +277,6 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         exact,
         unparsed,
         foreign,
-        ldraw_lines,
     }
 }
 

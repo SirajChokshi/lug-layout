@@ -516,13 +516,15 @@ it("a model the compiler can't read throws its reason, naming the submodels of a
   expect([
     refusal(""),
     refusal("Milk 2L\nEggs\n"),
+    refusal("0 Shopping\nMilk 2L\nEggs\n"),
     refusal("0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n"),
     refusal("3 16 0 0 0 1 0 0 0 1\n"),
     refusal("0 a shopping list\n0 // nothing else\n"),
     refusal(looped),
   ]).toEqual([
     { code: "core:empty-file", subjects: [] },
-    { code: "core:not-ldraw", subjects: [] },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
     { code: "core:damaged-lines", subjects: [], count: 1 },
     { code: "core:damaged-lines", subjects: [], count: 1 },
     { code: "core:no-parts", subjects: [] },

@@ -239,11 +239,7 @@ const BROKEN_FILES: ReadonlyArray<readonly [string, string | Uint8Array, string]
     ].join("\n"),
     "Import loop.mpd: its submodels a.ldr and b.ldr include each other",
   ],
-  [
-    "shopping.ldr",
-    "Milk 2L\nEggs\n",
-    "Import shopping.ldr: it isn't an LDraw file: none of its lines are LDraw",
-  ],
+  ["shopping.ldr", "Milk 2L\nEggs\n", "Import shopping.ldr: 2 of its lines aren't LDraw"],
   [
     "notes.ldr",
     "0 A model I haven't built yet\n0 Author: me\n",
