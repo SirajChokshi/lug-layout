@@ -201,6 +201,27 @@ interface Placed extends PlacedParts {
   readonly verticalZ0: number;
   readonly verticalX1: number;
   readonly verticalZ1: number;
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly cellX1: number;
+  readonly cellZ1: number;
+}
+
+function footprintsMeet(a: Placed, b: Placed): boolean {
+  return (
+    a.cellX0 <= b.cellX1 && b.cellX0 <= a.cellX1 && a.cellZ0 <= b.cellZ1 && b.cellZ0 <= a.cellZ1
+  );
+}
+
+function meetsAnyFootprint(
+  placed: Placed,
+  removed: ReadonlyArray<readonly [number, Placed]>,
+): boolean {
+  for (let r = 0; r < removed.length; r++) {
+    const other = removed[r];
+    if (other && footprintsMeet(placed, other[1])) return true;
+  }
+  return false;
 }
 
 function verticalBoxesMeet(a: Placed, b: Placed): boolean {
@@ -610,6 +631,10 @@ export class PlacementSearch implements IPlacementSearch {
       verticalZ0: vertical.z0,
       verticalX1: vertical.x1,
       verticalZ1: vertical.z1,
+      cellX0: bounds.cellX0,
+      cellZ0: bounds.cellZ0,
+      cellX1: bounds.cellX0 + bounds.width - 1,
+      cellZ1: bounds.cellZ0 + bounds.depth - 1,
     };
     this.placed.set(placement, placed);
     while (this.records.length < placement) this.records.push(undefined);
@@ -1290,7 +1315,13 @@ export class PlacementSearch implements IPlacementSearch {
     let candidates = 0;
     for (const [other, placed] of this.placed) {
       if (placements.has(other)) continue;
-      if (!partners.has(other) && !meetsAnyVerticalBox(placed, removed)) continue;
+      if (
+        !partners.has(other) &&
+        !meetsAnyVerticalBox(placed, removed) &&
+        !this.restsOnAny(other, placed, removed, placements)
+      ) {
+        continue;
+      }
       this.solver.evaluate(placed.model, placed.pose, this.report);
       if (this.report.count === 0 && !this.restsLoose(other, placed)) continue;
       if (candidates === this.strandCandidates.length) {
@@ -1322,6 +1353,18 @@ export class PlacementSearch implements IPlacementSearch {
       this.rests.insert(placed.volumes, placed.pose, placement);
     }
     return stranded === null ? NOT_STRANDED : { kind: "stranded", placement: stranded };
+  }
+
+  private restsOnAny(
+    placement: number,
+    placed: Placed,
+    removed: ReadonlyArray<readonly [number, Placed]>,
+    placements: ReadonlySet<number>,
+  ): boolean {
+    if (!meetsAnyFootprint(placed, removed)) return false;
+    this.rests.rests(placed.volumes, placed.pose, placement, this.rest);
+    for (const owner of this.rest.owners) if (placements.has(owner)) return true;
+    return false;
   }
 
   private restsLoose(placement: number, placed: Placed): boolean {

@@ -17116,4 +17116,73 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     editor.deleteSelection(0);
     expect(refusalShown(editor)?.reason).toContain("my-minifig.ldr rests on it");
   }, 180_000);
+
+  it("won't delete a user's own tiled platform from under a user's own liftarm standing on its edge on it, though the liftarm has no vertical connector to meet it", async () => {
+    const { editor, backend } = await restFacesEditor();
+    await layoutSettled(editor);
+    const platform = await importUserFile(
+      editor,
+      "my-tiled-platform.ldr",
+      userRoadFile("my-tiled-platform.ldr", TILED_PLATFORM),
+    );
+    const liftarm = await importUserFile(
+      editor,
+      "my-liftarm-on-edge.ldr",
+      userRoadFile("my-liftarm-on-edge.ldr", LIFTARM_ON_ITS_EDGE),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(platform, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect((await place(liftarm, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect(posesOf(editor)).toContain(
+      `${liftarm} ${PLATFORM_X},${PLATFORM_Z} y${PLATFORM_TOP_PLATES}`,
+    );
+
+    selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.deleteSelection(0);
+
+    expect(refusalShown(editor)?.reason ?? "deleted without a refusal").toContain(
+      "my-liftarm-on-edge.ldr rests on it",
+    );
+    expect(posesOf(editor)).toContain(`${platform} ${PLATFORM_X},${PLATFORM_Z} y0`);
+  }, 180_000);
+
+  it("deletes one of two user's own platforms a user's own liftarm stands on, when its weight stays over the other", async () => {
+    const { editor, backend, frame } = await restFacesEditor();
+    await layoutSettled(editor);
+    const platform = await importUserFile(
+      editor,
+      "my-tiled-platform.ldr",
+      userRoadFile("my-tiled-platform.ldr", TILED_PLATFORM),
+    );
+    const liftarm = await importUserFile(
+      editor,
+      "my-liftarm-on-edge.ldr",
+      userRoadFile("my-liftarm-on-edge.ldr", LIFTARM_ON_ITS_EDGE),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(platform, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect((await place(platform, PLATFORM_X, SECOND_PLATFORM_Z)).reason).toBeNull();
+    await chosen(editor, liftarm);
+    backend.aim(PLATFORM_X, SECOND_PLATFORM_Z);
+    editor.pointerMove(0, 0);
+    const onBoth = await settledHover(editor, frame);
+    expect({
+      accepted: onBoth?.placement?.accepted,
+      restsOn: onBoth?.placement?.restsOn.map((model) => model.label),
+    }).toEqual({ accepted: true, restsOn: ["my-tiled-platform.ldr", "my-tiled-platform.ldr"] });
+    expect((await place(liftarm, PLATFORM_X, SECOND_PLATFORM_Z)).reason).toBeNull();
+    const standing = `${liftarm} ${PLATFORM_X},${SECOND_PLATFORM_Z} y${PLATFORM_TOP_PLATES}`;
+    expect(posesOf(editor)).toContain(standing);
+
+    selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.deleteSelection(0);
+
+    expect(refusalShown(editor)).toBeNull();
+    expect(posesOf(editor)).toEqual(
+      [`${platform} ${PLATFORM_X},${SECOND_PLATFORM_Z} y0`, standing].toSorted(),
+    );
+  }, 180_000);
 });
+
+const LIFTARM_ON_ITS_EDGE = ["1 0 0 -9 0 0 -1 0 1 0 0 0 0 1 32449.dat"];
+const SECOND_PLATFORM_Z = PLATFORM_Z + 2 * STUD;
