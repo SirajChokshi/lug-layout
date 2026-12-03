@@ -60,11 +60,14 @@ export function brickLinkWantedListXml(
   ].join("\n");
 }
 
+export type UncountedWhy = "drawnInFile" | "looseGeometry" | "partNotFound" | "unknownColour";
+
 export interface UncountedItem {
   readonly source: string;
   readonly item: string;
   readonly ldrawColor: number | null;
   readonly quantity: number | null;
+  readonly why: UncountedWhy;
   readonly reason: string;
 }
 

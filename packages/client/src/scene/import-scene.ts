@@ -11,7 +11,13 @@ import type { ImportResult } from "@brr/import";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { sceneRegion, type BomInput, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import {
+  NO_PART_NAMES,
+  sceneRegion,
+  type BomInput,
+  type BomScope,
+  type IBomSource,
+} from "../bom/bom-service.ts";
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
@@ -131,6 +137,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
             item: part.reference,
             ldrawColor: null,
             quantity: part.instances * placements,
+            why: "partNotFound",
             reason: `import ${part.kind}`,
           },
         ],
@@ -140,6 +147,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
     item: geometry.section,
     ldrawColor: null,
     quantity: null,
+    why: "looseGeometry",
     reason: `loose geometry outside any part (${geometry.triangles} triangles, ${geometry.quads} quads)`,
   }));
   const colors = result.report.unknownColors.map((issue): UncountedItem => ({
@@ -147,6 +155,7 @@ function importUncounted(result: ImportResult, placements: number): UncountedIte
     item: "instances in an unknown colour",
     ldrawColor: issue.code,
     quantity: issue.instances * placements,
+    why: "unknownColour",
     reason: "colour not in LDConfig; the importer does not draw these instances",
   }));
   return [...parts, ...loose, ...colors];
@@ -272,6 +281,7 @@ export class ImportScene implements IImportScene {
       uncounted,
       shopping: null,
       tables: null,
+      names: NO_PART_NAMES,
     };
   }
 

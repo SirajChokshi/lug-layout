@@ -5,6 +5,7 @@ import { BomCounter } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { chunkKey } from "@brr/math";
 import {
+  NO_PART_NAMES,
   notDrawnItems,
   sceneRegion,
   type BomInput,
@@ -170,6 +171,7 @@ export class ModelScene implements IModelScene {
       uncounted: notDrawnItems(this.modelName, loaded.notDrawn, placements),
       shopping: null,
       tables: null,
+      names: NO_PART_NAMES,
     };
   }
 

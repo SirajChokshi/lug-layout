@@ -529,7 +529,9 @@ export type {
   IBomService,
   IBomSource,
   OwnVsBuyReport,
+  PartNames,
 } from "./bom/bom-service.ts";
+export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type {
   ShoppingGroup,
@@ -542,6 +544,7 @@ export type {
   CatalogBom,
   CatalogLine,
   OwnedParts,
+  OwnBuyLine,
   PlacementRegion,
   UnknownOwnedPart,
   UnmappedLine,

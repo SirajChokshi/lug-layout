@@ -374,6 +374,8 @@ export function EditorApp({
             readOnly={snapshot.readOnly}
             armedType={snapshot.armedTable?.typeId ?? null}
           />
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
           {snapshot.status === "ready" && (
             <BomPanel
               service={bomService}
@@ -382,6 +384,7 @@ export function EditorApp({
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}
+              defaultOpen={mode === "plan"}
             />
           )}
         </ShellSection>
