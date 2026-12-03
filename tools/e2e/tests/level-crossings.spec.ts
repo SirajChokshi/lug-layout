@@ -147,7 +147,7 @@ test("a run stops short at a raised road plate, and the plate can't be dropped o
   expect(await editor.poses()).toEqual([]);
 });
 
-test("a run stops short at a user's building or at track it doesn't join, and a held piece or the building dropped onto track is refused, naming what it hits", async ({
+test("a run stops short at a user's building, or with Smart track off at track it doesn't join, and a held piece or the building dropped onto track is refused, naming what it hits", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -161,6 +161,7 @@ test("a run stops short at a user's building or at track it doesn't join, and a 
 
   const beside = await editor.dragTrack({ x: -480, z: 400 }, { x: 480, z: 400 });
   expect(beside.lastCommit).toBe("laid");
+  await editor.press("s");
   const acrossTrack = await editor.dragTrack({ x: 440, z: -240 }, { x: 440, z: 720 });
   expect(acrossTrack.pieces).toBe(beside.pieces + 1);
   expect(await editor.toolHint()).toMatch(/crosses the Train Track 9V \w+ laid there/u);
