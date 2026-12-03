@@ -42,6 +42,11 @@ function refusedCustomReason(part: RefusedCustomPart): string {
   return `${difference}${refusalText(part)}`;
 }
 
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 function refusalText(part: RefusedCustomPart): string {
   const origin = `Custom part, ${CUSTOM_ORIGIN_TEXT[part.origin]}`;
   switch (part.gate) {
@@ -54,7 +59,7 @@ function refusalText(part: RefusedCustomPart): string {
     case "unresolved":
     case "tooDeep":
     case "noStudRing":
-      return `${origin}: it does not compile. ${part.message}`;
+      return `${origin}: it does not compile: ${sentence(part.message)}`;
     default: {
       const unhandled: never = part.gate;
       throw new Error(`unhandled custom part gate ${String(unhandled)}`);
@@ -122,6 +127,14 @@ function studioPartFor(official: string, studio: StudioReport): StudioPart | und
   );
 }
 
+const LISTED_LINES = 8;
+
+function unconvertedText(lines: ReadonlyArray<number>): string {
+  const listed = lines.slice(0, LISTED_LINES).join(", ");
+  const more = lines.length > LISTED_LINES ? ` and ${lines.length - LISTED_LINES} more` : "";
+  return `${lines.length === 1 ? "Line" : "Lines"} ${listed}${more}`;
+}
+
 function StudioSummary({ studio }: { readonly studio: StudioReport }) {
   const sum = (kind: StudioPart["outcome"]["kind"]): number =>
     studio.parts
@@ -142,6 +155,15 @@ function StudioSummary({ studio }: { readonly studio: StudioReport }) {
           {integer.format(studio.convertedLines)} Studio part lines read as LDraw
         </dd>
       </div>
+      {studio.unconvertedLines.length > 0 && (
+        <div data-kind="unconvertedLines">
+          <dt>Part lines not read</dt>
+          <dd>
+            {unconvertedText(studio.unconvertedLines)}: Studio part lines that don&apos;t have the
+            fields a part line needs, so those parts aren&apos;t in the model
+          </dd>
+        </div>
+      )}
       <div>
         <dt>Mapped to LDraw</dt>
         <dd className="studio-mapping">
@@ -355,7 +377,8 @@ export function ImportReportDetails({
   const notDrawn = report.parts.flatMap((part) => {
     const reason = notDrawnReason(part, report);
     if (reason === null) return [];
-    const studioPart = studio && studioPartFor(part.official, studio);
+    const studioPart =
+      part.kind !== "customRefused" && studio && studioPartFor(part.official, studio);
     return [{ part, reason: studioPart ? `${reason} ${studioReason(studioPart)}` : reason }];
   });
   const notDrawnInstances = notDrawn.reduce((sum, { part }) => sum + part.instances, 0);
