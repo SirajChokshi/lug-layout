@@ -6,7 +6,7 @@ import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS, type AisleSide, type ObstacleKind } from "@brr/schema/world";
 import { cmText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
-import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, textStyle } from "./sheet-paints.ts";
+import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, PAPER, textStyle } from "./sheet-paints.ts";
 import type { TableHeights } from "./table-heights.ts";
 
 export type LegendExtra = "issue" | "tile" | "registration" | "seam";
@@ -17,6 +17,22 @@ const SWATCH_DIGIT_DROP = 0.225;
 
 function swatchRect(paint: Paint, role = "swatch"): (box: Box) => DrawItem[] {
   return (box) => [{ kind: "rect", role, paint, box }];
+}
+
+function numberMark(center: Point, radius: number, paint: Paint, flagged: boolean): DrawItem[] {
+  const size = 2 * radius;
+  const numeral = textStyle(size * SWATCH_DIGIT, { anchor: "middle", bold: true });
+  return [
+    { kind: "circle", role: "swatch", paint, center, radius },
+    {
+      kind: "text",
+      role: "swatch",
+      style: flagged ? { ...numeral, color: PAPER } : numeral,
+      at: [center[0], center[1] + size * SWATCH_DIGIT_DROP],
+      text: "1",
+      turn: "none",
+    },
+  ];
 }
 
 function middleLine(box: Box, paint: Paint): DrawItem {
@@ -145,25 +161,29 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
   },
   numbers: {
     label: "Placement number (see key)",
-    swatch: (box) => {
-      const center: Point = [box.x + box.height / 2, box.y + box.height / 2];
-      return [
-        { kind: "circle", role: "swatch", paint: PAINTS.number, center, radius: box.height / 2 },
-        {
-          kind: "text",
-          role: "swatch",
-          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
-          text: "1",
-          turn: "none",
-        },
-      ];
-    },
+    swatch: (box) =>
+      numberMark(
+        [box.x + box.height / 2, box.y + box.height / 2],
+        box.height / 2,
+        PAINTS.number,
+        false,
+      ),
   },
 };
 
 const EXTRA_ENTRIES: Readonly<Record<LegendExtra, LegendEntry>> = {
-  issue: { label: "Placement with a plan issue", swatch: swatchRect(PAINTS.modelFlagged) },
+  issue: {
+    label: "Placement with a plan issue",
+    swatch: (box) => [
+      ...swatchRect(PAINTS.modelFlagged)(box),
+      ...numberMark(
+        [box.x + box.width - box.height / 2, box.y + box.height / 2],
+        box.height / 2,
+        PAINTS.numberFlagged,
+        true,
+      ),
+    ],
+  },
   tile: { label: "Tile page, by column and row", swatch: swatchRect(PAINTS.tileCell) },
   registration: {
     label: "Registration mark: align pages",

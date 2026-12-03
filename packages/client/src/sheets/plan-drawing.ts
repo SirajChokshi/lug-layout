@@ -13,7 +13,7 @@ import {
   type Point,
   type Similarity,
 } from "./draw-list.ts";
-import { AISLE_PAINTS, FINE_MM, OBSTACLE_PAINTS, PAINTS, SMALL_MM } from "./sheet-paints.ts";
+import { AISLE_PAINTS, FINE_MM, OBSTACLE_PAINTS, PAINTS, PAPER, SMALL_MM } from "./sheet-paints.ts";
 import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
 import { wrappedName } from "./sheet-names.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -852,6 +852,7 @@ export class PlanDrawing implements IPlanDrawing {
 
   private markerAt(frame: DrawingFrame, placement: SheetPlacement, centre: Point): DrawItem[] {
     const sizeMm = frame.type.mm(NUMBER_TEXT_MM);
+    const numeral = frame.type.style(NUMBER_TEXT_MM, { anchor: "middle", bold: true });
     return [
       {
         kind: "circle",
@@ -863,7 +864,7 @@ export class PlanDrawing implements IPlanDrawing {
       {
         kind: "text",
         role: "number",
-        style: frame.type.style(NUMBER_TEXT_MM, { anchor: "middle", bold: true }),
+        style: placement.flagged ? { ...numeral, color: PAPER } : numeral,
         at: [centre[0], centre[1] + this.typeface.capHeightMm(sizeMm) / 2],
         text: String(placement.number),
         turn: "none",
