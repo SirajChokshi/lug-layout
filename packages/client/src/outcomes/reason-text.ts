@@ -39,14 +39,60 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
-function namesOf(subjects: ReadonlyArray<Subject>): string {
+function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
   if (names.length <= 1) return names[0] ?? SOMETHING;
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
 }
 
+const LISTED_NAMES = 3;
+
+function namesOf(subjects: ReadonlyArray<Subject>): string {
+  const names = subjects.map((subject) => subject.name ?? subject.id);
+  const shown = names.slice(0, LISTED_NAMES);
+  const more = names.length - shown.length;
+  if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
+  if (shown.length <= 1) return shown[0] ?? "";
+  return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
+}
+
+function isAre(subjects: ReadonlyArray<Subject>): string {
+  return subjects.length === 1 ? "is" : "are";
+}
+
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
+  [REASON.failed]: ({ detail }) => detail ?? "it failed",
+  [REASON.partNotInLibrary]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
+  [REASON.partSubfileMissing]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
+  [REASON.partUnofficial]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+  [REASON.partRefused]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
+  [REASON.unknownColour]: ({ subjects }) =>
+    `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
+  [REASON.looseGeometry]: ({ subjects }) =>
+    `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  [REASON.alreadyImported]: "it's already in Your models, so it's held again",
+  [REASON.leftOffTables]: ({ subjects }) =>
+    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+  [REASON.dragToLay]:
+    "drag across the table to lay track, or click an open end's arrow to extend it",
+  [REASON.alreadyThereMove]: "the selection is already there",
+  [REASON.outsideWorld]: "that's outside the world's range",
+  [REASON.numberedName]: ({ detail }) =>
+    `the library already has a different ${detail ?? "model with that name"}`,
+  [REASON.historyPerWorld]:
+    "undo history starts again in each world you open; your changes there are saved",
+  [REASON.historyAfterLoad]:
+    "undo history starts again when the page loads; your earlier changes are saved",
+  [REASON.planFileLeavesOut]: ({ detail }) =>
+    `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.savesItself]:
+    "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.playing]: "leave Play first (Shift+P)",
@@ -99,7 +145,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceStrands]: ({ subjects }) =>
-    `can't replace the plates under it: ${namesOf(subjects)} would be left without support`,
+    `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
@@ -137,7 +183,7 @@ function turnText(turn: number | undefined): string {
 
 const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
-  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${namesOf(subjects)} first`,
+  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
 };
 

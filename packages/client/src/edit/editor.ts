@@ -335,9 +335,28 @@ import {
   TABLE_GROUND,
 } from "../tokens.ts";
 import { REDO, UNDO } from "../outcomes/actions.ts";
-import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit-outcome.ts";
-import { reportRefused, reportUnchanged, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import {
+  editAction,
+  editChanges,
+  placementSubject,
+  type EditSubjectNames,
+} from "../outcomes/edit-outcome.ts";
+import { planEditOutcome, type PlanBox } from "../outcomes/plan-outcome.ts";
+import {
+  reportRefused,
+  reportUnchanged,
+  type IOutcomes,
+  type ReportedOutcome,
+} from "../outcomes/outcome-channel.ts";
+import {
+  importAction,
+  importedOutcome,
+  importSkips,
+  refusedImportOutcome,
+  type ImportSkips,
+} from "../outcomes/import-outcome.ts";
+import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { GroupSelection } from "./group-selection.ts";
@@ -374,7 +393,7 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
-import type { NumberedName } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
 import {
   FillTool,
@@ -475,6 +494,7 @@ export interface HistoryView {
   readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
+  readonly began: HistoryBegan;
 }
 
 export interface RoadIssueView {
@@ -612,6 +632,7 @@ export interface ModelImportView {
   readonly studio: StudioReport | null;
   readonly numbered?: NumberedName;
   readonly realElements?: RealElementsView;
+  readonly outcome?: ReportedOutcome;
 }
 
 export interface EditorSnapshot
@@ -1527,7 +1548,7 @@ interface EditSample {
 }
 
 interface EditExtra {
-  readonly skipped: ReadonlyArray<Change>;
+  readonly changes: ReadonlyArray<Change>;
   readonly reasons: ReadonlyArray<Reason>;
 }
 
@@ -1544,18 +1565,59 @@ function counted(count: number, one: string, many: string): string {
 }
 
 const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
-const PLACE: OutcomeAction = { name: "Place", done: "Placed" };
 const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
+const DRAW_TRACK: OutcomeAction = { name: "Draw track", done: "Drew track" };
 const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
-const PASTE: OutcomeAction = { name: "Paste", done: "Pasted" };
-const PLACE_KIT: OutcomeAction = { name: "Place the kit", done: "Placed the kit" };
-const MOVE: OutcomeAction = { name: "Move", done: "Moved" };
-const TURN: OutcomeAction = { name: "Turn", done: "Turned" };
+const DELETE: OutcomeAction = { name: "Delete", done: "Deleted" };
+const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
+const DOESNT_FIT = "it doesn't fit there";
+
+function placeAction(placeable: Placeable): OutcomeAction {
+  return { name: `Place ${placeable.label}`, done: "Placed", held: placeable.label };
+}
 
 function groupAction(kind: EditKind, kitName: string | null): OutcomeAction {
-  if (kind === "rotate") return TURN;
-  if (kind === "move") return MOVE;
-  return kitName === null ? PASTE : PLACE_KIT;
+  if (kitName !== null) return { name: `Place the kit "${kitName}"`, done: "Placed" };
+  switch (kind) {
+    case "move":
+      return { name: "Move", done: "Moved" };
+    case "rotate":
+      return { name: "Rotate", done: "Rotated" };
+    default:
+      return { name: "Paste", done: "Pasted" };
+  }
+}
+
+function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBegan {
+  const held =
+    stored.shards.length +
+    stored.consists.length +
+    stored.notes.length +
+    stored.plans.regions.length;
+  if (held === 0) return "new";
+  return worldsLoaded === 1 ? "load" : "open";
+}
+
+function layoutAction(file: string): OutcomeAction {
+  return { name: `Import ${file} as a layout`, done: `Holding ${file} as a layout:` };
+}
+
+function heldLayoutOutcome(
+  placeables: ReadonlyArray<Placeable>,
+  omitted: ReadonlyArray<string>,
+): Outcome {
+  const subjects = placeables.map((placeable, index) => ({
+    kind: SUBJECT.catalogItem,
+    id: `${index}`,
+    name: placeable.label,
+  }));
+  const held: Change = { kind: "extension", code: CHANGE.held, subjects };
+  const skipped: Change[] = omitted.map((_, index) => ({
+    kind: "skipped",
+    count: 1,
+    reason: index,
+  }));
+  return settleOutcome([held, ...skipped], omitted.map(explained), "refused");
 }
 
 function explained(detail: string): Reason {
@@ -1565,6 +1627,16 @@ function explained(detail: string): Reason {
 interface SettledFill {
   readonly text: string | null;
   readonly cause: Reason | null;
+}
+
+const NO_EXTRA: EditExtra = { changes: [], reasons: [] };
+
+function withLoopClosed(extra: EditExtra | null): EditExtra {
+  const base = extra ?? NO_EXTRA;
+  return {
+    ...base,
+    changes: [...base.changes, { kind: "extension", code: CHANGE.loopClosed, subjects: [] }],
+  };
 }
 
 function fillSkips(
@@ -1581,10 +1653,10 @@ function fillSkips(
     reasons.push(reasonFor(REASON.alreadyThere));
     skipped.push({ kind: "skipped", count: alreadyThere, reason: reasons.length - 1 });
   }
-  return { skipped, reasons };
+  return { changes: skipped, reasons };
 }
 
-function emptyFillOutcome(result: FillResult, { skipped, reasons }: EditExtra): Outcome {
+function emptyFillOutcome(result: FillResult, { changes: skipped, reasons }: EditExtra): Outcome {
   if (reasons.length === 0) {
     return settleOutcome([], [explained(result.reason ?? "nothing fits there")], "refused");
   }
@@ -1769,6 +1841,7 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
+      began: "new",
     },
     lastLatency: null,
     lastUse: null,
@@ -1868,7 +1941,10 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
+  private readonly announcedImports = new Map<string, string>();
   private stepTitles = new Map<number, string>();
+  private historyBegan: HistoryBegan = "new";
+  private worldsLoaded = 0;
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
@@ -2361,8 +2437,11 @@ export class Editor implements IEditor, IEditedWorld {
     notice: ModelImportNotice,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
-    if (this.catalog.itemRefId(id) !== null) return { kind: "added", item: id };
     const announced = notice === "announce";
+    if (this.catalog.itemRefId(id) !== null) {
+      if (announced) this.reportAlreadyImported(file, id);
+      return { kind: "added", item: id };
+    }
     const importing = {
       file: file.name,
       status: "importing",
@@ -2380,6 +2459,17 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private reportAlreadyImported(file: LibraryImport, item: string): void {
+    const view = { file: file.name, item, reason: null, report: null, studio: null } as const;
+    const told = reportUnchanged(
+      this.outcomes,
+      importAction(file.name, null),
+      reasonFor(REASON.alreadyImported, [{ kind: SUBJECT.catalogItem, id: item, name: file.name }]),
+      "document",
+    );
+    this.update({ modelImport: { ...view, status: "placeable", outcome: told } });
+  }
+
   private async adoptImport(
     file: LibraryImport,
     importing: ModelImportView,
@@ -2390,7 +2480,13 @@ export class Editor implements IEditor, IEditedWorld {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
         if (announced) {
-          this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
+          const told = this.reportImport(
+            reported,
+            refusedImportOutcome(outcome.refusal, importSkips(outcome.report)),
+          );
+          this.update({
+            modelImport: { ...reported, status: "refused", reason: outcome.refusal, outcome: told },
+          });
         }
         return { kind: "refused", reason: outcome.refusal };
       }
@@ -2405,10 +2501,23 @@ export class Editor implements IEditor, IEditedWorld {
           report: outcome.report,
           studio: outcome.studio,
         };
+        const told = announced
+          ? this.reportImport(
+              reported,
+              importedOutcome(outcome.item.id, file.name, importSkips(outcome.report)),
+            )
+          : undefined;
         this.addImportedItem(
           outcome.item,
           outcome.credit,
-          announced ? { ...reported, status: "placeable", item: outcome.item.id } : null,
+          announced
+            ? {
+                ...reported,
+                status: "placeable",
+                item: outcome.item.id,
+                ...(told ? { outcome: told } : {}),
+              }
+            : null,
         );
         if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
@@ -2424,7 +2533,10 @@ export class Editor implements IEditor, IEditedWorld {
             ? { ...importing, ...listedAs(outcome.item), status: "checking", item: outcome.item.id }
             : null,
         );
-        if (announced) void this.reportRealElements(outcome.pending);
+        if (announced) {
+          this.announcedImports.set(outcome.item.id, file.name);
+          void this.reportRealElements(outcome.pending);
+        }
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
@@ -2470,12 +2582,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.studChecks.delete(pending);
     const current = this.state.modelImport;
     const ours = current !== null && current.item === pending.id;
+    const told = this.reportCheckedImport(pending.id, checked, current);
+    const outcome = told ? { outcome: told } : {};
     switch (checked.kind) {
       case "checked": {
         this.studsLanded(pending, checked.placeable);
         if (ours) {
           const { report, studio } = checked;
-          this.update({ modelImport: { ...current, status: "placeable", report, studio } });
+          this.update({
+            modelImport: { ...current, status: "placeable", report, studio, ...outcome },
+          });
         }
         break;
       }
@@ -2484,7 +2600,7 @@ export class Editor implements IEditor, IEditedWorld {
           const { report, studio } = checked;
           const reason = `stud check failed: ${checked.failure}`;
           this.update({
-            modelImport: { ...current, status: "check-failed", reason, report, studio },
+            modelImport: { ...current, status: "check-failed", reason, report, studio, ...outcome },
           });
         }
         break;
@@ -2499,6 +2615,45 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       hover: this.hoverView(),
     });
+  }
+
+  private reportImport(
+    view: Pick<ModelImportView, "file" | "numbered">,
+    outcome: Outcome,
+  ): ReportedOutcome {
+    const { numbered } = view;
+    if (!numbered || !outcome.changes.some((change) => change.kind === "added")) {
+      return this.outcomes.report(importAction(view.file, null), outcome, "document");
+    }
+    const sameName = { code: REASON.numberedName, subjects: [], detail: numbered.name };
+    return this.outcomes.report(
+      importAction(view.file, numberedText(numbered)),
+      settleOutcome(outcome.changes, [...outcome.reasons, sameName], "refused"),
+      "document",
+    );
+  }
+
+  private reportCheckedImport(
+    item: string,
+    checked: CheckedStuds,
+    current: ModelImportView | null,
+  ): ReportedOutcome | undefined {
+    const file = this.announcedImports.get(item);
+    if (file === undefined) return undefined;
+    this.announcedImports.delete(item);
+    const skips = importSkips(checked.report);
+    const failed: ImportSkips =
+      checked.kind === "failed"
+        ? {
+            ...skips,
+            reasons: [...skips.reasons, explained(`stud check failed: ${checked.failure}`)],
+          }
+        : skips;
+    const numbered = current?.item === item ? current.numbered : undefined;
+    return this.reportImport(
+      { file, ...(numbered ? { numbered } : {}) },
+      importedOutcome(item, file, failed),
+    );
   }
 
   private studsLanded(pending: Placeable, checked: Placeable): void {
@@ -2701,8 +2856,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
     const added = await this.session.addModelFile(file, "announce");
-    if (added.kind === "refused") return false;
-    if (!this.state.readOnly) this.chooseItem(added.item);
+    if (this.state.readOnly) return added.kind === "added";
+    if (added.kind === "refused") {
+      this.chooseItem(null);
+      return false;
+    }
+    this.chooseItem(added.item);
     return true;
   }
 
@@ -2724,12 +2883,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
-    if (this.state.readOnly) return false;
+    const action = layoutAction(file.name);
+    if (this.state.readOnly) {
+      reportRefused(this.outcomes, action, reasonFor(REASON.readOnly), "document");
+      return false;
+    }
     const layout = { file: file.name, item: null, report: null, studio: null } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
     if (typeof parts === "string") {
-      this.update({ modelImport: { ...layout, status: "refused", reason: parts } });
+      const told = reportRefused(this.outcomes, action, explained(parts), "document");
+      this.update({ modelImport: { ...layout, status: "refused", reason: parts, outcome: told } });
       return false;
     }
     const pieces: LayoutPiece[] = [];
@@ -2740,15 +2904,25 @@ export class Editor implements IEditor, IEditedWorld {
       else pieces.push(piece);
     }
     const { members, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const omitted = [...unplaced, ...leftOut].join("; ");
+    const omittedList = [...unplaced, ...leftOut];
+    const omitted = omittedList.join("; ");
     const [frame] = members;
     if (!frame) {
       const reason = omitted === "" ? NOTHING_DRAWN : omitted;
-      this.update({ modelImport: { ...layout, status: "refused", reason } });
+      const told = reportRefused(this.outcomes, action, explained(reason), "document");
+      this.update({ modelImport: { ...layout, status: "refused", reason, outcome: told } });
       return false;
     }
     const reason = omitted === "" ? null : `Left out: ${omitted}.`;
-    this.update({ modelImport: { ...layout, status: "held", reason } });
+    const told = this.outcomes.report(
+      action,
+      heldLayoutOutcome(
+        members.map(({ placeable }) => placeable),
+        omittedList,
+      ),
+      "document",
+    );
+    this.update({ modelImport: { ...layout, status: "held", reason, outcome: told } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -3030,7 +3204,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.tracks.finishThrow(thrown);
   }
 
-  private refuseTrack(refusal: TrackClickRefusal, action: OutcomeAction | null): void {
+  private refuseTrack(refusal: TrackClickRefusal, action: OutcomeAction): void {
     const at = { x: refusal.x, z: refusal.z, rot: 0 };
     this.refuse(
       this.refusedFor(refusal.item, at, refusal.cause, NO_ROAD_CELLS, refusal.subject),
@@ -3047,8 +3221,13 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.throwSwitchAt(this.hitX, this.hitZ, eventTimeMs)) return;
-    if (this.selection.pieces.length > 0) this.select([]);
-    if (this.tracks.dropExtension()) this.refreshTrackPreview();
+    const deselected = this.selection.pieces.length > 0;
+    if (deselected) this.select([]);
+    const dropped = this.tracks.dropExtension();
+    if (dropped) this.refreshTrackPreview();
+    if (!deselected && !dropped) {
+      reportUnchanged(this.outcomes, DRAW_TRACK, reasonFor(REASON.dragToLay));
+    }
   }
 
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
@@ -4562,7 +4741,7 @@ export class Editor implements IEditor, IEditedWorld {
     const aim = this.trainAim;
     if (aim && aim.kind !== "off") {
       if (aim.kind === "refused") {
-        this.refuse(refusedAt(active.id, at, aim.reason), null);
+        this.refuse(refusedAt(active.id, at, aim.reason), null, placeAction(active));
         return;
       }
       if (aim.kind === "waiting") {
@@ -4593,7 +4772,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const layerReason = this.layers.activeLayerReason();
     if (layerReason !== null) {
-      this.refuse(this.refusedFor(active.id, pose, layerReason), null, PLACE);
+      this.refuse(this.refusedFor(active.id, pose, layerReason), null, placeAction(active));
       this.update({ hover: this.hoverView() });
       return;
     }
@@ -4606,7 +4785,7 @@ export class Editor implements IEditor, IEditedWorld {
           ? this.refusedFor(active.id, pose, cause, counts)
           : refusedAt(active.id, pose, "", counts),
         null,
-        PLACE,
+        placeAction(active),
       );
       this.update({ hover: this.hoverView() });
       return;
@@ -4775,16 +4954,14 @@ export class Editor implements IEditor, IEditedWorld {
   private refuse(
     refusal: RefusedClick,
     selectionRefusal: string | null,
-    action: OutcomeAction | null = null,
+    action: OutcomeAction,
   ): void {
     this.update({
       refusedClicks: this.state.refusedClicks + 1,
       lastRefusal: refusal,
       selectionRefusal,
     });
-    if (action !== null && refusal.cause !== null) {
-      reportRefused(this.outcomes, action, refusal.cause);
-    }
+    reportRefused(this.outcomes, action, refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
   }
 
   private trackPlacementReason(
@@ -4999,7 +5176,18 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
+      began: this.historyBegan,
     };
+  }
+
+  private planBoxes(): PlanBox[] {
+    return this.placed.models().map((model) => ({
+      subject: placementSubject(model.handle, model.placeable.label),
+      minX: model.box.minX,
+      minZ: model.box.minZ,
+      maxX: model.box.maxX,
+      maxZ: model.box.maxZ,
+    }));
   }
 
   private stepTitle(serial: number | null): string | null {
@@ -5011,10 +5199,15 @@ export class Editor implements IEditor, IEditedWorld {
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
     const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
     if (summary === null || serial === null) return;
-    const changes = [...editChanges(edit, this.subjectNames), ...(extra?.skipped ?? [])];
+    const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
+    const changes = [
+      ...(plan ? plan.changes : editChanges(edit, this.subjectNames)),
+      ...(extra?.changes ?? []),
+    ];
     if (!changes.some((change) => change.kind !== "skipped")) return;
-    const outcome = settleOutcome(changes, extra?.reasons ?? [], "no-change");
-    const action = editAction(summary);
+    const reasons = [...(extra?.reasons ?? []), ...(plan?.reasons ?? [])];
+    const outcome = settleOutcome(changes, reasons, "no-change");
+    const action = plan ? plan.action : editAction(summary);
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
       this.outcomes.report(action, outcome);
@@ -5202,7 +5395,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
     }
+    const endsBefore = trackChanged ? this.trackWorld.openEnds().length : 0;
     const track = this.applyTrackChange(edit.track);
+    const closedLoop = trackChanged && endsBefore > 0 && this.trackWorld.openEnds().length === 0;
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     if (worldChanged) this.session.placementsEdited(edit);
@@ -5247,7 +5442,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();
       this.layoutChanged();
     }
-    this.reportEdit(edit, extra);
+    this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
     this.update({
       selectionRefusal: null,
       placements: this.world.size,
@@ -6355,7 +6550,7 @@ export class Editor implements IEditor, IEditedWorld {
     const lifted = this.pieceMembers(this.selection.pieces);
     const block = this.groupBlock(models, lifted, "delete");
     if (block) {
-      this.refuse(block, `${DELETE_REFUSED} ${block.reason}`);
+      this.refuse(block, `${DELETE_REFUSED} ${block.reason}`, DELETE);
       return;
     }
     const requests = models.map((model) => ({ placement: model.placement, to: null }));
@@ -6388,7 +6583,15 @@ export class Editor implements IEditor, IEditedWorld {
     const inWorld =
       isLatticePose(Math.floor(box.minX) + dx, Math.floor(box.minZ) + dz, 0) &&
       isLatticePose(Math.ceil(box.maxX) + dx, Math.ceil(box.maxZ) + dz, 0);
-    if (inWorld && (dx !== 0 || dz !== 0)) this.moveSelectionBy(dx, dz, eventTimeMs);
+    if (!inWorld) {
+      reportRefused(this.outcomes, MOVE_TO, reasonFor(REASON.outsideWorld));
+      return;
+    }
+    if (dx === 0 && dz === 0) {
+      reportUnchanged(this.outcomes, MOVE_TO, reasonFor(REASON.alreadyThereMove));
+      return;
+    }
+    this.moveSelectionBy(dx, dz, eventTimeMs);
   }
 
   copySelection(): void {
@@ -7324,7 +7527,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
-    if (this.historyStepBlocked(UNDO, next, REASON.nothingToUndo)) return;
+    const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
+    if (this.historyStepBlocked(UNDO, next, empty)) return;
     this.replay(this.history.undo(), eventTimeMs);
   }
 
@@ -7337,7 +7541,7 @@ export class Editor implements IEditor, IEditedWorld {
   private historyStepBlocked(
     action: OutcomeAction,
     next: EditSummary | null,
-    empty: typeof REASON.nothingToUndo | typeof REASON.nothingToRedo,
+    empty: ReasonCode,
   ): boolean {
     if (this.state.readOnly) {
       reportRefused(this.outcomes, action, reasonFor(REASON.readOnly));
@@ -7349,8 +7553,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const refusal = this.throwRefusal(next);
     if (refusal === null) return false;
-    this.refuseTrack(refusal, null);
-    reportRefused(this.outcomes, action, refusal.cause);
+    this.refuseTrack(refusal, action);
     return true;
   }
 
@@ -7429,6 +7632,14 @@ export class Editor implements IEditor, IEditedWorld {
     return trains.flatMap((train) =>
       vehicleRefs(train.pose).map((refId) => this.placeableAt(refId)),
     );
+  }
+
+  planTrainCount(planId: string): number {
+    return this.trainsInPlan(planId).length;
+  }
+
+  saveWorld(): Promise<boolean> {
+    return this.session.saveWorld();
   }
 
   private trainsInPlan(planId: string): ConsistHandle[] {
@@ -7864,6 +8075,8 @@ export class Editor implements IEditor, IEditedWorld {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
+    this.worldsLoaded += 1;
+    this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value);
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
