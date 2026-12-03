@@ -3727,6 +3727,86 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(sameStanding(redone, moved.poses)).toBe(true);
 }, 120_000);
 
+const MY_WAGONS_LABEL = "my-container-and-tank-wagons.ldr";
+
+it("takes a builder's own train into a box selection with the oval it stands on, and nudges, turns and deletes them together, each one undo step that undo reverses", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const stood = standingPoses(backend);
+
+  const boxed = boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  const tally = editor.snapshot().selection?.tally;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+    poses: standingPoses(backend),
+  };
+  editor.rotate(0);
+  const turned = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+    tally: editor.snapshot().selection?.tally,
+  };
+  editor.undo(0);
+  editor.undo(0);
+  const undone = standingPoses(backend);
+  editor.deleteSelection(0);
+  const deleted = { trains: trainsOf(editor), pieces: editor.snapshot().track?.pieces ?? 0 };
+  editor.undo(0);
+  const restored = { trains: trainsOf(editor), poses: standingPoses(backend) };
+
+  expect(boxed.inside).toMatchObject({ kind: "box", models: 0, trains: 1 });
+  expect(tally).toMatchObject({ models: 0, trains: 1 });
+  expect(tally?.pieces).toBeGreaterThan(0);
+  expect(nudged).toMatchObject({ refusal: null, undo: "move", trains: [[wagons, true]] });
+  expect(shiftedAlike(stood, nudged.poses)).toBe(true);
+  expect(turned).toMatchObject({ refusal: null, undo: "rotate", trains: [[wagons, true]], tally });
+  expect(sameStanding(undone, stood)).toBe(true);
+  expect(deleted).toEqual({ trains: [], pieces: 0 });
+  expect(restored.trains).toEqual([[wagons, true]]);
+  expect(sameStanding(restored.poses, stood)).toBe(true);
+}, 120_000);
+
+it("refuses to nudge a track piece a builder's own train stands on, naming the train and offering to take it along, and refuses the train with only part of its track selected", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const laid = editor.snapshot().track?.pieces;
+  const pieceMargin = 6 * STUD;
+  let pieceRefusal: string | null = null;
+  for (const { from, to } of editor.trackRoutes()) {
+    boxSelect(
+      editor,
+      backend,
+      [Math.min(from.xLdu, to.xLdu) - pieceMargin, Math.min(from.zLdu, to.zLdu) - pieceMargin],
+      [Math.max(from.xLdu, to.xLdu) + pieceMargin, Math.max(from.zLdu, to.zLdu) + pieceMargin],
+    );
+    const tally = editor.snapshot().selection?.tally;
+    if (tally?.pieces !== 1 || tally.trains !== 0) continue;
+    editor.moveSelectionBy(STUD, 0, 0);
+    pieceRefusal = editor.snapshot().selectionRefusal;
+    if (pieceRefusal !== null) break;
+    editor.undo(0);
+  }
+  const withTrain = toggleAt(editor, backend, [0, 0]);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const trainRefusal = editor.snapshot().selectionRefusal;
+
+  expect(pieceRefusal).toContain(
+    `${MY_WAGONS_LABEL} stands on this track piece, so moving it would leave the train off the rails. Select ${MY_WAGONS_LABEL} too to move them together, or move it along the rails first.`,
+  );
+  expect(withTrain).toContain(wagons);
+  expect(trainRefusal).toContain(
+    `${MY_WAGONS_LABEL} stands on track that isn't selected, so moving it with the selection would leave it off the rails.`,
+  );
+  expect(editor.snapshot().track?.pieces).toBe(laid);
+  expect(trainsOf(editor)).toEqual([[wagons, true]]);
+}, 120_000);
+
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
 const STRAIGHT_CLEAR_OF_THE_CRANE = 2;
@@ -3735,7 +3815,7 @@ function halfway(route: TrackRouteView): { readonly x: number; readonly z: numbe
   return { x: (route.from.xLdu + route.to.xLdu) / 2, z: (route.from.zLdu + route.to.zLdu) / 2 };
 }
 
-it("sets a train on the track inside a placed set, and refuses to delete or turn the set while the train stands on that track", async () => {
+it("sets a train on the track inside a placed set, refuses to delete the set while the train stands on that track unless the train is selected too, and turns the train with the set", async () => {
   const { editor, backend, catalog } = await startEditor([
     PLACEABLE_SET,
     MY_OWN_TRAIN.slice(4),
@@ -3765,15 +3845,22 @@ it("sets a train on the track inside a placed set, and refuses to delete or turn
   editor.deleteSelection(0);
   const deleteRefusal = editor.snapshot().selectionRefusal;
   editor.rotate(0);
-  const turnRefusal = editor.snapshot().selectionRefusal;
+  const turned = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+  };
+  editor.undo(0);
   editor.undo(0);
   const refusedBefore = editor.snapshot().refusedClicks;
   const throughTheCrane = await place(MY_OWN_TRAIN, halfway(middle).x, halfway(middle).z);
 
   expect(train).toMatchObject({ placements: 1, refusedClicks: 0 });
   expect(standing).toEqual([[CABOOSE, true]]);
-  expect(deleteRefusal).toContain("stands on its track");
-  expect(turnRefusal).toContain("stands on its track");
+  expect(deleteRefusal).toContain(
+    `${SET_LABEL}: ${CABOOSE_NAME} stands on its track, so deleting it would leave the train off the rails. Select ${CABOOSE_NAME} too`,
+  );
+  expect(turned).toEqual({ refusal: null, undo: "rotate", trains: [[CABOOSE, true]] });
   expect({
     refused: throughTheCrane.refusedClicks - refusedBefore,
     reason: throughTheCrane.reason,

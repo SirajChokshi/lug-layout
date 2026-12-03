@@ -97,6 +97,13 @@ export type RailAim =
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
 const OFF_THE_RAILS = { kind: "off" } as const;
+const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
+const RIGID_BODIES = 3;
+const RIGID_POSE_FLOATS = 3;
+const SOLID_ROTATION_COLUMNS = 3;
+const SOLID_ROW_Z = 8;
+const SOLID_TRANSLATION_X = 3;
+const SOLID_TRANSLATION_Z = 11;
 
 export interface RailTrain {
   readonly handle: ConsistHandle;
@@ -128,6 +135,14 @@ export interface RailGhost {
   readonly z: number;
 }
 
+export interface PlanarMove {
+  readonly turn: number;
+  readonly fromX: number;
+  readonly fromZ: number;
+  readonly toX: number;
+  readonly toZ: number;
+}
+
 export interface ObstacleModels {
   models(): ReadonlyArray<PlacedModel>;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
@@ -155,7 +170,9 @@ export interface IRailYard {
     skip: ReadonlySet<number>,
     clash: PartClash,
     out: ClashOut,
+    except?: ReadonlySet<ConsistHandle>,
   ): string | null;
+  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat;
   standingOn(placement: number): ConsistHandle | null;
   trains(): ReadonlyArray<RailTrain>;
   park(hidden: boolean): void;
@@ -717,6 +734,7 @@ export class RailYard implements IRailYard {
     skip: ReadonlySet<number>,
     clash: PartClash,
     out: ClashOut,
+    except: ReadonlySet<ConsistHandle> = NO_TRAINS,
   ): string | null {
     out.kind = "clear";
     out.part = NO_CLASH_PART;
@@ -724,7 +742,7 @@ export class RailYard implements IRailYard {
     for (let p = 0; p < this.parked.length; p++) {
       const parked = this.parked[p];
       const seat = parked?.seat;
-      if (!parked || !seat) continue;
+      if (!parked || !seat || except.has(parked.handle)) continue;
       clash.first(seat.solids, NO_SKIP, parts, skip, this.trainClash);
       const { kind } = this.trainClash;
       if (CLASH_RANK[kind] <= CLASH_RANK[out.kind]) continue;
@@ -734,6 +752,48 @@ export class RailYard implements IRailYard {
       if (kind === "clash") return label;
     }
     return label;
+  }
+
+  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat {
+    const cos = Math.cos(move.turn);
+    const sin = Math.sin(move.turn);
+    const moveX = (x: number, z: number): number =>
+      move.toX + (x - move.fromX) * cos - (z - move.fromZ) * sin;
+    const moveZ = (x: number, z: number): number =>
+      move.toZ + (x - move.fromX) * sin + (z - move.fromZ) * cos;
+    const poses = Float64Array.from(seat.poses);
+    for (let at = 0; at < poses.length; at += VEHICLE_POSE_FLOATS) {
+      for (let rigid = 0; rigid < RIGID_BODIES; rigid++) {
+        const o = at + rigid * RIGID_POSE_FLOATS;
+        const x = poses[o] ?? 0;
+        const z = poses[o + 1] ?? 0;
+        poses[o] = moveX(x, z);
+        poses[o + 1] = moveZ(x, z);
+        poses[o + 2] = (poses[o + 2] ?? 0) + move.turn;
+      }
+    }
+    const { count, partIndex } = seat.solids;
+    const matrices = Float64Array.from(seat.solids.matrices);
+    const boxes = new Float64Array(count * SOLID_BOX_FLOATS);
+    const bounds = new Float64Array(SOLID_BOX_FLOATS);
+    emptyBounds(bounds);
+    const solids = this.catalog.partSolids();
+    for (let e = 0; e < count; e++) {
+      const m = e * SOLID_MATRIX_FLOATS;
+      for (let column = 0; column < SOLID_ROTATION_COLUMNS; column++) {
+        const x = matrices[m + column] ?? 0;
+        const z = matrices[m + SOLID_ROW_Z + column] ?? 0;
+        matrices[m + column] = x * cos - z * sin;
+        matrices[m + SOLID_ROW_Z + column] = x * sin + z * cos;
+      }
+      const x = matrices[m + SOLID_TRANSLATION_X] ?? 0;
+      const z = matrices[m + SOLID_TRANSLATION_Z] ?? 0;
+      matrices[m + SOLID_TRANSLATION_X] = moveX(x, z);
+      matrices[m + SOLID_TRANSLATION_Z] = moveZ(x, z);
+      posedBoxBounds(matrices, m, solids.box(partIndex[e] ?? 0), 0, boxes, e * SOLID_BOX_FLOATS);
+      growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
+    }
+    return { ...seat, poses, solids: { count, partIndex, matrices, boxes, bounds } };
   }
 
   standingOn(placement: number): ConsistHandle | null {

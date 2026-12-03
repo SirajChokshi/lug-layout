@@ -33,6 +33,7 @@ import {
   noteShards,
   referencedImports,
   shardEntry,
+  rollingStockCount,
   shardName,
   worldDocument,
   worldHeader,
@@ -837,7 +838,7 @@ export class WorldSession implements IWorldSession {
     };
     this.finishOpen(manifest.view, opened, notes, manifest.event ?? null, contents.plans);
     this.setWorldView(opened, {
-      placements: manifest.placements,
+      placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",

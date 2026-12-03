@@ -5,7 +5,12 @@ import {
   starterFilePath,
   type StarterV1,
 } from "@brr/schema/starters";
-import { MANIFEST_FILE, decodeWorldManifest, parseJsonText } from "@brr/schema/world";
+import {
+  MANIFEST_FILE,
+  decodeWorldManifest,
+  parseJsonText,
+  rollingStockCount,
+} from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
@@ -176,7 +181,7 @@ export class StarterWorlds implements IStarterWorlds {
       id: starter.world,
       name: manifest.name,
       summary: starter.summary,
-      placements: manifest.placements,
+      placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
     };
   }
