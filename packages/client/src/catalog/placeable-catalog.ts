@@ -90,7 +90,12 @@ import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
-import type { SetAssemblies, SetFile } from "./set-assemblies.ts";
+import {
+  assemblyFromSetLabel,
+  assemblyItemId,
+  assemblyTitle,
+  type SetAssemblies,
+} from "./set-assemblies.ts";
 import { RequestOrder } from "./request-order.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
 
@@ -127,6 +132,7 @@ export interface CatalogItemView {
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
   readonly assemblies?: SetAssemblies;
+  readonly fileSha256?: string;
 }
 
 export interface SkippedCatalogModel {
@@ -215,6 +221,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   itemIds(): ReadonlyArray<string>;
+  itemView(id: string): CatalogItemView | undefined;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
   load(refId: number): Promise<Placeable>;
@@ -254,7 +261,6 @@ interface ImportNaming {
   readonly label: string;
   readonly officialSet: boolean;
   readonly theme?: ReadonlyArray<string>;
-  readonly setFile?: SetFile;
 }
 
 interface ResolvedListing {
@@ -277,17 +283,13 @@ type BakedStructure = Pick<
 >;
 
 function importedAssemblies(
-  file: SetFile,
+  sha256: string,
   name: string,
   model: Pick<PartModel, "instanceCount" | "submodels">,
 ): SetAssemblies {
   const { instanceCount, submodels } = model;
   const assembly = ModelAssembly.of({ name, instanceCount, submodels, vehicles: [] });
-  return { file, listed: directAssemblies(assembly) };
-}
-
-function bundleSetFile(entry: Pick<BundleModelEntry, "source" | "sha256">): SetFile {
-  return { url: entry.source, sha256: entry.sha256, name: entry.source.split("/").at(-1) ?? "" };
+  return { sha256, listed: directAssemblies(assembly) };
 }
 
 function pieceInstances(assembly: ModelAssembly, spec: PieceSpec): number[] | null {
@@ -468,9 +470,10 @@ function lazySlot(
       customParts: 0,
       shelf,
       ...(entry.set?.theme === undefined ? {} : { theme: entry.set.theme }),
+      fileSha256: entry.sha256,
       ...(entry.assemblies === undefined
         ? {}
-        : { assemblies: { file: bundleSetFile(entry), listed: entry.assemblies } }),
+        : { assemblies: { sha256: entry.sha256, listed: entry.assemblies } }),
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -676,6 +679,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   itemIds(): ReadonlyArray<string> {
     return this.slots.map((slot) => slot.id);
+  }
+
+  itemView(id: string): CatalogItemView | undefined {
+    return this.slots.find((slot) => slot.id === id)?.view;
   }
 
   refs(): ReadonlyArray<string> {
@@ -937,13 +944,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       (sets) => {
         const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
         if (pinned === null) return asFile;
-        const { model } = pinned;
-        return {
-          label: omrModelLabel(pinned),
-          officialSet: true,
-          theme: pinned.set.theme,
-          setFile: { url: model.url, sha256: model.sha256, name: model.file },
-        };
+        return { label: omrModelLabel(pinned), officialSet: true, theme: pinned.set.theme };
       },
       () => asFile,
     );
@@ -988,7 +989,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     model: PlacementModel,
     parts: Pick<ImportResult, "partIds" | "compiled">,
     set: PartBundle,
-    { label, officialSet, setFile }: ImportNaming,
+    { label, officialSet }: ImportNaming,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
@@ -1026,7 +1027,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
       ...(listing.theme === undefined ? {} : { theme: listing.theme }),
-      ...(setFile === undefined ? {} : { assemblies: importedAssemblies(setFile, listed, model) }),
+      ...(officialSet && listing.listing === undefined
+        ? { assemblies: importedAssemblies(file.sha256, listed, model) }
+        : {}),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
@@ -1040,6 +1043,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     set: PartBundle,
     naming: ImportNaming,
   ): ResolvedListing {
+    const original = this.slots.find((slot) => slot.view.fileSha256 === file.sha256)?.view;
+    if (original !== undefined) {
+      return {
+        label: original.label,
+        shortLabel: original.shortLabel ?? null,
+        color: null,
+        numbered: null,
+        officialSet: true,
+        listing: { kind: "copy", item: original.id },
+        ...(original.theme === undefined ? {} : { theme: original.theme }),
+      };
+    }
     const titles = new Map(set.parts.map((part) => [part.id, part.title]));
     const facts = importListing({
       text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
@@ -1078,15 +1093,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           numbered: null,
           officialSet: false,
           listing: { kind: "generated" },
-        };
-      case "assembly":
-        return {
-          label: facts.label,
-          shortLabel: facts.shortLabel,
-          color: null,
-          numbered: null,
-          officialSet: false,
-          listing: { kind: "assembly", item: facts.item },
         };
       case "variant": {
         const source = this.slots.find((slot) =>
@@ -1336,11 +1342,41 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
+    const pieceSlot = placeableSlot(placeable, this.bundleColors, new Map(), undefined);
     this.slots.push({
-      ...placeableSlot(placeable, this.bundleColors, new Map(), undefined),
+      ...pieceSlot,
+      view: this.listedPiece(
+        pieceSlot.view,
+        sha256,
+        spec,
+        kept === NO_NODE ? "" : assembly.nameOf(kept),
+      ),
       worldColor: whole.worldColor,
     });
     return { kind: "piece", refId, placeable };
+  }
+
+  private listedPiece(
+    view: CatalogItemView,
+    sha256: string,
+    spec: PieceSpec,
+    name: string,
+  ): CatalogItemView {
+    if (spec.seat !== "own" || spec.without.length > 0) return view;
+    const set = this.slots.find(
+      ({ view: listed }) =>
+        listed.assemblies?.sha256 === sha256 &&
+        listed.assemblies.listed.some((assembly) => assembly.name === name),
+    )?.view;
+    if (set === undefined) return view;
+    const title = assemblyTitle(name);
+    return {
+      ...view,
+      label: assemblyFromSetLabel(title, set.label),
+      shortLabel: title,
+      shelf: null,
+      listing: { kind: "assembly", item: assemblyItemId(set.id, name) },
+    };
   }
 
   assembly(placeable: Placeable): ModelAssembly {

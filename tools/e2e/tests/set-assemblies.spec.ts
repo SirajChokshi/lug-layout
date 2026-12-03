@@ -1,5 +1,6 @@
 import { Palette } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { PIECE_REF_PREFIX } from "@brr/schema/world";
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
@@ -38,7 +39,7 @@ async function stationSource(): Promise<{ readonly url: string; readonly bytes: 
   return { url: station.source, bytes: await readFile(new URL(station.file, PINNED_OMR)) };
 }
 
-test("a set's own minifig, offered as an assembly from the set and found by its title, stands on a custom platform by the studs its feet really have, and is still there and listed by its title after a reload", async ({
+test("a set's own minifig, offered as an assembly from the set and found by its title, stands on a custom platform by the studs its feet really have as a piece of the set's file, and is still there and listed by its title after a reload", async ({
   page,
 }) => {
   const station = await stationSource();
@@ -68,6 +69,7 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
   await editor.escape();
 
   const standing = (await editor.poses()).find((pose) => pose.item === minifig.item);
+  expect(minifig.item.startsWith(PIECE_REF_PREFIX)).toBe(true);
   expect(standing?.yPlates).toBe(PLATFORM_BRICKS * PLATES_PER_BRICK + PLATFORM_PLATES);
   const recent = page.locator(`.palette-recents [data-recent="${minifig.item}"]`);
   await expect(recent).toContainText("2150 - minifig 2");
@@ -76,6 +78,7 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
   const yours = page.locator('.palette [data-shelf="yours"]');
   await expect(yours).toContainText("custom-platform");
   await expect(yours).not.toContainText("minifig");
+  await expect(yours).not.toContainText(STATION);
 
   await page.reload();
   await expect(editor.root).toHaveAttribute("data-status", "ready", {
