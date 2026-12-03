@@ -70,6 +70,7 @@ export const REASON = {
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
+  listedAs: "lug:listed-as",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

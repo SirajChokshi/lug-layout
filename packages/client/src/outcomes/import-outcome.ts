@@ -20,6 +20,7 @@ export type ImportedFileResult =
       readonly kind: "added";
       readonly file: string;
       readonly item: string;
+      readonly listedAs: string | null;
       readonly notDrawn: NotDrawn | null;
     }
   | { readonly kind: "already"; readonly file: string; readonly item: string }
@@ -95,6 +96,9 @@ export function importOutcome(
     switch (result.kind) {
       case "added":
         changes.push({ kind: "added", subject: file });
+        if (result.listedAs !== null) {
+          because({ code: REASON.listedAs, subjects: [file], detail: result.listedAs });
+        }
         if (result.notDrawn !== null) {
           changes.push({
             kind: "skipped",

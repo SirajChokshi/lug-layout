@@ -134,6 +134,7 @@ import type {
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import type { ModelFileInput } from "./world-session.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -6318,6 +6319,14 @@ it.each([
   120_000,
 );
 
+async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+  const imported = await editor.importModelFiles([
+    { name: file.name, read: () => Promise.resolve(file.bytes) },
+  ]);
+  await imported.reported;
+  return imported.offered > 0;
+}
+
 it("shows a builder's own import in progress as a notice, then reports how it ended through the outcomes, and a world file that can't open stays an error notice", async () => {
   const { editor, container } = await startImportingEditor();
   const notices = container.get(NOTICES);
@@ -6328,8 +6337,9 @@ it("shows a builder's own import in progress as a notice, then reports how it en
 
   await importUserFile(editor, "my-cottage.ldr", new TextEncoder().encode(MY_COTTAGE));
   unsubscribe();
+  await vi.waitFor(() => expect(saidLast(outcomes)?.headline).toBe("Imported my-cottage.ldr"));
   const placeable = { notices: shown(), said: saidLast(outcomes) };
-  await editor.importModelFile({
+  await importedAndSaid(editor, {
     name: "no-parts.ldr",
     bytes: new TextEncoder().encode("0 A model with nothing in it\n"),
   });
@@ -6363,7 +6373,7 @@ it("reports a builder's import the parts mirror fails, as on HTTP 500, as refuse
   const notices = container.get(NOTICES);
   const outcomes = container.get(OUTCOMES);
 
-  const imported = await editor.importModelFile({
+  const imported = await importedAndSaid(editor, {
     name: "my-tree.ldr",
     bytes: new TextEncoder().encode(MY_TREE),
   });
@@ -6403,10 +6413,13 @@ it("says the part library is busy when it answers too many requests, names the p
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
 
-  await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)]);
+  await (
+    await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)])
+  ).reported;
   const whileBusy = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
   busy = false;
   const retried = await editor.retryImport();
+  await retried.reported;
 
   expect(whileBusy).toEqual({
     said: {
@@ -6429,19 +6442,13 @@ it("says the part library is busy when it answers too many requests, names the p
 }, 120_000);
 
 it("cancels an import the part library never answers, with the rest of the files picked with it, and Try again imports them all once it answers", async () => {
-  let answer: () => void = () => undefined;
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
   let reachable = false;
   const mirror: FetchFunction = async (url) => {
     if (!reachable && url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
-    await answered;
     return pinnedMirror(url);
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const outcomes = container.get(OUTCOMES);
-  answer();
 
   const importing = editor.importModelFiles([
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
@@ -6449,7 +6456,9 @@ it("cancels an import the part library never answers, with the rest of the files
   ]);
   await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
   const cancelled = editor.cancelImport();
-  await importing;
+  await (
+    await importing
+  ).reported;
   const afterCancel = {
     said: saidLast(outcomes),
     modelImport: editor.snapshot().modelImport,
@@ -6457,6 +6466,7 @@ it("cancels an import the part library never answers, with the rest of the files
   };
   reachable = true;
   const retried = await editor.retryImport();
+  await retried.reported;
 
   expect({ cancelled, afterCancel }).toEqual({
     cancelled: true,
@@ -6495,12 +6505,12 @@ it("says which part the part library didn't answer for when a builder's import c
     bytes: new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   };
 
-  const signalBoxFailed = await editor.importModelFile(signalBox);
+  const signalBoxFailed = await importedAndSaid(editor, signalBox);
   const unanswered = saidLast(outcomes);
-  const wallImported = await editor.importModelFile(wall);
+  const wallImported = await importedAndSaid(editor, wall);
   const afterTheWall = saidLast(outcomes);
   reachable = true;
-  const signalBoxImported = await editor.importModelFile(signalBox);
+  const signalBoxImported = await importedAndSaid(editor, signalBox);
 
   expect({ signalBoxFailed, unanswered, wallImported, afterTheWall }).toEqual({
     signalBoxFailed: false,
@@ -6542,6 +6552,7 @@ it("imports several files a builder picks at once and reports every one in one o
     pickedFile("my-shed.ldr", shed),
     pickedFile("my-world.brr.zip", "PK"),
   ]);
+  await imported.reported;
   const latest = outcomes.latest();
   const reasons = latest?.outcome.reasons.map(({ code, subjects }) => [
     code,
@@ -6579,7 +6590,9 @@ it("says a file a builder imports again is already in Your models and holds it, 
   const wall = pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n");
 
   const first = await editor.importModelFiles([wall]);
+  await first.reported;
   const again = await editor.importModelFiles([wall]);
+  await again.reported;
 
   expect({ again: again.held, said: saidLast(outcomes) }).toEqual({
     again: first.held,
@@ -6601,25 +6614,25 @@ function listedLabel(editor: IEditor, id: string): string | undefined {
   return editor.snapshot().catalog.find((item) => item.id === id)?.label;
 }
 
-it("lists each different file a builder imports under one name as that name with the next free number, and says in the import notice which name it took and why", async () => {
+it("lists each different file a builder imports under one name as that name with the next free number, and says in the import's outcome which name it took and why", async () => {
   const { editor, container } = await startImportingEditor();
-  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
   const items: string[] = [];
   for (const color of [2, 4, 1]) {
     items.push(await importUserFile(editor, MY_TRACK_MODULE, trackModuleIn(color)));
   }
   const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
+  const third = `${MY_TRACK_MODULE} (3)`;
+  await vi.waitFor(() => expect(saidLast(outcomes)?.detail ?? "").toContain(third));
 
   expect({
     distinct: new Set(items).size,
     labels: items.map(listed),
-    notices: notices.notices().map((notice) => notice.text),
+    said: saidLast(outcomes)?.detail,
   }).toEqual({
     distinct: 3,
-    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
-    notices: [
-      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
-    ],
+    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, third],
+    said: `${MY_TRACK_MODULE} is listed as ${third}, because Your models already has a different ${MY_TRACK_MODULE}`,
   });
 }, 120_000);
 
@@ -6713,6 +6726,8 @@ class CrashingImporter implements IModelImporter {
     this.hung = true;
   }
 
+  readonly threw = Promise.withResolvers<void>();
+
   crash(): void {
     this.crashed.resolve();
   }
@@ -6725,6 +6740,7 @@ class CrashingImporter implements IModelImporter {
   ): Promise<ImportResult> {
     if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
     await this.crashed.promise;
+    this.threw.resolve();
     throw new Error(WORKER_CRASH);
   }
 
@@ -6779,7 +6795,7 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   pointAt(box.maxX);
   editor.chooseItem(null);
   importer.crash();
-  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain(WORKER_CRASH));
+  await importer.threw.promise;
   await new Promise((resolve) => setTimeout(resolve, 0));
   const letGoBeforeItFailed = editor.snapshot().frameRefusal;
   await chosen(editor, pin);
