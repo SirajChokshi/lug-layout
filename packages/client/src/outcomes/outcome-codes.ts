@@ -11,6 +11,7 @@ export const SUBJECT = {
   layoutPiece: "lug:layout-piece",
   catalogItem: "lug:catalog-item",
   colour: "lug:colour",
+  oldPart: "lug:old-part",
   modelSection: "lug:model-section",
   world: "lug:world",
   file: "lug:file",
@@ -43,7 +44,6 @@ export const REASON = {
   partUnofficial: "lug:part-unofficial",
   partRefused: "lug:part-refused",
   unknownColour: "lug:unknown-colour",
-  placementsUnloaded: "lug:placements-unloaded",
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
@@ -109,6 +109,9 @@ export const REASON = {
   layoutOffPlates: "lug:layout-off-plates",
   unsavedEdits: "lug:unsaved-edits",
   importsNotStored: "lug:imports-not-stored",
+  partsMoved: "lug:parts-moved",
+  otherTabLetGo: "lug:other-tab-let-go",
+  partsUnloaded: "lug:parts-unloaded",
 } as const;
 
 export const REMEDY = {
