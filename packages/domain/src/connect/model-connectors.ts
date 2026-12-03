@@ -182,7 +182,9 @@ function exactTrackPieces(pieces: ReadonlyArray<ModelTrackPiece>): ModelTrackPie
       throw new RangeError(`track piece ${k} names run ${piece.run}, not a run index`);
     }
     if (!Number.isInteger(piece.instance) || piece.instance < NO_INSTANCE) {
-      throw new RangeError(`track piece ${k} names instance ${piece.instance}, not an instance index`);
+      throw new RangeError(
+        `track piece ${k} names instance ${piece.instance}, not an instance index`,
+      );
     }
     yPlates[k] = piece.yPlates;
     run[k] = piece.run;

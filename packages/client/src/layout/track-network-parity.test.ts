@@ -17,14 +17,7 @@ import {
   type SnapWindow,
   type TrackNetworkIndex,
 } from "@brr/domain";
-import {
-  POSE16_IDENTITY,
-  STUD_LDU,
-  composePose16,
-  pose16,
-  zeta16,
-  type Pose16,
-} from "@brr/math";
+import { POSE16_IDENTITY, STUD_LDU, composePose16, pose16, zeta16, type Pose16 } from "@brr/math";
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
