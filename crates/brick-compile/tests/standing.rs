@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{sink, Read};
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
@@ -17,6 +18,8 @@ use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};
 use brick_compile::{Library, Lod};
+use miniz_oxide::inflate::stream::{inflate, InflateState};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 
 struct Pinned(HashMap<String, String>);
 
@@ -62,35 +65,227 @@ fn under(root: &Path) -> Pinned {
     Pinned(files)
 }
 
-fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
-    let root = repo(".cache/ldraw-library");
-    let mut pending: Vec<String> = parts.iter().map(|part| format!("parts/{part}")).collect();
-    while let Some(path) = pending.pop() {
-        if library.0.contains_key(&path) {
-            continue;
-        }
-        let bytes = fs::read(root.join(&path)).unwrap_or_else(|e| {
-            panic!("{path} is in the pinned library; run `pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches`: {e}")
+const TAR_BLOCK: usize = 512;
+const GZIP_MAGIC: [u8; 3] = [0x1f, 0x8b, 8];
+const GZIP_HEADER_LEN: usize = 10;
+const GZIP_HEADER_CRC: u8 = 2;
+const GZIP_EXTRA: u8 = 4;
+const GZIP_NAME: u8 = 8;
+const GZIP_COMMENT: u8 = 16;
+const INFLATE_CHUNK: usize = 1 << 20;
+
+struct Gunzip {
+    compressed: Vec<u8>,
+    at: usize,
+    state: Box<InflateState>,
+    out: Vec<u8>,
+    start: usize,
+    end: usize,
+    done: bool,
+}
+
+impl Gunzip {
+    fn open(path: &Path) -> Gunzip {
+        let compressed = fs::read(path).unwrap_or_else(|e| {
+            panic!(
+                "{} is a pinned input; run `pnpm --filter @brr/asset-pipeline restore-ldraw`: {e}",
+                path.display()
+            )
         });
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        for line in text.lines() {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            if fields.first() != Some(&"1") || fields.len() < 15 {
-                continue;
-            }
-            let name = fields[14..].join(" ").replace('\\', "/").to_lowercase();
-            let reference = ["parts/", "p/"]
-                .iter()
-                .map(|folder| format!("{folder}{name}"))
-                .find(|candidate| {
-                    library.0.contains_key(candidate) || root.join(candidate).is_file()
-                })
-                .unwrap_or_else(|| panic!("{path} refers to {name}, which the library has"));
-            pending.push(reference);
+        let at = gzip_body_start(&compressed);
+        Gunzip {
+            compressed,
+            at,
+            state: InflateState::new_boxed(DataFormat::Raw),
+            out: vec![0; INFLATE_CHUNK],
+            start: 0,
+            end: 0,
+            done: false,
         }
-        library.0.insert(path, text);
     }
-    library
+}
+
+fn gzip_body_start(bytes: &[u8]) -> usize {
+    assert!(bytes.starts_with(&GZIP_MAGIC), "a gzip stream");
+    let flags = bytes[3];
+    let mut at = GZIP_HEADER_LEN;
+    if flags & GZIP_EXTRA != 0 {
+        at += 2 + usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    }
+    for field in [GZIP_NAME, GZIP_COMMENT] {
+        if flags & field != 0 {
+            at += bytes[at..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .expect("a terminated field")
+                + 1;
+        }
+    }
+    if flags & GZIP_HEADER_CRC != 0 {
+        at += 2;
+    }
+    at
+}
+
+impl Read for Gunzip {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        while self.start == self.end && !self.done {
+            let result = inflate(
+                &mut self.state,
+                &self.compressed[self.at..],
+                &mut self.out,
+                MZFlush::None,
+            );
+            self.at += result.bytes_consumed;
+            self.start = 0;
+            self.end = result.bytes_written;
+            match result.status {
+                Ok(MZStatus::StreamEnd) => self.done = true,
+                Ok(_) => {}
+                Err(error) => return Err(std::io::Error::other(format!("{error:?}"))),
+            }
+            if result.bytes_consumed == 0 && result.bytes_written == 0 {
+                self.done = true;
+            }
+        }
+        let count = buffer.len().min(self.end - self.start);
+        buffer[..count].copy_from_slice(&self.out[self.start..self.start + count]);
+        self.start += count;
+        Ok(count)
+    }
+}
+
+fn tar_text(field: &[u8]) -> String {
+    let end = field
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
+}
+
+fn tar_size(header: &[u8; TAR_BLOCK]) -> usize {
+    let digits = tar_text(&header[124..136]);
+    usize::from_str_radix(digits.trim(), 8).expect("an octal tar size")
+}
+
+fn tar_name(header: &[u8; TAR_BLOCK]) -> String {
+    let name = tar_text(&header[0..100]);
+    let prefix = tar_text(&header[345..500]);
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{prefix}/{name}")
+    }
+}
+
+fn pax_path(records: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(records).lines().find_map(|record| {
+        record
+            .split_once(" path=")
+            .map(|(_, path)| path.to_string())
+    })
+}
+
+fn each_archive_file(archive: &Path, mut visit: impl FnMut(&str, Option<String>) -> bool) {
+    let mut reader = Gunzip::open(archive);
+    let mut header = [0u8; TAR_BLOCK];
+    let mut long_name: Option<String> = None;
+    while reader.read_exact(&mut header).is_ok() && header.iter().any(|byte| *byte != 0) {
+        let size = tar_size(&header);
+        let padded = size.div_ceil(TAR_BLOCK) * TAR_BLOCK;
+        let kind = header[156];
+        let name = long_name.take().unwrap_or_else(|| tar_name(&header));
+        let regular = kind == b'0' || kind == 0;
+        if kind == b'x' || (regular && visit(&name, None)) {
+            let mut body = vec![0; padded];
+            reader.read_exact(&mut body).expect("a whole tar member");
+            body.truncate(size);
+            if kind == b'x' {
+                long_name = pax_path(&body);
+            } else {
+                visit(&name, Some(String::from_utf8_lossy(&body).into_owned()));
+            }
+        } else {
+            let skipped = std::io::copy(&mut (&mut reader).take(padded as u64), &mut sink())
+                .expect("a skippable tar member");
+            assert_eq!(skipped, padded as u64, "{name} is whole");
+        }
+    }
+}
+
+fn references(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.first() == Some(&"1") && fields.len() >= 15)
+                .then(|| fields[14..].join(" ").replace('\\', "/").to_lowercase())
+        })
+        .collect()
+}
+
+fn search_paths(name: &str) -> [String; 2] {
+    [format!("parts/{name}"), format!("p/{name}")]
+}
+
+fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
+    let pinned = &json("tools/asset-pipeline/ldraw.lock.json")["catalog"]["ldraw-library"];
+    let root = format!(
+        "{}/",
+        pinned["source"]["root"].as_str().expect("the library root")
+    );
+    let file = pinned["files"]
+        .as_object()
+        .and_then(|files| files.keys().next())
+        .expect("the pinned library archive");
+    let archive = repo(".cache/catalog/ldraw-library").join(file);
+    let mut names: Vec<String> = parts.iter().map(|part| part.to_lowercase()).collect();
+    loop {
+        let unresolved: Vec<String> = names
+            .iter()
+            .filter(|name| {
+                !search_paths(name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+            })
+            .cloned()
+            .collect();
+        if unresolved.is_empty() {
+            return library;
+        }
+        let mut wanted: HashSet<String> = unresolved
+            .iter()
+            .flat_map(|name| search_paths(name))
+            .collect();
+        let mut fetched = 0;
+        each_archive_file(&archive, |member, text| {
+            let Some(path) = member
+                .split_once('/')
+                .and_then(|(_, inside)| inside.strip_prefix(root.as_str()))
+                .map(str::to_lowercase)
+            else {
+                return false;
+            };
+            let Some(text) = text else {
+                return wanted.contains(&path) && !library.0.contains_key(&path);
+            };
+            for name in references(&text) {
+                if !search_paths(&name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+                {
+                    wanted.extend(search_paths(&name));
+                    names.push(name);
+                }
+            }
+            library.0.insert(path, text);
+            fetched += 1;
+            true
+        });
+        assert!(
+            fetched > 0,
+            "the pinned library has none of {unresolved:?}, which {parts:?} refer to"
+        );
+    }
 }
 
 fn json(path: &str) -> serde_json::Value {
