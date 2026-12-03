@@ -19,6 +19,7 @@ import {
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
+import { expect } from "vitest";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -102,6 +103,23 @@ const libraryConnectorFiles: FetchFunction = async (url) =>
     () => new Response(null, { status: HTTP_NOT_FOUND }),
   );
 
+const LIBRARY_CONNECTORS_COMMAND = "pnpm --filter @brr/asset-pipeline library-connectors";
+
+function servedLibraryRecords(library: PartConnectorSource): PartConnectorSource {
+  return {
+    read: async (partId) => {
+      const loaded = await library.read(partId);
+      expect
+        .soft(
+          loaded.kind === "refused" ? loaded.reason : null,
+          `${partId} isn't in the part bundle, so its connectors come from the library connector records, which tools/asset-pipeline/dist/library-connectors doesn't serve for this bundle: run ${LIBRARY_CONNECTORS_COMMAND} first`,
+        )
+        .toBeNull();
+      return loaded;
+    },
+  };
+}
+
 async function bundleThenLibrary(
   loader: IPartBundleLoader,
   lod: BundleLod,
@@ -115,7 +133,7 @@ async function bundleThenLibrary(
     libraryConnectorFiles,
     NO_BYTE_CACHE,
   ).source({ source: context.source, sectionVocabulary: context.sectionVocabulary.sha256 });
-  return new BundleThenLibraryConnectors(bundle, library);
+  return new BundleThenLibraryConnectors(bundle, servedLibraryRecords(library));
 }
 
 export function servedConnectors(
