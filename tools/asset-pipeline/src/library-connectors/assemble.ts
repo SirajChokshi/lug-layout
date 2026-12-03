@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
+import { byCodePoints } from "../code-point-order.ts";
 import { connectorPackageIssues } from "../connector-license.ts";
 import { contentAddressedName } from "../publish.ts";
 
@@ -65,7 +66,7 @@ async function listings(build: string): Promise<PartListing[]> {
       parts.push(decodedOrThrow(decode(PartListing, JSON.parse(line)), file));
     }
   }
-  return parts.toSorted((a, b) => a.part.localeCompare(b.part));
+  return parts.toSorted((a, b) => byCodePoints(a.part, b.part));
 }
 
 async function writeAddressed(out: string, file: string, value: unknown): Promise<string> {
