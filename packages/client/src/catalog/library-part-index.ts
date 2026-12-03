@@ -59,7 +59,10 @@ const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
-const PRODUCED_COLOR = TITLE_WORD.exact;
+const PRODUCED_COLOR: Pick<MatchScores, "exact" | "prefix"> = {
+  exact: TITLE_WORD.exact,
+  prefix: TITLE_WORD.prefix,
+};
 const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
 const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
@@ -277,9 +280,9 @@ export class LibraryPartIndex {
       if (term.negated) {
         if (own > 0) return null;
         colors = colors.filter((color) => !named.includes(color));
-      } else if (named.length > 0 && (own === 0 || namedWhole)) {
+      } else if (namedWhole) {
         colors = named;
-        score += Math.max(own, PRODUCED_COLOR);
+        score += Math.max(own, PRODUCED_COLOR.exact);
         if (own > 0) ownMatches++;
       } else if (own > 0) {
         if (named.length > 0) colors = named;
@@ -287,6 +290,10 @@ export class LibraryPartIndex {
         score += own + (lead ? LEAD_WORD : 0);
         quality = weaker(quality, scoredQuality(own / termLength(term), TAG.exact, TAG.prefix));
         ownMatches++;
+      } else if (named.length > 0) {
+        colors = named;
+        score += PRODUCED_COLOR.prefix;
+        quality = weaker(quality, "prefix");
       } else {
         return null;
       }

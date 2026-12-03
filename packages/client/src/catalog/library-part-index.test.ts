@@ -272,6 +272,41 @@ describe("library part search", () => {
     expect(matches("bright brick", [brightBrick, redBrick])).toEqual([["3002", "exact", [10]]]);
   });
 
+  it("counts a word that only starts a colour name as a prefix match scored like a title word it only starts, and a whole colour word still narrows exactly", () => {
+    const tree: Part = {
+      id: "3470",
+      title: "Plant Tree Oval 4 x 4 x 6",
+      category: "Plant",
+      colors: [2, 10],
+    };
+    const bridgeTile: Part = {
+      id: "3068bp01",
+      title: "Tile 2 x 2 with Tree and Bridge Pattern",
+      category: "Tile",
+      colors: [4],
+    };
+
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 100 },
+        { ...bridgeTile, uses: 200 },
+      ]),
+    ).toEqual([
+      ["3068bp01", "prefix", [4]],
+      ["3470", "prefix", [10]],
+    ]);
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 200 },
+        { ...bridgeTile, uses: 100 },
+      ]),
+    ).toEqual([
+      ["3470", "prefix", [10]],
+      ["3068bp01", "prefix", [4]],
+    ]);
+    expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "exact", [10]]]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);
