@@ -1,3 +1,4 @@
+import { lowestLdrawCodeOfRebrickableColor } from "@brr/catalog/crosswalk";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import {
@@ -82,23 +83,6 @@ export async function readInventoryColorCounts(path: string): Promise<InventoryC
   return inventoryColorCounts(gunzipSync(await readFile(path)).toString("utf8"));
 }
 
-function ldrawColorOfRebrickable(
-  crosswalk: CrosswalkFile,
-  ldrawColors: ReadonlySet<number>,
-): ReadonlyMap<number, number> {
-  const claims = new Map<number, number[]>();
-  for (const [code, color] of Object.entries(crosswalk.colors)) {
-    if (color.rebrickable === null || !ldrawColors.has(Number(code))) continue;
-    claims.set(color.rebrickable, [...(claims.get(color.rebrickable) ?? []), Number(code)]);
-  }
-  const unique = new Map<number, number>();
-  for (const [rebrickable, codes] of claims) {
-    const [only] = codes;
-    if (codes.length === 1 && only !== undefined) unique.set(rebrickable, only);
-  }
-  return unique;
-}
-
 interface Produced {
   readonly colors: ReadonlyArray<number>;
   readonly inventoryCount: number;
@@ -136,7 +120,13 @@ export function deriveLibraryParts(
   inputs: LibraryPartsInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): DerivedLibraryParts {
-  const ldrawOf = ldrawColorOfRebrickable(inputs.crosswalk, inputs.ldrawColors);
+  const ldrawOf = lowestLdrawCodeOfRebrickableColor(
+    Object.entries(inputs.crosswalk.colors).map(([code, color]) => [
+      Number(code),
+      color.rebrickable,
+    ]),
+    inputs.ldrawColors,
+  );
   const listed: ListedPart[] = [];
   let unlisted = 0;
   let unofficial = 0;
