@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, translucent_codes, Colour, Material, MaterialKind};
+use brick_compile::colors::{parse_ldconfig, translucent_codes};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
@@ -27,6 +27,7 @@ use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
@@ -582,62 +583,6 @@ fn palette_role(
         )),
         _ => Ok(json!(role)),
     }
-}
-
-fn hex_rgb(rgb: [u8; 3]) -> String {
-    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
-}
-
-fn material_json(material: &Material) -> Value {
-    let mut out = match &material.kind {
-        MaterialKind::Glitter => json!({ "kind": "glitter" }),
-        MaterialKind::Speckle => json!({ "kind": "speckle" }),
-        MaterialKind::Fabric(fabric) => json!({ "kind": "fabric", "fabric": fabric }),
-    };
-    if let Some(rgb) = material.rgb {
-        out["rgb"] = json!(hex_rgb(rgb));
-    }
-    let numbers = [
-        ("alpha", material.alpha.map(f64::from)),
-        ("luminance", material.luminance.map(f64::from)),
-        ("fraction", material.fraction),
-        ("vfraction", material.vfraction),
-        ("size", material.size),
-        ("minSize", material.min_size),
-        ("maxSize", material.max_size),
-    ];
-    for (key, value) in numbers {
-        if let Some(value) = value {
-            out[key] = json!(value);
-        }
-    }
-    out
-}
-
-fn color_json(colour: &Colour) -> Result<Value, String> {
-    let edge = colour.edge.ok_or_else(|| {
-        format!(
-            "LDConfig colour {} ({}) has no EDGE that resolves to a colour",
-            colour.code, colour.name
-        )
-    })?;
-    let mut out = json!({
-        "code": colour.code,
-        "name": colour.name,
-        "rgb": hex_rgb(colour.rgb),
-        "alpha": colour.alpha,
-        "edge": hex_rgb(edge),
-    });
-    if let Some(finish) = colour.finish {
-        out["finish"] = json!(finish.name());
-    }
-    if let Some(luminance) = colour.luminance {
-        out["luminance"] = json!(luminance);
-    }
-    if let Some(material) = &colour.material {
-        out["material"] = material_json(material);
-    }
-    Ok(out)
 }
 
 fn run(args: &Args) -> Result<(), String> {
@@ -1269,10 +1214,7 @@ fn run(args: &Args) -> Result<(), String> {
         LDCONFIG.to_string(),
         credit(&ldconfig_header.name, &ldconfig_header),
     );
-    let colors = parse_ldconfig(ldconfig)
-        .iter()
-        .map(color_json)
-        .collect::<Result<Vec<Value>, String>>()?;
+    let colors = ldconfig_colors_json(ldconfig)?;
 
     let manifest = json!({
         "unit": "LDU",
