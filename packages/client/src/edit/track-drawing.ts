@@ -2048,6 +2048,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
 
   placementsWithin(contains: (box: WorldBox) => boolean, out: number[]): void {
     out.length = 0;
+    this.placementsWithinInto(contains, out);
+  }
+
+  placementsWithinInto(contains: (box: WorldBox) => boolean, out: number[]): number {
+    let count = 0;
     const boxes = this.pieceBoxes;
     const box = this.scratchBox;
     for (let p = 0; p < this.layout.count; p++) {
@@ -2058,8 +2063,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       box.maxX = boxes[at + 3] ?? 0;
       box.maxY = boxes[at + 4] ?? 0;
       box.maxZ = boxes[at + 5] ?? 0;
-      if (contains(box)) out.push(p);
+      if (contains(box)) out[count++] = p;
     }
+    return count;
   }
 
   connectorPose(catalogIndex: number, placement: Pose16, connector: number): Pose16 {

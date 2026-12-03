@@ -38,7 +38,7 @@ class Withdrawal {
   owed = false;
   private owners = new Int32Array(INITIAL_WITHDRAWN);
   private poses = new Int32Array(INITIAL_WITHDRAWN * POSE_INTS);
-  private readonly models: ModelConnectors[] = [];
+  private readonly models: Array<ModelConnectors | undefined> = [];
   private readonly pose = new CandidatePose();
 
   holds(placements: ReadonlyArray<WithdrawnPlacement>): boolean {
@@ -67,20 +67,21 @@ class Withdrawal {
       this.owners = new Int32Array(placements.length * 2);
       this.poses = new Int32Array(placements.length * 2 * POSE_INTS);
     }
-    this.models.length = 0;
+    let recorded = 0;
     for (let k = 0; k < placements.length; k++) {
       const entry = placements[k];
       if (!entry) continue;
       const { model, pose } = entry[1];
-      const at = this.models.length * POSE_INTS;
-      this.owners[this.models.length] = entry[0];
+      const at = recorded * POSE_INTS;
+      this.owners[recorded] = entry[0];
       this.poses[at + POSE_X] = pose.x;
       this.poses[at + POSE_Z] = pose.z;
       this.poses[at + POSE_Y_PLATES] = pose.yPlates;
       this.poses[at + POSE_ROT] = pose.rot;
-      this.models.push(model);
+      this.models[recorded++] = model;
     }
-    this.count = this.models.length;
+    for (let k = recorded; k < this.models.length; k++) this.models[k] = undefined;
+    this.count = recorded;
   }
 
   take(): number {
@@ -108,7 +109,7 @@ class Withdrawal {
   }
 
   releaseModels(): void {
-    this.models.length = 0;
+    for (let k = 0; k < this.models.length; k++) this.models[k] = undefined;
   }
 }
 

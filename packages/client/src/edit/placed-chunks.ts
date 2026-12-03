@@ -20,8 +20,11 @@ import {
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  assertChunkInRange,
   chunkKey,
   chunkOf,
+  chunkXOfKey,
+  chunkZOfKey,
   isRot90,
   rot90Cos,
   rot90Sin,
@@ -381,6 +384,39 @@ const posingScratch = new LatticePose(0, 0, 0);
 
 export function posedBox(box: LocalBox, x: number, z: number, yLdu: number, rot: number): WorldBox {
   return new LatticePose(x, z, rot).boxOf(box, yLdu);
+}
+
+export type MutableWorldBox = { -readonly [K in keyof WorldBox]: WorldBox[K] };
+
+export function writePosedBox(
+  box: LocalBox,
+  x: number,
+  z: number,
+  yLdu: number,
+  rot: number,
+  out: MutableWorldBox,
+): MutableWorldBox {
+  const posed = posedBoxScratch;
+  posingScratch
+    .at(x, z, rot)
+    .worldBoxOf(
+      box.min[0],
+      box.min[1],
+      box.min[2],
+      box.max[0],
+      box.max[1],
+      box.max[2],
+      yLdu,
+      posed,
+      0,
+    );
+  out.minX = posed[0] ?? 0;
+  out.minY = posed[1] ?? 0;
+  out.minZ = posed[2] ?? 0;
+  out.maxX = posed[3] ?? 0;
+  out.maxY = posed[4] ?? 0;
+  out.maxZ = posed[5] ?? 0;
+  return out;
 }
 
 export function posedCell(
@@ -1022,6 +1058,8 @@ class PlacedEntry implements PlacedModel {
 
 export const NO_MODELS: ReadonlySet<PlacedModel> = new Set();
 const NO_ENTRIES: ReadonlyArray<PlacedEntry> = [];
+const NO_TOUCH_BOX: WorldBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+const NO_TOUCH_OUT: PlacedModel[] = [];
 
 export interface RebuildReport {
   readonly chunks: number;
@@ -1094,6 +1132,7 @@ export class PlacedChunks {
   private readonly byFootprintChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byAntiStudChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byColumnChunk = new Map<number, Set<PlacedEntry>>();
+  private readonly columnsByChunk = new Map<number, Map<number, Set<PlacedEntry>>>();
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
   private readonly planShapes = new PlanShapes();
@@ -1108,6 +1147,25 @@ export class PlacedChunks {
   private cullingEpoch = 0;
   private readonly indexFootprints = (entry: PlacedEntry): void =>
     entry.indexFootprints(this.footprints);
+  private touchBox: WorldBox = NO_TOUCH_BOX;
+  private touchOut: PlacedModel[] = NO_TOUCH_OUT;
+  private touchCount = 0;
+  private readonly touchEntry = (entry: PlacedEntry): void => {
+    if (entry.touchedIn === this.touchEpoch) return;
+    entry.touchedIn = this.touchEpoch;
+    const box = this.touchBox;
+    const other = entry.box;
+    if (
+      other.minX <= box.maxX &&
+      box.minX <= other.maxX &&
+      other.minZ <= box.maxZ &&
+      box.minZ <= other.maxZ &&
+      other.minY <= box.maxY &&
+      box.minY <= other.maxY
+    ) {
+      this.touchOut[this.touchCount++] = entry;
+    }
+  };
   private readonly indexColumns = (entry: PlacedEntry): void => {
     if (entry.columnsIndexedIn === this.cullingEpoch) return;
     entry.columnsIndexedIn = this.cullingEpoch;
@@ -1223,36 +1281,34 @@ export class PlacedChunks {
     this.byFootprintChunk.clear();
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
+    this.columnsByChunk.clear();
     this.byBoxChunk.clear();
     for (const entry of this.entries) this.index(entry);
   }
 
   touching(box: WorldBox, out: PlacedModel[]): void {
     out.length = 0;
-    const epoch = ++this.touchEpoch;
-    const x0 = chunkOf(box.minX - STUD_LDU);
-    const x1 = chunkOf(box.maxX + STUD_LDU);
-    const z0 = chunkOf(box.minZ - STUD_LDU);
-    const z1 = chunkOf(box.maxZ + STUD_LDU);
+    this.touchingInto(box, out);
+  }
+
+  touchingInto(box: WorldBox, out: PlacedModel[]): number {
+    ++this.touchEpoch;
+    this.touchBox = box;
+    this.touchOut = out;
+    this.touchCount = 0;
+    const x0 = Math.floor((box.minX - STUD_LDU) / CHUNK_LDU);
+    const x1 = Math.floor((box.maxX + STUD_LDU) / CHUNK_LDU);
+    const z0 = Math.floor((box.minZ - STUD_LDU) / CHUNK_LDU);
+    const z1 = Math.floor((box.maxZ + STUD_LDU) / CHUNK_LDU);
     for (let cz = z0; cz <= z1; cz++) {
       for (let cx = x0; cx <= x1; cx++) {
-        for (const entry of this.byColumnChunk.get(chunkKey(cx, cz)) ?? NO_ENTRIES) {
-          if (entry.touchedIn === epoch) continue;
-          entry.touchedIn = epoch;
-          const other = entry.box;
-          if (
-            other.minX <= box.maxX &&
-            box.minX <= other.maxX &&
-            other.minZ <= box.maxZ &&
-            box.minZ <= other.maxZ &&
-            other.minY <= box.maxY &&
-            box.minY <= other.maxY
-          ) {
-            out.push(entry);
-          }
-        }
+        assertChunkInRange(cx, cz);
+        this.columnsByChunk.get(cx)?.get(cz)?.forEach(this.touchEntry);
       }
     }
+    this.touchBox = NO_TOUCH_BOX;
+    this.touchOut = NO_TOUCH_OUT;
+    return this.touchCount;
   }
 
   over(box: WorldBox, out: PlacedModel[]): number {
@@ -1345,6 +1401,7 @@ export class PlacedChunks {
     this.byFootprintChunk.clear();
     this.byAntiStudChunk.clear();
     this.byColumnChunk.clear();
+    this.columnsByChunk.clear();
     this.byBoxChunk.clear();
     this.chunkStuds.clear();
     this.planChunks.clear();
@@ -1383,7 +1440,7 @@ export class PlacedChunks {
       if (chunks.contributes(row)) addTo(this.byChunk, key, entry);
       if (chunks.hasFootprint(row)) addTo(this.byFootprintChunk, key, entry);
       if (chunks.hasAntiStudFootprint(row)) addTo(this.byAntiStudChunk, key, entry);
-      if (chunks.hasColumns(row)) addTo(this.byColumnChunk, key, entry);
+      if (chunks.hasColumns(row)) this.addColumns(key, entry);
     }
     this.forBoxChunks(entry, (cx, cz) => {
       let column = this.byBoxChunk.get(cx);
@@ -1395,6 +1452,22 @@ export class PlacedChunks {
       if (models) models.push(entry);
       else column.set(cz, [entry]);
     });
+  }
+
+  private addColumns(key: number, entry: PlacedEntry): void {
+    let columns = this.byColumnChunk.get(key);
+    if (!columns) {
+      columns = new Set();
+      this.byColumnChunk.set(key, columns);
+      const chunkX = chunkXOfKey(key);
+      let row = this.columnsByChunk.get(chunkX);
+      if (!row) {
+        row = new Map();
+        this.columnsByChunk.set(chunkX, row);
+      }
+      row.set(chunkZOfKey(key), columns);
+    }
+    columns.add(entry);
   }
 
   private forBoxChunks(entry: PlacedEntry, visit: (chunkX: number, chunkZ: number) => void): void {
