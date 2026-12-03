@@ -137,6 +137,7 @@ import type {
 } from "@brr/import";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
 import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
@@ -1383,7 +1384,7 @@ function credited(credits: string) {
   };
 }
 
-it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt", async () => {
+it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt, and says the plan file leaves the train out", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4), HOPPER.slice(4)],
     new BundleDirectoryFetcher(),
@@ -1423,6 +1424,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   const repository = container.get(WORLD_REPOSITORY);
   const world = await repository.readArchive((await editor.exportWorld()).bytes);
   const plan = await editor.exportPlan(show);
+  const planSaved = saidLast(container.get(OUTCOMES));
   const planArchive = plan && (await repository.readPlanArchive(plan.bytes));
 
   expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
@@ -1446,6 +1448,12 @@ it("credits every imported file a world archive or plan file carries, with the l
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
+  expect(planSaved).toEqual({
+    status: "partly-applied",
+    headline: `Saved plan "Show" to ${plan?.fileName ?? ""}, skipped 1 train`,
+    detail:
+      "a plan file holds the plan's models and track only, so it leaves out 1 train; export the world (.brr.zip) to keep everything",
+  });
 }, 480_000);
 
 function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
@@ -3750,7 +3758,7 @@ it.each([
   240_000,
 );
 
-it("keeps an opened plan open, and says so, when its carried model files can't be stored afterwards", async () => {
+it("keeps an opened plan open when its carried model files can't be stored afterwards, and keeps saying so through later results until another world opens", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -3766,14 +3774,26 @@ it("keeps an opened plan open, and says so, when its carried model files can't b
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
   const opening = await startImportingEditor((archives) => new FileRefusingRepository(archives));
+  const outcomes = opening.container.get(OUTCOMES);
   const opened = await opening.editor.openPlan(saved.bytes);
+  const told = opening.editor.snapshot().fileError;
+  const openedPoses = posesOf(opening.editor);
+  const openedUndo = opening.editor.snapshot().history.undo;
+  const { fileName } = await opening.editor.exportWorld();
+  const afterExport = {
+    said: saidLast(outcomes)?.headline,
+    warnings: opening.editor.snapshot().storageWarnings,
+  };
+  await opening.editor.newWorld("Elsewhere");
 
   expect(opened).toBe(true);
-  expect(opening.editor.snapshot().fileError).toMatch(
+  expect(told).toMatch(
     /^the plan opened, but its model files couldn't be stored on this device \(QuotaExceededError\)/u,
   );
-  expect(posesOf(opening.editor)).toEqual(posesOf(saving.editor));
-  expect(opening.editor.snapshot().history.undo).toBe("open-plan");
+  expect(openedPoses).toEqual(posesOf(saving.editor));
+  expect(openedUndo).toBe("open-plan");
+  expect(afterExport).toEqual({ said: `Exported "World 1" to ${fileName}`, warnings: [told] });
+  expect(opening.editor.snapshot().storageWarnings).toEqual([]);
 }, 240_000);
 
 it("keeps the trains on the rails in the one undo history and in the saved world: delete, undo and redo a train, and reopen the world", async () => {
@@ -6838,7 +6858,7 @@ it.each([
     reason: `${NO_LATTICE_REASON}, and 1 part's connector record couldn't be read (listed in the import report)`,
   },
 ])(
-  "resolves a model file whose bake $bake as not imported, says why, and keeps the chosen item, so a drop places nothing",
+  "resolves a model file whose bake $bake as not imported, says why, and lets go of the held item, so neither the drop nor the next click places anything",
   async ({ refused, reason }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
@@ -6873,7 +6893,7 @@ it.each([
       listed: catalog.some((item) => item.id.startsWith("import:")),
     }).toEqual({
       imported: false,
-      activeItem: BASEPLATE,
+      activeItem: null,
       status: "refused",
       reason,
       listed: false,
@@ -6882,7 +6902,7 @@ it.each([
   120_000,
 );
 
-it("tells a builder about their own model's import in one notice that follows it into the palette, a refused import as a warning and a world file that can't open as an error, each gone once dismissed", async () => {
+it("tells a builder about their own model's import in one notice that follows it into the palette, then shows each later result in its place, a refused import as a warning and a world file that can't open as an error, gone once dismissed", async () => {
   const { editor, container } = await startImportingEditor();
   const notices = container.get(NOTICES);
   const shown = () => notices.notices().map((notice) => [notice.tone, notice.text]);
@@ -6898,20 +6918,124 @@ it("tells a builder about their own model's import in one notice that follows it
     name: "no-parts.ldr",
     bytes: new TextEncoder().encode("0 A model with nothing in it\n"),
   });
+  const refused = shown();
   await editor.importWorld(new TextEncoder().encode("not a world archive"));
-  const refusals = shown();
-  const [warning] = notices.notices();
-  if (warning) notices.dismiss(warning.id);
+  const failed = shown();
+  const [error] = notices.notices();
+  if (error) notices.dismiss(error.id);
 
-  expect({ first: told[0], placeable, dismissed, refusals, afterOne: shown() }).toEqual({
+  expect({
+    first: told[0],
+    placeable,
+    dismissed,
+    refused,
+    failed,
+    afterDismissing: shown(),
+  }).toEqual({
     first: [["progress", "Importing my-cottage.ldr…"]],
     placeable: [["note", "my-cottage.ldr added"]],
     dismissed: [],
-    refusals: [
-      ["warn", expect.stringMatching(/^Can't place no-parts\.ldr: /u)],
-      ["error", expect.stringMatching(/ failed: /u)],
-    ],
-    afterOne: [["error", expect.stringMatching(/ failed: /u)]],
+    refused: [["warn", expect.stringMatching(/^Import no-parts\.ldr: /u)]],
+    failed: [["error", expect.stringMatching(/^Import the world file: import failed: /u)]],
+    afterDismissing: [],
+  });
+}, 120_000);
+
+it("says when an import leaves parts undrawn, names them and why in a warning the notice and the World panel's import line both carry, and says a file already in Your models is held again under the name just chosen", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
+  const holeyWall = new TextEncoder().encode(
+    [
+      "0 My wall with holes",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 40 0 0 1 0 0 0 1 0 0 0 1 99999999.dat",
+      "1 9999 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+    ].join("\n"),
+  );
+  const imported = () => {
+    const view = editor.snapshot().modelImport;
+    return {
+      said: saidLast(outcomes),
+      notices: notices.notices().map((notice) => [notice.tone, notice.text]),
+      file: view?.file,
+      panel: view ? modelImportText(view) : null,
+    };
+  };
+
+  await importUserFile(editor, "my-holey-wall.ldr", holeyWall);
+  const partial = imported();
+  await importUserFile(editor, "my-holey-wall.ldr", holeyWall);
+  const again = imported();
+  await importUserFile(editor, "renamed-wall.ldr", holeyWall);
+  const renamed = imported();
+
+  const skipped = "my-holey-wall.ldr added, skipped 1 part and 1 part in an unknown colour";
+  const why = "99999999.dat is not in the LDraw library; colour 9999 isn't an LDraw colour";
+  const heldAgain = "it's already in Your models, so it's held again";
+  expect({ partial, again, renamed }).toEqual({
+    partial: {
+      said: { status: "partly-applied", headline: skipped, detail: why },
+      notices: [["warn", `${skipped}: ${why}`]],
+      file: "my-holey-wall.ldr",
+      panel: `${skipped}: ${why}`,
+    },
+    again: {
+      said: { status: "no-change", headline: "Import my-holey-wall.ldr", detail: heldAgain },
+      notices: [["note", `Import my-holey-wall.ldr: ${heldAgain}`]],
+      file: "my-holey-wall.ldr",
+      panel: `Import my-holey-wall.ldr: ${heldAgain}`,
+    },
+    renamed: {
+      said: { status: "no-change", headline: "Import renamed-wall.ldr", detail: heldAgain },
+      notices: [["note", `Import renamed-wall.ldr: ${heldAgain}`]],
+      file: "renamed-wall.ldr",
+      panel: `Import renamed-wall.ldr: ${heldAgain}`,
+    },
+  });
+}, 120_000);
+
+it("says what each world action did, saving, exporting, starting another world and opening the first again, and why undo has nothing to take back once a world opens", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(WORLD_REPOSITORY).toConstantValue(repository),
+  );
+  const outcomes = container.get(OUTCOMES);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const first = editor.snapshot().world;
+  if (!first?.id) throw new Error("no world is open");
+
+  await editor.saveWorld();
+  const saved = saidLast(outcomes);
+  const { fileName } = await editor.exportWorld();
+  const exported = saidLast(outcomes);
+  await editor.newWorld("Second");
+  const started = saidLast(outcomes);
+  await editor.openWorld(first.id);
+  const opened = saidLast(outcomes);
+  editor.undo(0);
+  const undo = saidLast(outcomes);
+
+  const perWorld = "undo history starts again in each world you open; your changes there are saved";
+  expect({ saved, exported, started, opened, undo }).toEqual({
+    saved: {
+      status: "applied",
+      headline: `Saved "${first.name}" in this browser`,
+      detail:
+        "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
+    },
+    exported: {
+      status: "applied",
+      headline: `Exported "${first.name}" to ${fileName}`,
+      detail: null,
+    },
+    started: { status: "applied", headline: 'Opened new world "Second"', detail: null },
+    opened: { status: "applied", headline: `Opened "${first.name}"`, detail: perWorld },
+    undo: { status: "no-change", headline: "Undo", detail: perWorld },
   });
 }, 120_000);
 
@@ -6945,7 +7069,7 @@ it("stops showing a builder's import as in progress once it fails, as when the p
       [
         "error",
         expect.stringMatching(
-          /^Couldn't import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
         ),
       ],
     ],
@@ -6979,7 +7103,10 @@ it("says which part the part library didn't answer for when a builder's import c
     "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
   expect({ whileUnreachable, told }).toEqual({
     whileUnreachable: false,
-    told: { fileError: unanswered, errors: [unanswered] },
+    told: {
+      fileError: unanswered,
+      errors: ["Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again."],
+    },
   });
   expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
     onceReachable: true,
@@ -7042,7 +7169,7 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
   });
 }, 120_000);
 
-it("keeps one file's import failure on show while a builder imports another file, and clears it once that same file imports", async () => {
+it("shows the next file's import result in place of one file's import failure, each naming its file, and keeps the failure among the recent results", async () => {
   let reachable = false;
   const mirror: FetchFunction = async (url) => {
     if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
@@ -7064,22 +7191,33 @@ it("keeps one file's import failure on show while a builder imports another file
     bytes: new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   };
 
+  const recentHeadlines = () =>
+    container
+      .get(OUTCOMES)
+      .recent()
+      .filter((reported) => reported.surface === "document")
+      .map((reported) => reported.text.headline);
+  const shown = () => notices.notices().map((notice) => notice.text);
+
   const signalBoxFailed = await editor.importModelFile(signalBox);
   const wallImported = await editor.importModelFile(wall);
-  const afterTheWall = errors();
+  const afterTheWall = { errors: errors(), shown: shown(), recent: recentHeadlines() };
   reachable = true;
   const signalBoxImported = await editor.importModelFile(signalBox);
 
-  const unanswered =
-    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
   expect({ signalBoxFailed, wallImported, afterTheWall }).toEqual({
     signalBoxFailed: false,
     wallImported: true,
-    afterTheWall: [unanswered],
+    afterTheWall: {
+      errors: [],
+      shown: ["my-wall.ldr added"],
+      recent: ["Import my-signal-box.ldr", "my-wall.ldr added"],
+    },
   });
-  expect({ signalBoxImported, errors: errors() }).toEqual({
+  expect({ signalBoxImported, errors: errors(), shown: shown() }).toEqual({
     signalBoxImported: true,
     errors: [],
+    shown: ["my-signal-box.ldr added"],
   });
 }, 120_000);
 
@@ -7110,7 +7248,7 @@ it("lists each different file a builder imports under one name as that name with
     distinct: 3,
     labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
     notices: [
-      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
+      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3): the library already has a different ${MY_TRACK_MODULE}`,
     ],
   });
 }, 120_000);
@@ -7549,6 +7687,38 @@ async function importChecking(editor: IEditor): Promise<string> {
   });
   return editor.snapshot().modelImport?.item ?? "";
 }
+
+it("says a file imported again while its studs are still checked is that same import, told once when the check lands and under the name just chosen, never as already in Your models and then added", async () => {
+  const { editor, importer, container } = await checkingImport(
+    new BundleDirectoryFetcher(),
+    PLAIN_MODULE_MODEL,
+  );
+  const outcomes = container.get(OUTCOMES);
+  const terrain = new TextEncoder().encode("0 My terrain module\n");
+  const told = () =>
+    outcomes
+      .recent()
+      .filter((reported) => reported.surface === "document")
+      .map((reported) => spokenText(reported.text));
+  const importLine = () => {
+    const view = editor.snapshot().modelImport;
+    return { status: view?.status, file: view?.file };
+  };
+
+  await editor.importModelFile({ name: "my-terrain.ldr", bytes: terrain });
+  await editor.importModelFile({ name: "my-terrain-copy.ldr", bytes: terrain });
+  const whileChecking = { told: told(), line: importLine() };
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({ whileChecking, landed: { told: told(), line: importLine() } }).toEqual({
+    whileChecking: { told: [], line: { status: "checking", file: "my-terrain-copy.ldr" } },
+    landed: {
+      told: ["my-terrain-copy.ldr added"],
+      line: { status: "placeable", file: "my-terrain-copy.ldr" },
+    },
+  });
+}, 120_000);
 
 const IMPORTED_GLYPH_COLOR = 4;
 

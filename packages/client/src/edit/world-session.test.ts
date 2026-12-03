@@ -69,6 +69,7 @@ import type {
   PlanOpening,
   StoredContents,
   WorldContents,
+  WorldLoadReport,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -170,6 +171,10 @@ class BaseplateWorld implements IEditedWorld {
     return applied;
   }
 
+  loadReport(): WorldLoadReport {
+    return { moved: null, unloaded: null };
+  }
+
   contents(): WorldContents {
     return {
       allowThirdParty: false,
@@ -215,6 +220,10 @@ class BaseplateWorld implements IEditedWorld {
 
   async frameSource(): Promise<FrameSource> {
     throw new Error("this test builds no frame variants");
+  }
+
+  planTrainCount(): number {
+    return 0;
   }
 
   planContents(): Decoded<PlanContents> {

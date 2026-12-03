@@ -177,7 +177,9 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
 
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
-  expect(held.text).toContain("Left out: Grid.ldr: nothing in the file is drawn.");
+  expect(held.text).toBe(
+    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: nothing in the file is drawn",
+  );
   await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
   await editor.escape();
