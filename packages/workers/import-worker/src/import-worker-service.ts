@@ -172,7 +172,11 @@ export class ImportWorkerService implements IImportWorkerService {
 
   async blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout> {
     const compiler = await this.compilers.load(request.compilerUrl);
-    const mirror = this.createMirror(request.bundle.source, request.ldrawLibraryUrl);
+    const mirror = this.createMirror(
+      request.bundle.source,
+      request.ldrawLibraryUrl,
+      this.libraryListing(request.libraryFiles),
+    );
     return blueBrickLayout(compiler, mirror, request.bytes, request.bundle);
   }
 

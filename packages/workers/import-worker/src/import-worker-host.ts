@@ -101,8 +101,7 @@ export class ImportWorkerHost {
         case "blueBrickLayout":
           this.service.blueBrickLayout(message).then(
             (layout) => this.endpoint.reply(id, { kind: "blueBrickLayout", layout }),
-            (error: unknown) =>
-              this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
         case "blueBrickParts":
@@ -111,8 +110,7 @@ export class ImportWorkerHost {
             .then((compiler) => blueBrickParts(compiler, message.bytes, message.targets))
             .then(
               (placements) => this.endpoint.reply(id, { kind: "blueBrickParts", placements }),
-              (error: unknown) =>
-                this.endpoint.reply(id, { kind: "failed", message: messageOf(error) }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
         case "studioSource":

@@ -77,6 +77,7 @@ export interface BlueBrickLayoutRequest {
   readonly kind: "blueBrickLayout";
   readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
   readonly bytes: Uint8Array;
   readonly bundle: BlueBrickBundle;
 }

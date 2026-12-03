@@ -151,6 +151,7 @@ export class WorkerModelImporter implements IModelImporter {
     return this.workers.blueBrickLayout({
       compilerUrl: this.compilerUrl(context),
       ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...this.libraryFiles(context),
       bytes,
       bundle,
     });
