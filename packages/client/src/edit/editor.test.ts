@@ -14144,8 +14144,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   const texts = sheetTexts(svg);
-  const key = texts.slice(texts.indexOf("Key: numbers on the plan") + 4);
-  const rows = Array.from({ length: 3 }, (_, i) => key.slice(i * 3, i * 3 + 3));
+  const key = texts.slice(texts.indexOf("Key: numbers on the plan, by table") + 4);
 
   expect(texts).toEqual(
     expect.arrayContaining([
@@ -14158,12 +14157,20 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       ),
     ]),
   );
-  expect(rows).toEqual([
-    ["1", "1", expect.stringMatching(/^44336p04 .* at stud 0, 0$/u)],
-    ["2", "11", expect.stringMatching(/^my-cottage\.ldr.* at stud 48, 16$/u)],
-    ["3", "3", expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u)],
+  expect(key.slice(0, 11)).toEqual([
+    "Table 1",
+    "1",
+    "1",
+    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark_Bluish_Grey",
+    "3",
+    "3",
+    expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u),
+    "Table 2",
+    "2",
+    "11",
+    "my-cottage.ldr",
   ]);
-  expect(key.slice(9, 11)).toEqual(["15", "Total: 5 placements"]);
+  expect(key.slice(11, 13)).toEqual(["15", "Total: 5 placements"]);
   expect({ parts: bom.parts, placements: bom.placements, lines: bom.ldraw.length }).toEqual({
     parts: 15,
     placements: 5,
@@ -14215,9 +14222,11 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   const separately = await Promise.all(
     requests.map(async (request) => (await sheets.download(editor, planId, request)).pages),
   );
+  const tablePlanAt = requests.findIndex(({ selection }) => selection.name === "Table plan");
+  const pagesBefore = separately.slice(0, tablePlanAt).reduce((sum, count) => sum + count, 0);
   expect(packPages[0]).toBe("01-main-plan-sheet.svg");
   expect(packPages.filter((name) => /^\d+-table-plan-/u.test(name))).toEqual([
-    `${String((separately[0] ?? 0) + 1).padStart(2, "0")}-table-plan-sheet.svg`,
+    `${String(pagesBefore + 1).padStart(2, "0")}-table-plan-sheet.svg`,
   ]);
   expect(pdfPack.fileName).toBe("World-1.plan-1.sheets.pdf");
   expect(pdfPack.pages).toBe(separately.reduce((sum, count) => sum + count, 0));
