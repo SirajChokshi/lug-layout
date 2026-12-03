@@ -31,11 +31,21 @@ function named(blocker: ReasonBlocker | undefined, words: ReasonWords): string {
   return words.nameOf(blocker)?.name ?? SOMETHING;
 }
 
-function namedOther(blocker: ReasonBlocker | undefined, words: ReasonWords): string {
+function namedOr(blocker: ReasonBlocker | undefined, words: ReasonWords, fallback: string): string {
+  const found = blocker ? words.nameOf(blocker) : null;
+  return found?.name ?? fallback;
+}
+
+function namedOther(
+  blocker: ReasonBlocker | undefined,
+  words: ReasonWords,
+  subject: string | null,
+): string {
   if (!blocker) return SOMETHING;
   const found = words.nameOf(blocker);
   if (!found) return SOMETHING;
-  return found.sameAsHeld ? `another ${found.name}` : found.name;
+  const another = found.sameAsHeld || found.name === subject;
+  return another ? `another ${found.name}` : found.name;
 }
 
 function namedAll(blockers: ReadonlyArray<ReasonBlocker>, words: ReasonWords): string {
@@ -53,10 +63,14 @@ function capitalised(text: string): string {
   return text.length === 0 ? text : `${text[0]?.toUpperCase() ?? ""}${text.slice(1)}`;
 }
 
-export function reasonText(reason: AnyReason, words: ReasonWords): string {
+export function reasonText(
+  reason: AnyReason,
+  words: ReasonWords,
+  subject: string | null = null,
+): string {
   switch (reason.code) {
     case "core.overlap":
-      return `Overlaps ${namedOther(first(reason), words)}`;
+      return `Overlaps ${namedOther(first(reason), words, subject)}`;
     case "core.no-support":
       return "Nothing here to rest on";
     case "core.lift-strands":
@@ -72,11 +86,11 @@ export function reasonText(reason: AnyReason, words: ReasonWords): string {
     case "layers.hidden":
       return `Layer "${named(first(reason), words)}" is hidden, so nothing can be added to it`;
     case "track.crosses-piece":
-      return `Crosses the track laid there: ${named(first(reason), words)}`;
+      return `Crosses the ${namedOr(first(reason), words, "track")} laid there`;
     case "track.crosses-run":
       return "Crosses the run you're drawing";
     case "track.runs-into-model":
-      return `Runs into ${namedOther(first(reason), words)}`;
+      return `Runs into ${namedOther(first(reason), words, subject)}`;
     case "track.on-studless-top":
       return `Would sit on ${named(first(reason), words)} where it has no studs`;
     case "track.locked-layer":
@@ -126,18 +140,26 @@ export function remedyText(remedy: ReasonRemedy, words: ReasonWords): string {
   }
 }
 
-export function reasonLine(reason: AnyReason, words: ReasonWords): string {
-  const text = reasonText(reason, words);
+export function reasonLine(
+  reason: AnyReason,
+  words: ReasonWords,
+  subject: string | null = null,
+): string {
+  const text = reasonText(reason, words, subject);
   if (reason.remedies.length === 0) return text;
   const remedies = reason.remedies.map((remedy) => remedyText(remedy, words)).join(REMEDY_JOIN);
   return `${text}${LINE_JOIN}${capitalised(remedies)}`;
 }
 
-export function reasonClause(reason: AnyReason, words: ReasonWords): string {
-  const line = reasonLine(reason, words);
+function lowerFirst(line: string): string {
   return `${line[0]?.toLowerCase() ?? ""}${line.slice(1)}`;
 }
 
+export function reasonClause(reason: AnyReason, words: ReasonWords): string {
+  return lowerFirst(reasonLine(reason, words));
+}
+
 export function subjectLine(subject: string, reason: AnyReason, words: ReasonWords): string {
-  return `${builderName(subject)}: ${reasonClause(reason, words)}`;
+  const name = builderName(subject);
+  return `${name}: ${lowerFirst(reasonLine(reason, words, name))}`;
 }

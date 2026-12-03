@@ -71,7 +71,7 @@ it.each<[AnyReason, string]>([
   ],
   [
     reasonOf("track.crosses-piece", { blockers: [piece] }),
-    "Crosses the track laid there: Train Track 9V Curved",
+    "Crosses the Train Track 9V Curved laid there",
   ],
   [reasonOf("track.crosses-run"), "Crosses the run you're drawing"],
   [reasonOf("track.runs-into-model", { blockers: [model(7)] }), "Runs into my cottage"],
@@ -114,14 +114,18 @@ it("names the held model itself as the held item, and a blocker that has gone as
     ),
   }).toEqual({
     held: "Runs into another 3811 Baseplate 32 × 32, Green",
-    gone: "Crosses the track laid there: something",
+    gone: "Crosses the track laid there",
   });
 });
 
-it("puts a member's name before its reason when a group or fill names which member was refused", () => {
-  expect(
-    subjectLine("brick-2x4.ldr", reasonOf("core.overlap", { blockers: [model(9)] }), words),
-  ).toBe("brick-2x4: overlaps 10264-1 Corner Garage");
+it("puts a member's name before its reason when a group or fill names which member was refused, and calls a copy of that member another", () => {
+  expect({
+    other: subjectLine("brick-2x4.ldr", reasonOf("core.overlap", { blockers: [model(9)] }), words),
+    copy: subjectLine("my_cottage.ldr", reasonOf("core.overlap", { blockers: [model(7)] }), words),
+  }).toEqual({
+    other: "brick-2x4: overlaps 10264-1 Corner Garage",
+    copy: "my cottage: overlaps another my cottage",
+  });
 });
 
 it("finds the box of each blocker it can see, and none for a train, a layer or the held model", () => {

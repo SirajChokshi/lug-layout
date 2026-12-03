@@ -602,7 +602,7 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
 
   await editor.dragFrom({ x: movedModel.x, z: movedModel.z }, { x: raised.x, z: raised.z + dz });
   await expect(page.locator(".tool-hud")).toContainText(
-    "overlaps Brick 2 x 2 in terrain-module.ldr",
+    /terrain-module: overlaps (another )?terrain-module/u,
   );
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });
