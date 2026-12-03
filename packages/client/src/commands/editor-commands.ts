@@ -728,6 +728,17 @@ export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undef
   }
 }
 
+function armsAnEnd(snapshot: EditorSnapshot): boolean {
+  const track = snapshot.track;
+  return (
+    snapshot.mode === "track" &&
+    track != null &&
+    track.held == null &&
+    track.drag == null &&
+    track.openEnds > 0
+  );
+}
+
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -784,12 +795,13 @@ export function commandEnabled(
     case "flip-switch":
       return snapshot.track?.held?.mirror != null;
     case "next-connector":
-      return snapshot.track?.held != null || previewsLibraryPiece(snapshot);
-    case "extend-straight":
+      return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot);
     case "extend-left":
+      return snapshot.track?.extend != null && !snapshot.readOnly;
+    case "extend-straight":
     case "extend-right":
     case "extend-preview":
-      return snapshot.track?.extend != null && !snapshot.readOnly;
+      return (snapshot.track?.extend != null || armsAnEnd(snapshot)) && !snapshot.readOnly;
     case "next-track-choice":
     case "previous-track-choice":
       return (
