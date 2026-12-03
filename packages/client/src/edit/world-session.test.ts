@@ -52,7 +52,14 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
-import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  EVENT_DETAILS,
+  LAYER_SERVICE,
+  SHEET_SETS,
+  WORLD_SESSION,
+} from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -438,6 +445,85 @@ describe("unsaved edits after a failed save", () => {
 
     expect(await session.openWorld(other.id)).toBe(true);
     expect(session.view().world?.name).toBe("Other");
+  });
+});
+
+class HeldSheetSetRepository extends FailingSaveRepository {
+  failSheetSets = false;
+  private readonly held: Array<() => void> = [];
+
+  override putSheetSets(id: string, sets: unknown): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.held.push(() => {
+        if (this.failSheetSets)
+          reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+        else void super.putSheetSets(id, sets).then(resolve);
+      });
+    });
+  }
+
+  heldWrites(): number {
+    return this.held.length;
+  }
+
+  settle(): void {
+    for (const write of this.held.splice(0)) write();
+  }
+}
+
+async function sessionWithHeldSheetSets() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new HeldSheetSetRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const session = container.get(WORLD_SESSION);
+  await session.start(new BaseplateWorld(), "test");
+  expect(session.view().unsavedEdits).toBe(false);
+  return { session, repository, sheetSets: container.get(SHEET_SETS) };
+}
+
+describe("print sheet sets", () => {
+  it("count as unsaved work while a write is in flight, and not once it settles", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+
+    sheetSets.add("plan-0");
+    const whileWriting = session.view().unsavedEdits;
+    repository.settle();
+
+    expect(whileWriting).toBe(true);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    expect(session.view().world?.save).toBe("saved");
+  });
+
+  it("report a failed write in the plain words of a failed save, stay unsaved, and are stored by Retry", async () => {
+    const { session, repository, sheetSets } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const failed = session.view();
+    repository.failSheetSets = false;
+    const retrying = session.retrySave();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await retrying;
+
+    expect({
+      fileError: failed.fileError,
+      unsavedEdits: failed.unsavedEdits,
+    }).toEqual({
+      fileError:
+        "saving the print sheets failed: The quota has been exceeded. They stay in this tab and are saved with the next change.",
+      unsavedEdits: true,
+    });
+    expect(session.view()).toMatchObject({ fileError: null, unsavedEdits: false });
+    expect(session.view().world?.save).toBe("saved");
+    expect(await repository.sheetSets("world-1")).toMatchObject({
+      plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+    });
   });
 });
 

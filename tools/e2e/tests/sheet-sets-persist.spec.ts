@@ -70,3 +70,50 @@ test("a sheet set made for a plan with a user's own model on it is there after a
   });
   expect({ reloaded, reopened }).toEqual({ reloaded: made, reopened: made });
 });
+
+async function fillTheSheetSetStore(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    Object.assign(window, {
+      freeTheSheetSetStore: () => {
+        IDBObjectStore.prototype.put = put;
+      },
+    });
+    IDBObjectStore.prototype.put = function full(
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ): IDBRequest<IDBValidKey> {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
+}
+
+test("a sheet set added while the browser's storage is full says it wasn't saved and keeps the world unsaved, and Retry stores it once there is room, so a reload shows it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  await editor.drawTable({ x: -640, z: -640 }, { x: 0, z: 640 });
+  await editor.saved();
+  await fillTheSheetSetStore(page);
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  await sheets.locator('[data-action="add-sheet"]').click();
+  await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
+
+  const world = page.locator("details.world-menu");
+  await expect(world.locator("p.error")).toHaveText(
+    "saving the print sheets failed: The quota has been exceeded. They stay in this tab and are saved with the next change.",
+  );
+  await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
+  await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
+  await page.evaluate(() => Reflect.get(window, "freeTheSheetSetStore")());
+  await world.locator(".world-retry").click();
+  await editor.saved();
+  await expect(world.locator("p.error")).toHaveCount(0);
+  await editor.reload();
+
+  expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
+});
