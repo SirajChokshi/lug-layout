@@ -10124,6 +10124,54 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   });
 }, 120_000);
 
+it("in a 45° camera over a user's own raised module, a set pasted, moved or picked from the library to the same cursor is proposed at one pose, on the module's top face under the cursor rather than where the ray reaches the table", async () => {
+  const { editor, backend, catalog, frame } = await startEditor([
+    PLAIN_MODULE_MODEL,
+    PLACEABLE_SET,
+  ]);
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  await loadCatalogItem(catalog, SET);
+  const place = placer(editor, backend);
+  await place(PLAIN_MODULE, 320, 320);
+  await place(SET, SET_AWAY_X, 320);
+  editor.setPlacementMode("precise");
+  const cameraAt45Degrees = 1;
+  const tableUnderTheRaisedTop = 200;
+  const aimAtTheTop = () => backend.aim(320, tableUnderTheRaisedTop, cameraAt45Degrees);
+  const held = async () => {
+    aimAtTheTop();
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    editor.cancelGesture();
+    return gesture?.kind === "move" || gesture?.kind === "paste"
+      ? verdictOf(gesture.placement, gesture.refusal)
+      : null;
+  };
+
+  await chosen(editor, SET);
+  aimAtTheTop();
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const picked = verdictOf(hover?.placement, hover?.refusal ?? null);
+  editor.chooseItem(null);
+  selectAt(editor, backend, SET_AWAY_X, 320);
+  editor.copySelection();
+  editor.pasteClipboard();
+  const pasted = await held();
+  selectAt(editor, backend, SET_AWAY_X, 320);
+  backend.aim(SET_AWAY_X, 320);
+  editor.selectDragStart(0, 0, false);
+  const moved = await held();
+
+  const [, z = 0, yPlates = 0] = picked.pose ?? [];
+  expect({ pasted, moved }).toEqual({ pasted: picked, moved: picked });
+  expect({ behindTheTablePoint: z > tableUnderTheRaisedTop, raised: yPlates > 0 }).toEqual({
+    behindTheTablePoint: true,
+    raised: true,
+  });
+}, 120_000);
+
 it("a drag that pulls a set off a user's own module names the module it unjoins from while held, and one back onto its studs unjoins nothing", async () => {
   const { editor, backend, catalog, frame } = await startEditor([
     PLAIN_MODULE_MODEL,
