@@ -8855,7 +8855,7 @@ async function milsModuleRepeatingItsEastStraight(editor: IEditor): Promise<stri
   return importUserFile(editor, MY_MILS_REPEATED_STRAIGHT, new TextEncoder().encode(repeated));
 }
 
-it("leaves out of a held module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam", async () => {
+it("leaves out of a held or selected module's track joins and misses a seam point where three ends meet, as the track network judges it: my own MILS straight held flush east of my own module carrying its east straight twice joins none of its 2 ends there, where laying it leaves all three open, and joins the lone end on the west seam, and each copy placed there says the same when selected", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const repeated = await milsModuleRepeatingItsEastStraight(editor);
@@ -8871,12 +8871,19 @@ it("leaves out of a held module's track joins and misses a seam point where thre
   const endsAtEastSeam = () =>
     editor.dump().trackEnds.filter((end) => end.xLdu === MODULE_LDU / 2).length;
 
+  const selectedTrack = (x: number) => {
+    selectAt(editor, backend, x, 0);
+    return selectedJoins(editor).filter((said) => /^(track joins|Track misses)/u.test(said));
+  };
+
   const east = await heldAt(MODULE_LDU);
   const west = await heldAt(-MODULE_LDU);
   const beforeLaying = endsAtEastSeam();
   await place(module, MODULE_LDU, 0);
+  await place(module, -MODULE_LDU, 0);
+  const selected = { east: selectedTrack(MODULE_LDU), west: selectedTrack(-MODULE_LDU) };
 
-  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()] }).toEqual({
+  expect({ east, west, endsAtEastSeam: [beforeLaying, endsAtEastSeam()], selected }).toEqual({
     east: {
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
@@ -8888,6 +8895,10 @@ it("leaves out of a held module's track joins and misses a seam point where thre
       ),
     },
     endsAtEastSeam: [2, 3],
+    selected: {
+      east: ["track joins at 0 of 2 ends"],
+      west: [`track joins at 1 of 2 ends · ${MY_MILS_REPEATED_STRAIGHT}`],
+    },
   });
 }, 120_000);
 
