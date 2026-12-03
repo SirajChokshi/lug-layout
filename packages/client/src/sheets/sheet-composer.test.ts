@@ -12,7 +12,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
-import { PLAN_DRAWING, SHEET_COMPOSER, SHEET_TYPEFACE } from "../tokens.ts";
+import { PDF_SHEET_WRITER, PLAN_DRAWING, SHEET_COMPOSER, SHEET_TYPEFACE } from "../tokens.ts";
 import {
   boxesOverlap,
   composed,
@@ -204,6 +204,98 @@ function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
     .pages.filter((page) => /^[A-Z]+\d+$/u.test(page.name));
 }
 
+type Matrix = readonly [number, number, number, number, number, number];
+
+const PDF_POINTS_PER_MM = 72 / 25.4;
+const COURIER_ADVANCE_EM = 0.6;
+const COURIER_DESCENT_EM = 0.25;
+const COURIER_ASCENT_EM = 0.8;
+const PDF_TEXT_TOKEN = /\((?:\\.|[^\\)])*\)|\[[^\]]*\]|\/\S+|-?\d*\.?\d+|[A-Za-z*']+/gu;
+const PDF_NUMBER = /^-?\d*\.?\d+$/u;
+
+function times(a: Matrix, b: Matrix): Matrix {
+  return [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+}
+
+function matrixOf(numbers: ReadonlyArray<number>): Matrix {
+  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = numbers.slice(-6);
+  return [a, b, c, d, e, f];
+}
+
+function pdfTextBoxes(
+  pdf: string,
+  pageHeightsMm: ReadonlyArray<number>,
+): ReadonlyArray<ReadonlyArray<{ readonly text: string; readonly box: Box }>> {
+  const streams = [...pdf.matchAll(/stream\n([^]*?)\nendstream/gu)].map((match) => match[1] ?? "");
+  return streams.map((content, page) => {
+    const heightPt = (pageHeightsMm[page] ?? 0) * PDF_POINTS_PER_MM;
+    const runs: Array<{ text: string; box: Box }> = [];
+    let ctm: Matrix = [1, 0, 0, 1, 0, 0];
+    const saved: Matrix[] = [];
+    let size = 0;
+    let textMatrix: Matrix = [1, 0, 0, 1, 0, 0];
+    let operands: string[] = [];
+    for (const [token] of content.matchAll(PDF_TEXT_TOKEN)) {
+      if (PDF_NUMBER.test(token) || /^[([/]/u.test(token)) {
+        operands.push(token);
+        continue;
+      }
+      const numbers = operands.filter((operand) => PDF_NUMBER.test(operand)).map(Number);
+      if (token === "q") saved.push(ctm);
+      else if (token === "Q") ctm = saved.pop() ?? ctm;
+      else if (token === "cm") ctm = times(matrixOf(numbers), ctm);
+      else if (token === "Tf") size = numbers.at(-1) ?? 0;
+      else if (token === "Tm") textMatrix = matrixOf(numbers);
+      else if (token === "Tj") {
+        const shown = (operands.at(-1) ?? "()")
+          .slice(1, -1)
+          .replaceAll(/\\([0-7]{1,3})/gu, (_, octal: string) =>
+            String.fromCodePoint(Number.parseInt(octal, 8)),
+          )
+          .replaceAll(/\\(.)/gu, "$1");
+        const m = times(textMatrix, ctm);
+        const corners = [
+          [0, -COURIER_DESCENT_EM * size],
+          [COURIER_ADVANCE_EM * size * shown.length, -COURIER_DESCENT_EM * size],
+          [0, COURIER_ASCENT_EM * size],
+          [COURIER_ADVANCE_EM * size * shown.length, COURIER_ASCENT_EM * size],
+        ].map(([x = 0, y = 0]) => [
+          (m[0] * x + m[2] * y + m[4]) / PDF_POINTS_PER_MM,
+          (heightPt - (m[1] * x + m[3] * y + m[5])) / PDF_POINTS_PER_MM,
+        ]);
+        const xs = corners.map(([x = 0]) => x);
+        const ys = corners.map(([, y = 0]) => y);
+        const x = Math.min(...xs);
+        const y = Math.min(...ys);
+        runs.push({
+          text: shown,
+          box: { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y },
+        });
+      }
+      operands = [];
+    }
+    return runs;
+  });
+}
+
+const WITHIN_MM = 1e-6;
+
+function boxWithin(outer: Box, inner: Box): boolean {
+  return (
+    inner.x >= outer.x - WITHIN_MM &&
+    inner.y >= outer.y - WITHIN_MM &&
+    inner.x + inner.width <= outer.x + outer.width + WITHIN_MM &&
+    inner.y + inner.height <= outer.y + outer.height + WITHIN_MM
+  );
+}
+
 function keyRows(column: DrawItem): string[] {
   const rows = new Map<number, Array<{ x: number; text: string }>>();
   for (const { item } of walk([column])) {
@@ -268,6 +360,48 @@ describe("tiled sheets", () => {
     expect(new Set(front.map((table) => table.height.toFixed(9)))).toEqual(
       new Set(["600.000000000"]),
     );
+  });
+
+  it("print every label of a tiled page wholly inside its tile, label on each page every table it shows, and lose no label of the whole sheet, measured in the PDF", async () => {
+    const document = composer.compose(SHEET, TILED, WHOLE_PLAN_SELECTION);
+    const file = await container.get(PDF_SHEET_WRITER).write(document, "tiled");
+    const runs = pdfTextBoxes(
+      new TextDecoder("latin1").decode(file.bytes),
+      document.pages.map((page) => page.size.heightMm),
+    );
+    const cut: string[] = [];
+    const unlabelled: string[] = [];
+    const whole = new Set(
+      walk(
+        composer.compose(SHEET, { kind: "whole" }, WHOLE_PLAN_SELECTION).pages[0]?.items ?? [],
+      ).flatMap(({ item, roles }) =>
+        item.kind === "text" && roles.includes("layer-dimensions") ? [item.text] : [],
+      ),
+    );
+    const printed = new Set<string>();
+    for (const [index, page] of document.pages.entries()) {
+      if (!/^[A-Z]+\d+$/u.test(page.name)) continue;
+      const frame = frameOf(page);
+      const labels = (runs[index] ?? []).filter(({ box }) => boxesOverlap(box, frame));
+      for (const { text, box } of labels) {
+        if (boxWithin(frame, box)) printed.add(text);
+        else cut.push(`${page.name}: ${text}`);
+      }
+      for (const table of tableTops(REGION)) {
+        const widthMm = (table.surface.maxX - table.surface.minX) * 0.4;
+        const shown = tablesOn(page).some(
+          (box) => Math.abs(box.width - widthMm) < 1e-6 && boxesOverlap(box, frame),
+        );
+        const named = labels.some(({ text }) => text.startsWith(table.name));
+        if (shown && !named) unlabelled.push(`${page.name}: ${table.name}`);
+      }
+    }
+    expect({
+      labels: whole.size,
+      cut,
+      unlabelled,
+      lost: [...whole].filter((text) => !printed.has(text)),
+    }).toEqual({ labels: 9, cut: [], unlabelled: [], lost: [] });
   });
 
   it("put the marks a page shares with its right and lower neighbours at the same place on both, one window step apart, and never cut a mark off", () => {
@@ -898,7 +1032,7 @@ describe("sheet sets", () => {
     );
     expect(textsIn(page, "drawing").filter((t) => /^\d+$/u.test(t))).toEqual(["1", "2", "3"]);
     expect(schedule.slice(0, 7)).toEqual([
-      "Tables: numbers on the plan",
+      "Tables: numbers on the plan · 3 tables at 2 heights",
       "No.",
       "Height",
       "Size",
@@ -914,7 +1048,6 @@ describe("sheet sets", () => {
       "20, 20 cm",
       "Front",
     ]);
-    expect(schedule).toContain("3 tables at 2 heights");
     expect(legendLabels(page)).toEqual([
       "Room walls",
       "Dimension in studs and cm",
@@ -924,6 +1057,49 @@ describe("sheet sets", () => {
     ]);
     expect(titleLines(page)[0]).toBe("Table plan · Club show");
     expect(drawn.some(({ item }) => item.role === "model" || item.role === "number")).toBe(false);
+  });
+
+  it("keep a table plan's summary in its schedule's title line, so seven club tables in a U fit one page with no page left for the summary alone", () => {
+    const club = { width: 1800, depth: 750, heightMm: 750 };
+    const hall: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 9000,
+        roomDepthMm: 7000,
+        tables: [
+          [1472, 1472, club.width, club.depth],
+          [3272, 1472, club.width, club.depth],
+          [5072, 1472, club.width, club.depth],
+          [1472, 2222, club.depth, club.width],
+          [1472, 4022, club.depth, club.width],
+          [6122, 2222, club.depth, club.width],
+          [6122, 4022, club.depth, club.width],
+        ].map(([x = 0, z = 0, width = 0, depth = 0], i) => ({
+          id: `t${i + 1}`,
+          name: `Table ${i + 1}`,
+          number: i + 1,
+          rect: { x, z, width, depth },
+          heightMm: club.heightMm,
+        })),
+      },
+    };
+    const sheet = {
+      ...sheetWith([]),
+      room: mmRectInWorld(hall, { x: 0, z: 0, width: 9000, depth: 7000 }),
+      tables: tableTops(hall),
+    };
+    const { pages } = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      TABLE_PLAN,
+    );
+    const schedule = pages.map((page) => textsIn(page, "key"));
+
+    expect({ pages: pages.length, title: schedule[0]?.[0] }).toEqual({
+      pages: 1,
+      title: "Tables: numbers on the plan · 7 tables at 1 height",
+    });
   });
 
   it("draw each obstacle by its kind and each aisle by its side: only obstacles that block are hatched, a power point is a filled marker, the public aisle is dashed, every aisle is labelled with its side, and the legend lists the kinds and sides shown", () => {
