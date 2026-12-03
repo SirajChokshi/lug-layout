@@ -178,6 +178,7 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
+const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -235,12 +236,26 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
+function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+  const parts = [
+    detail,
+    replaces > 0 ? replacedText(replaces, 0) : null,
+    noFit ? NO_PART_FITS : null,
+  ];
+  const shown = parts.filter((part): part is string => part !== null);
+  return shown.length === 0 ? null : shown.join("; ");
+}
+
 function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
+  const { replaces, noFit } = drag;
   switch (drag.closure) {
     case "exact":
-      return withOverhangs({ tone: "track", title, detail: "joins exactly" }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        overhangs,
+      );
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
@@ -254,12 +269,16 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
+        const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withOverhangs(
-          { tone: "warn", title, detail: `stops short: would ${trackBlockText(drag.blocked)}` },
+          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
           overhangs,
         );
       }
-      return withOverhangs({ tone: "track", title, detail: null }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
+        overhangs,
+      );
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -501,10 +520,11 @@ function releaseMessage(
     };
   }
   if (block === null || track.lastCommit === "joined") return null;
+  const would = `would ${trackBlockText(block)}`;
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: `would ${trackBlockText(block)}`,
+    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
   };
 }
 
