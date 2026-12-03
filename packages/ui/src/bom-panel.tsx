@@ -88,7 +88,7 @@ function toGetText(bom: BillOfMaterials): string {
   if (toGet === bom.parts) return `${integer.format(toGet)}, as placed`;
   const assemblies =
     bom.splitAssemblies > 0
-      ? `: ${counted(bom.splitAssemblies, "assembly is", "assemblies are")} counted as the parts it's sold as`
+      ? `: ${counted(bom.splitAssemblies, "assembly is counted as the parts it's", "assemblies are counted as the parts they're")} sold as`
       : "";
   return `${integer.format(toGet)}, ${integer.format(toGet - bom.parts)} more than placed${assemblies}`;
 }
