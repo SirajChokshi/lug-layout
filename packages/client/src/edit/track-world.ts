@@ -67,6 +67,7 @@ import type {
 import {
   TrackDrawing,
   writePieceSolidMatrix,
+  type KitPart,
   type ModelMeets,
   type LowClearance,
   type PlacedTrackPiece,
@@ -172,6 +173,13 @@ export interface ITrackWorld extends PlanTrackSource {
     pieces: ReadonlyArray<GroupPieceTrack>,
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
+  heldMeets(
+    placeable: Placeable,
+    pose: LatticePose,
+    part: KitPart,
+    placement: Pose16,
+    yPlates: number,
+  ): boolean;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
@@ -823,28 +831,38 @@ export class TrackWorld implements ITrackWorld {
   private readonly meetsModel: ModelMeets = (owner, part, placement, yPlates) => {
     const model = this.placed.models()[owner];
     if (!model) return true;
+    const { x, z, yPlates: plates, rot } = model.handle;
+    return this.heldMeets(
+      model.placeable,
+      { x, z, yPlates: plates, rot },
+      part,
+      placement,
+      yPlates,
+    );
+  };
+
+  heldMeets(
+    placeable: Placeable,
+    pose: LatticePose,
+    part: KitPart,
+    placement: Pose16,
+    yPlates: number,
+  ): boolean {
     const solids = this.catalog.partSolids();
     const piece = this.posedPiece;
     writePieceSolidMatrix(piece.matrices, part, placement, yPlates);
     piece.partIndex[0] = part.partIndex;
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);
-    const { x, z, yPlates: plates, rot } = model.handle;
-    this.posedModel.place(model.placeable, x, z, plates * PLATE_LDU, rot, solids);
+    this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
     this.clash ??= new PartClash(solids);
-    this.clash.first(
-      piece,
-      NO_SKIP,
-      this.posedModel,
-      this.carriedParts(model.placeable),
-      this.clashed,
-    );
+    this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), this.clashed);
     if (this.clashed.kind === "waiting") {
       this.awaitingSolids = true;
       this.catalog.requestMeshes([part.partIndex]);
     }
     return this.clashed.kind !== "clear";
-  };
+  }
 
   solidsAwaited(): boolean {
     return this.awaitingSolids;

@@ -401,6 +401,8 @@ export type ModelMeets = (
   yPlates: number,
 ) => boolean;
 
+export type HeldMeets = (part: KitPart, placement: Pose16, yPlates: number) => boolean;
+
 export type SolidRects = (
   bottomLdu: number,
   topLdu: number,
@@ -1062,6 +1064,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
+  private readonly heldVerdicts = new Map<number, boolean>();
+  private readonly clearedIds: number[] = [];
 
   constructor(
     { trackCatalog: catalog, trackShapes }: Pick<PartBundle, "trackCatalog" | "trackShapes">,
@@ -2148,9 +2152,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     moving: ReadonlySet<number>,
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
+    meets: HeldMeets | null = null,
   ): TrackBlockView | null {
     const box = this.collisionBox;
     const rect = this.rectOutline;
+    this.heldVerdicts.clear();
     for (const [low, high] of this.pieceBands) {
       const field = this.bands.solid(low, high);
       const span = this.bands.span(low, high);
@@ -2161,7 +2167,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
-        const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
+        const hit = meets
+          ? this.heldBlocker(field, rect, box, joined, skipped, meets)
+          : field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
         if (field.isTrack(hit)) return field.describe(hit);
       }
     }
@@ -2193,6 +2201,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       if (hit !== NO_OBSTACLE) return field.describe(hit);
     }
     return null;
+  }
+
+  private heldBlocker(
+    field: DragField,
+    rect: Float64Array,
+    box: Float64Array,
+    joined: ReadonlyArray<number>,
+    skipped: ArrayLike<number>,
+    meets: HeldMeets,
+  ): number {
+    const cleared = this.clearedIds;
+    cleared.length = 0;
+    for (let k = 0; k < skipped.length; k++) cleared.push(skipped[k] ?? NO_OBSTACLE);
+    for (;;) {
+      const hit = field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, cleared);
+      if (!field.isTrack(hit)) return hit;
+      if (!this.heldClearOf(field.trackPlacement(hit), joined.includes(hit), meets)) return hit;
+      cleared.push(hit);
+    }
+  }
+
+  private heldClearOf(placement: number, joined: boolean, meets: HeldMeets): boolean {
+    const known = this.heldVerdicts.get(placement);
+    if (known !== undefined) return known;
+    const combined = this.combined;
+    const part =
+      placement >= 0 && placement < combined.count
+        ? this.byCatalogIndex.get(combined.piece(placement))
+        : undefined;
+    const posable =
+      part !== undefined &&
+      combined.rise(placement) === 0 &&
+      combined.frame(placement).id === WORLD_TRACK_FRAME.id;
+    const clear = posable
+      ? !meets(part, combined.pose(placement), combined.yPlates(placement))
+      : joined;
+    this.heldVerdicts.set(placement, clear);
+    return clear;
   }
 
   private withSeatedRamps(

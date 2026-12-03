@@ -136,6 +136,7 @@ export class DragField {
   readonly clearance = new TrackClearance();
   readonly support: SupportSite;
   private readonly pieceIds: Int32Array;
+  private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
   private readonly solidRectOf: Int32Array;
   private readonly studlessRectOf: Int32Array;
@@ -151,10 +152,17 @@ export class DragField {
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
+    const placementOfId: number[] = [];
     outlines.forEach((outline, placement) => {
-      if (outline) this.pieceIds[placement] = this.clearance.add(outline);
+      if (!outline) return;
+      const id = this.clearance.add(outline);
+      this.pieceIds[placement] = id;
+      placementOfId[id] = placement;
     });
     this.rectBase = this.clearance.count;
+    this.placementOfId = Int32Array.from({ length: this.rectBase }, (_, id) => {
+      return placementOfId[id] ?? NO_OBSTACLE;
+    });
     const { rects, unseated } = obstacles;
     const solid: number[] = [];
     const studless: number[] = [];
@@ -180,6 +188,10 @@ export class DragField {
 
   get tracks(): number {
     return this.rectBase;
+  }
+
+  trackPlacement(blocker: number): number {
+    return this.isTrack(blocker) ? (this.placementOfId[blocker] ?? NO_OBSTACLE) : NO_OBSTACLE;
   }
 
   ownedIds(placements: ReadonlySet<number>, owners: ReadonlySet<number>): Int32Array {

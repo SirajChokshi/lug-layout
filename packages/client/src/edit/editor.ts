@@ -233,6 +233,7 @@ import {
 import {
   thirdPartyRefusal,
   type RaisedPiece,
+  type HeldMeets,
   type SolidRects,
   type SupportAfter,
   type TrackBlockView,
@@ -1962,6 +1963,19 @@ export class Editor implements IEditor, IEditedWorld {
   private solidsAwaited = false;
   private heldShapesWait = false;
   private readonly solidHit = { rects: new Float64Array(0), floats: 0 };
+  private readonly probeMeetsTrack: HeldMeets = (part, placement, yPlates) => {
+    const { placeable, x, z, rot, yPlates: plates } = this.solidProbe;
+    if (!placeable) return true;
+    const meets = this.trackWorld.heldMeets(
+      placeable,
+      { x, z, yPlates: plates, rot },
+      part,
+      placement,
+      yPlates,
+    );
+    if (meets && this.trackWorld.solidsAwaited()) this.heldShapesWait = true;
+    return meets;
+  };
   private readonly solidRectsIn: SolidRects = (bottomLdu, topLdu) => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     const hit = this.solidHit;
@@ -4734,6 +4748,7 @@ export class Editor implements IEditor, IEditedWorld {
       skip.moving,
       skip.owners,
       this.probeSeatsStud,
+      this.probeMeetsTrack,
     );
   }
 

@@ -12274,6 +12274,67 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   expect(dragged).toBe(3);
 }, 120_000);
 
+it("places a user's file of 9V straights onto laid track by the parts' real solids: its end joins a run when its plate rests beside that run's rails, and it's refused where its brick stands on the run's rail line", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-gantry-siding.ldr",
+    userRoadFile("my-gantry-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]),
+  );
+  const drawTrack = trackDrawer(editor, backend);
+  const westRunZ = 64 * STUD;
+  drawTrack([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+  drawTrack([-2 * ONE_STRAIGHT_LDU, westRunZ], [-ONE_STRAIGHT_LDU, westRunZ]);
+  editor.chooseItem(null);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    });
+    const hover = await settledHover(editor, frame);
+    return {
+      pose: hover?.placement?.pose,
+      accepted: hover?.placement?.accepted,
+      joints: hover?.placement?.joints,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+
+  const besideRails = await offered(STUD, STUD);
+  const onRailLine = await offered(-STUD, westRunZ + STUD);
+  editor.click(0, 0, 0);
+  const clicked = editor.dump().placements.refId.length;
+
+  expect(besideRails).toEqual({
+    pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
+    accepted: true,
+    joints: 1,
+    refusal: null,
+  });
+  expect(onRailLine).toMatchObject({
+    accepted: false,
+    refusal: expect.stringContaining("my-gantry-siding.ldr would cross the track laid there"),
+  });
+  expect(clicked).toBe(0);
+}, 120_000);
+
 const MY_CRANE_YARD = new URL(
   "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
