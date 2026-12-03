@@ -15,6 +15,7 @@ import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { Placeable } from "./placeable.ts";
 import type {
   AssistNeighbourhood,
+  CarriedTrackJoins,
   HoverMateCount,
   HoverRefusalHit,
   MagnetOffset,
@@ -50,6 +51,7 @@ export interface AssistHost {
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -61,7 +63,7 @@ export interface AssistHost {
 }
 
 export type AssistPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type AssistSlice = "pointer" | "frame" | "commit";
+export type AssistSlice = "pointer" | "frame" | "between" | "commit";
 export type AssistFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
@@ -135,6 +137,7 @@ function frameSliceDeadlineMs(frameStartMs: number): number {
 function sliceDeadlineMs(slice: AssistSlice, startedMs: number): number {
   switch (slice) {
     case "pointer":
+    case "between":
       return startedMs + ASSIST_SLICE_MS;
     case "frame":
       return frameSliceDeadlineMs(startedMs);
@@ -194,6 +197,10 @@ export class AssistSession {
     return this.shownYPlates;
   }
 
+  get searching(): boolean {
+    return !this.idle();
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -234,6 +241,12 @@ export class AssistSession {
     this.sliceSinceFrame = false;
     if (sliced || this.idle()) return "quiet";
     if (this.continue(startMs, "frame")) return "published";
+    return this.idle() ? "restart" : "quiet";
+  }
+
+  between(startMs: number): AssistFrameOutcome {
+    if (this.idle()) return "quiet";
+    if (this.continue(startMs, "between")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
@@ -433,6 +446,7 @@ export class AssistSession {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
+      ...this.host.trackJoins(placeable, pose),
     };
     this.shownReason = lifting ? null : this.reasonOf(blocked, hit, offer?.withheld ?? null);
     this.host.showGhost(pose);

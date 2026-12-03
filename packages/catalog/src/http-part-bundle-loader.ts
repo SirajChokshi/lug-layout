@@ -29,6 +29,7 @@ import {
   type CatalogPart,
   type ConnectorPacks,
   type HashedFileRef,
+  type LibraryFilesRef,
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
@@ -212,6 +213,10 @@ export class HttpAssetFetcher implements IAssetFetcher {
   }
 }
 
+function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): LibraryFilesRef | null {
+  return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -341,7 +346,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       this.json(PartShape, `${lod}/${part.shape.file}`),
       this.glyph(lod, part.glyph),
     ]);
-    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
+    return {
+      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
+      ...glyph,
+      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+    };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -524,6 +533,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
+      libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
     };
   }
 
