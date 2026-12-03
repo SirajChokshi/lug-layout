@@ -2,6 +2,7 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
+  replaceOfferText,
   type EditorSnapshot,
   type IEditor,
   type IStarterWorlds,
@@ -97,17 +98,38 @@ function WorldRow({
   );
 }
 
-function ModelImportStatus({ view }: { readonly view: ModelImportView }) {
+function ModelImportStatus({
+  editor,
+  view,
+  readOnly,
+}: {
+  readonly editor: IEditor;
+  readonly view: ModelImportView;
+  readonly readOnly: boolean;
+}) {
+  const { item, replaces, replaced } = view;
   return (
     <section
       className="model-import"
       data-file={view.file}
       data-status={view.status}
-      data-item={view.item ?? ""}
+      data-item={item ?? ""}
+      data-replaced={replaced?.replaced}
+      data-kept={replaced?.kept.length}
     >
       <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
         {modelImportText(view)}
       </p>
+      {replaces && item !== null && (
+        <button
+          type="button"
+          data-action="replace-placed-copies"
+          disabled={readOnly}
+          onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
+        >
+          {replaceOfferText(replaces)}
+        </button>
+      )}
       <ModelImportReport view={view} />
     </section>
   );
@@ -312,7 +334,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           onChange={onImportLayout}
         />
       </div>
-      {modelImport && <ModelImportStatus view={modelImport} />}
+      {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
