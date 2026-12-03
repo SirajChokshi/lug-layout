@@ -16433,11 +16433,6 @@ it("says before the click how many raised pieces it will build piers under, says
   expect(editor.snapshot().track?.unsupported).toBe(1);
 }, 180_000);
 
-function farEnd(editor: IEditor, backend: AimedBackend): void {
-  backend.aim(0, 40 * STUD);
-  editor.pointerMove(0, 0);
-}
-
 const CURVE_PLATES = 4;
 const FLAT_PIER = /^track-pier-\d+x\d+-\d+-plates-flat\.ldr$/u;
 
