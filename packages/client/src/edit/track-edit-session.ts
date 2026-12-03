@@ -98,6 +98,7 @@ export interface TrackPieceView {
   readonly blocked: TrackBlockView | null;
   readonly offJointStuds: number | null;
   readonly shortfall: HeldShortfall | null;
+  readonly spanStuds: number;
   readonly noun: string;
   readonly shorter: boolean;
   readonly onLaid: boolean;
@@ -1634,6 +1635,7 @@ export class TrackEditSession implements ITrackEditSession {
       blocked: held.blocked,
       offJointStuds: held.snap?.offJointStuds ?? null,
       shortfall: held.snap?.shortfall ?? null,
+      spanStuds: spanStuds(held.arrangement),
       noun: source.kind === "piece" ? "piece" : BLUEPRINT_LABELS[source.blueprint].toLowerCase(),
       shorter:
         source.kind === "blueprint" &&

@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { NO_END, TrackGraph } from "./track-graph.ts";
 import { pieceArrangement } from "./track-arrangement.ts";
-import { straightStudsThrough, trackInsertions, type TrackInsertion } from "./track-insertion.ts";
+import { straightThrough, trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { trackMove } from "./track-pose.ts";
 
@@ -174,9 +174,10 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
   last = laidOn(loop, last, STRAIGHT, LOOP_SIDE_STRAIGHTS);
   laidOn(loop, last, CURVE, HALF_TURN_CURVES);
   const loopGraph = TrackGraph.of(loop);
-  const measured = Array.from({ length: loop.count }, (_, p) =>
-    straightStudsThrough(loopGraph, loop, loop.count, p),
-  );
+  const measured = Array.from({ length: loop.count }, (_, p) => {
+    const straight = straightThrough(loopGraph, loop, loop.count, p);
+    return straight?.kind === "level" ? straight.studs : straight;
+  });
   const branched = new TrackLayout(specs);
   const first = branched.place(STRAIGHT, POSE16_IDENTITY, 0);
   const points = branched.attach(SWITCH, 0, {
@@ -191,8 +192,9 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
     2 * LOOP_SIDE_STRAIGHTS,
   );
   expect(measured.filter((studs) => studs === null)).toHaveLength(2 * HALF_TURN_CURVES);
-  expect(straightStudsThrough(branchedGraph, branched, branched.count, first)).toBe(
-    BEFORE_THE_SWITCH * STRAIGHT_STUDS,
-  );
-  expect(straightStudsThrough(branchedGraph, branched, branched.count, points)).toBeNull();
+  expect(straightThrough(branchedGraph, branched, branched.count, first)).toEqual({
+    kind: "level",
+    studs: BEFORE_THE_SWITCH * STRAIGHT_STUDS,
+  });
+  expect(straightThrough(branchedGraph, branched, branched.count, points)).toBeNull();
 });

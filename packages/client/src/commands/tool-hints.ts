@@ -437,12 +437,14 @@ function shortfallText(held: TrackPieceView, shortfall: HeldShortfall): string {
   switch (shortfall.kind) {
     case "short":
       return held.shorter
-        ? `too long for this straight: it's ${shortfall.straightStuds} studs and this ${held.noun} spans ${shortfall.spanStuds}; press , for a shorter one`
-        : `this straight is ${shortfall.straightStuds} studs, too short for a ${held.noun} that spans ${shortfall.spanStuds}`;
+        ? `too long for this straight: it's ${shortfall.straightStuds} studs and this ${held.noun} spans ${held.spanStuds}; press , for a shorter one`
+        : `this straight is ${shortfall.straightStuds} studs, too short for a ${held.noun} that spans ${held.spanStuds}`;
     case "beside":
-      return `would cross the other line: a ${held.noun} needs ${shortfall.spanStuds} studs of straight along both lines`;
+      return `would cross the other line: a ${held.noun} needs ${held.spanStuds} studs of straight along both lines`;
     case "curved":
       return noFitText("curved");
+    case "ramp":
+      return `this straight climbs: a ${held.noun} drops only into level track`;
     default: {
       const unhandled: never = shortfall;
       throw new Error(`unhandled shortfall ${String(unhandled)}`);

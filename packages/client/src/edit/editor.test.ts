@@ -14610,6 +14610,51 @@ it("names only what was laid as laid: '.' over a double oval just laid on a user
   });
 }, 120_000);
 
+const SPAN_IN_LABEL = /· (\d+) studs long$/u;
+const SPAN_IN_REASON = /that spans (\d+)$/u;
+const RAMP_PLATES_A_STEP = 2;
+const RAMP_TOP_PLATES = 8;
+
+it("says why a held crossover or passing siding can't drop from the track's own geometry: over a short straight of an oval on a user's own table the crossover's reason gives the span its name does, and over a straight ramp a siding is told the track climbs, not that it's curved", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+
+  editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+  runEditorAction(editor, camera, "previous-track-choice", 0);
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  editor.dropTrackEnd();
+  const shortSideZ = straightSides(editor)[0]?.[1][1];
+  if (shortSideZ === undefined) throw new Error("the oval has no straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const overShort = heldDetail(editor, backend, [0, shortSideZ]);
+  const crossoverName = toolHints(editor.snapshot()).title;
+  editor.undo(0);
+
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(RAMP_PLATES_A_STEP);
+  editor.raiseTrack(RAMP_TOP_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [32 * STUD, 0]);
+  editor.raiseTrack(-RAMP_TOP_PLATES);
+  editor.dropTrackEnd();
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const overRamp = heldDetail(editor, backend, [-8 * STUD, 0]);
+  const rampUnder = laidHeights(editor).some(
+    ([yPlates = 0, rise = 0]) => yPlates === 0 && rise > 0,
+  );
+
+  expect(overShort).toMatch(
+    /^this straight is 16 studs, too short for a crossover that spans \d+$/u,
+  );
+  expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
+  expect(rampUnder).toBe(true);
+  expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
+}, 120_000);
+
 const YARD_BASEPLATES_ACROSS = 6;
 const YARD_BASEPLATES_DEEP = 3;
 const OVAL_LONGER_STEPS = 4;

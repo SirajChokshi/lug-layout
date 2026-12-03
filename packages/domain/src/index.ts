@@ -182,9 +182,10 @@ export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-en
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
-  straightStudsThrough,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {

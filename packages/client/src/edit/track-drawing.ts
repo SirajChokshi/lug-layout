@@ -60,7 +60,7 @@ import {
   outlineContains,
   prepareInsertions,
   prepareTurnSequences,
-  straightStudsThrough,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -639,9 +639,14 @@ export interface PieceSnap {
 }
 
 export type HeldShortfall =
-  | { readonly kind: "short"; readonly straightStuds: number; readonly spanStuds: number }
-  | { readonly kind: "beside"; readonly spanStuds: number }
-  | { readonly kind: "curved" };
+  | { readonly kind: "short"; readonly straightStuds: number }
+  | { readonly kind: "beside" }
+  | { readonly kind: "curved" }
+  | { readonly kind: "ramp" };
+
+const BESIDE_SHORTFALL: HeldShortfall = { kind: "beside" };
+const CURVED_SHORTFALL: HeldShortfall = { kind: "curved" };
+const RAMP_SHORTFALL: HeldShortfall = { kind: "ramp" };
 
 export interface SwitchThrow {
   readonly change: TrackChange;
@@ -3566,14 +3571,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     if (under === null) return null;
     const ends = (this.graph.endStart[under + 1] ?? 0) - (this.graph.endStart[under] ?? 0);
     if (ends !== ENDS_PER_RUN) return null;
-    const straight = straightStudsThrough(this.graph, this.combined, this.layout.count, under);
-    if (straight === null) return { kind: "curved" };
-    const straightStuds = Math.round(straight);
-    const firstLine = Math.round(span.firstLine);
-    if (straightStuds < firstLine) return { kind: "short", straightStuds, spanStuds: firstLine };
-    if (span.lines > 1 && (chosen === null || chosen.otherRuns === 0)) {
-      return { kind: "beside", spanStuds: Math.round(span.whole) };
-    }
+    const straight = straightThrough(this.graph, this.combined, this.layout.count, under);
+    if (straight === null) return CURVED_SHORTFALL;
+    if (straight.kind === "ramp") return RAMP_SHORTFALL;
+    const straightStuds = Math.round(straight.studs);
+    if (straightStuds < Math.round(span.firstLine)) return { kind: "short", straightStuds };
+    if (span.lines > 1 && (chosen === null || chosen.otherRuns === 0)) return BESIDE_SHORTFALL;
     return null;
   }
 

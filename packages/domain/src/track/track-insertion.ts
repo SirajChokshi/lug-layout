@@ -247,15 +247,24 @@ function offJointOf(
   return null;
 }
 
-export function straightStudsThrough(
+export type StraightThrough =
+  | { readonly kind: "level"; readonly studs: number }
+  | { readonly kind: "ramp" };
+
+const RAMP_STRAIGHT: StraightThrough = { kind: "ramp" };
+
+export function straightThrough(
   graph: TrackGraph,
   layout: TrackLayout,
   liftable: number,
   through: number,
-): number | null {
+): StraightThrough | null {
   const links = runThrough(graph, layout, liftable, through);
   const at = links.findIndex((link) => link.placement === through);
   const { poses } = exactIndex(graph, layout);
+  if (at < 0) {
+    return climbingStraight(graph, layout, liftable, poses, through) ? RAMP_STRAIGHT : null;
+  }
   const line = straightLineOf(poses, links[at]);
   if (line === null) return null;
   let first = at;
@@ -265,7 +274,24 @@ export function straightStudsThrough(
   const from = poses[links[first]?.entry ?? NO_END];
   const to = poses[links[last]?.exit ?? NO_END];
   if (!from || !to) return null;
-  return zeta16ToStuds(rotateZeta16(subtractZeta16(to.position, from.position), -to.heading)).x;
+  const span = rotateZeta16(subtractZeta16(to.position, from.position), -to.heading);
+  return { kind: "level", studs: zeta16ToStuds(span).x };
+}
+
+function climbingStraight(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  poses: ReadonlyArray<Pose16>,
+  placement: number,
+): boolean {
+  const start = graph.endStart[placement] ?? 0;
+  return (
+    placement < liftable &&
+    (graph.endStart[placement + 1] ?? 0) - start === RUN_PIECE_ENDS &&
+    layout.rise(placement) !== 0 &&
+    straightLineOf(poses, { placement, entry: start, exit: start + 1 }) !== null
+  );
 }
 
 function straightLineOf(poses: ReadonlyArray<Pose16>, link: RunLink | undefined): string | null {
