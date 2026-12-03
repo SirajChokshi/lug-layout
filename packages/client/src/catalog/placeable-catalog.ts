@@ -179,8 +179,14 @@ export type PieceOutcome =
   | { readonly kind: "empty" }
   | { readonly kind: "refused"; readonly reason: string };
 
-function sourceFileName(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.split("/").at(-1) ?? url);
+const DOWNLOADABLE_PROTOCOLS = new Set(["https:", "http:"]);
+
+function pinnedSource(entry: BundleModelEntry): ModelSource | null {
+  if (!URL.canParse(entry.source)) return null;
+  const url = new URL(entry.source);
+  if (!DOWNLOADABLE_PROTOCOLS.has(url.protocol)) return null;
+  const file = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+  return file === "" ? null : { file, url: entry.source, sha256: entry.sha256 };
 }
 
 export interface ModelSource {
@@ -732,11 +738,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installMerged(palette, before);
     this.notDrawnSections.set(placeable, entry.notDrawn ?? []);
     this.modelNames.set(placeable, entry.name);
-    this.modelSources.set(placeable.id, {
-      file: sourceFileName(entry.source),
-      url: entry.source,
-      sha256: entry.sha256,
-    });
+    const source = pinnedSource(entry);
+    if (source !== null) this.modelSources.set(placeable.id, source);
     this.bakes.set(placeable.id, model);
     return placeable;
   }
@@ -1281,7 +1284,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const result = await this.importer.importPiece(
       source.name,
       source.bytes.slice(),
-      { instances, drawn: whole.parts.count },
+      { instances, drawn: whole.parts.count, seat: spec.seat ?? "set" },
       this.lod,
     );
     const { bake } = result;
@@ -1317,7 +1320,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       palette.parts,
       this.colors(),
       null,
-      whole.frameShift,
+      spec.seat === "own" ? null : whole.frameShift,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };
