@@ -1037,6 +1037,7 @@ describe("opening an archive in place of the untouched World 1", () => {
       },
       reader: {
         open: reader.session.view().world?.name,
+        worlds: worldNames(reader.session).toSorted(),
         saved: reader.session.view().world?.save,
         notice: reader.session.view().fileError,
       },
@@ -1051,7 +1052,12 @@ describe("opening an archive in place of the untouched World 1", () => {
         notice:
           '"World 1 (2)" opened as a world of its own. "World 1" is open in another tab, so it\'s still in the world list.',
       },
-      reader: { open: "World 1", saved: "saved", notice: null },
+      reader: {
+        open: "World 1",
+        worlds: ["World 1", "World 1 (2)"],
+        saved: "saved",
+        notice: null,
+      },
       stored: ["World 1 (2): 1", "World 1: 1"],
     });
   });

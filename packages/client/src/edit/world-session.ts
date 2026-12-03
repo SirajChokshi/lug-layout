@@ -1442,15 +1442,18 @@ export class WorldSession implements IWorldSession {
         return;
       }
       const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
-      const kept = (await this.repository.list()).filter((world) => world.id !== replaced);
+      const listed = await this.repository.list();
       const header = worldHeader(manifest);
       const summary = await this.repository.create(
-        { ...header, name: unusedWorldName(header.name, kept) },
+        { ...header, name: unusedWorldName(header.name, listed) },
         shards,
         notes,
       );
       await this.openStored(summary.id);
-      if (replaced !== null) await this.replaceFirstWorld(replaced);
+      if (replaced !== null) {
+        const others = listed.filter((world) => world.id !== replaced);
+        await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
+      }
       await this.refreshWorlds();
     });
   }
@@ -1467,11 +1470,10 @@ export class WorldSession implements IWorldSession {
     return untouched ? current.id : null;
   }
 
-  private async replaceFirstWorld(id: string): Promise<void> {
+  private async replaceFirstWorld(id: string, ownName: string): Promise<void> {
     const kept = await this.whyFirstWorldStays(id);
-    if (kept === null) return;
-    await this.nameApartFromFirstWorld();
-    this.update({ fileError: keptFirstWorldText(this.current?.name ?? "", kept) });
+    if (kept === null) await this.renameOpened(ownName);
+    else this.update({ fileError: keptFirstWorldText(this.current?.name ?? "", kept) });
   }
 
   private async whyFirstWorldStays(id: string): Promise<string | null> {
@@ -1482,16 +1484,27 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private async nameApartFromFirstWorld(): Promise<void> {
+  private async renameOpened(name: string): Promise<void> {
     const current = this.current;
-    if (current?.name !== FIRST_WORLD_NAME) return;
-    this.current = {
-      ...current,
-      name: unusedWorldName(FIRST_WORLD_NAME, [{ name: FIRST_WORLD_NAME }]),
-    };
+    if (!current?.id || current.name === name) return;
+    try {
+      const stored = await this.repository.read(current.id);
+      if (!stored.ok) throw new Error(issueText(stored.issues));
+      await this.repository.save(current.id, {
+        header: { ...worldHeader(stored.value.manifest), name },
+        put: [],
+        drop: [],
+        putNotes: [],
+        dropNotes: [],
+      });
+    } catch (error) {
+      this.update({
+        fileError: `"${current.name}" opened, but it couldn't take the name "${name}" (${errorText(error)})`,
+      });
+      return;
+    }
+    this.current = { ...current, name };
     this.setWorldView(this.current, {});
-    this.documentDirty = true;
-    await this.saveNow();
   }
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {
