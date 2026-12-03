@@ -1,4 +1,5 @@
 import type { LatticePose } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
 
 export type ConnectorGender = "male" | "female";
 
@@ -81,11 +82,16 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
+  readonly trackMiss: Reason | null;
 }
 
-export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
+export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins" | "trackMiss">;
 
-export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
+export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = {
+  trackEnds: 0,
+  trackJoins: 0,
+  trackMiss: null,
+};
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,

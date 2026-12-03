@@ -347,6 +347,8 @@ export {
 } from "./plan/plan-facts.ts";
 export { disksCover } from "./plan/plan-reach.ts";
 export {
+  PLAN_TRACK_REASON,
+  PLAN_TRACK_REMEDY,
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
   TRACK_LAID_UNVERIFIED,

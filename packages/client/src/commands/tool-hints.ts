@@ -1,3 +1,4 @@
+import type { Reason } from "@brr/schema/outcome";
 import { STUD_LDU } from "@brr/math";
 import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
 import type {
@@ -232,11 +233,22 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
-function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+function noFitText(noFit: boolean, fitMiss: ReadonlyArray<Reason>): string | null {
+  if (!noFit) return null;
+  if (fitMiss.length === 0) return NO_PART_FITS;
+  return `${NO_PART_FITS}: ${fitMiss.map((miss) => reasonText(miss)).join("; ")}`;
+}
+
+function smartDetail(
+  detail: string | null,
+  replaces: number,
+  noFit: boolean,
+  fitMiss: ReadonlyArray<Reason>,
+): string | null {
   const parts = [
     detail,
     replaces > 0 ? replacedText(replaces, 0) : null,
-    noFit ? NO_PART_FITS : null,
+    noFitText(noFit, fitMiss),
   ];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
@@ -245,11 +257,11 @@ function smartDetail(detail: string | null, replaces: number, noFit: boolean): s
 function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
-  const { replaces, noFit } = drag;
+  const { replaces, noFit, fitMiss } = drag;
   switch (drag.closure) {
     case "exact":
       return withOverhangs(
-        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit, fitMiss) },
         overhangs,
       );
     case "impossible":
@@ -267,12 +279,12 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       if (drag.blocked) {
         const stops = `stops short: ${reasonText(drag.blocked)}`;
         return withOverhangs(
-          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
+          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit, fitMiss) },
           overhangs,
         );
       }
       return withOverhangs(
-        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
+        { tone: "track", title, detail: smartDetail(null, replaces, noFit, fitMiss) },
         overhangs,
       );
     default: {
@@ -520,7 +532,7 @@ function releaseMessage(
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${stopped}; ${NO_PART_FITS}` : stopped,
+    detail: [stopped, noFitText(track.lastNoFit, track.lastFitMiss)].filter(Boolean).join("; "),
   };
 }
 

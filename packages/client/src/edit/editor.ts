@@ -2168,6 +2168,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: boolean;
     placementMode: PlacementMode | null;
     override: boolean;
+    trackBlock: Reason | null;
   } = {
     mode: null,
     hovered: false,
@@ -2179,6 +2180,7 @@ export class Editor implements IEditor, IEditedWorld {
     settled: false,
     placementMode: null,
     override: false,
+    trackBlock: null,
   };
   private hovering = false;
   private hitX = 0;
@@ -2489,8 +2491,10 @@ export class Editor implements IEditor, IEditedWorld {
     const grouped = gesture !== null && gesture.kind !== "box";
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const filling = fillDraft !== null;
+    const trackBlock = this.state.track?.drag?.blocked ?? null;
     const shown = this.verdictShownFor;
     if (
+      shown.trackBlock === trackBlock &&
       shown.mode === mode &&
       shown.hovered === hovered &&
       shown.refusal === refusal &&
@@ -2514,7 +2518,10 @@ export class Editor implements IEditor, IEditedWorld {
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
     shown.override = placementModeOverride;
-    const verdict = ghostVerdict(this.state, this.blockerBoxes(this.shownCause()));
+    shown.trackBlock = trackBlock;
+    const verdict =
+      ghostVerdict(this.state, this.blockerBoxes(this.shownCause())) ??
+      this.trackBlockVerdict(trackBlock);
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);
@@ -5378,12 +5385,14 @@ export class Editor implements IEditor, IEditedWorld {
     const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
     if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
     let trackJoins = 0;
+    let trackMiss: Reason | null = null;
     for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
+      const placed = composePose16(frame, end.pose);
+      const yPlates = pose.yPlates + end.yPlates;
+      if (drawing.meetsOpenEnd(placed, yPlates)) trackJoins++;
+      else trackMiss ??= drawing.nearMiss(placed, yPlates);
     }
-    return { trackEnds: ends.length, trackJoins };
+    return { trackEnds: ends.length, trackJoins, trackMiss };
   }
 
   private trackPlacementReason(
@@ -5440,7 +5449,7 @@ export class Editor implements IEditor, IEditedWorld {
     const boxes: WorldBox[] = [];
     for (let i = 0; i < cause.subjects.length; i++) {
       const subject = cause.subjects[i];
-      const box = subject === undefined ? null : this.boxOf(subject);
+      const box = subject === undefined ? null : this.boxOf(subject, cause);
       if (box !== null) boxes.push(box);
     }
     this.boxedCause = cause;
@@ -5448,6 +5457,20 @@ export class Editor implements IEditor, IEditedWorld {
     this.boxedTrack = track;
     this.boxedBlockers = boxes;
     return boxes;
+  }
+
+  private trackBlockVerdict(block: Reason | null): GhostVerdict | null {
+    if (block === null) return null;
+    return { tone: null, hit: null, blockers: this.blockerBoxes(block), precise: false };
+  }
+
+  private standingTrainBox(cause: Reason): WorldBox | null {
+    for (const subject of cause.subjects) {
+      if (subject.kind !== SUBJECT.trackPiece) continue;
+      const standing = this.railYard.standingOn(Number(subject.id));
+      if (standing) return this.railYard.box(standing);
+    }
+    return null;
   }
 
   private causeText(cause: Reason | null, shown: HoverView | null): string | null {
@@ -5461,8 +5484,10 @@ export class Editor implements IEditor, IEditedWorld {
     return label === undefined ? {} : { held: builderName(label) };
   }
 
-  private boxOf(subject: Subject): WorldBox | null {
+  private boxOf(subject: Subject, cause: Reason): WorldBox | null {
     switch (subject.kind) {
+      case SUBJECT.train:
+        return this.standingTrainBox(cause);
       case PLACEMENT_SUBJECT:
         return this.blockerModels.get(subject.id)?.box ?? null;
       case SUBJECT.trackPiece:

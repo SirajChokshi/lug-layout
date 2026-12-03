@@ -1,5 +1,7 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { PoseStatus } from "@brr/schema/bundle";
+import type { Reason } from "@brr/schema/outcome";
+import { NO_FIT_MISS } from "./smart-run.ts";
 import {
   type InsertionEnds,
   type LayerTable,
@@ -121,6 +123,7 @@ export interface TrackView {
   readonly lastBlock: TrackBlock | null;
   readonly lastWithheld: JoinWithheld | null;
   readonly lastNoFit: boolean;
+  readonly lastFitMiss: ReadonlyArray<Reason>;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
   readonly unsupported: number | null;
@@ -177,6 +180,7 @@ export type LayOrigin =
       readonly blocked: TrackBlock | null;
       readonly withheld: JoinWithheld | null;
       readonly noFit: boolean;
+      readonly fitMiss: ReadonlyArray<Reason>;
     }
   | {
       readonly kind: "extension";
@@ -501,6 +505,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastNoFit = false;
+  private lastFitMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
   private lastUnsupported: TrackUnsupportedView | null = null;
   private lastOverhangs = 0;
   private snapTargetsEnd: number | null = null;
@@ -536,6 +541,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackBlock: TrackBlock | null = null;
   private trackWithheld: JoinWithheld | null = null;
   private trackNoFit = false;
+  private trackFitMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
@@ -797,7 +803,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     track.setSmart(this.smartOn);
     track.beginDrag(hitX, hitZ, latticeX, latticeZ, {
-      canLift: (piece) => this.lockedOn(piece) === null && this.trainOn(piece) === null,
+      liftRefusal: (piece) => this.lockedOn(piece) ?? this.trainBlock(piece),
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };
@@ -805,6 +811,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastNoFit = false;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -864,6 +871,7 @@ export class TrackEditSession implements ITrackEditSession {
             blocked: outcome.blocked,
             withheld: outcome.withheld,
             noFit: outcome.noFit,
+            fitMiss: outcome.fitMiss,
           },
         },
       };
@@ -871,6 +879,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
     this.lastNoFit = outcome.noFit;
+    this.lastFitMiss = outcome.fitMiss;
     return { kind: "settled" };
   }
 
@@ -886,6 +895,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!plan) return NOTHING;
     this.lastWithheld = null;
     this.lastNoFit = false;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -970,6 +980,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastNoFit = false;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -989,6 +1000,7 @@ export class TrackEditSession implements ITrackEditSession {
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
     this.lastNoFit = false;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastOverhangs = 0;
     this.lastLow = null;
@@ -1146,6 +1158,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
         this.lastNoFit = origin.noFit;
+        this.lastFitMiss = origin.fitMiss;
         return;
       case "extension":
       case "loop":
@@ -1615,6 +1628,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastBlock === this.trackBlock &&
       this.lastWithheld === this.trackWithheld &&
       this.lastNoFit === this.trackNoFit &&
+      this.lastFitMiss === this.trackFitMiss &&
       this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
@@ -1654,6 +1668,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastBlock: this.lastBlock,
       lastWithheld: this.lastWithheld,
       lastNoFit: this.lastNoFit,
+      lastFitMiss: this.lastFitMiss,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
       unsupported,
@@ -1682,6 +1697,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackBlock = this.lastBlock;
     this.trackWithheld = this.lastWithheld;
     this.trackNoFit = this.lastNoFit;
+    this.trackFitMiss = this.lastFitMiss;
     this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;

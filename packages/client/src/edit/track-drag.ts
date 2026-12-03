@@ -27,7 +27,11 @@ import {
 import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import type { Reason } from "@brr/schema/outcome";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
+import { NO_FIT_MISS } from "./smart-run.ts";
+
+export type LiftRefusalOf = (placement: number) => TrackBlock | null;
 
 export type ClosureState =
   | "exact"
@@ -56,6 +60,7 @@ export interface TrackDragView {
   readonly solveMs: number;
   readonly replaces: number;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 export interface DragTargetView {
@@ -102,6 +107,7 @@ export interface DragRoute {
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
   readonly noFit: boolean;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -270,6 +276,7 @@ export class TrackDrag {
     field: DragField,
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
+    private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
@@ -504,16 +511,28 @@ export class TrackDrag {
       closure: this.closure,
       goal: this.goal,
       goalEnd: this.goal === null ? null : this.target,
-      blocked: this.field.describe(this.blocker),
+      blocked: this.blockedReason(),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
       noFit: smart?.noFit ?? false,
+      fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
     this.routeField = this.field;
     this.routeSmart = smart;
     return route;
+  }
+
+  private blockedReason(): TrackBlock | null {
+    const described = this.field.describe(this.blocker);
+    if (this.liftRefusal === null || described?.code !== TRACK_REASON.crossesPiece)
+      return described;
+    const placement = this.field.placementOf(this.blocker);
+    const held = placement === null ? null : this.liftRefusal(placement);
+    return held === null
+      ? described
+      : { ...held, subjects: [...held.subjects, ...described.subjects] };
   }
 
   view(solveMs: number): TrackDragView {
@@ -538,6 +557,7 @@ export class TrackDrag {
       solveMs,
       replaces: route.replaces.pieces.length,
       noFit: route.noFit,
+      fitMiss: route.fitMiss,
     };
     this.lastView = view;
     this.viewRevision = this.revised;

@@ -66,7 +66,6 @@ const FAR_EAST_STUDS = 600n;
 const ROOM_DEPTH_MM = 3000;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
 const UNCHECKED_ENDS = "off exact track poses";
-const UNVERIFIED_POSES = "poses unverified";
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -450,7 +449,7 @@ it("reports as an error that a user's model holds a third-party curve whose conn
   ).toEqual([
     [
       "error",
-      `My wide run ${MODEL_LABEL_AT} holds 1 × FxTrackR56 Fx Bricks Curve R56, ${UNVERIFIED_POSES}`,
+      `My wide run ${MODEL_LABEL_AT} holds 1 × Fx Bricks Curve R56, whose connector poses haven't been verified, so its joins can't be checked`,
     ],
   ]);
 });
@@ -570,17 +569,14 @@ function throatOfBalloon(): ReadonlyArray<readonly [string, Pose16]> {
   ];
 }
 
-function listedNames(names: ReadonlyArray<string>): string {
-  return names.length <= 1
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-}
+const SHORTS_POWER = "it turns a train round, which shorts two-rail powered track";
+const MARK_ISOLATED = "mark it isolated if it has an insulated section or auto-reverser";
 
 function reversingRows(at: Room) {
   return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackReversing");
 }
 
-it("reports once, as an error, a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
+it("reports once, as an error, a reversing loop that laid track closes through the switch a user's own model holds, on the table it turns on, with its pieces, why it's an error and what clears it, framing every laid piece and the model, and clears it while any piece of the loop is lifted", () => {
   const at = room();
   const throat = userModel("My balloon throat", throatOfBalloon());
   place(at, throat);
@@ -593,9 +589,6 @@ it("reports once, as an error, a reversing loop that laid track closes through t
   const broken = reversingRows(at);
   commit(at, { lift: [], lay: [middle] });
 
-  const laidNames = loop.lay.map(
-    ({ piece, index }) => `${bundle.trackCatalog.pieces[piece]?.title ?? ""} #${index + 1}`,
-  );
   expect(closed).toEqual([
     {
       rule: "trackReversing",
@@ -604,14 +597,14 @@ it("reports once, as an error, a reversing loop that laid track closes through t
         ...loop.lay.map(({ index }) => at.drawing.footprintAt(index).key),
         { chunkKey: throat.model.handle.chunkKey, slot: 0 },
       ],
-      message: `Reversing loop through ${listedNames([...laidNames, `My balloon throat ${MODEL_LABEL_AT}`])}, ${WEST_END}`,
+      message: `Reversing loop on Table (${loop.lay.length + 1} pieces): ${SHORTS_POWER} · ${MARK_ISOLATED}`,
     },
   ]);
   expect(broken).toEqual([]);
   expect(reversingRows(at)).toEqual(closed);
 });
 
-it("reports once, as an error, a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
+it("reports once, as an error, a user's own model that holds a whole balloon loop, counting the loop's pieces inside the model and framing the model once", () => {
   const at = room();
   const throat = throatOfBalloon();
   const [turnout] = throat;
@@ -628,7 +621,7 @@ it("reports once, as an error, a user's own model that holds a whole balloon loo
       rule: "trackReversing",
       severity: "error",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
-      message: `Reversing loop through My balloon ${MODEL_LABEL_AT}, ${WEST_END}`,
+      message: `Reversing loop on Table (${loop.length + 1} pieces): ${SHORTS_POWER} · ${MARK_ISOLATED}`,
     },
   ]);
 });

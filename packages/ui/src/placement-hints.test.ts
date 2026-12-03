@@ -73,6 +73,7 @@ const REFUSED: PlacementHover = {
   turnSettled: true,
   trackEnds: 0,
   trackJoins: 0,
+  trackMiss: null,
 };
 
 function services() {
