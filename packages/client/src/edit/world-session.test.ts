@@ -187,6 +187,7 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
@@ -316,6 +317,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }

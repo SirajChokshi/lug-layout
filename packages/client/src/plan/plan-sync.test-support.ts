@@ -40,6 +40,7 @@ import {
   type PlanShape,
   type PlanState,
   type PlacementFacts,
+  type PlateHeights,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -58,6 +59,7 @@ import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } 
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
+import { planIdAt, tableIdOf, venueItemIdOf, withPlanIds } from "./plan-document.ts";
 import {
   writeFullRebuild,
   writeModelUpdates,
@@ -258,6 +260,7 @@ type Evaluation = Pick<PlanSnapshot, "checks" | "sandboxPlacements">;
 interface DomainExtras {
   readonly unsupported: boolean;
   readonly carriedTrackUnsupported: boolean;
+  readonly lowClearance?: PlanPlacement["lowClearance"];
   readonly shape: PlanShape | null;
   readonly anchor: { readonly x: number; readonly z: number };
   readonly facts: PlacementFacts | undefined;
@@ -315,6 +318,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     box: { minX: box.minX, minZ: box.minZ, maxX: box.maxX, maxZ: box.maxZ },
     unsupported: extras?.unsupported ?? false,
     carriedTrackUnsupported: extras?.carriedTrackUnsupported ?? false,
+    ...(extras?.lowClearance ? { lowClearance: extras.lowClearance } : {}),
     shape: extras?.shape ?? null,
     anchor: extras?.anchor ?? { x: 0, z: 0 },
     ...(extras?.facts ? { facts: extras.facts } : {}),
@@ -334,12 +338,14 @@ interface TodaysModel {
 
 class TodaysPlanService {
   private readonly listeners = new Set<() => void>();
-  private nextId = 1;
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
+  private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
+  private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
+  private lowTrain = "";
   private state: PlanSnapshot = {
     plans: [],
     activePlanId: null,
@@ -360,10 +366,6 @@ class TodaysPlanService {
     return this.state;
   }
 
-  private newId(prefix: string): string {
-    return `${prefix}-${this.nextId++}`;
-  }
-
   private plan(planId: string): PlanRegion {
     const plan = this.state.plans.find((p) => p.id === planId);
     if (!plan) throw new Error(`no plan ${planId}`);
@@ -377,7 +379,7 @@ class TodaysPlanService {
   }
 
   createPlan(plan: NewPlan): string {
-    const id = this.newId("plan");
+    const id = planIdAt(this.state.plans.length);
     const region: PlanRegion = {
       id,
       name: plan.name,
@@ -416,11 +418,14 @@ class TodaysPlanService {
 
   removePlan(planId: string): void {
     this.plan(planId);
-    const plans = this.state.plans.filter((p) => p.id !== planId);
+    const kept = this.state.plans.filter((p) => p.id !== planId);
+    const plans = kept.map((plan, i) => withPlanIds(plan, i));
+    const { activePlanId } = this.state;
+    const active = kept.findIndex((plan) => plan.id === activePlanId);
     this.commit({
       plans,
       activePlanId:
-        this.state.activePlanId === planId ? (plans[0]?.id ?? null) : this.state.activePlanId,
+        activePlanId === null ? null : active < 0 ? (plans[0]?.id ?? null) : planIdAt(active),
     });
   }
 
@@ -430,15 +435,13 @@ class TodaysPlanService {
   }
 
   addTable(planId: string, table: TableInput): string {
-    const id = this.newId("table");
+    const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
+    const id = tableIdOf(planId, number);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
-        tables: [
-          ...plan.footprint.tables,
-          { ...table, id, number: lowestFreeTableNumber(plan.footprint.tables) },
-        ],
+        tables: [...plan.footprint.tables, { ...table, id, number }],
       },
     }));
     return id;
@@ -466,7 +469,7 @@ class TodaysPlanService {
 
   drawTable(rect: LduRect): { planId: string; tableId: string } {
     const planId = this.state.activePlanId ?? this.createPlanAround(rect);
-    const tableId = this.newId("table");
+    const tableId = tableIdOf(planId, lowestFreeTableNumber(this.plan(planId).footprint.tables));
     this.replacePlan(planId, (plan) => {
       const grown = regionAround(plan, rect);
       const { tables } = grown.footprint;
@@ -516,7 +519,7 @@ class TodaysPlanService {
   }
 
   addVenueItem(planId: string, _list: "obstacles", obstacle: VenueInput<"obstacles">): string {
-    const id = this.newId("obstacles");
+    const id = venueItemIdOf(planId, "obstacles", this.plan(planId).footprint.obstacles.length);
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
@@ -549,7 +552,9 @@ class TodaysPlanService {
       ...plan,
       footprint: {
         ...plan.footprint,
-        obstacles: plan.footprint.obstacles.filter((o) => o.id !== obstacleId),
+        obstacles: plan.footprint.obstacles
+          .filter((o) => o.id !== obstacleId)
+          .map((o, i) => ({ ...o, id: venueItemIdOf(planId, "obstacles", i) })),
       },
     }));
   }
@@ -575,6 +580,21 @@ class TodaysPlanService {
     this.commit({});
   }
 
+  setLowClearance(
+    track: ReadonlyMap<number, PlateHeights>,
+    models: ReadonlyMap<number, PlateHeights>,
+    train: string,
+  ): void {
+    this.lowTrack = new Map(track);
+    this.lowModels = new Map(models);
+    this.lowTrain = train;
+    this.commit({});
+  }
+
+  private lowClearanceOf(heights: PlateHeights | undefined): PlanPlacement["lowClearance"] {
+    return heights === undefined ? undefined : { train: this.lowTrain, ...heights };
+  }
+
   private domainExtras(placements: ReadonlyArray<PlacedForPlan>): DomainExtras[] {
     const models = this.models;
     return placements.map((_, i) => {
@@ -583,6 +603,7 @@ class TodaysPlanService {
         return {
           unsupported: this.unsupportedTrack.has(i - models.length),
           carriedTrackUnsupported: false,
+          lowClearance: this.lowClearanceOf(this.lowTrack.get(i - models.length)),
           shape: null,
           anchor: { x: 0, z: 0 },
           facts: undefined,
@@ -594,6 +615,7 @@ class TodaysPlanService {
         unsupported: this.unsupportedModels.has(model.id),
         carriedTrackUnsupported:
           !this.unsupportedModels.has(model.id) && this.unsupportedCarriers.has(model.id),
+        lowClearance: this.lowClearanceOf(this.lowModels.get(model.id)),
         shape: model.shape,
         anchor: { x: model.handle.x, z: model.handle.z },
         facts: todaysFacts(model.facts, this.partnerLabel(placements, model.facts)),
@@ -690,6 +712,7 @@ class TodaysPlanService {
 const EDITS = 1_000;
 const MAX_MODELS = 24;
 const MAX_PIECES = 10;
+const CLEARANCE_TRAINS: ReadonlyArray<string> = ["my tall train", "my other train"];
 const TEST_SHAPES: ReadonlyArray<PlanShape> = [
   {
     footing: Float64Array.of(0, 0, 40, 40, 80, 0, 120, 40),
@@ -1187,6 +1210,21 @@ export class Pair {
     this.both((s) => s.setUnsupported(pieces, models, carriers));
   }
 
+  clearanceEdit(): void {
+    const heights = (): PlateHeights => {
+      const needPlates = 1 + this.int(40);
+      return { needPlates, hasPlates: this.int(needPlates) };
+    };
+    const track = new Map<number, PlateHeights>();
+    for (let piece = 0; piece < MAX_PIECES + 2; piece++) {
+      if (this.next() < 0.2) track.set(piece, heights());
+    }
+    const models = new Map<number, PlateHeights>();
+    for (const model of this.models) if (this.next() < 0.2) models.set(model.id, heights());
+    const train = this.pick(CLEARANCE_TRAINS);
+    this.both((s) => s.setLowClearance(track, models, train));
+  }
+
   load(): void {
     this.models = this.models
       .filter(() => this.next() < 0.8)
@@ -1377,7 +1415,8 @@ export class Pair {
     }
     if (roll < 0.91) return this.place(this.unreadableModel(this.pick(BOX_FIELDS)));
     if (roll < 0.93) return this.unsupportedEdit();
-    if (roll < 0.97) return this.factUpdate();
+    if (roll < 0.95) return this.factUpdate();
+    if (roll < 0.97) return this.clearanceEdit();
     if (roll < 0.99) return this.replaceInPlace();
     const unreadable = this.models.findIndex((m) => this.throwing.has(m.box));
     if (unreadable >= 0) return this.remove(unreadable);
@@ -1810,6 +1849,20 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
       const id = withPlan(p);
       p.both((s) => s.updatePlan(id, { maxOverhangMm: Number.NaN }));
       p.place();
+    },
+  },
+  {
+    name: "flag models too low under a train, then rename the train",
+    run: (p) => {
+      withPlan(p);
+      p.place();
+      p.place();
+      const low = new Map(
+        p.models.slice(-2).map((model) => [model.id, { needPlates: 9, hasPlates: 3 }]),
+      );
+      p.both((s) => s.setLowClearance(new Map(), low, "my tall train"));
+      p.compare();
+      p.both((s) => s.setLowClearance(new Map(), low, "my other train"));
     },
   },
   {

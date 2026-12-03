@@ -25,6 +25,7 @@ const QUARTER_TURNS = 4;
 export type EditKind =
   | "place"
   | "fill"
+  | "replace"
   | "rotate"
   | "move"
   | "remove"
@@ -77,7 +78,7 @@ export type EditSummary =
       readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" | "label";
     }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
-  | { readonly kind: "fill"; readonly placements: number }
+  | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
@@ -272,6 +273,7 @@ function summary(edit: Edit): EditSummary {
     case "throw-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":
+    case "replace":
       return { kind: edit.kind, placements: edit.changes.length };
     case "lay-track":
       return { kind: edit.kind, pieces: edit.track.lay.length, lifted: edit.track.lift.length };
