@@ -648,6 +648,24 @@ describe("a sheet fitted to one page", () => {
     expect(plan?.items.some((item) => item.role === "key")).toBe(false);
     expect(listed).toEqual(many.map((placement) => placement.number));
   });
+  it("states the check bar's length and scale in full on a portrait page, wrapping the label rather than cutting it off, at 1:20 and at a hall's smaller scale", () => {
+    const club = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
+    const hall: PlanSheet = { ...club, room: at(0, 0, 12000, 8000) };
+    const labels = [club, hall].map((sheet) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "fit", paper: "a4", orientation: "portrait" },
+        selection(ROOM_AREA),
+      ).pages;
+      if (!page) throw new Error("the room has a page");
+      return `1:${scaleOf(page)} ${textsIn(page, "check").join(" ")}`;
+    });
+
+    expect(labels).toEqual([
+      "1:20 this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20",
+      "1:100 this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
+    ]);
+  });
 });
 
 function bottomOf(boxes: ReadonlyArray<Box>): number {

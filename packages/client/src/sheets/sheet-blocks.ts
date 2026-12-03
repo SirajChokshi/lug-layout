@@ -223,16 +223,19 @@ export class SheetBlocks {
     const length = lengthText(CHECK_BAR_STUDS * denominator * STUD_LDU);
     const scale = denominator === 1 ? "" : ` at ${scaleText(denominator)}`;
     const gap = type.mm(CHECK_LABEL_GAP_MM);
-    const label = this.typeface.fitted(
+    const lines = this.typeface.wrapped(
       pixelsPerMm === undefined
         ? `this bar measures ${CHECK_BAR_MM} mm at 100%: ${length}${scale}`
         : `this bar is ${CHECK_BAR_MM * pixelsPerMm} px at ${pixelsPerMm} px per mm: ${length}`,
       type.smallMm,
       widthMm - CHECK_BAR_MM - gap,
     );
+    const firstBaseline = barY + type.smallMm / 3;
+    const lineStep = type.smallMm * LINE_SPACING;
+    const lastBaseline = firstBaseline + (lines.length - 1) * lineStep;
     return {
       width: widthMm,
-      height: 2 * tick,
+      height: Math.max(2 * tick, lastBaseline + this.typeface.descentMm(type.smallMm)),
       items: [
         group("check-bar", [
           rule([0, barY], [CHECK_BAR_MM, barY], PAINTS.dimension, "check-bar"),
@@ -244,7 +247,9 @@ export class SheetBlocks {
             "check-bar",
           ),
         ]),
-        text([CHECK_BAR_MM + gap, barY + type.smallMm / 3], label, this.small),
+        ...lines.map((line, i) =>
+          text([CHECK_BAR_MM + gap, firstBaseline + i * lineStep], line, this.small),
+        ),
       ],
     };
   }
