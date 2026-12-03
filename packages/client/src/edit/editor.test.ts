@@ -6398,23 +6398,25 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
     const along = Array.from({ length: footprintCorners }, (_, i) => footprint[2 * i + axis] ?? 0);
     return Math.max(...along) - Math.min(...along);
   };
-  const fitAll = (mode: "orbit" | "plan") => {
+  const fitAll = (mode: "orbit" | "plan", fitsPlan: boolean) => {
     camera.setMode(mode);
-    camera.setFitsPlan(mode === "plan");
+    camera.setFitsPlan(fitsPlan);
     camera.fitAll();
     camera.frame(0);
     camera.frame(1000);
     camera.viewFootprint(footprint);
   };
   const fittedInBuild = () => {
-    fitAll("orbit");
+    fitAll("orbit", false);
     return {
       baseplateInView: baseplateCorners.every(inView),
       roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
     };
   };
   const build = fittedInBuild();
-  fitAll("plan");
+  fitAll("orbit", true);
+  const planIn3d = { roomInView: roomCorners.every(inView) };
+  fitAll("plan", true);
   const plan = {
     target: camera.target(),
     roomInView: roomCorners.every(inView),
@@ -6425,13 +6427,17 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   };
   const buildAgain = fittedInBuild();
 
-  expect({ build, buildAgain, plan: { target: plan.target, roomInView: plan.roomInView } }).toEqual(
-    {
-      build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
-      buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
-      plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
-    },
-  );
+  expect({
+    build,
+    planIn3d,
+    plan: { target: plan.target, roomInView: plan.roomInView },
+    buildAgain,
+  }).toEqual({
+    build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    planIn3d: { roomInView: true },
+    plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
+    buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+  });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
 
