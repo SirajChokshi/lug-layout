@@ -36,6 +36,7 @@ import { CreditLinks } from "./site-chrome.tsx";
 import { useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
+import { useFrameStats } from "./use-editor.ts";
 import { useActivePlan } from "./use-plan-version.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -891,7 +892,8 @@ export function EditorHud({
 }: PanelProps & { readonly panels: IPanelLayout; readonly plans: IPlanService }) {
   const [open, setOpen] = useState(() => !isCompactLayout() && panels.snapshot().stats);
   const plan = useActivePlan(plans);
-  const { backend, stats } = snapshot;
+  const stats = useFrameStats(editor);
+  const { backend } = snapshot;
   const glance = [
     ...(stats ? [`${stats.fps.toFixed(0)} fps`] : []),
     `${integer.format(snapshot.placements)} placed`,
@@ -907,6 +909,7 @@ export function EditorHud({
       ],
       ["Adapter", backend.adapter],
     );
+    if (backend.webGpuFailure !== undefined) rows.push(["WebGPU failed", backend.webGpuFailure]);
   }
   if (snapshot.loadMs !== null) rows.push(["Load", `${integer.format(snapshot.loadMs)} ms`]);
   if (snapshot.world) {

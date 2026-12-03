@@ -29,6 +29,7 @@ import {
   WORLD_INDEX_DATABASE,
   contentSha256,
   IndexedDbWorldRepository,
+  WorldNotStored,
   worldDatabaseName,
 } from "./world-repository.ts";
 import { openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
@@ -244,6 +245,37 @@ function repositoryOn(factory: IDBFactory) {
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   return container.get(WORLD_REPOSITORY);
 }
+
+it("refuses a change to a world whose stored copy is gone, writing nothing, and restores the whole world under its id only while nothing is stored there", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const west = worldShards([{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const east = worldShards(
+    [{ ref: "ldraw:3811", color: 2, x: 10_240, z: 0, yPlates: 0, rot: 0 }],
+    [],
+  );
+  const { id } = await worlds.create(HEADER, [...west, ...east], []);
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(worldDatabaseName(id));
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+
+  const change = worlds.save(id, { header: HEADER, put: west, drop: [], ...NO_NOTES });
+  await expect(change).rejects.toBeInstanceOf(WorldNotStored);
+  const afterRefusal = await storedShardTexts(factory, id);
+  await worlds.restore(id, HEADER, [...west, ...east], []);
+  const restored = await worlds.read(id);
+  const overwrite = worlds.restore(id, HEADER, west, []);
+
+  expect({
+    afterRefusal,
+    restored: restored.ok ? restored.value.shards.length : restored.issues,
+  }).toEqual({ afterRefusal: [], restored: 2 });
+  await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
+  const kept = await worlds.read(id);
+  expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
+});
 
 async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
   const index = await openDatabase(factory, WORLD_INDEX_DATABASE, [

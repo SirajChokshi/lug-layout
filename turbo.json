@@ -35,6 +35,7 @@
         "library-bake.json",
         "library-connectors.json",
         "library-end-faces.json",
+        "library-moves.json",
         "shadow-library.json",
         "third-party-track.json",
         "$TURBO_ROOT$/crates/**",
@@ -63,6 +64,9 @@
       ],
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/asset-pipeline#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
