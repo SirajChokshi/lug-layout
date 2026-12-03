@@ -2992,6 +2992,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     let unsupported = 0;
     let block: TrackBlockView | null = null;
     let piers = 0;
+    const heldOnTable: TrackPieceAt[] = [];
     for (const at of change.lay) {
       if (at.rise !== 0) continue;
       if (at.yPlates === GROUND_PLATES) {
@@ -3007,7 +3008,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
           support,
           this.bands.laying(GROUND_PLATES, GROUND_PLATES),
         );
-        if (verdict.held) continue;
+        if (verdict.held) {
+          heldOnTable.push(at);
+          continue;
+        }
         unsupported++;
         block ??= verdict.block;
         continue;
@@ -3020,8 +3024,66 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       };
       if (!this.seated(raised)) piers++;
     }
+    for (const at of change.lay) {
+      if (at.rise !== 0 && !this.previewRampRestsOnTable(support, at, heldOnTable)) unsupported++;
+    }
     piers += this.rampEndsAbove(change).filter((rest) => !this.rampEndSeated(rest)).length;
     return unsupported === 0 && piers === 0 ? null : { unsupported, block, piers };
+  }
+
+  private previewRampRestsOnTable(
+    support: TrackSupport,
+    at: TrackPieceAt,
+    heldOnTable: ReadonlyArray<TrackPieceAt>,
+  ): boolean {
+    const piece = this.pieces[at.piece];
+    if (!piece) return false;
+    const band = this.bands.laying(GROUND_PLATES, GROUND_PLATES);
+    if (band.pending) return true;
+    const ends = piece.connectors.length;
+    for (let c = 0; c < ends; c++) {
+      const plates = c === RAMP_HIGH_END ? at.yPlates + at.rise : at.yPlates;
+      if (plates !== GROUND_PLATES) continue;
+      const pose = this.connectorPose(at.piece, at.pose, c);
+      if (this.joinsHeldOnTable(support, pose, heldOnTable)) continue;
+      const studs = zeta16ToStuds(pose.position);
+      const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
+      const rests = support.endRests(
+        at.piece,
+        piece.partFrame,
+        at.pose,
+        WORLD_TRACK_FRAME,
+        end,
+        band.seats,
+        band.field.support.studlessTops,
+        true,
+        band.field.flatTops,
+      );
+      if (!rests) return false;
+    }
+    return true;
+  }
+
+  private joinsHeldOnTable(
+    support: TrackSupport,
+    end: Pose16,
+    heldOnTable: ReadonlyArray<TrackPieceAt>,
+  ): boolean {
+    for (const level of heldOnTable) {
+      const ends = this.pieces[level.piece]?.connectors.length ?? 0;
+      for (let c = 0; c < ends; c++) {
+        if (posesJoin16(this.connectorPose(level.piece, level.pose, c), end)) return true;
+      }
+    }
+    for (let index = 0; index < this.ends.length; index++) {
+      const open = this.ends[index];
+      const owner = this.endOwners[index];
+      if (!open || owner === undefined || this.endPlates[index] !== GROUND_PLATES) continue;
+      if (!posesJoin16(open, end) || this.combined.rise(owner) !== 0) continue;
+      const band = this.bands.laying(GROUND_PLATES, GROUND_PLATES);
+      if (this.levelVerdicts.of(this.placements.at(owner), support, band).held) return true;
+    }
+    return false;
   }
 
   extensionPlan(): ExtensionPlan | null {
