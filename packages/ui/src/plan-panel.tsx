@@ -41,7 +41,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { memo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { downloadBlob } from "./download.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -419,6 +419,50 @@ function FillTablesButton({
   );
 }
 
+const TableRow = memo(function TableRow({
+  planId,
+  table,
+  type,
+  studs,
+  plans,
+}: {
+  readonly planId: string;
+  readonly table: PlanTable;
+  readonly type: TableType | undefined;
+  readonly studs: string;
+  readonly plans: IPlanService;
+}) {
+  return (
+    <div className="plan-item" data-table={table.id}>
+      <div className="plan-item-head">
+        <strong data-table-number={table.number}>
+          {type && <span className="table-swatch" style={{ background: type.color }} />}
+          {table.number} · {table.name}
+        </strong>
+        <button
+          type="button"
+          data-action="turn-table"
+          title="Turn 90°"
+          onClick={() => plans.turnTable(planId, table.id)}
+        >
+          Turn
+        </button>
+        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+          Remove
+        </button>
+      </div>
+      <TableFields
+        table={table}
+        typed={type !== undefined}
+        onChange={(patch) => plans.updateTable(planId, table.id, patch)}
+      />
+      <p className="plan-meta" data-table-studs={table.id}>
+        {studs}
+      </p>
+    </div>
+  );
+});
+
 function TablesEditor({
   editor,
   drawing,
@@ -446,38 +490,16 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
-      {plan.footprint.tables.map((table) => {
-        const type = plans.tableTypes().find((t) => t.id === table.typeId);
-        return (
-          <div className="plan-item" key={table.id} data-table={table.id}>
-            <div className="plan-item-head">
-              <strong data-table-number={table.number}>
-                {type && <span className="table-swatch" style={{ background: type.color }} />}
-                {table.number} · {table.name}
-              </strong>
-              <button
-                type="button"
-                data-action="turn-table"
-                title="Turn 90°"
-                onClick={() => plans.turnTable(plan.id, table.id)}
-              >
-                Turn
-              </button>
-              <button type="button" onClick={() => plans.removeTable(plan.id, table.id)}>
-                Remove
-              </button>
-            </div>
-            <TableFields
-              table={table}
-              typed={type !== undefined}
-              onChange={(patch) => plans.updateTable(plan.id, table.id, patch)}
-            />
-            <p className="plan-meta" data-table-studs={table.id}>
-              {latticeText(tops, table.id)}
-            </p>
-          </div>
-        );
-      })}
+      {plan.footprint.tables.map((table) => (
+        <TableRow
+          key={table.id}
+          planId={plan.id}
+          table={table}
+          type={plans.tableTypes().find((t) => t.id === table.typeId)}
+          studs={latticeText(tops, table.id)}
+          plans={plans}
+        />
+      ))}
       <button
         type="button"
         data-action="add-table"
