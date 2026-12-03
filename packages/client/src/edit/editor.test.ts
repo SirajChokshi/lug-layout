@@ -123,6 +123,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { modelImportText, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
@@ -2870,6 +2871,51 @@ function storingEditor(factory: IDBFactory) {
   });
 }
 
+function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+it("stores the whole world again from the open tab, with the user's own model it places, when the browser has cleared the stored copy, instead of saving only the changed shard, and says so", async () => {
+  const factory = new IDBFactory();
+  const { editor, backend } = await storingEditor(factory);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 1280);
+  await place(cottage, -200, 1280);
+  await place(BASEPLATE, 10_240, 1280);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+  );
+  const name = editor.snapshot().world?.name;
+  for (const { name: stored } of await factory.databases()) {
+    if (stored !== undefined && stored !== "brr-assets") await deleteDatabase(factory, stored);
+  }
+
+  await place(BASEPLATE, 0, 3200);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 4 }),
+  );
+  const told = editor.snapshot().fileError;
+  const edited = layeredPoses(editor);
+  const reopened = await storingEditor(factory);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().placements).toBe(4), {
+    timeout: 60_000,
+  });
+
+  expect({ told, reopened: layeredPoses(reopened.editor) }).toEqual({
+    told: `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`,
+    reopened: edited,
+  });
+}, 240_000);
+
 function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: number) {
   backend.aim(x, z);
   editor.pointerMove(0, 0);
@@ -2998,6 +3044,124 @@ describe("kits", () => {
       groups: reopened.editor.dump().groups,
       clicked: groupedSelection(reopened.editor).groups,
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
+  }, 240_000);
+});
+
+const MODULE_FILE = "my-module.ldr";
+const SHED_FILE = "my-shed.ldr";
+const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
+const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
+const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
+const PLATE_NORTH = "1 4 0 16 20 1 0 0 0 1 0 0 0 1 3020.dat";
+
+function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a club member's own module`,
+      `0 Name: ${name}`,
+      ...(author === null ? [] : [`0 Author: ${author}`]),
+      `0 !LICENSE ${CC_BY_4}`,
+      ...parts,
+      "",
+    ].join("\n"),
+  );
+}
+
+function startModuleEditor() {
+  return startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+describe("replacing an updated module", () => {
+  it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating or overlap, and says when no author is stated", async () => {
+    const { editor, backend, catalog } = await startModuleEditor();
+    await loadCatalogItem(catalog, HELD_BRICK);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const bobs = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Bob Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const shed = await importUserFile(
+      editor,
+      SHED_FILE,
+      membersModule(SHED_FILE, null, [BRICK_SOUTH]),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 1280);
+    for (const x of [0, 400, 800]) await place(old, x, 0);
+    await place(old, 0, 1280);
+    await place(bobs, 1200, 0);
+    await place(shed, 1600, 0);
+    await place(HELD_BRICK, 400, -20);
+    await place(HELD_BRICK, 800, 20);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const depth = editor.snapshot().history.undoDepth;
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
+    );
+    const offered = editor.snapshot().modelImport?.replaces;
+    editor.replacePlacedCopies(updated, 0);
+    const outcome = editor.snapshot().modelImport;
+    const replaced = posesOf(editor);
+    const history = editor.snapshot().history;
+    editor.undo(0);
+    const undone = posesOf(editor);
+    editor.redo(0);
+    const redone = posesOf(editor);
+    await importUserFile(
+      editor,
+      SHED_FILE,
+      membersModule(SHED_FILE, null, [BRICK_SOUTH, BRICK_ON_SOUTH]),
+    );
+    const shedOffer = editor.snapshot().modelImport?.replaces;
+
+    const swapped = (pose: string) =>
+      [`${old} 0,0 `, `${old} 0,1280 `].some((copy) => pose.startsWith(copy))
+        ? pose.replace(old, updated)
+        : pose;
+    expect(offered).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
+    expect(outcome?.replaces).toBeUndefined();
+    expect(outcome?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 2,
+      kept: [
+        {
+          label: MODULE_FILE,
+          x: 400,
+          z: 0,
+          reason: expect.stringMatching(
+            /rests on it or connects through it, and the new .* wouldn't hold/u,
+          ),
+        },
+        { label: MODULE_FILE, x: 800, z: 0, reason: expect.stringContaining("overlap") },
+      ],
+    });
+    expect(outcome && modelImportText(outcome)).toContain(
+      `Replaced 2 placed copies of ${MODULE_FILE}. Left 2 as they were: ${MODULE_FILE} at x 400, z 0: `,
+    );
+    expect(replaced).toEqual(before.map(swapped).toSorted());
+    expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
+      label: "replace 2 placed copies",
+      depth: depth + 1,
+    });
+    expect({ undone, redone }).toEqual({ undone: before, redone: replaced });
+    expect(shedOffer && replaceOfferText(shedOffer)).toBe(
+      `Replace 1 placed copy of ${SHED_FILE} (author not stated)`,
+    );
   }, 240_000);
 });
 
@@ -4179,6 +4343,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
@@ -13096,6 +13270,71 @@ it("lets a run start from or close onto the open end of a user's track model and
     expect.objectContaining({ xLdu: onto.xLdu, zLdu: onto.zLdu }),
   );
   expect(crossing.lastBlock).toEqual({ kind: "track" });
+}, 120_000);
+
+it("snaps a held model's own track onto the open end of laid track, shows that end as its target and joins it exactly when placed, for a user's own file of 9V straights beside a brick hut, and offers no join once turned off the end's heading", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const joined = groupOutcome(editor);
+  const placedAt = editor.dump().placements;
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  editor.deleteSelection(0);
+  const apart = groupOutcome(editor);
+  const freed = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      targets: backend.trackEnds
+        .filter((marker) => marker.kind === "target")
+        .map((marker) => [marker.xLdu, marker.zLdu]),
+    };
+  };
+
+  const nearby = [await offered(2 * STUD, STUD), await offered(-STUD, -2 * STUD)];
+  editor.click(0, 0, 0);
+  const placed = groupOutcome(editor);
+  editor.undo(0);
+  editor.rotate(0);
+  const turned = await offered(2 * STUD, STUD);
+
+  expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
+  const snapped = {
+    pose: {
+      x: placedAt.x[0],
+      z: placedAt.z[0],
+      yPlates: placedAt.yPlates[0],
+      rot: placedAt.rot[0],
+    },
+    accepted: true,
+    joints: 1,
+    targets: [[freed?.xLdu, freed?.zLdu]],
+  };
+  expect(nearby).toEqual([snapped, snapped]);
+  expect({ ...placed, undo: null, undoDepth: 0 }).toEqual({ ...joined, undo: null, undoDepth: 0 });
+  expect(placed.undo).toBe("place");
+  expect(turned).toMatchObject({
+    pose: { x: 2 * STUD, z: STUD },
+    joints: 0,
+    targets: [],
+  });
 }, 120_000);
 
 const WEST_HEADING = 8;

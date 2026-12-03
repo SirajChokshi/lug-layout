@@ -288,7 +288,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
         ...fit,
@@ -296,7 +296,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_LAID_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${rows.quantity[issue] ?? 0} × ${partNumber(rows.part[issue] ?? "")} ${rows.title[issue] ?? ""} laid as ${listed(names)}, ${UNVERIFIED_POSES}`,
         ...fit,
@@ -304,7 +304,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_UNIDENTIFIED:
       return {
         rule: "trackUnidentified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNCHECKED_ENDS}`,
         ...fit,
@@ -312,7 +312,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_REVERSING:
       return {
         rule: "trackReversing",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `Reversing loop through ${listed(names)}, ${at}`,
         ...fit,
