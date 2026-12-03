@@ -368,6 +368,7 @@ export function EditorApp({
             plans={plans}
             ready={snapshot.status === "ready"}
             readOnly={snapshot.readOnly}
+            compact={compact}
             onShowPlan={showPlan}
           />
         </ShellSection>

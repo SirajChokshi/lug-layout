@@ -113,6 +113,7 @@ export function LayoutChecks({
   plans,
   ready,
   readOnly,
+  compact,
   onShowPlan,
 }: {
   readonly editor: IEditor;
@@ -120,10 +121,11 @@ export function LayoutChecks({
   readonly plans: IPlanService;
   readonly ready: boolean;
   readonly readOnly: boolean;
+  readonly compact: boolean;
   readonly onShowPlan: (planId: string) => void;
 }) {
   usePlanVersion(plans);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
