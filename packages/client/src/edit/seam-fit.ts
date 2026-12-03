@@ -200,6 +200,20 @@ function openEndsByPoint(ends: ReadonlyArray<OwnedEnd>): Map<string, OwnedEnd[]>
   return byPoint;
 }
 
+export function endsLeftOpen(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
+  const atPoint = new Map<string, TrackEnd[]>();
+  for (const end of ends) {
+    const point = pointOf(end);
+    const there = atPoint.get(point);
+    if (there) there.push(end);
+    else atPoint.set(point, [end]);
+  }
+  return ends.filter((end) => {
+    const there = atPoint.get(pointOf(end)) ?? [];
+    return !endsAtPointJoin(there.length, there[0]?.pose, there[1]?.pose);
+  });
+}
+
 function trackOf(
   input: SeamInput,
   faces: ReadonlyArray<SeamFace>,

@@ -200,7 +200,7 @@ import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
-import { seamFit, type SeamPartner } from "./seam-fit.ts";
+import { endsLeftOpen, seamFit, type SeamPartner } from "./seam-fit.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -3584,24 +3584,26 @@ export class Editor implements IEditor, IEditedWorld {
     report: MateReport,
   ): SeamView {
     const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
+    const ends = this.trackWorld.modelTrack(placeable)?.pieceEnds ?? [];
     const frame = latticeFrame(pose.x, pose.z, pose.rot);
-    const comparable = drawing !== null && frame !== null;
-    const heldEnds = comparable
-      ? ends
-          .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
-          .map((end) => ({
-            pose: composePose16(frame, end.pose),
-            yPlates: end.yPlates + pose.yPlates,
-            frame: WORLD_TRACK_FRAME,
-          }))
-      : [];
+    const heldEnds =
+      drawing !== null && frame !== null
+        ? endsLeftOpen(
+            ends
+              .filter((end) => end.frame.id === WORLD_TRACK_FRAME.id)
+              .map((end) => ({
+                pose: composePose16(frame, end.pose),
+                yPlates: end.yPlates + pose.yPlates,
+                frame: WORLD_TRACK_FRAME,
+              })),
+          )
+        : [];
     return seamFit({
       held: { sides: this.heldSides.connectorsOf(placeable, connected.model), pose },
       report,
       partner: (owner) => this.seamPartner(owner),
       heldEnds,
-      heldEndCount: comparable ? ends.length : 0,
+      heldEndCount: heldEnds.length,
       openEnds: drawing?.openWorldEnds() ?? [],
       carrier: (placement) => this.carrierView(placement),
     });
