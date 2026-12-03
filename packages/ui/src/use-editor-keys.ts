@@ -3,13 +3,12 @@ import {
   commandForKey,
   commandSpec,
   holdPlacementModeOverride,
-  isPlayCommand,
   isShellCommand,
-  runEditorAction,
-  runPlayAction,
+  runCommand,
   type IEditor,
   type IEditorCamera,
   type IHotbar,
+  type IOutcomes,
   type ITrainPlay,
   type ShellCommandId,
 } from "@brr/client";
@@ -64,6 +63,7 @@ export function isTyping(target: EventTarget | null): boolean {
 export interface EditorKeyHandlers {
   readonly play: ITrainPlay;
   readonly hotbar: IHotbar;
+  readonly outcomes: IOutcomes;
   readonly onShellCommand: (id: ShellCommandId) => void;
   readonly overlayOpen: boolean;
   readonly closeOverlay: () => void;
@@ -74,7 +74,7 @@ export function useEditorKeys(
   camera: IEditorCamera,
   handlers: EditorKeyHandlers,
 ): void {
-  const { play, hotbar, onShellCommand, overlayOpen, closeOverlay } = handlers;
+  const { play, hotbar, outcomes, onShellCommand, overlayOpen, closeOverlay } = handlers;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -97,15 +97,12 @@ export function useEditorKeys(
         if (match.id === "select-tool" || match.id === "cancel") closeOverlay();
         return;
       }
-      if (!commandEnabled(match.id, editor.snapshot(), play.snapshot())) return;
-      event.preventDefault();
-      if (match.id === "pick-slot") hotbar.pick(match.slot);
-      else if (isPlayCommand(match.id)) runPlayAction(editor, play, match.id);
-      else runEditorAction(editor, camera, match.id, event.timeStamp);
+      const services = { editor, camera, play, hotbar, outcomes };
+      if (runCommand(services, match, event.timeStamp, event.repeat)) event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editor, camera, play, hotbar, onShellCommand, overlayOpen, closeOverlay]);
+  }, [editor, camera, play, hotbar, outcomes, onShellCommand, overlayOpen, closeOverlay]);
   useAltHold(editor, play);
 }
 

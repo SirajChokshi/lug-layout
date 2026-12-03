@@ -8,6 +8,7 @@ import {
   EVENT_DETAILS,
   HOTBAR,
   NOTICES,
+  OUTCOMES,
   IMPORT_SCENE,
   LAYOUT_SIZE,
   mainThreadModules,
@@ -173,6 +174,7 @@ function root(): ReactNode {
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
         notices={container.get(NOTICES)}
+        outcomes={container.get(OUTCOMES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
         options={{

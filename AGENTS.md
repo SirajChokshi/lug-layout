@@ -38,6 +38,7 @@ crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
+                        brick-outcome (lib): the typed outcome every command returns (status, changes, reasons), mirrored in @brr/schema/outcome
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
 tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.

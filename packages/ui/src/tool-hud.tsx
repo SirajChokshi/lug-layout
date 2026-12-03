@@ -7,6 +7,7 @@ import {
   type EditorSnapshot,
   type HotbarSlotView,
   type IHotbar,
+  type IOutcomes,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -18,12 +19,14 @@ import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
+import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolHudProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly hotbar: IHotbar;
+  readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
 }
 
@@ -208,7 +211,7 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
+export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode }: ToolHudProps) {
   const view = toolHints(snapshot, play, shellMode);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
@@ -224,6 +227,7 @@ export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
         {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
         )}
+        <OutcomeLine outcomes={outcomes} />
         <div
           className="tool-status"
           role="status"

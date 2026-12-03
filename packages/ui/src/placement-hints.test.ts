@@ -1,6 +1,7 @@
 import {
   EDITOR,
   HOTBAR,
+  OUTCOMES,
   mainThreadModules,
   TRAIN_PLAY,
   type EditorActionId,
@@ -90,6 +91,7 @@ function services() {
     editor: container.get(EDITOR),
     play: container.get(TRAIN_PLAY).snapshot(),
     hotbar: container.get(HOTBAR),
+    outcomes: container.get(OUTCOMES),
   };
 }
 
@@ -122,7 +124,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play, hotbar } = services();
+  const { editor, play, hotbar, outcomes } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -132,7 +134,7 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, { snapshot, play, hotbar, shellMode: "build" }),
+      createElement(ToolHud, { snapshot, play, hotbar, outcomes, shellMode: "build" }),
       createElement(PlacementChip, { snapshot }),
     );
   };

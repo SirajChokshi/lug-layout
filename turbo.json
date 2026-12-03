@@ -65,6 +65,10 @@
       "outputs": ["dist/**", "fixture-bundle/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
+    "@brr/schema#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
+    },
     "@brr/asset-pipeline#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },

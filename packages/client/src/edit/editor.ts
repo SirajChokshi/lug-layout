@@ -116,6 +116,13 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
+import {
+  reasonFor,
+  settleOutcome,
+  type Change,
+  type Outcome,
+  type Reason,
+} from "@brr/schema/outcome";
 import type { ImportReport, LayoutPart, StudioReport } from "@brr/import";
 import {
   BASE_LAYER_ID,
@@ -336,9 +343,15 @@ import {
   EDITOR_CAMERA,
   LAYER_SERVICE,
   NOTE_EDIT_SESSION,
+  OUTCOMES,
   PLAN_SERVICE,
   TABLE_GROUND,
 } from "../tokens.ts";
+import { REDO, UNDO } from "../outcomes/actions.ts";
+import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit-outcome.ts";
+import { reportRefused, reportUnchanged, type IOutcomes } from "../outcomes/outcome-channel.ts";
+import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
@@ -478,6 +491,8 @@ export interface HistoryView {
   readonly redo: EditAction | null;
   readonly undoLabel: string | null;
   readonly redoLabel: string | null;
+  readonly undoTitle: string | null;
+  readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
 }
@@ -1598,6 +1613,11 @@ interface EditSample {
   readonly z: number;
 }
 
+interface EditExtra {
+  readonly skipped: ReadonlyArray<Change>;
+  readonly reasons: ReadonlyArray<Reason>;
+}
+
 interface PendingAction extends EditSample {
   readonly step: HistoryStep;
   readonly action: EditAction;
@@ -1608,6 +1628,48 @@ interface PendingAction extends EditSample {
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
+const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
+
+function explained(detail: string): Reason {
+  return { code: REASON.explained, subjects: [], detail };
+}
+
+function fillSkips({ refused, alreadyThere, reason: refusal }: FillResult): EditExtra {
+  const skipped: Change[] = [];
+  const reasons: Reason[] = [];
+  if (refused > 0) {
+    reasons.push(explained(refusal ?? "it doesn't fit there"));
+    skipped.push({ kind: "skipped", count: refused, reason: reasons.length - 1 });
+  }
+  if (alreadyThere > 0) {
+    reasons.push(reasonFor(REASON.alreadyThere));
+    skipped.push({ kind: "skipped", count: alreadyThere, reason: reasons.length - 1 });
+  }
+  return { skipped, reasons };
+}
+
+function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
+  return {
+    reasons: kept.map(({ label, x, z, reason }) =>
+      explained(`${label} at x ${x}, z ${z}: ${reason}`),
+    ),
+    skipped: kept.map((_, index) => ({
+      kind: "skipped",
+      subject: { kind: SUBJECT.placement, id: `kept ${index}` },
+      count: 1,
+      reason: index,
+    })),
+  };
+}
+
+function emptyFillOutcome(result: FillResult, { skipped, reasons }: EditExtra): Outcome {
+  if (reasons.length === 0) {
+    return settleOutcome([], [explained(result.reason ?? "nothing fits there")], "refused");
+  }
+  return settleOutcome(skipped, reasons, result.refused === 0 ? "no-change" : "refused");
 }
 
 function editLabel(edit: EditSummary | null): string | null {
@@ -1785,6 +1847,8 @@ export class Editor implements IEditor, IEditedWorld {
       redo: null,
       undoLabel: null,
       redoLabel: null,
+      undoTitle: null,
+      redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
     },
@@ -1889,6 +1953,20 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
+  private stepTitles = new Map<number, string>();
+  private readonly trainIds = new WeakMap<ConsistHandle, number>();
+  private trainSerial = 0;
+  private readonly subjectNames: EditSubjectNames = {
+    placement: (refId) => this.placeableAt(refId).label,
+    train: (pose) => this.trainLabelOf(pose),
+    trainId: (handle) => {
+      const known = this.trainIds.get(handle);
+      if (known !== undefined) return String(known);
+      this.trainSerial += 1;
+      this.trainIds.set(handle, this.trainSerial);
+      return String(this.trainSerial);
+    },
+  };
   private readonly boxQuad = new Float64Array(QUAD_FLOATS);
   private readonly groundScratch = new Float64Array(2);
   private readonly boxedPlacements: number[] = [];
@@ -2101,6 +2179,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.frameSnap = new FrameSnap(mating);
     this.heldSides = new HeldSides(mating);
@@ -2501,12 +2580,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelGesture();
     this.select([]);
     const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
+    const extra = keptSkips(kept);
     if (replaced.length > 0) {
       const requests = replaced.flatMap((copy) => {
         const to = replacementPose(copy, fresh, refId);
         return to === null ? [] : [{ placement: copy.placement, to }];
       });
-      this.show(this.history.commit("replace", requests), eventTimeMs);
+      this.show(this.history.commit("replace", requests), eventTimeMs, undefined, undefined, extra);
+    } else if (kept.length > 0) {
+      this.outcomes.report(REPLACE, settleOutcome(extra.skipped, extra.reasons, "refused"));
     }
     const current = this.state.modelImport;
     if (current?.item !== item) return;
@@ -3478,17 +3560,15 @@ export class Editor implements IEditor, IEditedWorld {
     return report;
   }
 
-  private throwRefused(next: EditSummary | null): boolean {
-    if (next?.kind !== "throw-switch") return false;
+  private throwRefusal(next: EditSummary): TrackClickRefusal | null {
+    if (next.kind !== "throw-switch") return null;
     const levers = this.trackWorld.drawing()?.switchLevers() ?? [];
     for (const placement of next.switches) {
       const lever = levers.find((view) => view.placement === placement);
       const refusal = this.tracks.switchRefusal(placement, lever?.xLdu ?? 0, lever?.zLdu ?? 0);
-      if (refusal === null) continue;
-      this.refuseTrack(refusal);
-      return true;
+      if (refusal !== null) return refusal;
     }
-    return false;
+    return null;
   }
 
   private throwSwitchAt(xLdu: number, zLdu: number, eventTimeMs: number): boolean {
@@ -5123,9 +5203,33 @@ export class Editor implements IEditor, IEditedWorld {
       redo: redo?.kind ?? null,
       undoLabel: editLabel(undo),
       redoLabel: editLabel(redo),
+      undoTitle: this.stepTitle(this.history.nextUndoSerial()),
+      redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
     };
+  }
+
+  private stepTitle(serial: number | null): string | null {
+    return serial === null ? null : (this.stepTitles.get(serial) ?? null);
+  }
+
+  private reportEdit(edit: AppliedEdit, extra: EditExtra | null): void {
+    const undone = edit.step === "undo";
+    const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
+    const serial = undone ? this.history.nextRedoSerial() : this.history.nextUndoSerial();
+    if (summary === null || serial === null) return;
+    const changes = [...editChanges(edit, this.subjectNames), ...(extra?.skipped ?? [])];
+    if (!changes.some((change) => change.kind !== "skipped")) return;
+    const outcome = settleOutcome(changes, extra?.reasons ?? [], "no-change");
+    const action = editAction(summary);
+    if (edit.step === "do") {
+      this.stepTitles.set(serial, actionLabel(action, outcome));
+      this.outcomes.report(action, outcome);
+      return;
+    }
+    const title = this.stepTitles.get(serial) ?? actionLabel(action, outcome);
+    this.outcomes.report({ ...(undone ? UNDO : REDO), object: title }, outcome);
   }
 
   private placeableAt(refId: number): Placeable {
@@ -5279,6 +5383,7 @@ export class Editor implements IEditor, IEditedWorld {
     eventTimeMs: number,
     sample: EditSample | null = this.sampleOf(edit),
     used: string | null = this.state.activeItem,
+    extra: EditExtra | null = null,
   ): ViewUpdate {
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
@@ -5350,6 +5455,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();
       this.layoutChanged();
     }
+    this.reportEdit(edit, extra);
     this.update({
       selectionRefusal: null,
       placements: this.world.size,
@@ -5759,12 +5865,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private commitFill(fill: FillTool, placeable: Placeable, eventTimeMs: number): void {
     if (fill.overLimit) {
-      const reason = `${fill.wanted} tiles is too many (max ${MAX_FILL_TILES})`;
+      const reason = `${fill.wanted.toLocaleString("en")} tiles is too many for one fill (at most ${MAX_FILL_TILES.toLocaleString("en")})`;
       fill.cancel();
       this.update({
         fillDraft: null,
         lastFill: { item: placeable.id, placed: 0, refused: 0, alreadyThere: 0, reason },
       });
+      reportRefused(this.outcomes, FILL, explained(reason));
       return;
     }
     const refusal = this.settleFill(fill, placeable);
@@ -5781,6 +5888,7 @@ export class Editor implements IEditor, IEditedWorld {
           reason: layerRefusal,
         },
       });
+      reportRefused(this.outcomes, FILL, explained(layerRefusal));
       return;
     }
     const layer = this.layers.activeLayer();
@@ -5793,14 +5901,21 @@ export class Editor implements IEditor, IEditedWorld {
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
     };
     fill.cancel();
-    if (requests.length > 0) this.dropFill(requests, eventTimeMs);
+    const extra = fillSkips(result);
+    if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
+    else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
   }
 
-  private dropFill(requests: Parameters<EditHistory["commit"]>[1], eventTimeMs: number): void {
+  private dropFill(
+    requests: Parameters<EditHistory["commit"]>[1],
+    eventTimeMs: number,
+    extra: EditExtra,
+  ): void {
     this.dropping = true;
     try {
-      this.show(this.history.commit("fill", requests), eventTimeMs);
+      const edit = this.history.commit("fill", requests);
+      this.show(edit, eventTimeMs, undefined, undefined, extra);
     } finally {
       this.dropping = false;
     }
@@ -6503,6 +6618,19 @@ export class Editor implements IEditor, IEditedWorld {
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
     };
     this.update({ clipboard: this.selection.members.length });
+    this.reportCopied();
+  }
+
+  private reportCopied(): void {
+    const subjects = this.selection.members.map((member, index) => ({
+      kind: SUBJECT.selection,
+      id: String(index),
+      ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
+    }));
+    this.outcomes.report(
+      { name: "Copy", done: "Copied" },
+      settleOutcome([{ kind: "extension", code: CHANGE.copied, subjects }], [], "no-change"),
+    );
   }
 
   pasteClipboard(): void {
@@ -7400,14 +7528,34 @@ export class Editor implements IEditor, IEditedWorld {
 
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
-    if (this.state.readOnly || this.throwRefused(next)) return;
+    if (this.historyStepBlocked(UNDO, next, REASON.nothingToUndo)) return;
     this.replay(this.history.undo(), eventTimeMs);
   }
 
   redo(eventTimeMs: number): void {
     const next = this.history.nextRedo();
-    if (this.state.readOnly || this.throwRefused(next)) return;
+    if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
     this.replay(this.history.redo(), eventTimeMs);
+  }
+
+  private historyStepBlocked(
+    action: OutcomeAction,
+    next: EditSummary | null,
+    empty: typeof REASON.nothingToUndo | typeof REASON.nothingToRedo,
+  ): boolean {
+    if (this.state.readOnly) {
+      reportRefused(this.outcomes, action, reasonFor(REASON.readOnly));
+      return true;
+    }
+    if (next === null) {
+      reportUnchanged(this.outcomes, action, reasonFor(empty));
+      return true;
+    }
+    const refusal = this.throwRefusal(next);
+    if (refusal === null) return false;
+    this.refuseTrack(refusal);
+    reportRefused(this.outcomes, action, explained(refusal.reason));
+    return true;
   }
 
   private replay(edit: AppliedEdit | null, eventTimeMs: number): void {
@@ -8110,6 +8258,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.world = world;
     this.consists = new ConsistLayout();
     this.history = new EditHistory(world, this.consists, this.annotations, this.layerLocks);
+    this.stepTitles = new Map();
     this.placed.addAll(
       handles.flatMap((handle) => {
         const placeable = this.catalog.placeables()[handle.refId];
