@@ -373,7 +373,13 @@ export function EditorApp({
       <PlanScaleBar scaleBar={scaleBar} />
       <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} picker={picker} />
+          <WorldMenu
+            editor={editor}
+            snapshot={snapshot}
+            starters={starters}
+            outcomes={outcomes}
+            picker={picker}
+          />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />

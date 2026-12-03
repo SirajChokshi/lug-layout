@@ -79,7 +79,7 @@ function farLayout(): string {
   ].join("\n");
 }
 
-test("a custom model file imported through the UI says so in the outcome line without opening the World card or leaving a toast, is placed, and comes back with the world after a reload", async ({
+test("a custom model file imported through the UI says so in a toast that goes by itself without opening the World card, is placed, and comes back with the world after a reload", async ({
   page,
 }) => {
   const file = test.info().outputPath("custom-module.ldr");
@@ -89,8 +89,7 @@ test("a custom model file imported through the UI says so in the outcome line wi
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  await expect(page.locator(".tool-outcome strong")).toHaveText("Imported custom-module.ldr");
-  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveText(/^custom-module\.ldr added/u);
   expect(await page.locator(".world-menu").getAttribute("open")).toBeNull();
   await editor.zoom(400);
   await editor.placeAt(imported.item, { x: 0, z: 0 });
@@ -162,16 +161,16 @@ test("several files a builder picks at once are each reported by name in one out
   await editor.serveLdrawLibrary();
 
   await page.locator("input.model-file-import").setInputFiles([wall, empty, notes]);
-  const outcome = page.locator('.tool-outcome[data-status="partly-applied"]');
+  const outcome = page.locator('.toast[data-tone="warn"]');
 
-  await expect(outcome.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files", {
+  await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
     timeout: 120_000,
   });
   await expect(outcome).toContainText("empty.ldr: model import failed");
   await expect(outcome).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
-  await expect(page.locator(".toast")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
 });
 
@@ -190,9 +189,9 @@ test("two model files dropped on the table both come in, neither is dropped wher
     "Drop to import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
   await dropFiles(page, files, ["drop"]);
-  const outcome = page.locator('.tool-outcome[data-status="applied"]');
+  const outcome = page.locator('.toast[data-tone="note"]');
 
-  await expect(outcome.locator("strong")).toHaveText("Imported 2 files", { timeout: 120_000 });
+  await expect(outcome).toHaveText(/^Imported 2 models: /u, { timeout: 120_000 });
   await expect(outcome).toContainText(
     "my-blue-wall.ldr is held; my-red-wall.ldr is in your hotbar and Your models",
   );

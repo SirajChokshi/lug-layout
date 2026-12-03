@@ -214,6 +214,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test builds no frame variants");
   }
 
+  planTrainCount(): number {
+    return 0;
+  }
+
   planContents(): Decoded<PlanContents> {
     return { ok: false, issues: [{ path: "plan", message: "is not saved in this test" }] };
   }

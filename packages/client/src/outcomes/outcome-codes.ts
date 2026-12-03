@@ -6,7 +6,15 @@ export const SUBJECT = {
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
-  modelFile: "lug:model-file",
+  catalogItem: "lug:catalog-item",
+  colour: "lug:colour",
+  modelSection: "lug:model-section",
+  world: "lug:world",
+  file: "lug:file",
+  kit: "lug:kit",
+  eventDetails: "lug:event-details",
+  tableType: "lug:table-type",
+  studioLine: "lug:studio-line",
 } as const;
 
 export const CHANGE = {
@@ -17,10 +25,27 @@ export const CHANGE = {
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
   copied: "lug:copied",
+  held: "lug:held",
+  opened: "lug:opened",
+  saved: "lug:saved",
 } as const;
 
 export const REASON = {
   explained: "lug:explained",
+  failed: "lug:failed",
+  partNotInLibrary: "lug:part-not-in-library",
+  partSubfileMissing: "lug:part-subfile-missing",
+  partUnofficial: "lug:part-unofficial",
+  partRefused: "lug:part-refused",
+  unknownColour: "lug:unknown-colour",
+  looseGeometry: "lug:loose-geometry",
+  alreadyImported: "lug:already-imported",
+  numberedName: "lug:numbered-name",
+  historyPerWorld: "lug:history-per-world",
+  historyAfterLoad: "lug:history-after-load",
+  planFileLeavesOut: "lug:plan-file-leaves-out",
+  storageUnavailable: "lug:storage-unavailable",
+  savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
   playing: "lug:playing",
@@ -63,14 +88,12 @@ export const REASON = {
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
   importRefused: "lug:import-refused",
-  partsNotDrawn: "lug:parts-not-drawn",
   notAModelFile: "lug:not-a-model-file",
   worldFile: "lug:world-file",
-  alreadyImported: "lug:already-imported",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
-  listedAs: "lug:listed-as",
+  studioLineNotRead: "lug:studio-line-not-read",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];
