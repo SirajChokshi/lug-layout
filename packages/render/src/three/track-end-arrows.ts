@@ -1,4 +1,4 @@
-import { attribute, select, vec3 } from "three/tsl";
+import { attribute, positionLocal, select, vec3 } from "three/tsl";
 import {
   BoxGeometry,
   Color,
@@ -12,14 +12,21 @@ import {
   Matrix4,
   Mesh,
   Quaternion,
+  Sphere,
+  TorusGeometry,
   Uint32BufferAttribute,
   Vector3,
   type BufferGeometry,
   type Camera,
   type Node,
-  type Sphere,
 } from "three/webgpu";
-import { ACCENT_SRGB } from "../design-tokens.ts";
+import {
+  CUE_END_GAP_SRGB,
+  CUE_END_JOINABLE_SRGB,
+  CUE_END_OPEN_SRGB,
+  CUE_END_TARGET_SRGB,
+  CUE_INK_SRGB,
+} from "../design-tokens.ts";
 import type { TrackEndKind, TrackEndMarker } from "../scene-backend.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import {
@@ -39,19 +46,40 @@ export const TRACK_END_ARROW_LENGTH_LDU = 30;
 export type TrackEndScale = (marker: TrackEndMarker) => number;
 
 const TRACK_END_COLORS: Readonly<Record<TrackEndKind, number>> = {
-  open: 0xffb000,
-  gap: 0xe0202a,
-  target: 0x1fbf4a,
-  joinable: ACCENT_SRGB,
+  open: CUE_END_OPEN_SRGB,
+  gap: CUE_END_GAP_SRGB,
+  target: CUE_END_TARGET_SRGB,
+  joinable: CUE_END_JOINABLE_SRGB,
 };
 const ARROW_RADIUS_LDU = 16;
 const ARROW_LIFT_LDU = 44;
 const ARROW_SEGMENTS = 12;
+const CHEVRON_SCALE = 0.7;
+const CHEVRON_GAP_LDU = 4;
+const CHEVRON_STEP_LDU = TRACK_END_ARROW_LENGTH_LDU * CHEVRON_SCALE + CHEVRON_GAP_LDU;
+const RING_RADIUS_LDU = 13;
+const RING_TUBE_LDU = 4;
+const RING_RADIAL_SEGMENTS = 6;
+const RING_TUBULAR_SEGMENTS = 20;
+const CROSS_ARM_LDU = 36;
+const CROSS_BAR_LDU = 8;
 const POST_WIDTH_LDU = 8;
 const POST_HEIGHT_LDU = 96;
+const RIM_LDU = 2.5;
+const RIM_ORDER_STEP = 1 / 64;
 
-const HEAD = 0;
-const POST = 1;
+export const TRACK_END_HEAD_SHAPES = ["arrow", "double-arrow", "ring", "cross"] as const;
+export type TrackEndHeadShape = (typeof TRACK_END_HEAD_SHAPES)[number];
+export const TRACK_END_HEADS: Readonly<Record<TrackEndKind, TrackEndHeadShape>> = {
+  open: "arrow",
+  target: "double-arrow",
+  joinable: "ring",
+  gap: "cross",
+};
+
+const POST = TRACK_END_HEAD_SHAPES.length;
+const HEAD_SLOT = 0;
+const POST_SLOT = 1;
 const PARTS_PER_ARROW: ArrowTemplate["partSpheres"]["length"] = 2;
 const SLOT_PART_OFFSET = OVERLAY_SLOT_FLOATS;
 const ARROW_SLOT_FLOATS = SLOT_PART_OFFSET + 1;
@@ -60,27 +88,120 @@ const ENDS_GROUP_WORLD = new Matrix4();
 const PART_LOCAL = new Matrix4();
 
 const VERTEX_PART = "vertexPart";
+const VERTEX_RIM = "vertexRim";
 const SLOT_PART = "slotPart";
+
+type RimRule = "faces" | "corners";
+
+interface ShapedPiece {
+  readonly geometry: BufferGeometry;
+  readonly rim: Float32Array;
+  readonly part: number;
+}
 
 interface ArrowTemplate {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
+  readonly rims: Float32Array;
   readonly vertexParts: Float32Array;
   readonly indices: Uint32Array;
   readonly partSpheres: readonly [Sphere, Sphere];
 }
 
-function headGeometry(): ConeGeometry {
-  const cone = new ConeGeometry(ARROW_RADIUS_LDU, TRACK_END_ARROW_LENGTH_LDU, ARROW_SEGMENTS);
-  cone.rotateZ(-Math.PI / 2);
-  cone.translate(TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU, 0);
-  return cone;
+function shaped(
+  geometry: BufferGeometry,
+  rule: RimRule,
+  place: Matrix4,
+  part: number,
+): ShapedPiece {
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const rim = new Float32Array(position.count * XYZ_FLOATS);
+  const turn = new Matrix3().setFromMatrix4(place);
+  const offset = new Vector3();
+  for (let v = 0; v < position.count; v++) {
+    if (rule === "corners") {
+      offset.set(
+        Math.sign(position.getX(v)),
+        Math.sign(position.getY(v)),
+        Math.sign(position.getZ(v)),
+      );
+    } else {
+      offset.set(normal.getX(v), normal.getY(v), normal.getZ(v));
+    }
+    offset
+      .multiplyScalar(RIM_LDU)
+      .applyMatrix3(turn)
+      .toArray(rim, v * XYZ_FLOATS);
+  }
+  geometry.applyMatrix4(place);
+  return { geometry, rim, part };
 }
 
-function postGeometry(): BoxGeometry {
-  const post = new BoxGeometry(POST_WIDTH_LDU, POST_HEIGHT_LDU, POST_WIDTH_LDU);
-  post.translate(0, POST_HEIGHT_LDU / 2, 0);
-  return post;
+function placed(turnY: number, turnZ: number, x: number, y: number): Matrix4 {
+  const rotation = new Matrix4().makeRotationY(turnY).multiply(new Matrix4().makeRotationZ(turnZ));
+  return new Matrix4().makeTranslation(x, y, 0).multiply(rotation);
+}
+
+function cone(scale: number, tailX: number, part: number): ShapedPiece {
+  const length = TRACK_END_ARROW_LENGTH_LDU * scale;
+  const geometry = new ConeGeometry(ARROW_RADIUS_LDU * scale, length, ARROW_SEGMENTS);
+  return shaped(
+    geometry,
+    "faces",
+    placed(0, -Math.PI / 2, tailX + length / 2, ARROW_LIFT_LDU),
+    part,
+  );
+}
+
+function ring(part: number): ShapedPiece {
+  const geometry = new TorusGeometry(
+    RING_RADIUS_LDU,
+    RING_TUBE_LDU,
+    RING_RADIAL_SEGMENTS,
+    RING_TUBULAR_SEGMENTS,
+  );
+  const lay = new Matrix4()
+    .makeTranslation(TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU, 0)
+    .multiply(new Matrix4().makeRotationX(Math.PI / 2));
+  return shaped(geometry, "faces", lay, part);
+}
+
+function crossArm(turn: number, part: number): ShapedPiece {
+  const geometry = new BoxGeometry(CROSS_ARM_LDU, CROSS_BAR_LDU, CROSS_BAR_LDU);
+  return shaped(
+    geometry,
+    "corners",
+    placed(turn, 0, TRACK_END_ARROW_LENGTH_LDU / 2, ARROW_LIFT_LDU),
+    part,
+  );
+}
+
+function headPieces(shape: TrackEndHeadShape, part: number): ReadonlyArray<ShapedPiece> {
+  switch (shape) {
+    case "arrow":
+      return [cone(1, 0, part)];
+    case "double-arrow":
+      return [cone(CHEVRON_SCALE, 0, part), cone(CHEVRON_SCALE, CHEVRON_STEP_LDU, part)];
+    case "ring":
+      return [ring(part)];
+    case "cross":
+      return [crossArm(Math.PI / 4, part), crossArm(-Math.PI / 4, part)];
+    default: {
+      const unhandled: never = shape;
+      throw new Error(`unhandled track-end head ${String(unhandled)}`);
+    }
+  }
+}
+
+function post(): ShapedPiece {
+  const geometry = new BoxGeometry(POST_WIDTH_LDU, POST_HEIGHT_LDU, POST_WIDTH_LDU);
+  return shaped(
+    geometry,
+    "corners",
+    new Matrix4().makeTranslation(0, POST_HEIGHT_LDU / 2, 0),
+    POST,
+  );
 }
 
 function indicesOf(geometry: BufferGeometry): ArrayLike<number> {
@@ -89,37 +210,53 @@ function indicesOf(geometry: BufferGeometry): ArrayLike<number> {
   return index.array;
 }
 
-function boundingSphereOf(geometry: BufferGeometry): Sphere {
-  geometry.computeBoundingSphere();
-  const sphere = geometry.boundingSphere;
-  if (!sphere) throw new Error("an arrow part has no bounding sphere");
-  return sphere.clone();
+function boundingSphereOf(pieces: ReadonlyArray<ShapedPiece>): Sphere {
+  const sphere = new Sphere();
+  for (const { geometry } of pieces) {
+    geometry.computeBoundingSphere();
+    const own = geometry.boundingSphere;
+    if (!own) throw new Error("an arrow part has no bounding sphere");
+    if (sphere.isEmpty()) sphere.copy(own);
+    else sphere.union(own);
+  }
+  sphere.radius += RIM_LDU;
+  return sphere;
 }
 
 function arrowTemplate(): ArrowTemplate {
-  const head = headGeometry();
-  const post = postGeometry();
-  const headVertices = head.getAttribute("position").count;
-  const postVertices = post.getAttribute("position").count;
-  const headIndex = indicesOf(head);
-  const postIndex = indicesOf(post);
-  const positions = new Float32Array((headVertices + postVertices) * XYZ_FLOATS);
-  const normals = new Float32Array(positions.length);
-  const vertexParts = new Float32Array(headVertices + postVertices);
-  const indices = new Uint32Array(headIndex.length + postIndex.length);
-  positions.set(head.getAttribute("position").array);
-  positions.set(post.getAttribute("position").array, headVertices * XYZ_FLOATS);
-  normals.set(head.getAttribute("normal").array);
-  normals.set(post.getAttribute("normal").array, headVertices * XYZ_FLOATS);
-  vertexParts.fill(POST, headVertices);
-  for (let i = 0; i < headIndex.length; i++) indices[i] = headIndex[i] ?? 0;
-  for (let i = 0; i < postIndex.length; i++) {
-    indices[headIndex.length + i] = (postIndex[i] ?? 0) + headVertices;
+  const pieces = [
+    ...TRACK_END_HEAD_SHAPES.flatMap((shape, part) => headPieces(shape, part)),
+    post(),
+  ];
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const { geometry } of pieces) {
+    vertexCount += geometry.getAttribute("position").count;
+    indexCount += indicesOf(geometry).length;
   }
-  const partSpheres = [boundingSphereOf(head), boundingSphereOf(post)] as const;
-  head.dispose();
-  post.dispose();
-  return { positions, normals, vertexParts, indices, partSpheres };
+  const positions = new Float32Array(vertexCount * XYZ_FLOATS);
+  const normals = new Float32Array(positions.length);
+  const rims = new Float32Array(positions.length);
+  const vertexParts = new Float32Array(vertexCount);
+  const indices = new Uint32Array(indexCount);
+  let vertexAt = 0;
+  let indexAt = 0;
+  for (const { geometry, rim, part } of pieces) {
+    const count = geometry.getAttribute("position").count;
+    const index = indicesOf(geometry);
+    positions.set(geometry.getAttribute("position").array, vertexAt * XYZ_FLOATS);
+    normals.set(geometry.getAttribute("normal").array, vertexAt * XYZ_FLOATS);
+    rims.set(rim, vertexAt * XYZ_FLOATS);
+    vertexParts.fill(part, vertexAt, vertexAt + count);
+    for (let i = 0; i < index.length; i++) indices[indexAt + i] = (index[i] ?? 0) + vertexAt;
+    vertexAt += count;
+    indexAt += index.length;
+  }
+  const heads = pieces.filter(({ part }) => part !== POST);
+  const posts = pieces.filter(({ part }) => part === POST);
+  const partSpheres = [boundingSphereOf(heads), boundingSphereOf(posts)] as const;
+  for (const { geometry } of pieces) geometry.dispose();
+  return { positions, normals, rims, vertexParts, indices, partSpheres };
 }
 
 function markerAt(markers: ReadonlyArray<TrackEndMarker>, arrow: number): TrackEndMarker {
@@ -139,9 +276,22 @@ class TrackEndArrowMaterial extends OverlaySlotMaterial {
   }
 }
 
+class TrackEndRimMaterial extends TrackEndArrowMaterial {
+  constructor() {
+    super();
+    const ink = new Color(CUE_INK_SRGB);
+    this.colorNode = vec3(ink.r, ink.g, ink.b);
+  }
+
+  protected override slotLocalPosition(): Node<"vec3"> {
+    return positionLocal.add(attribute(VERTEX_RIM, "vec3"));
+  }
+}
+
 export class TrackEndArrows {
   readonly group = new Group();
   private readonly mesh: Mesh<InstancedBufferGeometry, TrackEndArrowMaterial>;
+  private readonly rim: Mesh<InstancedBufferGeometry, TrackEndRimMaterial>;
   private readonly template = arrowTemplate();
   private readonly projection = new ProjectedTransparentOrder();
   private readonly kindColors: Readonly<Record<TrackEndKind, Color>> = {
@@ -150,11 +300,18 @@ export class TrackEndArrows {
     target: new Color(TRACK_END_COLORS.target),
     joinable: new Color(TRACK_END_COLORS.joinable),
   };
+  private readonly headParts: Readonly<Record<TrackEndKind, number>> = {
+    open: TRACK_END_HEAD_SHAPES.indexOf(TRACK_END_HEADS.open),
+    gap: TRACK_END_HEAD_SHAPES.indexOf(TRACK_END_HEADS.gap),
+    target: TRACK_END_HEAD_SHAPES.indexOf(TRACK_END_HEADS.target),
+    joinable: TRACK_END_HEAD_SHAPES.indexOf(TRACK_END_HEADS.joinable),
+  };
   private markers: ReadonlyArray<TrackEndMarker> = [];
   private arrowCount = 0;
   private records = new Float32Array(0);
   private worlds = new Float64Array(0);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
+  private rimOrderedFor: Camera | null = null;
   private readonly arrowPosition = new Vector3();
   private readonly arrowTurn = new Euler();
   private readonly arrowQuaternion = new Quaternion();
@@ -167,13 +324,25 @@ export class TrackEndArrows {
   constructor(private readonly scaleOf: TrackEndScale) {
     this.group.renderOrder = TRACK_END_GROUP_ORDER;
     this.group.matrixAutoUpdate = false;
-    this.mesh = new Mesh(this.geometryFor(this.slots), new TrackEndArrowMaterial());
+    const geometry = this.geometryFor(this.slots);
+    this.mesh = new Mesh(geometry, new TrackEndArrowMaterial());
+    this.rim = new Mesh(geometry, new TrackEndRimMaterial());
     this.mesh.renderOrder = TRACK_END_RENDER_ORDER;
-    this.mesh.matrixAutoUpdate = false;
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    this.mesh.onBeforeRender = (_renderer, _scene, camera) => this.orderSlots(camera);
-    this.group.add(this.mesh);
+    this.rim.renderOrder = TRACK_END_RENDER_ORDER - RIM_ORDER_STEP;
+    for (const mesh of [this.mesh, this.rim]) {
+      mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+    }
+    this.rim.onBeforeRender = (_renderer, _scene, camera) => {
+      this.orderSlots(camera);
+      this.rimOrderedFor = camera;
+    };
+    this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      if (this.rimOrderedFor !== camera) this.orderSlots(camera);
+      this.rimOrderedFor = null;
+    };
+    this.group.add(this.mesh, this.rim);
   }
 
   set(markers: ReadonlyArray<TrackEndMarker>, renderOriginX: number, renderOriginZ: number): void {
@@ -183,18 +352,22 @@ export class TrackEndArrows {
     const items = this.arrowCount * PARTS_PER_ARROW;
     if (items > this.slots.count) this.reserve(items);
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
-      const color = this.kindColors[markerAt(markers, arrow).kind];
-      for (let part = HEAD; part <= POST; part++) {
-        const recordOffset = (arrow * PARTS_PER_ARROW + part) * ARROW_SLOT_FLOATS;
+      const { kind } = markerAt(markers, arrow);
+      const color = this.kindColors[kind];
+      for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
+        const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
         writeSlotColor(this.records, recordOffset, color);
-        this.records[recordOffset + SLOT_PART_OFFSET] = part;
+        this.records[recordOffset + SLOT_PART_OFFSET] =
+          slot === HEAD_SLOT ? this.headParts[kind] : POST;
       }
     }
     this.mesh.visible = items > 0;
+    this.rim.visible = items > 0;
     this.place(renderOriginX, renderOriginZ);
   }
 
   place(renderOriginX: number, renderOriginZ: number): void {
+    this.rimOrderedFor = null;
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const marker = markerAt(this.markers, arrow);
       this.arrowPosition.set(marker.xLdu - renderOriginX, marker.yLdu, marker.zLdu - renderOriginZ);
@@ -209,8 +382,8 @@ export class TrackEndArrows {
       for (let f = 0; f < MATRIX4_FLOATS; f++) {
         this.worlds[arrow * MATRIX4_FLOATS + f] = world[f] ?? 0;
       }
-      for (let part = HEAD; part <= POST; part++) {
-        const recordOffset = (arrow * PARTS_PER_ARROW + part) * ARROW_SLOT_FLOATS;
+      for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
+        const recordOffset = (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS;
         writeSlotMatrices(this.records, recordOffset, this.partWorld, this.partNormal);
       }
     }
@@ -238,16 +411,19 @@ export class TrackEndArrows {
     this.slots = new SlotBuffer(new Float32Array(capacity * ARROW_SLOT_FLOATS), ARROW_SLOT_FLOATS);
     this.projection.reserve(capacity);
     const previous = this.mesh.geometry;
-    this.mesh.geometry = this.geometryFor(this.slots);
+    const geometry = this.geometryFor(this.slots);
+    this.mesh.geometry = geometry;
+    this.rim.geometry = geometry;
     previous.dispose();
   }
 
   private geometryFor(slots: SlotBuffer): InstancedBufferGeometry {
-    const { positions, normals, vertexParts, indices } = this.template;
+    const { positions, normals, rims, vertexParts, indices } = this.template;
     const geometry = new InstancedBufferGeometry();
     geometry.setIndex(new Uint32BufferAttribute(indices, 1));
     geometry.setAttribute("position", new Float32BufferAttribute(positions, XYZ_FLOATS));
     geometry.setAttribute("normal", new Float32BufferAttribute(normals, XYZ_FLOATS));
+    geometry.setAttribute(VERTEX_RIM, new Float32BufferAttribute(rims, XYZ_FLOATS));
     geometry.setAttribute(VERTEX_PART, new Float32BufferAttribute(vertexParts, 1));
     addSlotAttributes(geometry, slots);
     geometry.setAttribute(SLOT_PART, new InterleavedBufferAttribute(slots, 1, SLOT_PART_OFFSET));
