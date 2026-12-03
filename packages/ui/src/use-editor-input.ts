@@ -70,28 +70,36 @@ export function focusedByPointer(element: Element): boolean {
 }
 
 class FocusOrigins {
-  private pressing = false;
+  private pressed: Node | null = null;
   private readonly origins = FOCUS_ORIGINS;
 
   readonly pressStart = (event: PointerEvent): void => {
-    this.pressing = true;
+    this.pressed = event.target instanceof Node ? event.target : null;
     const active = document.activeElement;
-    if (active !== null && event.target instanceof Node && active.contains(event.target)) {
+    if (active !== null && this.pressed !== null && active.contains(this.pressed)) {
       this.origins.set(active, "pointer");
     }
   };
 
   readonly pressEnd = (): void => {
     setTimeout(() => {
-      this.pressing = false;
+      this.pressed = null;
     }, 0);
   };
 
   readonly focused = (event: FocusEvent): void => {
     if (event.target instanceof Element) {
-      this.origins.set(event.target, this.pressing ? "pointer" : "keyboard");
+      this.origins.set(event.target, this.pressedOn(event.target) ? "pointer" : "keyboard");
     }
   };
+
+  private pressedOn(target: Element): boolean {
+    const pressed = this.pressed;
+    if (pressed === null) return false;
+    if (target.contains(pressed)) return true;
+    const label = pressed instanceof Element ? pressed.closest("label") : null;
+    return label !== null && label.control === target;
+  }
 
   of(target: EventTarget | null): FocusOrigin {
     return target instanceof Element ? (this.origins.get(target) ?? "keyboard") : "keyboard";
