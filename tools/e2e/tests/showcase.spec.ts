@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 const READY_TIMEOUT_MS = 150_000;
@@ -7,6 +7,57 @@ const MARKER_TOLERANCE = 10;
 const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
+const TOUCH_STEPS = 12;
+const FINGER_FROM = { x: 860, y: 520 } as const;
+const FINGER_TO = { x: 700, y: 470 } as const;
+const PINCH_FROM = [
+  { x: 760, y: 470 },
+  { x: 840, y: 470 },
+] as const;
+const PINCH_TO = [
+  { x: 700, y: 470 },
+  { x: 900, y: 470 },
+] as const;
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+type TouchPhase = "touchStart" | "touchMove" | "touchEnd";
+
+function touch(cdp: CDPSession, type: TouchPhase, points: ReadonlyArray<Point>): Promise<unknown> {
+  return cdp.send("Input.dispatchTouchEvent", {
+    type,
+    touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id })),
+  });
+}
+
+function between(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>, t: number): Point[] {
+  return from.map((start, i) => {
+    const end = to[i] ?? start;
+    return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
+  });
+}
+
+async function slideFingers(
+  cdp: CDPSession,
+  from: ReadonlyArray<Point>,
+  to: ReadonlyArray<Point>,
+  midway: () => Promise<string | null>,
+): Promise<string | null> {
+  for (let down = 1; down <= from.length; down++)
+    await touch(cdp, "touchStart", from.slice(0, down));
+  for (let step = 1; step <= TOUCH_STEPS / 2; step++) {
+    await touch(cdp, "touchMove", between(from, to, step / TOUCH_STEPS));
+  }
+  const seen = await midway();
+  for (let step = TOUCH_STEPS / 2 + 1; step <= TOUCH_STEPS; step++) {
+    await touch(cdp, "touchMove", between(from, to, step / TOUCH_STEPS));
+  }
+  await touch(cdp, "touchEnd", []);
+  return seen;
+}
 
 interface PictureFile {
   readonly name: string;
@@ -160,4 +211,54 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test.describe("on a touchscreen", () => {
+  test.use({ hasTouch: true });
+
+  test("the showcase view turns a finger drag into an orbit and a two-finger spread into a zoom, and a tap selects nothing", async ({
+    page,
+  }) => {
+    await openMainStreet(page);
+    const editor = page.locator(".editor");
+    const camera = page.locator("#camera-state");
+    const canvas = page.locator("canvas.scene");
+    const placements = await page.locator("#edit-state").getAttribute("data-placements");
+    const cdp = await page.context().newCDPSession(page);
+    await page.keyboard.press("h");
+    await expect(editor).toHaveAttribute("data-showcase", "on");
+    await expect.poll(async () => resting(page, camera)).toBe(true);
+    const start = await camera.textContent();
+
+    const fingerDrag = await slideFingers(cdp, [FINGER_FROM], [FINGER_TO], () =>
+      canvas.getAttribute("data-drag"),
+    );
+    await expect.poll(async () => resting(page, camera)).toBe(true);
+    const orbited = await camera.textContent();
+    const spread = await slideFingers(cdp, PINCH_FROM, PINCH_TO, () =>
+      canvas.getAttribute("data-drag"),
+    );
+    await expect.poll(async () => resting(page, camera)).toBe(true);
+    const zoomed = await camera.textContent();
+    await page.touchscreen.tap(FINGER_FROM.x, FINGER_FROM.y);
+    await settled(page);
+
+    expect({
+      fingerDrag,
+      orbited: orbited !== start,
+      spread,
+      zoomed: zoomed !== orbited,
+      placements: await page.locator("#edit-state").getAttribute("data-placements"),
+      selection: await editor.getAttribute("data-selection-count"),
+      showcase: await editor.getAttribute("data-showcase"),
+    }).toEqual({
+      fingerDrag: "orbit",
+      orbited: true,
+      spread: "pinch",
+      zoomed: true,
+      placements,
+      selection: "0",
+      showcase: "on",
+    });
+  });
 });

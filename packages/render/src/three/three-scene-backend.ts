@@ -36,6 +36,7 @@ import {
   Sphere,
   type TextureNode,
 } from "three/webgpu";
+import type { Matrix4Tuple } from "three";
 import { texture } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
@@ -88,6 +89,7 @@ import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { type ChunkNeeds, ChunkNeedsBuilder } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
+import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import { DisplayGround } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
@@ -360,7 +362,7 @@ function frozen<T extends object>(value: T): T {
 
 function matrixWithFrozenElements(): Matrix4 {
   const matrix = new Matrix4();
-  frozen(matrix.elements);
+  matrix.elements = frozen<Matrix4Tuple>([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return matrix;
 }
 
@@ -855,13 +857,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
     const webGpuFailure = webGpu?.kind === "failed" ? webGpu.reason : null;
-    const renderer = new WebGPURenderer({
-      canvas: config.canvas,
-      antialias: config.antialias,
-      forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
-      ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
-    });
-    await renderer.init();
+    const renderer = await startRetryingRefusedContexts(
+      config.canvas,
+      () =>
+        new WebGPURenderer({
+          canvas: config.canvas,
+          antialias: config.antialias,
+          forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+          ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
+        }),
+    );
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
@@ -1648,10 +1653,13 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer, ISh
       );
       return;
     }
+    const eyeOffsetX = this.eyeX - this.atX;
+    const eyeOffsetY = this.eyeY - this.atY;
+    const eyeOffsetZ = this.eyeZ - this.atZ;
     this.ground.followPerspective(
       centreX,
       centreZ,
-      Math.hypot(this.eyeX - this.atX, this.eyeY - this.atY, this.eyeZ - this.atZ),
+      Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ),
     );
   }
 
