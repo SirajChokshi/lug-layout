@@ -8,6 +8,7 @@ import {
   type PartBundle,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
+import type { ThumbnailColor } from "@brr/catalog/thumbnail";
 import type { BundleLod, ModelSection } from "@brr/schema/bundle";
 import {
   COLOR_CHANNELS,
@@ -16,6 +17,9 @@ import {
   type LdrawColor,
   type PartPalette,
 } from "@brr/render";
+
+const HEX_RADIX = 16;
+const SRGB_HEX_DIGITS = 6;
 
 export interface SceneSummary {
   readonly bundleVersion: string;
@@ -145,6 +149,14 @@ export class ColorTable {
   toAlpha(): Uint8Array {
     const lookup = ldrawColors(this.bundle);
     return Uint8Array.from(this.codes, (code) => colorOf(lookup, code).alpha);
+  }
+
+  thumbnailColors(codes: Iterable<number>): ReadonlyArray<ThumbnailColor> {
+    const lookup = ldrawColors(this.bundle);
+    return Array.from(codes, (code) => {
+      const { srgb, alpha } = colorOf(lookup, code);
+      return { code, rgb: `#${srgb.toString(HEX_RADIX).padStart(SRGB_HEX_DIGITS, "0")}`, alpha };
+    });
   }
 }
 
