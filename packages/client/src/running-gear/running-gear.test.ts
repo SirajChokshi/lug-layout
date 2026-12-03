@@ -35,6 +35,7 @@ import {
 import { obsoleteMagnets } from "./obsolete-magnets.ts";
 import { exactLduText, RunningGearEditor, type GearModelSource } from "./running-gear-editor.ts";
 import { MemoryOverrideStore } from "./memory-override-store.test-support.ts";
+import { fixtureBundleLoader } from "../edit/fixture-model.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BAKED_GEAR_TIMEOUT_MS = 60_000;
@@ -59,8 +60,7 @@ function bundleLoader() {
   return container.get(PART_BUNDLE_LOADER);
 }
 
-async function gearSource(name: string): Promise<GearModelSource> {
-  const loader = bundleLoader();
+async function gearSource(name: string, loader = bundleLoader()): Promise<GearModelSource> {
   const loaded = await loader.loadModel("standard", name);
   const studBoxes = studPrimitiveBoxes(await loader.loadStudPrimitives("standard"));
   return {
@@ -124,38 +124,53 @@ function typed(value: number): number {
   return Number(exactLduText(value));
 }
 
+async function turnedFrame(source: GearModelSource) {
+  const vehicle = source.vehicles[0];
+  if (!vehicle) throw new Error(`${source.name} has no vehicle`);
+  const [front, rear] = detectedBogies(vehicle);
+  if (!front || !rear) throw new Error(`${source.name} rides on two bogies`);
+  const turned = [
+    { ...front, pivot: [front.pivot[0], front.pivot[1], front.pivot[2] + PIVOT_SIDESTEP_LDU] },
+    rear,
+  ] satisfies ReadonlyArray<BogieOverride>;
+  const override = { vehicle: 0, bogies: turned };
+  const { instanceBoxes: boxes, instanceCorners: corners } = source;
+  const result = effectiveVehicle(vehicle, override, boxes, corners);
+  const plain = effectiveVehicle({ ...vehicle, frontCoupler: null }, override, boxes, corners);
+  const effective = result.vehicle;
+  const spaced = plain.vehicle;
+  if (!effective || !spaced)
+    throw new Error(`the override was refused: ${result.issues.join("; ")}`);
+  const [trueFront, trueRear] = extentAlong(effective, corners, vehicleInstances(vehicle));
+  return {
+    turned: effective.yaw !== vehicle.yaw,
+    ends: effective.ends,
+    trueEnds: [trueFront, trueRear],
+    lengthGain: trueFront - trueRear - ((vehicle.ends?.[0] ?? 0) - (vehicle.ends?.[1] ?? 0)),
+    plainNosedLength: vehicleSpec(spaced, false).lengthLdu,
+    trueLength: trueFront - (spaced.rearCoupler?.face[0] ?? Number.NaN),
+  };
+}
+
+describe("Running gear overrides that turn a vehicle's frame", () => {
+  it.each([
+    ["10133-1", () => gearSource("10133-1")],
+    ["a user's own flatbed wagon", () => gearSource("my-flatbed-wagon", fixtureBundleLoader())],
+  ])(
+    "measures the length of %s from every corner of its parts when an override turns its frame, and spaces it by that length with a plain nose",
+    async (_, load) => {
+      const measured = await turnedFrame(await load());
+
+      expect(measured.turned).toBe(true);
+      expect(measured.ends?.[0]).toBeCloseTo(measured.trueEnds[0] ?? Number.NaN, 9);
+      expect(measured.ends?.[1]).toBeCloseTo(measured.trueEnds[1] ?? Number.NaN, 9);
+      expect(measured.lengthGain).toBeGreaterThan(0);
+      expect(measured.plainNosedLength).toBeCloseTo(measured.trueLength, 9);
+    },
+  );
+});
+
 describe("Running gear overrides on 10133-1", () => {
-  it("measures the length of a vehicle whose frame an override turns from every corner of its parts, and spaces a plain-nosed vehicle by that length", async () => {
-    const { vehicle, sha256, boxes, corners } = await gp38();
-    const [front, rear] = detectedBogies(vehicle);
-    if (!front || !rear) throw new Error("10133-1 rides on two bogies");
-    const turned = [
-      { ...front, pivot: [front.pivot[0], front.pivot[1], front.pivot[2] + PIVOT_SIDESTEP_LDU] },
-      rear,
-    ] satisfies ReadonlyArray<BogieOverride>;
-    const override = { vehicle: 0, bogies: turned };
-    const plainNose = { ...vehicle, frontCoupler: null };
-
-    const result = effectiveVehicle(vehicle, override, boxes, corners);
-    const plain = effectiveVehicle(plainNose, override, boxes, corners);
-    const effective = result.vehicle;
-    const spaced = plain.vehicle;
-    if (!effective || !spaced)
-      throw new Error(`the override was refused: ${result.issues.join("; ")}`);
-    const members = vehicleInstances(vehicle);
-    const [trueFront, trueRear] = extentAlong(effective, corners, members);
-    const rearFace = spaced.rearCoupler?.face[0] ?? Number.NaN;
-
-    expect(effective.yaw).not.toBe(vehicle.yaw);
-    expect(effective.ends?.[0]).toBeCloseTo(trueFront, 9);
-    expect(effective.ends?.[1]).toBeCloseTo(trueRear, 9);
-    expect(trueFront - trueRear).toBeGreaterThan(
-      (vehicle.ends?.[0] ?? 0) - (vehicle.ends?.[1] ?? 0),
-    );
-    expect(vehicleSpec(spaced, false).lengthLdu).toBeCloseTo(trueFront - rearFace, 9);
-    expect(sha256).not.toBe("");
-  });
-
   it("moves a bogie-mounted coupling to the body, and a coupling face, as the override says", async () => {
     const { vehicle, sha256, boxes, corners } = await gp38();
     const front = vehicle.frontCoupler;
