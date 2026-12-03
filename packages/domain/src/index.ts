@@ -80,6 +80,7 @@ export {
 } from "./notes/ruler-snap.ts";
 export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
+  DEFAULT_NOTES_LAYER_NAME,
   LayerTable,
   type CreatedLayer,
   type LayerAction,
@@ -313,6 +314,7 @@ export {
   PlanRows,
   RowList,
   TRACK_SEGMENT,
+  placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
@@ -596,6 +598,15 @@ export {
 export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export {
+  LAYOUT_EXPORT_NAMES,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  type LayoutExportName,
+  type LayoutExports,
+  type LayoutPluginInfo,
+  type PluginLoad,
+} from "./layout-kernel.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";

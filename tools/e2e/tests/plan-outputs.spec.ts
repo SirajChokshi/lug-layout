@@ -179,3 +179,34 @@ for (const viewport of [
     expect(spill).toBe(0);
   });
 }
+
+const MIN_TARGET_PX = 24;
+
+test("every Print sheets layer checkbox has a target at least 24 px square: its label, which toggles it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.chooseMode("plan");
+  await page.locator('[data-action="new-plan"]').click();
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  const labels = sheets.locator(".sheet-layers label");
+  const sides = await labels.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return Math.min(box.width, box.height);
+    }),
+  );
+  const room = sheets.getByRole("checkbox", { name: "Room" });
+  const wasChecked = await room.isChecked();
+  const roomLabel = labels.filter({ has: page.locator('input[name="sheet-layer-room"]') });
+  await roomLabel.scrollIntoViewIfNeeded();
+  const roomTarget = await roomLabel.boundingBox();
+  if (!roomTarget) throw new Error("the Room layer has no label box");
+  await page.mouse.click(roomTarget.x + roomTarget.width - 2, roomTarget.y + 1);
+
+  expect({
+    layers: sides.length,
+    tooSmall: sides.filter((side) => side < MIN_TARGET_PX).length,
+    toggledFromTheCorner: (await room.isChecked()) !== wasChecked,
+  }).toEqual({ layers: 11, tooSmall: 0, toggledFromTheCorner: true });
+});
