@@ -45,6 +45,8 @@ import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 
+const PALETTE_LIST_ID = "palette-list";
+
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 const PALETTE_FIELDS = [
@@ -870,7 +872,7 @@ export const PalettePanel = memo(function PalettePanel({
                 placeholder={searchPlaceholder(scope, tab)}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
-                aria-controls="palette-results"
+                aria-controls={PALETTE_LIST_ID}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
@@ -917,7 +919,7 @@ export const PalettePanel = memo(function PalettePanel({
               onForget={() => memory.forgetRecents()}
             />
           </div>
-          <div className="palette-list" ref={listRef}>
+          <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
             {listing ? (
               <>
                 {nothingOnTab && (
@@ -933,7 +935,6 @@ export const PalettePanel = memo(function PalettePanel({
                   <AlsoOn elsewhere={elsewhere} counts={counts} onShow={showTab} />
                 )}
                 <ul
-                  id="palette-results"
                   className="palette-results"
                   role="listbox"
                   aria-label={searching ? "Search results" : "Favourites"}
