@@ -1112,6 +1112,17 @@ interface GroupTargets {
 
 interface GroupPlacement extends GroupTargets {
   readonly refusal: RefusedClick | null;
+  readonly waits: boolean;
+}
+
+interface QueuedGroupCommit {
+  readonly kind: EditKind;
+  readonly edit: GroupEdit;
+  readonly targets: GroupTargets;
+  readonly eventTimeMs: number;
+  readonly refused: string;
+  readonly pivot: LatticePoint | null;
+  readonly kitName: string | null;
 }
 
 interface GroupShift {
@@ -1487,6 +1498,8 @@ function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
 
+const LAID_TRACK = "the track laid there";
+
 function remedy(action: GroupAction, other: string): string {
   return action === "delete"
     ? `Delete ${other} first, or select it too.`
@@ -1838,6 +1851,7 @@ export class Editor implements IEditor, IEditedWorld {
   private railRefusal: string | null = null;
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
+  private queuedGroup: QueuedGroupCommit | null = null;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly topFaceShift = new Float64Array(2);
@@ -1963,18 +1977,14 @@ export class Editor implements IEditor, IEditedWorld {
   private solidsAwaited = false;
   private heldShapesWait = false;
   private readonly solidHit = { rects: new Float64Array(0), floats: 0 };
+  private readonly trackShapes = clashOut();
   private readonly probeMeetsTrack: HeldMeets = (part, placement, yPlates) => {
-    const { placeable, x, z, rot, yPlates: plates } = this.solidProbe;
-    if (!placeable) return true;
-    const meets = this.trackWorld.heldMeets(
-      placeable,
-      { x, z, yPlates: plates, rot },
-      part,
-      placement,
-      yPlates,
-    );
-    if (meets && this.trackWorld.solidsAwaited()) this.heldShapesWait = true;
-    return meets;
+    const probe = this.solidProbe;
+    const shapes = this.trackShapes;
+    if (!probe.placeable) return true;
+    this.trackWorld.heldClash(probe.placeable, probe, part, placement, yPlates, shapes);
+    if (shapes.kind === "waiting") this.heldShapesWait = true;
+    return shapes.kind !== "clear";
   };
   private readonly solidRectsIn: SolidRects = (bottomLdu, topLdu) => {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
@@ -3394,7 +3404,10 @@ export class Editor implements IEditor, IEditedWorld {
       return check;
     }
     check.trackBlock = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
-    check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
+    check.refusal =
+      (check.trackBlock && this.unjudgedTrackText(placeable.label)) ??
+      this.roadOverlap(placeable, placedRoads, pose)?.reason ??
+      null;
     return check;
   }
 
@@ -4575,7 +4588,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.hovering = true;
       const refused = gesture.kitName === null ? PASTE_REFUSED : KIT_REFUSED;
       const placement = this.aimHeld(gesture);
-      if (placement.refusal) {
+      if (placement.refusal && !placement.waits) {
         this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
         return;
       }
@@ -4709,7 +4722,25 @@ export class Editor implements IEditor, IEditedWorld {
     const { x, z, yPlates, rot } = pose;
     const skipped = skip ?? this.trackSkip(NO_PIECES, exempt);
     const block = this.modelTrackBlock(placeable, x, z, rot, yPlates, skipped);
-    return block === null ? null : blockRefusalText(placeable.label, block);
+    if (block === null) return null;
+    return this.unjudgedTrackText(placeable.label) ?? blockRefusalText(placeable.label, block);
+  }
+
+  private unjudgedTrackText(label: string): string | null {
+    const { kind, part } = this.trackShapes;
+    switch (kind) {
+      case "clear":
+      case "clash":
+        return null;
+      case "waiting":
+        return shapesWaitText(label, LAID_TRACK);
+      case "missing":
+        return `${label} can't be checked against ${LAID_TRACK}: ${this.partTitle(part)}'s shape didn't load.`;
+      default: {
+        const unhandled: never = kind;
+        throw new Error(`unhandled clash ${String(unhandled)}`);
+      }
+    }
   }
 
   private modelTrackBlock(
@@ -4742,6 +4773,8 @@ export class Editor implements IEditor, IEditedWorld {
     probe.z = z;
     probe.rot = rot;
     probe.yPlates = yPlates;
+    this.trackShapes.kind = "clear";
+    this.trackShapes.part = NO_CLASH_PART;
     return drawing.modelBlocker(
       this.solidRectsIn,
       pieces,
@@ -4996,6 +5029,7 @@ export class Editor implements IEditor, IEditedWorld {
     sample: EditSample | null = this.sampleOf(edit),
     used: string | null = this.state.activeItem,
   ): ViewUpdate {
+    this.queuedGroup = null;
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
     if (edit.event) this.events.restore(edit.event.after);
@@ -6268,6 +6302,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
+    this.queuedGroup = null;
     const grabbed = this.pickAt(ndcX, ndcY);
     if (
       grabbed &&
@@ -6406,6 +6441,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.gesture) this.endGesture();
     this.cancelFill();
     this.queueClick(null);
+    this.queuedGroup = null;
   }
 
   private endGesture(): void {
@@ -6417,6 +6453,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdGroup(held: HeldGroup): void {
+    this.queuedGroup = null;
     this.gesture = held;
     const ghost = this.heldGhost(held);
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
@@ -6510,7 +6547,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     for (const shift of shifts) {
       const placement = this.placeGroup(held, shiftedTargets(held, shift.dx, shift.dz), false);
-      if (placement.refusal === null) return { shift, placement };
+      if (placement.refusal === null || placement.waits) return { shift, placement };
     }
     return null;
   }
@@ -6814,18 +6851,28 @@ export class Editor implements IEditor, IEditedWorld {
 
   private placeGroup(edit: GroupEdit, targets: GroupTargets, snap: boolean): GroupPlacement {
     const refusal = this.groupRefusal(edit, targets);
-    if (!snap) return { ...targets, refusal };
+    const waits = refusal !== null && this.heldShapesWait;
+    if (!snap) return { ...targets, refusal, waits };
     const offset = this.roadSnapOffset(edit.models, targets.modelPoses, edit.placedRoads);
-    if (offset === NO_OFFSET) return { ...targets, refusal };
+    if (offset === NO_OFFSET) return { ...targets, refusal, waits };
     const snapped: GroupTargets = {
       modelPoses: targets.modelPoses.map((pose) => translated(pose, offset.dx, offset.dz)),
       piecePoses: targets.piecePoses.map((pose) => pieceTranslated(pose, offset.dx, offset.dz)),
     };
-    if (this.groupRefusal(edit, snapped) !== null) return { ...targets, refusal };
+    if (this.groupRefusal(edit, snapped) !== null) return { ...targets, refusal, waits };
     if (refusal === null && !this.keepsJoints(edit, targets, snapped)) {
-      return { ...targets, refusal };
+      return { ...targets, refusal, waits };
     }
-    return { ...snapped, refusal: null };
+    return { ...snapped, refusal: null, waits: false };
+  }
+
+  private replayQueuedGroup(): void {
+    const queued = this.queuedGroup;
+    this.queuedGroup = null;
+    if (!queued || this.state.readOnly || this.gesture) return;
+    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName } = queued;
+    const placement = this.placeGroup(edit, targets, false);
+    this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName);
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
@@ -6862,6 +6909,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
+    this.heldShapesWait = false;
     return this.search.withdrawn(
       this.searchIdsOf(edit.exempt),
       () =>
@@ -7128,9 +7176,15 @@ export class Editor implements IEditor, IEditedWorld {
     pivot: LatticePoint | null,
     kitName: string | null = null,
   ): void {
+    const { modelPoses, piecePoses } = placement;
+    const targets = { modelPoses, piecePoses };
+    this.queuedGroup = placement.waits
+      ? { kind, edit, targets, eventTimeMs, refused, pivot, kitName }
+      : null;
     if (placement.refusal) {
       this.showSelection();
-      this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
+      if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
+      else this.refuse(placement.refusal, `${refused} ${placement.refusal.reason}`);
       return;
     }
     const grouping = kitName === null ? null : this.newGroup(kitName);
@@ -7608,14 +7662,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.trackWorld.solidsArrived();
     this.rehover();
     this.refreshTrackPreview();
+    this.replayShapesWaits();
   }
 
   private solidsArrived(): void {
     if (!this.solidsAwaited) return;
     this.solidsAwaited = false;
     this.rehover();
+    this.replayShapesWaits();
+  }
+
+  private replayShapesWaits(): void {
+    const gesture = this.gesture;
+    if ((gesture?.kind === "move" || gesture?.kind === "paste") && this.hovering) {
+      this.aimHeld(gesture);
+    }
     const queued = this.queuedClick;
     if (queued && this.active && queued.item === this.active.id) this.replayQueued(queued);
+    this.replayQueuedGroup();
   }
 
   private strandedBy(removed: ReadonlySet<PlacedModel>): ModelStranding {
