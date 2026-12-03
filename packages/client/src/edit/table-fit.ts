@@ -35,6 +35,11 @@ const LOCAL_MIN_Z = 1;
 const LOCAL_MAX_X = 2;
 const LOCAL_MAX_Z = 3;
 
+export const FITS_TABLES = 0;
+export const OVERHANGS = 1;
+export const CROSSES_SEAM = 2;
+const BOTH_WARNINGS = OVERHANGS | CROSSES_SEAM;
+
 export class TableFit {
   private regions: ReadonlyArray<PlanRegionContext> = NO_REGIONS;
   private changes = 0;
@@ -61,34 +66,28 @@ export class TableFit {
     return true;
   }
 
-  overhangs(box: WorldBox, catalogIndex: number, pose: Pose16): boolean {
+  verdict(box: WorldBox, catalogIndex: number, pose: Pose16): number {
     const { regions } = this;
     const at = this.boxOf(box);
     this.boundFor = null;
     let outline: TrackOutline | null = null;
-    for (let r = 0; r < regions.length; r++) {
+    let verdict = FITS_TABLES;
+    for (let r = 0; r < regions.length && verdict !== BOTH_WARNINGS; r++) {
       const region = regions[r];
       if (region === undefined || !placementInside(region, at, 0)) continue;
-      if (this.boundOnTables(region, catalogIndex, pose)) continue;
-      outline ??= this.outlineAt(catalogIndex, pose);
-      if (trackOffTables(region, at, 0, outline, this.scratch)) return true;
+      if ((verdict & OVERHANGS) === 0 && !this.boundOnTables(region, catalogIndex, pose)) {
+        outline ??= this.outlineAt(catalogIndex, pose);
+        if (trackOffTables(region, at, 0, outline, this.scratch)) verdict |= OVERHANGS;
+      }
+      if (
+        (verdict & CROSSES_SEAM) === 0 &&
+        boundsMeetSeam(region.seams, this.boundAt(catalogIndex, pose), 0)
+      ) {
+        outline ??= this.outlineAt(catalogIndex, pose);
+        if (trackCrossesSeam(region, at, 0, outline)) verdict |= CROSSES_SEAM;
+      }
     }
-    return false;
-  }
-
-  crossesSeam(box: WorldBox, catalogIndex: number, pose: Pose16): boolean {
-    const { regions } = this;
-    const at = this.boxOf(box);
-    this.boundFor = null;
-    let outline: TrackOutline | null = null;
-    for (let r = 0; r < regions.length; r++) {
-      const region = regions[r];
-      if (region === undefined || !placementInside(region, at, 0)) continue;
-      if (!boundsMeetSeam(region.seams, this.boundAt(catalogIndex, pose), 0)) continue;
-      outline ??= this.outlineAt(catalogIndex, pose);
-      if (trackCrossesSeam(region, at, 0, outline)) return true;
-    }
-    return false;
+    return verdict;
   }
 
   private boxOf(box: WorldBox): Float64Array {

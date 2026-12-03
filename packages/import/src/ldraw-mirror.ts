@@ -1,3 +1,6 @@
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import type { ILibraryListing } from "./library-listing.ts";
+
 export interface MirrorSource {
   readonly repo: string;
   readonly commit: string;
@@ -49,6 +52,7 @@ export class LdrawMirror {
     readonly source: MirrorSource,
     private readonly fetchUrl: FetchFunction,
     baseUrl: string = GITHUB_RAW_BASE_URL,
+    private readonly listing: ILibraryListing | null = null,
   ) {
     this.baseUrl = baseUrl.replace(TRAILING_SLASHES, "");
   }
@@ -61,18 +65,36 @@ export class LdrawMirror {
   }
 
   async file(path: string): Promise<string | undefined> {
+    if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const url = this.url(path);
     this.requests++;
-    const response = await this.fetchUrl(url);
-    if (response.status === HTTP_NOT_FOUND) {
+    const response = await this.fetchUrl(url).catch((error: unknown) => {
+      throw new PartLibraryUnanswered(path, error);
+    });
+    if (response.status === HTTP_NOT_FOUND && this.listing === null) {
       this.notFound++;
       return undefined;
     }
-    if (!response.ok) throw new Error(`GET ${url} failed with ${response.status}`);
+    if (!response.ok) {
+      throw new PartLibraryUnserved(path, new Error(`GET ${url} failed with ${response.status}`));
+    }
     const text = await response.text();
     this.found++;
     this.bytes += text.length;
     return text;
+  }
+
+  private async lists(listing: ILibraryListing, path: string): Promise<boolean> {
+    const listed = await listing.read().catch((error: unknown) => {
+      throw new PartLibraryUnanswered(path, error);
+    });
+    if (!sameSource(listed.source, this.source)) {
+      throw new PartLibraryUnanswered(
+        path,
+        new Error(`the library listing is of ${listed.source.repo}@${listed.source.commit}`),
+      );
+    }
+    return listed.files.has(path);
   }
 
   async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
