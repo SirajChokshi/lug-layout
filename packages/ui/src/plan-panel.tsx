@@ -40,6 +40,7 @@ import {
 import {
   memo,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -55,6 +56,7 @@ const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_TABLE: MmRect = { x: 800, z: 800, width: 2400, depth: 1200 };
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
 const DEFAULT_AISLE: MmRect = { x: 0, z: 0, width: 1200, depth: 1200 };
+const FOLDED_PAST = 8;
 
 function CommitInput<T>({
   value,
@@ -342,6 +344,34 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+function PlanItems({
+  list,
+  count,
+  one,
+  many,
+  children,
+}: {
+  readonly list: string;
+  readonly count: number;
+  readonly one: string;
+  readonly many: string;
+  readonly children: ReactNode;
+}) {
+  const [open, setOpen] = useState(count <= FOLDED_PAST);
+  if (count === 0) return null;
+  return (
+    <details
+      className="plan-items"
+      data-list={list}
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>{counted(count, one, many)}</summary>
+      {open && children}
+    </details>
+  );
+}
+
 function tallyClass({ errors, warnings }: IssueTally): string {
   if (errors > 0) return "plan-errors";
   return warnings > 0 ? "plan-warnings" : "plan-ok";
@@ -437,10 +467,11 @@ const TableRow = memo(function TableRow({
   readonly studs: string;
   readonly plans: IPlanService;
 }) {
+  const headId = useId();
   return (
-    <div className="plan-item" data-table={table.id}>
+    <div className="plan-item" data-table={table.id} role="group" aria-labelledby={headId}>
       <div className="plan-item-head">
-        <strong data-table-number={table.number}>
+        <strong id={headId} data-table-number={table.number}>
           {type && <span className="table-swatch" style={{ background: type.color }} />}
           {table.number} · {table.name}
         </strong>
@@ -495,16 +526,24 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
-      {plan.footprint.tables.map((table) => (
-        <TableRow
-          key={table.id}
-          planId={plan.id}
-          table={table}
-          type={plans.tableTypes().find((t) => t.id === table.typeId)}
-          studs={latticeText(tops, table.id)}
-          plans={plans}
-        />
-      ))}
+      <PlanItems
+        key={plan.id}
+        list="tables"
+        count={plan.footprint.tables.length}
+        one="table"
+        many="tables"
+      >
+        {plan.footprint.tables.map((table) => (
+          <TableRow
+            key={table.id}
+            planId={plan.id}
+            table={table}
+            type={plans.tableTypes().find((t) => t.id === table.typeId)}
+            studs={latticeText(tops, table.id)}
+            plans={plans}
+          />
+        ))}
+      </PlanItems>
       <button
         type="button"
         data-action="add-table"
@@ -586,7 +625,13 @@ function TableLibrary({
         const update = (patch: Partial<TableTypeInput>): void =>
           report(plans.updateTableType(type.id, patch));
         return (
-          <div className="plan-item" key={type.id} data-table-type={type.id}>
+          <div
+            className="plan-item"
+            key={type.id}
+            data-table-type={type.id}
+            role="group"
+            aria-label={type.name}
+          >
             <div className="plan-item-head">
               <input
                 key={type.color}
@@ -735,6 +780,7 @@ function VenueSection<L extends VenueList, T extends string>({
   items,
   title,
   noun,
+  nouns,
   newItem,
   choice,
 }: {
@@ -744,42 +790,59 @@ function VenueSection<L extends VenueList, T extends string>({
   readonly items: ReadonlyArray<VenueItems[L]>;
   readonly title: string;
   readonly noun: string;
+  readonly nouns: string;
   readonly newItem: (name: string) => VenueInput<L>;
   readonly choice?: VenueChoice<L, T>;
 }) {
+  const ids = useId();
   return (
     <section className="plan-section" aria-label={title}>
       <h3>{title}</h3>
-      {items.map((item) => (
-        <div className="plan-item" key={item.id} data-venue={list} data-venue-item={item.id}>
-          <div className="plan-item-head">
-            <strong>{item.name}</strong>
-            <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
-              Remove
-            </button>
-          </div>
-          <div className="plan-grid">
-            {choice && (
-              <Choice
-                name={`${item.id}-${choice.label.toLowerCase()}`}
-                label={choice.label}
-                value={choice.of(item)}
-                options={choice.options}
-                onChange={(value) =>
-                  plans.updateVenueItem(plan.id, list, item.id, choice.patch(value))
+      <PlanItems
+        key={plan.id}
+        list={list}
+        count={items.length}
+        one={noun.toLowerCase()}
+        many={nouns}
+      >
+        {items.map((item) => (
+          <div
+            className="plan-item"
+            key={item.id}
+            data-venue={list}
+            data-venue-item={item.id}
+            role="group"
+            aria-labelledby={`${ids}-${item.id}`}
+          >
+            <div className="plan-item-head">
+              <strong id={`${ids}-${item.id}`}>{item.name}</strong>
+              <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
+                Remove
+              </button>
+            </div>
+            <div className="plan-grid">
+              {choice && (
+                <Choice
+                  name={`${item.id}-${choice.label.toLowerCase()}`}
+                  label={choice.label}
+                  value={choice.of(item)}
+                  options={choice.options}
+                  onChange={(value) =>
+                    plans.updateVenueItem(plan.id, list, item.id, choice.patch(value))
+                  }
+                />
+              )}
+              <RectFields
+                prefix={item.id}
+                rect={item.rect}
+                onChange={(rect) =>
+                  plans.updateVenueItem<VenueList>(plan.id, list, item.id, { rect })
                 }
               />
-            )}
-            <RectFields
-              prefix={item.id}
-              rect={item.rect}
-              onChange={(rect) =>
-                plans.updateVenueItem<VenueList>(plan.id, list, item.id, { rect })
-              }
-            />
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </PlanItems>
       <button
         type="button"
         data-action={`add-${list}`}
@@ -808,6 +871,7 @@ function VenueEditors({
         items={rooms}
         title="Rooms"
         noun="Room"
+        nouns="rooms"
         newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
       />
       <VenueSection
@@ -817,6 +881,7 @@ function VenueEditors({
         items={obstacles}
         title="Obstacles"
         noun="Obstacle"
+        nouns="obstacles"
         newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
         choice={{
           label: "Kind",
@@ -832,6 +897,7 @@ function VenueEditors({
         items={aisles}
         title="Aisles"
         noun="Aisle"
+        nouns="aisles"
         newItem={(name) => ({ name, rect: DEFAULT_AISLE, side: "crew" as const })}
         choice={{
           label: "Side",
@@ -857,6 +923,7 @@ const PLAN_CHECKS = {
   overlap: "No overlaps",
   roadJoin: "Roads join",
   bomMapping: "Parts have catalog ids",
+  unloaded: "Every placement loaded",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
   trackUnverified: "Track poses verified",
@@ -1269,6 +1336,12 @@ function ActivePlan({
       <p className="plan-meta">
         {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
         {plans.sandboxCount()} in the sandbox
+        {plans.unloadedCount(plan.id) > 0 && (
+          <span className="plan-errors" data-unloaded={plans.unloadedCount(plan.id)}>
+            {" "}
+            · {plans.unloadedCount(plan.id)} not loaded
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
@@ -1328,7 +1401,7 @@ function PlanFiles({
       });
   };
   return (
-    <div className="plan-actions" aria-label="Plan files">
+    <div className="plan-actions" role="group" aria-label="Plan files">
       {plan && (
         <button
           type="button"
@@ -1409,6 +1482,7 @@ export function PlanPanel({
       </summary>
       {regions.length > 1 && (
         <select
+          aria-label="Active plan"
           value={activePlanId ?? ""}
           onChange={(event) => plans.activatePlan(event.target.value)}
         >

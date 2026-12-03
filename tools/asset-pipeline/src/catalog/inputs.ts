@@ -68,6 +68,16 @@ export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): stri
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
 }
 
+export async function readPartCategories(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const parts = await readGzipCsv(
+    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
+  );
+  return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
+}
+
 export async function readInventoryTables(
   lock: CatalogLock,
   catalogRoot: string,
