@@ -1,9 +1,11 @@
+import type { Reason } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { OFF_GRID } from "../catalog/placeable-catalog.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type { EditorSnapshot, IEditor, ModelImportView } from "./editor.ts";
 import { numberedText } from "./numbered-name.ts";
@@ -18,7 +20,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "outcome" | "catalog" | "frame";
+type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "load" | "unloaded";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -104,7 +106,9 @@ export class NoticeService implements INotices {
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
+  private loadNote: string | null = null;
   private toldOutcome = 0;
+  private unloaded: Reason | null = null;
 
   constructor(
     @inject(EDITOR) editor: IEditor,
@@ -139,7 +143,13 @@ export class NoticeService implements INotices {
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
+  private notice({
+    modelImport,
+    catalogError,
+    frameRefusal,
+    loadNote,
+    unloaded,
+  }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
@@ -156,6 +166,17 @@ export class NoticeService implements INotices {
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
+    }
+    if (loadNote !== this.loadNote) {
+      this.loadNote = loadNote;
+      this.show("load", loadNote === null ? null : { tone: "note", text: loadNote });
+    }
+    if (unloaded !== this.unloaded) {
+      this.unloaded = unloaded;
+      this.show(
+        "unloaded",
+        unloaded === null ? null : { tone: "warn", text: reasonText(unloaded) },
+      );
     }
     if (this.shown !== before) this.changed();
   }

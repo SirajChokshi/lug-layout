@@ -11,7 +11,7 @@ import {
   type TrackPieceAt,
   type World,
 } from "@brr/domain";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -48,6 +48,7 @@ import {
   type KitLibrary,
   type NoteShardV2,
   type PlacementRecordV1,
+  type PlacementRecordV2,
   type SavedViewV1,
   type TrackRecordV1,
   type TrackRecordV2,
@@ -81,6 +82,7 @@ import type {
 import type { IBomService } from "../bom/bom-service.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
+import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
@@ -91,6 +93,7 @@ import {
   EVENT_DETAILS,
   LAYER_SERVICE,
   OUTCOMES,
+  PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
@@ -103,7 +106,7 @@ import {
   type Reason,
 } from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, REMEDY, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
@@ -156,6 +159,7 @@ export interface WorldContents {
   readonly consists: ReadonlyArray<ConsistRecordV1>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
 }
 
 export interface StoredContents {
@@ -293,13 +297,20 @@ function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
 }
 
+function libraryFailureReason(code: ReasonCode, part: string): Reason {
+  return {
+    code,
+    subjects: [{ kind: PART_SUBJECT, id: part, name: part }],
+    remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+  };
+}
+
 function failureReason(error: unknown, detail: string): Reason {
   if (error instanceof PartLibraryUnanswered) {
-    return {
-      code: REASON.libraryUnanswered,
-      subjects: [{ kind: PART_SUBJECT, id: error.part, name: error.part }],
-      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
-    };
+    return libraryFailureReason(REASON.libraryUnanswered, error.part);
+  }
+  if (error instanceof PartLibraryUnserved) {
+    return libraryFailureReason(REASON.libraryUnserved, error.part);
   }
   return reasonOfError(error) ?? failedBecause(detail);
 }
@@ -493,6 +504,7 @@ export class WorldSession implements IWorldSession {
     @inject(EVENT_DETAILS) private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
   private reportDone(
@@ -690,7 +702,12 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     const contents = this.editedWorld().contents();
-    const change = this.dirty.take(contents.world, contents.refs, contents.track);
+    const change = this.dirty.take(
+      contents.world,
+      contents.refs,
+      contents.track,
+      contents.unresolved,
+    );
     const notesWereDirty = this.notesDirty;
     const noteChange = notesWereDirty
       ? this.savedNotes.change(contents.notes)
@@ -1184,7 +1201,10 @@ export class WorldSession implements IWorldSession {
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
       const contents = edited.contents();
-      const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
+      const shards = worldShards(
+        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+        contents.track,
+      );
       const notes = noteShards(contents.notes);
       const manifest = worldManifest(
         this.header(current),
@@ -1242,17 +1262,29 @@ export class WorldSession implements IWorldSession {
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
+    let followed: string | null = planId;
+    let name = this.planService.plans().find((plan) => plan.id === planId)?.name ?? planId;
+    const unfollow = this.planService.onRenamed((renames) => {
+      if (followed === null) return;
+      name = renames.dropped.get(followed)?.name ?? name;
+      followed = followedPlanId(followed, renames);
+    });
     let exported: ExportedWorld | null = null;
-    await this.fileAction(
-      "saving the plan",
-      async () => {
-        const packed = await this.packPlan(planId);
-        exported = packed;
-        this.update({ fileError: null });
-        this.reportPlanSaved(planId, packed.fileName);
-      },
-      true,
-    );
+    try {
+      await this.fileAction(
+        "saving the plan",
+        async () => {
+          if (followed === null) throw new Error(`"${name}" is no longer open`);
+          const packed = await this.packPlan(followed);
+          exported = packed;
+          this.update({ fileError: null });
+          this.reportPlanSaved(followed, packed.fileName);
+        },
+        true,
+      );
+    } finally {
+      unfollow();
+    }
     return exported;
   }
 
@@ -1321,12 +1353,14 @@ export class WorldSession implements IWorldSession {
   private async packPlan(planId: string): Promise<ExportedWorld> {
     const read = this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
+    const [loadedCredits, outputs] = await Promise.all([
+      this.loadCredits(),
+      this.planOutputs(planId),
+    ]);
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
-    const credits = this.credits.exportText(
-      creditsForExport(await this.loadCredits(), placed, credited),
-    );
+    const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const manifest = planManifest(
       {
@@ -1336,7 +1370,6 @@ export class WorldSession implements IWorldSession {
       },
       shards.map(shardEntry),
     );
-    const outputs = await this.planOutputs(planId);
     return {
       fileName: exportFileName(this.current?.name ?? "", [region.name], PLAN_ARCHIVE_EXTENSION),
       bytes: this.repository.packPlanArchive({

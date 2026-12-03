@@ -34,6 +34,7 @@ import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
 import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import type { ISmartTrackStore } from "./edit/smart-track-store.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
@@ -46,6 +47,9 @@ import type { IModelImporter } from "./import/worker-model-importer.ts";
 import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
 import type { IAnnotationService } from "./notes/annotation-service.ts";
 import type { ILayerService } from "./layers/layer-service.ts";
+import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
+import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
+import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -136,6 +140,18 @@ export const LIBRARY_CONNECTORS_BASE_URL: ServiceIdentifier<string | null> = Sym
 export const SHADOW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.ShadowLibraryBaseUrl",
 );
+export const ENGINE_MODULE_SOURCES: ServiceIdentifier<EngineModuleSources> = Symbol.for(
+  "brr.client.EngineModuleSources",
+);
+export const ENGINE_MODULES: ServiceIdentifier<IEngineModules> = Symbol.for(
+  "brr.client.EngineModules",
+);
+export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symbol.for(
+  "brr.client.LayoutKernelLoader",
+);
+export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
+  "brr.client.LayoutKernelInstaller",
+);
 export const LDRAW_LIBRARY_BASE_URL: ServiceIdentifier<string | null> = Symbol.for(
   "brr.client.LdrawLibraryBaseUrl",
 );
@@ -219,6 +235,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
+  "brr.client.SmartTrackStore",
+);
 export const SNAP_SHAPES: ServiceIdentifier<SnapShapes> = Symbol.for("brr.client.SnapShapes");
 export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",
