@@ -98,10 +98,16 @@ export class DirtyShards {
     world: World,
     refs: ReadonlyArray<string>,
     track: ReadonlyArray<TrackRecordV2>,
+    unresolved: ReadonlyArray<PlacementRecordV2> = [],
   ): ShardChange {
     const names = new Set(this.dirty.keys());
     const put = worldShards(
-      worldPlacements(world, refs, names),
+      [
+        ...worldPlacements(world, refs, names),
+        ...unresolved.filter((placement) =>
+          names.has(shardName(superChunkOf(placement.x, placement.z))),
+        ),
+      ],
       track.filter((piece) => names.has(shardName(superChunkOfTrack(piece.position)))),
     );
     for (const shard of put) names.delete(shardName(shard.superChunk));
@@ -153,6 +159,27 @@ export function shardPoses(
     }
   }
   return { ok: true, value: poses };
+}
+
+export interface ResolvableShards {
+  readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
+}
+
+export function withoutUnresolved(
+  shards: ReadonlyArray<WorldShardV2>,
+  resolve: (ref: string, color: number) => PlacementTarget | null,
+): ResolvableShards {
+  const unresolved: PlacementRecordV2[] = [];
+  const resolvable = shards.map((shard) => {
+    const placements = shard.placements.filter((placement) => {
+      if (resolve(placement.ref, placement.color) !== null) return true;
+      unresolved.push(placement);
+      return false;
+    });
+    return placements.length === shard.placements.length ? shard : { ...shard, placements };
+  });
+  return { shards: resolvable, unresolved };
 }
 
 export function addShards(
