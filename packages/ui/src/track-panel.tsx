@@ -385,7 +385,8 @@ function brushMeta(choice: TrackBrushChoice): string {
 }
 
 function brushTitle(choice: TrackBrushChoice): string {
-  const color = choice.color ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
   const vendor =
     choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
   return `${choice.label}${vendor}${color}: ${brushMeta(choice)}`;
