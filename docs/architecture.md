@@ -139,7 +139,7 @@ The browser import worker and the OMR ingest share the same code.
 These are built, and B7.3 uses them for wide curves:
 - `PartSource` plugins with a `provenance` field. The BOM, the badges and the catalog filter all read it.
 - Each `TrackProfile` declares a track system, a gauge class and an **angle step N**, where N = 16 for 22.5° steps and N = 32 for 11.25° steps (§5.3).
-- A layout-level `allowThirdParty` flag, saved with the world and off by default; the library's Track section turns it on. While it is off, `thirdParty` pieces aren't offered, can't be picked, and a world, kit or plan holding them is refused; it can't be turned off while one is laid. The parts list puts them in their own third-party group, left out of the Rebrickable and BrickLink lists.
+- A layout-level `allowThirdParty` flag, saved with the world and off by default; the library's Track section turns it on. While it is off, `thirdParty` pieces aren't offered, can't be picked, and a world, kit or plan holding them is refused; it can't be turned off while one is laid. A world file whose manifest leaves the flag out or sets it `false` while its track lays them doesn't open, and the refusal names each such piece as the plan numbers it and says to set `"allowThirdParty": true` in `manifest.json`. The parts list puts them in their own third-party group, left out of the Rebrickable and BrickLink lists.
 - Catalog ids are namespaced (`ldraw:53401`, `bt:R56-curve`), so vendor packs can never collide with LDraw numbers.
 
 Adding a vendor later means writing a source adapter, the vendor's connector data, and a profile with N = 32 if any of its pieces needs 11.25° steps. No core code changes.
