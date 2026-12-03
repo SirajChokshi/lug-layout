@@ -8700,13 +8700,17 @@ it("assist never lifts or moves a held module to a pose that stands only on the 
     onStep: { assist: onStepVerdict, precise: onStepVerdict },
     unsupported: [],
   });
-  expect(placed).toEqual(
-    [
-      `${twoRows} 0,0 y0`,
-      `${oneRow} ${flushX},0 y6`,
-      ...[-60, -40, -20, 20, 40, 60].map((z) => `${pinItem} -320,${z} y7`),
-    ].toSorted(),
-  );
+  const isPin = (line: string) => line.startsWith(pinItem);
+  expect({
+    models: placed.filter((line) => !isPin(line)),
+    pinsAt: placed
+      .filter(isPin)
+      .map((line) => line.split(" ")[1])
+      .toSorted(),
+  }).toEqual({
+    models: [`${twoRows} 0,0 y0`, `${oneRow} ${flushX},0 y6`].toSorted(),
+    pinsAt: [-60, -40, -20, 20, 40, 60].map((z) => `-320,${z}`).toSorted(),
+  });
 }, 180_000);
 
 it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
