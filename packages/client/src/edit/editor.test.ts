@@ -7262,7 +7262,7 @@ const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
   ]),
 ]);
 
-it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, and counts them butted again on undo", async () => {
+it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, keeps them joined when one module is deleted and the delete undone under the track left alone, and counts them butted again on undo", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
   const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
@@ -7316,6 +7316,12 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   const butted = await settled();
   await lay(0, 480, 800, pinlessRow);
   const oneAcross = await settled();
+  selectAt(editor, backend, 960, pinlessRow);
+  editor.deleteSelection(0);
+  const refusedDelete = refusalShown(editor);
+  const moduleDeleted = await settled();
+  editor.undo(0);
+  const deleteUndone = await settled();
   editor.undo(0);
   const undone = await settled();
   await lay(0, 320, 960, pinlessRow);
@@ -7323,9 +7329,26 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
   await lay(1, 160, 1120, tiledRow);
   const runOverTiles = await settled();
 
-  expect({ butted, oneAcross, undone, twoJoinedAtTheSeam, runOverTiles }).toEqual({
+  expect({
+    butted,
+    oneAcross,
+    refusedDelete,
+    moduleDeleted: moduleDeleted.seams,
+    deleteUndone,
+    undone,
+    twoJoinedAtTheSeam,
+    runOverTiles,
+  }).toEqual({
     butted: { seams: { joined: 0, butted: 2 }, issues: [], pieces: 0, ends: [] },
     oneAcross: {
+      seams: { joined: 1, butted: 1 },
+      issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
+      pieces: 1,
+      ends: [`480,${pinlessRow}`, `800,${pinlessRow}`],
+    },
+    refusedDelete: null,
+    moduleDeleted: { joined: 0, butted: 1 },
+    deleteUndone: {
       seams: { joined: 1, butted: 1 },
       issues: ["trackOpenEnd", "trackOpenEnd", "trackSeam"],
       pieces: 1,
