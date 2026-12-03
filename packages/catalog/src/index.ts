@@ -4,6 +4,7 @@ export type { ICatalogApi } from "./catalog-api-client.ts";
 export { catalogModule } from "./catalog.module.ts";
 export {
   DIRECT_COLOR_ALPHA,
+  UNCOLOURED_EDGE_SRGB,
   directColorSrgb,
   isDirectColor,
   ldrawColorText,

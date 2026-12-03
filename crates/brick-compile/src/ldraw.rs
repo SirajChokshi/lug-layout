@@ -272,7 +272,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColourDefinition {
     pub subfiles_before: usize,
     pub colour: Colour,

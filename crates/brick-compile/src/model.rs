@@ -176,7 +176,7 @@ pub struct BakedModel {
     pub authored_identification: Option<AuthoredIdentification>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FileColour {
     pub section: String,
     pub colour: Colour,
