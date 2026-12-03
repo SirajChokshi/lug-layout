@@ -6907,11 +6907,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private cursorShift(held: HeldGroup): { readonly dx: number; readonly dz: number } {
-    const aim = this.aimedAt(held.exempt);
+    const aim = held.kind === "move" ? this.aimedAt(held.exempt) : this.aimedCell(held.exempt);
     return { dx: nearestStud(aim.x - held.grabX), dz: nearestStud(aim.z - held.grabZ) };
   }
 
   private aimedAt(skip: ReadonlySet<PlacedModel>): {
+    readonly x: number;
+    readonly z: number;
+    readonly yPlates: number;
+  } {
+    const yPlates = this.aimedYPlates(this.ray, this.hitX, this.hitZ, skip);
+    return {
+      x: this.hitX + (this.topFaceShift[0] ?? 0),
+      z: this.hitZ + (this.topFaceShift[1] ?? 0),
+      yPlates,
+    };
+  }
+
+  private aimedCell(skip: ReadonlySet<PlacedModel>): {
     readonly x: number;
     readonly z: number;
     readonly yPlates: number;
