@@ -265,6 +265,21 @@ function replacementsOf(
   return { pieces: Int32Array.from(pieces), partAt: Int32Array.from(partAt) };
 }
 
+function sameMisses(a: ReadonlyArray<Reason>, b: ReadonlyArray<Reason>): boolean {
+  return (
+    a.length === b.length &&
+    a.every((miss, i) => {
+      const other = b[i];
+      return (
+        other !== undefined &&
+        miss.code === other.code &&
+        miss.count === other.count &&
+        miss.subjects[0]?.id === other.subjects[0]?.id
+      );
+    })
+  );
+}
+
 function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
   return (
     pose16Equals(a.start, b.start) &&
@@ -274,6 +289,7 @@ function sameRoute(a: SmartRoute, b: SmartRoute): boolean {
     a.closure === b.closure &&
     a.withheld === b.withheld &&
     a.noFit === b.noFit &&
+    sameMisses(a.fitMiss, b.fitMiss) &&
     (a.goal === null ? b.goal === null : b.goal !== null && pose16Equals(a.goal, b.goal)) &&
     sameReplacements(a.replaces, b.replaces)
   );
