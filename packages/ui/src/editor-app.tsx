@@ -29,6 +29,7 @@ import {
   type IRunningGear,
   type IScaleBar,
   type IStarterWorlds,
+  type ISwitchRoutes,
   type ITrainPlay,
   tallyText,
   type SelectionView,
@@ -56,6 +57,7 @@ import { PlayPanel } from "./play-panel.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
+import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrackExtendPanel, TrackHeightPanel, TrackLoopsPanel } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
@@ -97,6 +99,7 @@ interface EditorAppProps {
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly play: ITrainPlay;
+  readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
@@ -197,6 +200,7 @@ export function EditorApp({
   bomService,
   ownedParts,
   play,
+  switchRoutes,
   palette,
   panels,
   hotbar,
@@ -300,6 +304,7 @@ export function EditorApp({
       />
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
+      <SwitchRoutes routes={switchRoutes} />
       <SwitchLevers play={play} />
       <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
