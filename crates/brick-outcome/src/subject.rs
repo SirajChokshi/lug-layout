@@ -7,6 +7,7 @@ use crate::code::{Code, CORE};
 pub const PLACEMENT: Code = Code::new(CORE, "placement");
 pub const CONNECTOR: Code = Code::new(CORE, "connector");
 pub const PART: Code = Code::new(CORE, "part");
+pub const SECTION: Code = Code::new(CORE, "section");
 
 pub const MAX_ID_BYTES: usize = 256;
 
@@ -92,6 +93,10 @@ impl Subject {
 
     pub fn part(name: &str) -> Result<Subject, SubjectError> {
         Subject::new(PART, name)
+    }
+
+    pub fn section(name: &str) -> Result<Subject, SubjectError> {
+        Subject::new(SECTION, name)
     }
 
     pub fn named(self, name: impl Into<String>) -> Subject {

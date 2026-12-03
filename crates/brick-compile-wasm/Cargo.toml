@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 brick-compile.workspace = true
+brick-outcome.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
-import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
+import { OFF_GRID } from "../catalog/placeable-catalog.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
@@ -14,6 +15,13 @@ import type {
 import { numberedText } from "./numbered-name.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
+
+const FAILURES: ReadonlySet<string> = new Set([
+  REASON.failed,
+  REASON.libraryUnanswered,
+  REASON.libraryUnserved,
+  REASON.libraryBusy,
+]);
 
 export interface Notice {
   readonly id: number;
@@ -52,7 +60,7 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}`;
     case "refused":
-      return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
+      return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
@@ -112,7 +120,7 @@ export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
     case "partial":
       return "warn";
     case "refused":
-      return outcome.reasons.some((reason) => reason.code === REASON.failed) ? "error" : "warn";
+      return outcome.reasons.some((reason) => FAILURES.has(reason.code)) ? "error" : "warn";
     default: {
       const unhandled: never = text.tone;
       throw new Error(`unhandled tone ${String(unhandled)}`);

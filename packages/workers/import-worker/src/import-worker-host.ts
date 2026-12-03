@@ -10,6 +10,7 @@ import {
   type WarmCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
@@ -39,6 +40,9 @@ function failureOf(error: unknown): FailedReply {
       message: error.message,
       libraryFailure: { kind: "unserved", part: error.part },
     };
+  }
+  if (error instanceof ReasonError) {
+    return { kind: "failed", message: error.message, reason: error.reason };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
 }

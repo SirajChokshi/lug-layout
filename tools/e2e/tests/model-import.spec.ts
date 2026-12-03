@@ -178,7 +178,7 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).toBe(
-    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: nothing in the file is drawn",
+    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: it has only comments, no parts",
   );
   await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
@@ -220,4 +220,57 @@ test("track far from an imported layout's centre is identified from its double-p
   expect(west?.xLdu ?? 0).toBeGreaterThan(SINGLE_PRECISION_RESIDUAL_LIMIT_LDU);
   expect((east?.xLdu ?? 0) - (west?.xLdu ?? 0)).toBe(STRAIGHT_LENGTH_LDU);
   expect(east?.zLdu).toBe(west?.zLdu);
+});
+
+const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const BROKEN_FILES: ReadonlyArray<readonly [string, string | Uint8Array, string]> = [
+  ["empty.ldr", "", "Import empty.ldr: the file is empty"],
+  [
+    "loop.mpd",
+    [
+      "0 FILE loop.mpd",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "0 FILE a.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE b.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "",
+    ].join("\n"),
+    "Import loop.mpd: its submodels a.ldr and b.ldr include each other",
+  ],
+  ["shopping.ldr", "Milk 2L\nEggs\n", "Import shopping.ldr: 2 of its lines aren't LDraw"],
+  [
+    "notes.ldr",
+    "0 A model I haven't built yet\n0 Author: me\n",
+    "Import notes.ldr: it has only comments, no parts",
+  ],
+  [
+    "cut-short.io",
+    Uint8Array.from([...ZIP_LOCAL_HEADER, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]),
+    "Import cut-short.io: the file is incomplete or damaged · download or copy it again",
+  ],
+  [
+    "renamed.io",
+    "0 FILE renamed.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    "Import renamed.io: it's an LDraw text file, not a Studio file · rename it to .ldr and import it again",
+  ],
+];
+
+test("a file the importer can't take is named with what's wrong and what to do: an empty file, a submodel loop, a shopping list, comments only, a cut-short and a renamed Studio file", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const said: string[] = [];
+  for (const [name, contents] of BROKEN_FILES) {
+    const file = test.info().outputPath(name);
+    await writeFile(file, contents);
+    const refused = await editor.importModel(file);
+    said.push(`${refused.status}: ${refused.text}`);
+  }
+
+  expect(said).toEqual(BROKEN_FILES.map(([, , text]) => `refused: ${text}`));
+  expect(await editor.poses()).toEqual([]);
 });

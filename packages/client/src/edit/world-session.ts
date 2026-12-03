@@ -98,9 +98,17 @@ import {
   PLAN_SHEET_SERVICE,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import { reasonFor, settleOutcome, type Change, type Reason } from "@brr/schema/outcome";
+import {
+  PART_SUBJECT,
+  reasonFor,
+  reasonOfError,
+  settleOutcome,
+  type Change,
+  type Reason,
+} from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { importAction } from "../outcomes/import-outcome.ts";
 import { errorText } from "./error-text.ts";
@@ -114,20 +122,6 @@ const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
 
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
-}
-
-function modelImportFailure(file: string, error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `Couldn't import ${file}: ${error.message}. Try again.`;
-  }
-  return `model import failed: ${errorText(error)}`;
-}
-
-function modelImportDetail(error: unknown): string {
-  if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
-    return `${error.message}. Try again.`;
-  }
-  return errorText(error);
 }
 
 function modelImportFailureKey(fileName: string): string {
@@ -288,7 +282,7 @@ export type ModelImportNotice = "announce" | "quiet";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly cause?: Reason };
 
 const FILE_ACTIONS = {
   reopen: { name: "Reopen the world", done: "Reopened" },
@@ -319,6 +313,24 @@ const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
 
 function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
+}
+
+function libraryFailureReason(code: ReasonCode, part: string): Reason {
+  return {
+    code,
+    subjects: [{ kind: PART_SUBJECT, id: part, name: part }],
+    remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+  };
+}
+
+function failureReason(error: unknown, detail: string): Reason {
+  if (error instanceof PartLibraryUnanswered) {
+    return libraryFailureReason(REASON.libraryUnanswered, error.part);
+  }
+  if (error instanceof PartLibraryUnserved) {
+    return libraryFailureReason(REASON.libraryUnserved, error.part);
+  }
+  return reasonOfError(error) ?? failedBecause(detail);
 }
 
 function quotedName(name: string): string {
@@ -1176,7 +1188,7 @@ export class WorldSession implements IWorldSession {
         reportRefused(
           this.outcomes,
           outcomeAction,
-          failedBecause(outcomeDetail(error)),
+          failureReason(error, outcomeDetail(error)),
           "document",
         );
         return false;
@@ -1776,10 +1788,11 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
-      (error) => modelImportFailure(input.name, error),
+      (error) =>
+        `Couldn't import ${input.name}: ${reasonText(failureReason(error, errorText(error)))}`,
       failureKey,
       importAction(input.name, null),
-      modelImportDetail,
+      errorText,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
   }

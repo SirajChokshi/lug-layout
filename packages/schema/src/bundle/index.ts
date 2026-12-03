@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { Reason } from "../outcome/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
 
@@ -1051,13 +1052,21 @@ export const StudioArchive = v.object({
 });
 export type StudioArchive = v.InferOutput<typeof StudioArchive>;
 
-export const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
+export const StudioRejectionKind = v.picklist([
+  "empty",
+  "incomplete",
+  "ldrawText",
+  "notZip",
+  "encrypted",
+  "noModel",
+]);
 export type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
 
 export const StudioRejection = v.object({
   status: v.literal("rejected"),
   kind: StudioRejectionKind,
   message: v.string(),
+  reason: Reason,
 });
 export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 
@@ -1881,6 +1890,7 @@ export const CompilerBaked = v.object({
   resumedParts: Count,
   lattice: v.nullable(ModelLattice),
   latticeIssue: v.exactOptional(v.string()),
+  latticeReason: v.exactOptional(Reason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
   cover: v.object({
     studs: Count,
@@ -1912,7 +1922,11 @@ export const CompilerBake = v.variant("status", [
 ]);
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
-export const CompilerError = v.object({ status: v.literal("error"), message: v.string() });
+export const CompilerError = v.object({
+  status: v.literal("error"),
+  message: v.string(),
+  reason: v.exactOptional(Reason),
+});
 
 export const CompilerTrackGeometry = v.variant("status", [
   v.object({

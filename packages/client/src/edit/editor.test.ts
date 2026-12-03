@@ -116,6 +116,7 @@ import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { Editor } from "./editor.ts";
 import { mainThreadModules } from "../client.module.ts";
@@ -226,6 +227,8 @@ function isUserFileModel(name: string): boolean {
 const OPEN_TABLE_X = 2_560;
 const RAY_HEIGHT_LDU = 10_000;
 const NO_LATTICE_REASON = "off the stud grid";
+const OFF_GRID_TEXT = "its parts sit between studs, so it can't stand on the table's stud grid";
+const OFF_GRID: Reason = { code: "core:off-grid", subjects: [] };
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const STUDLESS_SET = "10016-1";
@@ -6855,7 +6858,7 @@ it("saves the world without a track run once it is undone, and with it again onc
 function importReport(
   fileName: string,
   instanceCount: number,
-  bakeIssue: string | null,
+  bakeIssue: Reason | null,
 ): ImportResult["report"] {
   return {
     fileName,
@@ -6900,7 +6903,7 @@ function importReport(
 
 function refusedBake(fileName: string): ImportResult {
   return {
-    report: importReport(fileName, 0, NO_LATTICE_REASON),
+    report: importReport(fileName, 0, OFF_GRID),
     partIds: [],
     instanceCount: 0,
     partIndex: new Uint32Array(),
@@ -6961,11 +6964,11 @@ function withUnreadRecord(record: ModelRecord): (fileName: string) => ImportResu
 }
 
 it.each([
-  { bake: "refuses", refused: () => refusedBake, reason: NO_LATTICE_REASON },
+  { bake: "refuses", refused: () => refusedBake, reason: OFF_GRID_TEXT },
   {
     bake: "finds no lattice, while a part's connector record couldn't be read,",
     refused: withUnreadRecord,
-    reason: `${NO_LATTICE_REASON}, and 1 part's connector record couldn't be read (listed in the import report)`,
+    reason: `${OFF_GRID_TEXT}; 1 part's connector record couldn't be read`,
   },
 ])(
   "resolves a model file whose bake $bake as not imported, says why, and lets go of the held item, so neither the drop nor the next click places anything",
@@ -7179,7 +7182,7 @@ it("stops showing a builder's import as in progress once it fails, as when the p
       [
         "error",
         expect.stringMatching(
-          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat · try again$/u,
         ),
       ],
     ],
@@ -7210,12 +7213,12 @@ it("says which part the part library didn't answer for when a builder's import c
   const onceReachable = await editor.importModelFile(file);
 
   const unanswered =
-    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
+    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat · try again";
   expect({ whileUnreachable, told }).toEqual({
     whileUnreachable: false,
     told: {
       fileError: unanswered,
-      errors: ["Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again."],
+      errors: ["Import my-signal-box.ldr: the part library didn't answer for 3001.dat · try again"],
     },
   });
   expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
@@ -7259,7 +7262,7 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
     whileUnserved: false,
     refused: {
       fileError:
-        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat. Try again.",
+        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat · try again",
       modelImport: null,
       listed: 0,
     },
@@ -7616,6 +7619,7 @@ function importedRecord(
     bake: {
       lattice: model.lattice,
       latticeIssue: null,
+      latticeReason: null,
       seatRefusals: [],
       studCover: model.studCover,
       cells: model.cells,
@@ -8378,6 +8382,7 @@ class BakedRecordImporter implements IModelImporter {
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
+        latticeReason: null,
         seatRefusals: [],
         studCover: model.studCover,
         cells: model.cells,
@@ -13482,7 +13487,8 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   expect(said).toEqual({
     status: "partly-applied",
     headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
-    detail: "overlaps 3811 Baseplate 32 × 32, Green; the same part is already there",
+    detail:
+      "3811 Baseplate 32 × 32, Green: overlaps another 3811 Baseplate 32 × 32, Green; the same part is already there",
   });
   expect(undone).toEqual({
     placements: 2,

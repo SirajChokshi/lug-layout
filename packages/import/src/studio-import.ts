@@ -1,4 +1,5 @@
 import type { StudioRejection } from "@brr/schema/bundle";
+import { ReasonError } from "@brr/schema/outcome";
 import type { BrickCompiler } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
 import type { StudioFileInput } from "./worker-protocol.ts";
@@ -101,13 +102,17 @@ function preparedFrom(
   );
 }
 
+function rejectionError({ reason, message }: StudioRejection): ReasonError {
+  return new ReasonError(reason, message);
+}
+
 export async function studioSource(
   compiler: BrickCompiler,
   mirror: LdrawMirror,
   input: StudioFileInput,
 ): Promise<StudioSource> {
   const prepared = await preparedFrom(compiler, mirror, input);
-  if (prepared.kind === "rejected") throw new Error(prepared.rejection.message);
+  if (prepared.kind === "rejected") throw rejectionError(prepared.rejection);
   return { ldraw: prepared.ldraw, customFiles: prepared.customFiles };
 }
 
@@ -119,7 +124,7 @@ export async function importStudioFile(
   onPlaced: PlacementListener = IGNORE_PLACEMENT,
 ): Promise<ImportResult> {
   const prepared = await preparedFrom(compiler, mirror, input);
-  if (prepared.kind === "rejected") throw new Error(prepared.rejection.message);
+  if (prepared.kind === "rejected") throw rejectionError(prepared.rejection);
   const result = await engine.importText(
     {
       ...input.job,

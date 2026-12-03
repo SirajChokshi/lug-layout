@@ -9,14 +9,21 @@ import {
 import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
+import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
 import { builderName } from "./builder-name.ts";
-import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
 export interface ReasonContext {
   readonly held?: string;
 }
 
-type PhrasedCode = ReasonCode | CoreReasonCode | TrackReasonCode | RailReasonCode | RoadReasonCode;
+type PhrasedCode =
+  | ReasonCode
+  | CoreReasonCode
+  | TrackReasonCode
+  | RailReasonCode
+  | RoadReasonCode
+  | StudioReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -25,6 +32,11 @@ const REMEDY_LEAD = " · ";
 const QUARTER_TURN = 4;
 const HALF_TURN = 8;
 const THREE_QUARTER_TURN = 12;
+
+function notLdrawText(count: number | undefined): string {
+  if (count === undefined) return "it isn't an LDraw file";
+  return count === 1 ? "one of its lines isn't LDraw" : `${count} of its lines aren't LDraw`;
+}
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -223,9 +235,55 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
   [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
+  [REASON.studioLayout]: "a Studio file imports as one model",
+  [REASON.layoutOffPlates]: ({ subjects }) =>
+    `its height isn't a whole number of plates from ${sectionName(subjects[0])}'s`,
+  [REASON.libraryUnanswered]: ({ subjects }) =>
+    `the part library didn't answer for ${sectionName(subjects[0])}`,
+  [REASON.libraryUnserved]: ({ subjects }) =>
+    `the part library didn't serve ${sectionName(subjects[0])}`,
+  [REASON.libraryBusy]: ({ subjects }) =>
+    `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [CORE_REASON.emptyFile]: "the file is empty",
+  [CORE_REASON.notLdraw]: ({ count }) => notLdrawText(count),
+  [CORE_REASON.damagedLines]: ({ count }) =>
+    count === 1
+      ? "one of its part lines is damaged, so it draws nothing"
+      : `${count ?? 0} of its part lines are damaged, so it draws nothing`,
+  [CORE_REASON.noParts]: "it has only comments, no parts",
+  [CORE_REASON.submodelLoop]: ({ subjects }) => loopText(subjects),
+  [CORE_REASON.submodelTooDeep]: ({ subjects, count }) =>
+    `its submodels nest more than ${count ?? 0} deep at ${sectionName(subjects[0])}`,
+  [CORE_REASON.offGrid]: ({ count }) =>
+    `its parts sit between studs, so it can't stand on the table's stud grid${unreadRecords(count)}`,
+  [CORE_REASON.bakeFailed]: ({ detail }) => `it couldn't be built: ${detail ?? "the bake failed"}`,
+  [CORE_REASON.nothingDrawn]: "nothing in it could be drawn",
+  [STUDIO_REASON.empty]: "the file is empty",
+  [STUDIO_REASON.incomplete]: "the file is incomplete or damaged",
+  [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
+  [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
+  [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
+  [STUDIO_REASON.noModel]: "the Studio file has no model in it",
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
+
+function sectionName(subject: Subject | undefined): string {
+  return subject?.name ?? subject?.id ?? SOMETHING;
+}
+
+function loopText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length <= 1) return `its submodel ${sectionName(subjects[0])} includes itself`;
+  const names = subjects.map(sectionName);
+  const listed = `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
+  return `its submodels ${listed} include each other`;
+}
+
+function unreadRecords(count: number | undefined): string {
+  if (count === undefined || count === 0) return "";
+  return `; ${count === 1 ? "1 part's connector record" : `${count} parts' connector records`} couldn't be read`;
+}
 
 function turnText(turn: number | undefined): string {
   switch (turn) {
@@ -244,6 +302,14 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [CORE_REMEDY.copyAgain]: () => "download or copy it again",
+  [STUDIO_REMEDY.resave]: () =>
+    "open it in a current Studio, save it again, and import the new file",
+  [STUDIO_REMEDY.importAsLdraw]: () => "rename it to .ldr and import it again",
+  [REMEDY.exportAsLdraw]: () =>
+    "export it from Studio as LDraw (.mpd) to import its submodels as a layout",
+  [REMEDY.tryAgain]: () => "try again",
+  [REMEDY.tryInAMinute]: () => "try again in a minute",
 };
 
 function isPhrased(code: string): code is PhrasedCode {
@@ -257,7 +323,36 @@ function remedyTexts(remedies: ReadonlyArray<Remedy>): ReadonlyArray<string> {
   });
 }
 
+const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);
+
+interface Led {
+  readonly lead: string | null;
+  readonly reason: Reason;
+  readonly context: ReasonContext;
+}
+
+function isLead(subject: Subject): boolean {
+  return LEAD_KINDS.has(subject.kind);
+}
+
+function led(reason: Reason, context: ReasonContext): Led {
+  const lead = reason.subjects.find(isLead);
+  if (lead === undefined) return { lead: null, reason, context };
+  const rest = { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
+  if (lead.kind === SUBJECT.member) {
+    const held = builderName(lead.name ?? lead.id);
+    return { lead: held, reason: rest, context: { held } };
+  }
+  return { lead: lead.name ?? lead.id, reason: rest, context };
+}
+
 export function reasonText(reason: Reason, context: ReasonContext = {}): string {
+  const { lead, reason: rest, context: leadContext } = led(reason, context);
+  const text = phrased(rest, leadContext);
+  return lead === null ? text : `${lead}: ${text}`;
+}
+
+function phrased(reason: Reason, context: ReasonContext): string {
   const said = isPhrased(reason.code) ? PHRASES[reason.code] : null;
   const text =
     said === null
@@ -271,10 +366,6 @@ export function reasonText(reason: Reason, context: ReasonContext = {}): string 
 
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
+  if (reason.subjects.some(isLead)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-}
-
-export function subjectLine(subject: string, reason: Reason): string {
-  const held = builderName(subject);
-  return `${held}: ${reasonText(reason, { held })}`;
 }

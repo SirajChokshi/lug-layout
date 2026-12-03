@@ -458,7 +458,7 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
-export { reasonLine, subjectLine, type ReasonContext } from "./outcomes/reason-text.ts";
+export { reasonLine, type ReasonContext } from "./outcomes/reason-text.ts";
 export { builderName } from "./outcomes/builder-name.ts";
 export { TRACK_REASON, type TrackReasonCode } from "./edit/track-reasons.ts";
 export {

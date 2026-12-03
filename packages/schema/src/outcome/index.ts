@@ -10,6 +10,7 @@ export type CodeText = `${string}:${string}`;
 export const PLACEMENT_SUBJECT = "core:placement";
 export const CONNECTOR_SUBJECT = "core:connector";
 export const PART_SUBJECT = "core:part";
+export const SECTION_SUBJECT = "core:section";
 
 export const CORE_REASON = {
   collides: "core:collides",
@@ -17,12 +18,22 @@ export const CORE_REASON = {
   shapesPending: "core:shapes-pending",
   shapeMissing: "core:shape-missing",
   connectorsPending: "core:connectors-pending",
+  emptyFile: "core:empty-file",
+  notLdraw: "core:not-ldraw",
+  damagedLines: "core:damaged-lines",
+  noParts: "core:no-parts",
+  submodelLoop: "core:submodel-loop",
+  submodelTooDeep: "core:submodel-too-deep",
+  offGrid: "core:off-grid",
+  bakeFailed: "core:bake-failed",
+  nothingDrawn: "core:nothing-drawn",
 } as const;
 export type CoreReasonCode = (typeof CORE_REASON)[keyof typeof CORE_REASON];
 
 export const CORE_REMEDY = {
   turn: "core:turn",
   clear: "core:clear",
+  copyAgain: "core:copy-again",
 } as const;
 
 export const SIXTEENTHS_OF_A_TURN = 16;
@@ -196,4 +207,18 @@ export function unchangedOutcome(why: Reason): Outcome {
 
 export function reasonFor(code: CodeText, subjects: ReadonlyArray<Subject> = []): Reason {
   return { code, subjects: [...subjects] };
+}
+
+export class ReasonError extends Error {
+  readonly reason: Reason;
+
+  constructor(reason: Reason, message: string) {
+    super(message);
+    this.name = "ReasonError";
+    this.reason = reason;
+  }
+}
+
+export function reasonOfError(error: unknown): Reason | null {
+  return error instanceof ReasonError ? error.reason : null;
 }

@@ -1,4 +1,9 @@
+use brick_outcome::{Code, Reason, CORE};
+
 use crate::lattice::{model_lattice, LatticeError, LatticeInstance, ModelLattice};
+use crate::model::NO_PARTS;
+
+pub const OFF_GRID: Code = Code::new(CORE, "off-grid");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StudIntrusion {
@@ -56,6 +61,15 @@ impl Seating {
             Err(LatticeError::NoIntegerPhase) => None,
             Err(error) => Some(error.to_string()),
         }
+    }
+
+    pub fn reason(&self) -> Option<Reason> {
+        let issue = self.issue()?;
+        let code = match self.lattice {
+            Err(LatticeError::NoInstances) => NO_PARTS,
+            _ => OFF_GRID,
+        };
+        Some(Reason::new(code).explained(issue))
     }
 }
 

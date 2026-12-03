@@ -129,14 +129,10 @@ export function importedOutcome(item: string, file: string, skips: ImportSkips):
   return settleOutcome([added, ...skips.skipped], skips.reasons, "refused");
 }
 
-export function refusedImportOutcome(refusal: string, skips: ImportSkips): Outcome {
+export function refusedImportOutcome(refusal: Reason, skips: ImportSkips): Outcome {
   const offset = 1;
   const skipped = skips.skipped.map((change) =>
     change.kind === "skipped" ? { ...change, reason: change.reason + offset } : change,
   );
-  return settleOutcome(
-    skipped,
-    [{ code: REASON.explained, subjects: [], detail: refusal }, ...skips.reasons],
-    "refused",
-  );
+  return settleOutcome(skipped, [refusal, ...skips.reasons], "refused");
 }
