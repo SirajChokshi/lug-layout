@@ -12,6 +12,8 @@ import {
   floorRects,
   isMarker,
   lowestFreeTableNumber,
+  markedEnds,
+  reachBands,
   mmRectFromWorld,
   mmRectInWorld,
   MODEL_SEGMENT,
@@ -19,14 +21,21 @@ import {
   regionAround,
   regionAroundEach,
   retypedRegion,
+  tableJoints,
   tableName,
   TRACK_SEGMENT,
   turnedTable,
   uncheckedPlan,
+  withEndMarked,
+  withoutTable,
+  withTablesJoined,
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type EndMark,
   type LduRect,
+  type MarkedEnd,
+  type MarkedEndCounts,
   type PlacementKey,
   type PlanChange,
   type PlanCheck,
@@ -38,9 +47,13 @@ import {
   type PlanTable,
   type PlanVenue,
   type PlateHeights,
+  type ReachBands,
+  type ReachContext,
   type SeamTally,
+  type TableJoint,
   type TableTop,
   type TableType,
+  type TrackEndPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
@@ -49,10 +62,10 @@ import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import { TABLE_TYPE_ID_MAX, TableTypeRecordV2, type PlanRecordV2 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { venueOf } from "./plan-document.ts";
+import { marksOf, venueOf } from "./plan-document.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
-export const DEFAULT_MAX_REACH_MM = 700;
+export const DEFAULT_MAX_REACH_MM = 750;
 export const DEFAULT_TABLE_HEIGHT_MM = 750;
 const NO_CARRIERS: ReadonlySet<number> = new Set();
 
@@ -117,6 +130,10 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface MarkedEndView extends MarkedEnd {
+  readonly matched: boolean;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -173,6 +190,13 @@ export interface IPlanService {
     patch: Partial<VenueInput<L>>,
   ): void;
   removeVenueItem(planId: string, list: VenueList, itemId: string): void;
+  tableJoints(planId: string): ReadonlyArray<TableJoint>;
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void;
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView>;
+  markedEndCounts(planId: string): MarkedEndCounts;
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void;
+  reachShown(): boolean;
+  showReach(shown: boolean): void;
   setTableTopY(y: number): void;
   onEdit(listener: (change: PlanChange) => void): () => void;
   restore(state: PlanState): void;
@@ -192,18 +216,38 @@ interface UncheckedIssues {
 const HEX_RADIX = 16;
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
   return type ? Number.parseInt(type.color.slice(HEX_COLOR_DIGITS_FROM), HEX_RADIX) : null;
 }
 
+const knownBands = new WeakMap<PlanRegionContext, ReachBands>();
+
+function bandsOf(view: PlanRegionContext, reach: ReachContext): ReachBands {
+  const known = knownBands.get(view);
+  if (known) return known;
+  const bands = reachBands(reach, view.coverage.surfaces);
+  knownBands.set(view, bands);
+  return bands;
+}
+
+function reachOverlay(
+  view: PlanRegionContext | undefined,
+  tableTopY: number,
+): Pick<PlanOverlay, "reach"> {
+  if (!view?.reach) return {};
+  return { reach: { y: tableTopY, ...bandsOf(view, view.reach) } };
+}
+
 function planOverlays(
   plans: ReadonlyArray<PlanRegion>,
-  views: ReadonlyArray<PlanView>,
+  views: ReadonlyArray<PlanRegionContext>,
   tableTopY: number,
   activePlanId: string | null,
   types: ReadonlyArray<TableType>,
+  reachShown: boolean,
 ): PlanOverlay[] {
   return plans.map((plan, i) => {
     const view = views[i];
@@ -244,6 +288,7 @@ function planOverlays(
         ...onFloor(mmRectInWorld(plan, aisle.rect)),
         crew: aisle.side === "crew",
       })),
+      ...(reachShown ? reachOverlay(view, tableTopY) : {}),
       active: plan.id === activePlanId,
     };
   });
@@ -332,6 +377,7 @@ export class PlanService implements IPlanService {
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
+  private reach = true;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -726,6 +772,7 @@ export class PlanService implements IPlanService {
           ...table,
         })),
         ...venueOf(footprint, (list) => this.newId(list)),
+        ...marksOf(footprint),
       },
       maxOverhangMm: plan.maxOverhangMm,
       maxReachMm: plan.maxReachMm,
@@ -858,17 +905,48 @@ export class PlanService implements IPlanService {
   }
 
   removeTable(planId: string, tableId: string): void {
-    this.editRegion(
-      planId,
-      (plan) => ({
-        ...plan,
-        footprint: {
-          ...plan.footprint,
-          tables: plan.footprint.tables.filter((t) => t.id !== tableId),
-        },
-      }),
-      true,
-    );
+    this.editRegion(planId, (plan) => withoutTable(plan, tableId), true);
+  }
+
+  tableJoints(planId: string): ReadonlyArray<TableJoint> {
+    const region = this.regions[this.indexOf(planId)];
+    return region ? tableJoints(region) : [];
+  }
+
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void {
+    this.editRegion(planId, (plan) => withTablesJoined(plan, first, second, oneTop), true);
+  }
+
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView> {
+    const index = this.indexOf(planId);
+    const region = this.regions[index];
+    if (!region) return [];
+    const checked = !this.evaluation.unchecked();
+    const { marks } = this.evaluation.context(index);
+    return markedEnds(region).map((mark) => ({
+      ...mark,
+      matched: checked && this.evaluation.markMatches(index, marks.find(mark.x, mark.z)),
+    }));
+  }
+
+  markedEndCounts(planId: string): MarkedEndCounts {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? NO_MARKED_ENDS : this.evaluation.markedEndCounts(index);
+  }
+
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void {
+    this.editRegion(planId, (plan) => withEndMarked(plan, end, kind), true);
+  }
+
+  reachShown(): boolean {
+    return this.reach;
+  }
+
+  showReach(shown: boolean): void {
+    if (shown === this.reach) return;
+    this.evaluation.resetChanges();
+    this.reach = shown;
+    this.afterChange(true);
   }
 
   drawTable(rect: LduRect, typeId?: number): DrawnTable {
@@ -956,10 +1034,10 @@ export class PlanService implements IPlanService {
   }
 
   private drawOverlays(): void {
-    const views: PlanView[] = [];
+    const views: PlanRegionContext[] = [];
     for (let i = 0; i < this.regions.length; i++) views.push(this.evaluation.context(i));
     this.backend.setPlanOverlays(
-      planOverlays(this.regions, views, this.topY, this.active, this.types),
+      planOverlays(this.regions, views, this.topY, this.active, this.types, this.reach),
     );
   }
 

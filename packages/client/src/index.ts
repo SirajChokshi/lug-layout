@@ -153,6 +153,7 @@ export {
   NO_ROW,
   lowestFreeTableNumber,
   placedTableCounts,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -162,6 +163,7 @@ export {
   DEFAULT_MAX_REACH_MM,
   DEFAULT_TABLE_HEIGHT_MM,
   type IPlanService,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -259,8 +261,10 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
   PlacementKey,
   PlanCheck,
@@ -273,8 +277,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,

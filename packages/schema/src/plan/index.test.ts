@@ -142,7 +142,12 @@ describe("plan archive files", () => {
     ],
     [
       "the same pair twice",
-      { joinedTables: [[1, 2], [1, 2]] },
+      {
+        joinedTables: [
+          [1, 2],
+          [1, 2],
+        ],
+      },
       "plan.footprint.joinedTables",
       "must list each pair once, in ascending order",
     ],

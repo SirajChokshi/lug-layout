@@ -375,7 +375,11 @@ describe("world schema v2", () => {
       }),
       JOINED_PATH,
     ],
-    ["a joined table the plan doesn't list", footprintWith({ joinedTables: [[3, 4]] }), JOINED_PATH],
+    [
+      "a joined table the plan doesn't list",
+      footprintWith({ joinedTables: [[3, 4]] }),
+      JOINED_PATH,
+    ],
     ["an empty list of marked ends", footprintWith({ markedEnds: [] }), MARKED_PATH],
     [
       "an end marked as neither continuing nor a dead end",
