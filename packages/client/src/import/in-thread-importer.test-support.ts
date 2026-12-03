@@ -1,21 +1,24 @@
-import type { IPartBundleLoader } from "@brr/catalog";
+import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   BrickCompiler,
   BundleThenLibraryConnectors,
   LdrawMirror,
   LibraryConnectorStore,
+  LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
   type FetchFunction,
+  type ILibraryListing,
   type ImportResult,
+  type ListedFiles,
   type LayoutPart,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -41,11 +44,51 @@ export const pinnedMirror: FetchFunction = async (url) => {
   return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
 };
 
+const LISTED_DIRECTORIES = ["parts", "p"] as const;
+
+let pinnedPathsRead: Promise<ReadonlySet<string>> | null = null;
+
+function pinnedPaths(): Promise<ReadonlySet<string>> {
+  pinnedPathsRead ??= (async () => {
+    const paths = new Set<string>();
+    for (const root of pinnedLibraries) {
+      for (const directory of LISTED_DIRECTORIES) {
+        const entries = await readdir(new URL(`${directory}/`, root), { recursive: true }).catch(
+          (): string[] => [],
+        );
+        for (const entry of entries) paths.add(`${directory}/${entry.replaceAll("\\", "/")}`);
+      }
+    }
+    return paths;
+  })();
+  return pinnedPathsRead;
+}
+
+class PinnedLibraryListing implements ILibraryListing {
+  constructor(private readonly listing: ILibraryListing) {}
+
+  async read(): Promise<ListedFiles> {
+    const [listed, pinned] = await Promise.all([this.listing.read(), pinnedPaths()]);
+    return {
+      source: listed.source,
+      files: new Set([...listed.files].filter((path) => pinned.has(path))),
+    };
+  }
+}
+
 export function pinnedOmrModel(file: string): Promise<string> {
   return readFile(new URL(file, pinnedOmr), "utf8");
 }
 
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
+
+const BUNDLE_URL = "https://bundle.test/";
+
+const bundleFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(BUNDLE_URL.length), bundleRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
 
 const libraryConnectorsRoot = new URL(
   "../../../../tools/asset-pipeline/dist/library-connectors/",
@@ -88,11 +131,26 @@ export function servedConnectors(
 export class InThreadModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
+  private readonly listings = new Map<string, ILibraryListing>();
+
   constructor(
     private readonly loader: IPartBundleLoader,
     private readonly connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
     private readonly mirror: FetchFunction = pinnedMirror,
+    private readonly listedFiles: FetchFunction = bundleFiles,
   ) {}
+
+  private listing({ libraryFiles }: ImportContext): ILibraryListing | null {
+    if (libraryFiles === null) return null;
+    let listing = this.listings.get(libraryFiles.sha256);
+    if (listing === undefined) {
+      listing = new PinnedLibraryListing(
+        new LibraryListing(libraryFiles, BUNDLE_URL, this.listedFiles, NO_BYTE_CACHE),
+      );
+      this.listings.set(libraryFiles.sha256, listing);
+    }
+    return listing;
+  }
 
   async importText(
     fileName: string,
@@ -102,7 +160,7 @@ export class InThreadModelImporter implements IModelImporter {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
       await this.compiler(lod),
-      new LdrawMirror(context.source, this.mirror),
+      new LdrawMirror(context.source, this.mirror, undefined, this.listing(context)),
       this.connectors,
       null,
       () => 0,

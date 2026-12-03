@@ -42,6 +42,7 @@ export interface PartPalette {
   readonly farModels?: ReadonlyArray<PartMesh>;
   readonly colorsSrgb: Uint8Array;
   readonly colorsAlpha: Uint8Array;
+  readonly colorsEdgeSrgb: Uint8Array;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
 
@@ -127,12 +128,6 @@ export interface WorldBox {
 
 export type MarkerKind = "joined" | "open" | "mismatch";
 
-export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
-  joined: 0x1fbf4a,
-  open: 0xffb000,
-  mismatch: 0xe0202a,
-};
-
 export interface EdgeMarker {
   readonly box: WorldBox;
   readonly kind: MarkerKind;
@@ -188,9 +183,18 @@ export interface TrackEndMarker {
 export const RAY_FLOATS = 6;
 export const CAMERA_FOV_DEGREES = 40;
 
+export interface GroundRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
+  readonly floorYLdu: number;
   readonly grid: boolean;
+  readonly table: GroundRect | null;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";
@@ -262,7 +266,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array): void;
+  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;

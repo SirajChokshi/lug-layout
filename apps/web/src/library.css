@@ -62,7 +62,8 @@
   color: var(--text-primary);
 }
 
-.library[data-open="false"] .library-toggle {
+.library[data-open="false"] .library-toggle,
+.side-panel[data-open="false"] .library-toggle {
   border-color: var(--border-control);
   color: var(--accent-ink);
 }
@@ -376,6 +377,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   padding: 0 var(--space-5) var(--space-6);
   scrollbar-gutter: stable;
 }
