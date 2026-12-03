@@ -95,14 +95,6 @@ interface RowIssues {
   readonly written: number;
 }
 
-interface IssueInputs {
-  readonly rows: PlanRows;
-  readonly track: TrackIssueRows;
-  readonly runOf: RunOf;
-  readonly rowWrites: Uint32Array;
-  readonly connections: ConnectionCheck | null;
-}
-
 class RegionState {
   inside: Uint8Array<ArrayBuffer>;
   issues: Uint32Array<ArrayBuffer>;
@@ -171,8 +163,13 @@ class RegionState {
     return bomMappingIssueCount(this.unmappedRebrickable, this.unmappedBrickLink);
   }
 
-  issueList(inputs: IssueInputs): ReadonlyArray<PlanIssue> {
-    const { rows, track, runOf, connections } = inputs;
+  issueList(
+    rows: PlanRows,
+    track: TrackIssueRows,
+    runOf: RunOf,
+    rowWrites: Uint32Array,
+    connections: ConnectionCheck | null,
+  ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
     }
@@ -191,7 +188,7 @@ class RegionState {
     const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       if (!dependsOnOtherRows(rows, row)) {
-        const entry = this.issuesOfRow(inputs, row);
+        const entry = this.issuesOfRow(rows, rowWrites, connections, row);
         kept.set(row, entry);
         for (const rowIssue of entry.issues) issues.push(rowIssue);
         continue;
@@ -234,12 +231,17 @@ class RegionState {
     return true;
   }
 
-  private issuesOfRow(inputs: IssueInputs, row: number): RowIssues {
-    const written = inputs.rowWrites[row] ?? 0;
+  private issuesOfRow(
+    rows: PlanRows,
+    rowWrites: Uint32Array,
+    connections: ConnectionCheck | null,
+    row: number,
+  ): RowIssues {
+    const written = rowWrites[row] ?? 0;
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(inputs.rows, row, null, inputs.connections), issues);
+    placementIssues(this.ctx, placementOf(rows, row, null, connections), issues);
     return { issues, written };
   }
 }
@@ -425,13 +427,13 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList({
-      rows: this.rows,
-      track: this.trackIssues,
-      runOf: this.runOf,
-      rowWrites: this.rowWrites,
-      connections: this.connections,
-    });
+    return this.state(region).issueList(
+      this.rows,
+      this.trackIssues,
+      this.runOf,
+      this.rowWrites,
+      this.connections,
+    );
   }
 
   private readonly runOf: RunOf = (row) => {
@@ -538,7 +540,8 @@ export class PlanEvaluation {
       }
     }
     if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
-    this.trackRuns.set(next.subarray(0, nextCount));
+    const runs = this.trackRuns;
+    for (let piece = 0; piece < nextCount; piece++) runs[piece] = next[piece] ?? NO_RUN;
     this.trackRunCount = nextCount;
     const known = this.runOutlines;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);
