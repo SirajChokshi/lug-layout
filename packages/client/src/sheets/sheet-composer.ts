@@ -22,6 +22,7 @@ import {
   type IPlanDrawing,
   type SheetDrawing,
   type SheetLayerId,
+  type TileLabeller,
 } from "./plan-drawing.ts";
 import { areaViews, tableLabel, type AreaView } from "./sheet-areas.ts";
 import {
@@ -582,9 +583,10 @@ export class SheetComposer implements ISheetComposer {
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
     });
     const { pages } = this.withKey(job, page, cover);
+    const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(job, page, drawing, grid, column, row));
+        pages.push(this.tilePage(job, page, drawing, labels, grid, column, row));
       }
     }
     return pages;
@@ -897,6 +899,7 @@ export class SheetComposer implements ISheetComposer {
     job: SheetJob,
     page: PaperPage,
     drawing: SheetDrawing,
+    labels: TileLabeller,
     grid: TileGrid,
     column: number,
     row: number,
@@ -922,7 +925,13 @@ export class SheetComposer implements ISheetComposer {
       })),
       ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
     ];
-    const content = [...drawing.layers.flatMap((layer) => layer.items), ...overlays];
+    const content = [
+      ...drawing.layers
+        .filter((layer) => layer.id !== "dimensions")
+        .flatMap((layer) => layer.items),
+      ...labels(window),
+      ...overlays,
+    ];
     return {
       job,
       name: grid.name(column, row),

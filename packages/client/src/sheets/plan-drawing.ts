@@ -6,7 +6,10 @@ import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
+  boxIntersection,
+  boxesOverlap,
   group,
+  insetBox,
   type Box,
   type DrawItem,
   type Paint,
@@ -74,6 +77,8 @@ export const ACTUAL_DRAWING: DrawingOptions = {
   crop: null,
 };
 
+export type TileLabeller = (window: Box) => ReadonlyArray<DrawItem>;
+
 export interface IPlanDrawing {
   draw(
     sheet: PlanSheet,
@@ -87,6 +92,12 @@ export interface IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     options?: DrawingOptions,
   ): Box;
+  labeller(
+    sheet: PlanSheet,
+    denominator: number,
+    layers: ReadonlySet<SheetLayerId>,
+    options?: DrawingOptions,
+  ): TileLabeller;
   layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId>;
 }
 
@@ -506,6 +517,23 @@ export class PlanDrawing implements IPlanDrawing {
     return { denominator, extent: frame.extent, layers: drawn };
   }
 
+  labeller(
+    sheet: PlanSheet,
+    denominator: number,
+    layers: ReadonlySet<SheetLayerId>,
+    options: DrawingOptions = ACTUAL_DRAWING,
+  ): TileLabeller {
+    if (!layers.has("dimensions")) return () => [];
+    const frame = new DrawingFrame(sheet, denominator, layers, options);
+    const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
+    const keptClear = this.keptClear(sheet, frame, layers, markers);
+    return (window) => {
+      const near = keptClear.filter((box) => boxesOverlap(box, window));
+      const items = this.dimensionItems(sheet, frame, near, window);
+      return items.length === 0 ? [] : [group("layer-dimensions", items)];
+    };
+  }
+
   private layerItems(
     id: SheetLayerId,
     sheet: PlanSheet,
@@ -561,7 +589,7 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
       case "dimensions":
-        return this.dimensionItems(sheet, frame, layers, markers);
+        return this.dimensionItems(sheet, frame, this.keptClear(sheet, frame, layers, markers));
       case "numbers":
         return [...markers];
       case "table-numbers":
@@ -592,28 +620,29 @@ export class PlanDrawing implements IPlanDrawing {
   private dimensionItems(
     sheet: PlanSheet,
     frame: DrawingFrame,
-    layers: ReadonlySet<SheetLayerId>,
-    markers: ReadonlyArray<DrawItem>,
+    keptClear: ReadonlyArray<Box>,
+    window: Box | null = null,
   ): DrawItem[] {
-    const placer = new LabelPlacer(
-      this.bounds,
-      frame.extent,
-      this.keptClear(sheet, frame, layers, markers),
-    );
+    const placer = new LabelPlacer(this.bounds, window ?? frame.extent, keptClear);
     const items: DrawItem[] = [];
     const add = (spots: ReadonlyArray<LabelSpot>): void => {
       items.push(...placer.place(spots));
     };
+    const shown = (box: Box): Box | null => (window === null ? box : boxIntersection(box, window));
     const venueInset = frame.type.mm(VENUE_TEXT_INSET_MM);
     const tables = sheet.tables.filter((table) => frame.shows(table.surface));
-    for (const table of tables) add(this.tableSpots(sheet, table, frame));
+    for (const table of tables) {
+      const box = shown(frame.box(table.surface));
+      if (box !== null) add(this.tableSpots(sheet, table, box, frame));
+    }
     for (const { rect, name, side } of sheet.aisles) {
-      if (!frame.shows(rect)) continue;
-      add(this.insideSpots(frame, frame.box(rect), [`${name} · ${side}`], venueInset, TOP_FIRST));
+      const box = frame.shows(rect) ? shown(frame.box(rect)) : null;
+      if (box === null) continue;
+      add(this.insideSpots(frame, box, [`${name} · ${side}`], venueInset, TOP_FIRST));
     }
     for (const { rect, name } of sheet.obstacles) {
-      if (!frame.shows(rect)) continue;
-      const box = frame.box(rect);
+      const box = frame.shows(rect) ? shown(frame.box(rect)) : null;
+      if (box === null) continue;
       add([
         ...this.insideSpots(frame, box, [name], venueInset, TOP_FIRST),
         ...this.outsideSpots(frame, box, name),
@@ -624,15 +653,15 @@ export class PlanDrawing implements IPlanDrawing {
       const box = frame.box(room);
       const across = `room ${lengthText(room.maxX - room.minX)}`;
       const down = `room ${lengthText(room.maxZ - room.minZ)}`;
-      add(this.dimensionSpots(frame, TextFrame.flat(box), across, AFTER_FIRST));
-      add(this.dimensionSpots(frame, TextFrame.turned(box), down, AFTER_FIRST));
+      add(this.dimensionSpots(frame, TextFrame.flat(box), across, AFTER_FIRST, window));
+      add(this.dimensionSpots(frame, TextFrame.turned(box), down, AFTER_FIRST, window));
     }
     for (const { surface } of tables) {
       const box = frame.box(surface);
       const across = lengthText(surface.maxX - surface.minX);
       const down = lengthText(surface.maxZ - surface.minZ);
-      add(this.dimensionSpots(frame, TextFrame.flat(box), across, BEFORE_FIRST));
-      add(this.dimensionSpots(frame, TextFrame.turned(box), down, BEFORE_FIRST));
+      add(this.dimensionSpots(frame, TextFrame.flat(box), across, BEFORE_FIRST, window));
+      add(this.dimensionSpots(frame, TextFrame.turned(box), down, BEFORE_FIRST, window));
     }
     return items;
   }
@@ -650,9 +679,13 @@ export class PlanDrawing implements IPlanDrawing {
     return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
   }
 
-  private tableSpots(sheet: PlanSheet, table: TableTop, frame: DrawingFrame): LabelSpot[] {
+  private tableSpots(
+    sheet: PlanSheet,
+    table: TableTop,
+    box: Box,
+    frame: DrawingFrame,
+  ): LabelSpot[] {
     const { surface, studs, name } = table;
-    const box = frame.box(surface);
     const inset = frame.type.mm(TABLE_TEXT_INSET_MM);
     const details = `${name} · ${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
     const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
@@ -700,22 +733,29 @@ export class PlanDrawing implements IPlanDrawing {
     edge: TextFrame,
     label: string,
     sides: ReadonlyArray<EdgeSide>,
+    window: Box | null,
   ): LabelSpot[] {
     const style = frame.type.style(SMALL_MM, { anchor: "middle", halo: true });
     const tick = frame.type.mm(TICK_MM);
     const lift = frame.type.mm(LABEL_LIFT_MM);
     const { above } = this.bounds.textExtent(style);
     const end = edge.length;
+    const visible =
+      window === null ? [0, end] : edge.visibleAlong(insetBox(window, PAINTS.dimension.strokeMm));
+    if (visible === null) return [];
+    const [from, to] = visible;
+    const ends = [0, end].filter((along) => along >= from && along <= to);
     return sides.map((side) => {
       const line = side === "before" ? -tick : edge.depth + tick;
       const baseline = side === "before" ? line - lift : line + lift + above;
       return {
         inside: null,
         items: [
-          edge.line("dimension", PAINTS.dimension, [0, line], [end, line]),
-          edge.line("dimension", PAINTS.dimension, [0, line - tick], [0, line + tick]),
-          edge.line("dimension", PAINTS.dimension, [end, line - tick], [end, line + tick]),
-          edge.text(end / 2, baseline, label, style),
+          edge.line("dimension", PAINTS.dimension, [from, line], [to, line]),
+          ...ends.map((along) =>
+            edge.line("dimension", PAINTS.dimension, [along, line - tick], [along, line + tick]),
+          ),
+          edge.text((from + to) / 2, baseline, label, style),
         ],
       };
     });
