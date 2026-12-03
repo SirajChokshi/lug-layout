@@ -429,6 +429,10 @@ export class SparseConnectorFinder implements PartNamingFinder {
     this.revision++;
   }
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    this.turnedModels.pin(models);
+  }
+
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     this.wholeWalk.restart();
     this.proposeStepping(model, window, out, false, this.wholeWalk, Number.POSITIVE_INFINITY);

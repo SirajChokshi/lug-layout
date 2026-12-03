@@ -85,6 +85,7 @@ pub enum ExactNumbers {
 pub struct LdrawFile {
     pub header: Header,
     pub lines: Vec<Line>,
+    pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
     pub unparsed: usize,
 }
@@ -218,10 +219,11 @@ pub fn parse_exact(source: &str) -> LdrawFile {
 fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut header = Header::default();
     let mut lines = Vec::new();
+    let mut source_lines = Vec::new();
     let mut exact = Vec::new();
     let mut unparsed = 0;
     let mut first = true;
-    for raw in source.lines() {
+    for (index, raw) in source.lines().enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let Some((kind, rest)) = tokens.split_first() else {
             continue;
@@ -258,6 +260,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
                     exact.push(exact_line(kind, rest));
                 }
                 lines.push(line);
+                source_lines.push(index);
             }
             None if GEOMETRY_KINDS.contains(kind) => unparsed += 1,
             None => {}
@@ -266,6 +269,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     LdrawFile {
         header,
         lines,
+        source_lines,
         exact,
         unparsed,
     }
@@ -288,9 +292,54 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
     })
 }
 
+const SUBFILE_COLOR_TOKEN: usize = 1;
+const SUBFILE_REFERENCE_TOKEN: usize = 1 + 1 + SUBFILE_NUMBER_COUNT;
+
+fn token_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (at, character) in text.char_indices() {
+        match (character.is_whitespace(), start) {
+            (true, Some(from)) => {
+                spans.push((from, at));
+                start = None;
+            }
+            (false, None) => start = Some(at),
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        spans.push((from, text.len()));
+    }
+    spans
+}
+
+fn subfile_spans(text: &str) -> Option<Vec<(usize, usize)>> {
+    let spans = token_spans(text);
+    let &(kind_start, kind_end) = spans.first()?;
+    (&text[kind_start..kind_end] == "1" && spans.len() > SUBFILE_REFERENCE_TOKEN).then_some(spans)
+}
+
+pub fn recolored_subfile_line(text: &str, color: u32) -> Option<String> {
+    let spans = subfile_spans(text)?;
+    let (color_start, color_end) = spans[SUBFILE_COLOR_TOKEN];
+    let end = spans.last()?.1;
+    Some(format!(
+        "{}{color}{}",
+        &text[..color_start],
+        &text[color_end..end]
+    ))
+}
+
+pub fn rereferenced_subfile_line(text: &str, reference: &str) -> Option<String> {
+    let spans = subfile_spans(text)?;
+    let (reference_start, _) = spans[SUBFILE_REFERENCE_TOKEN];
+    Some(format!("{}{reference}", &text[..reference_start]))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse, Line, PrintedDecimal};
+    use super::{parse, recolored_subfile_line, rereferenced_subfile_line, Line, PrintedDecimal};
 
     fn translation_of(line: &str) -> ([Option<PrintedDecimal>; 3], [f64; 3]) {
         match parse(line).lines.as_slice() {
@@ -303,6 +352,31 @@ mod tests {
                 [matrix.m[3], matrix.m[7], matrix.m[11]],
             ),
             other => panic!("expected one subfile line, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_subfile_line_changes_only_its_colour_or_its_reference_and_keeps_its_own_spacing() {
+        let line = " 1  41 -10 -24.5 0 1 0 0 0 1 0 0 0 1   my part.dat  ";
+        assert_eq!(
+            recolored_subfile_line(line, 43).as_deref(),
+            Some(" 1  43 -10 -24.5 0 1 0 0 0 1 0 0 0 1   my part.dat")
+        );
+        assert_eq!(
+            rereferenced_subfile_line(line, "3001.dat").as_deref(),
+            Some(" 1  41 -10 -24.5 0 1 0 0 0 1 0 0 0 1   3001.dat")
+        );
+        for other in [
+            "0 FILE main.ldr",
+            "1 4 0 0 0 1 0 0 0 1 0 0 0 1",
+            "3 4 0 0 0 1 0 0 0 1 0",
+        ] {
+            assert_eq!(recolored_subfile_line(other, 43), None, "{other}");
+            assert_eq!(
+                rereferenced_subfile_line(other, "3001.dat"),
+                None,
+                "{other}"
+            );
         }
     }
 

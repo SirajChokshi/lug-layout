@@ -1,4 +1,4 @@
-import type { PlanIssue, PlanRuleId } from "@brr/domain";
+import type { PlanIssue } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
 
 export interface UncheckedPlanRule {
@@ -65,13 +65,11 @@ export function issueTallyText({ errors, warnings }: IssueTally): string {
   return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
-const BOM_FLAGS: ReadonlySet<PlanRuleId> = new Set(["bomMapping", "trackMixedPower"]);
-
 function blocksBuilding(issue: PlanIssue): boolean {
-  return !BOM_FLAGS.has(issue.rule);
+  return issue.severity === "error";
 }
 
-export function blockingIssueCount(plans: IPlanService, planId: string): number {
+export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: string): number {
   return plans.issues(planId).filter(blocksBuilding).length;
 }
 

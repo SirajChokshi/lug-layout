@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
@@ -183,6 +184,20 @@ export type TrackRoute = v.InferOutput<typeof TrackRoute>;
 export const TrackPartFrame = v.object({ xLdu: Finite, zLdu: Finite, headingHalfSteps: Integer });
 export type TrackPartFrame = v.InferOutput<typeof TrackPartFrame>;
 
+export const LdrawHelpPose = v.pipe(
+  v.object({
+    kind: v.literal("ldraw-help"),
+    file: v.pipe(v.string(), v.minLength(1)),
+    line: v.pipe(Integer, v.minValue(1)),
+    text: v.pipe(v.string(), v.minLength(1)),
+    sha256: Sha256Hex,
+  }),
+  v.description(
+    "a curve's exit taken as LDraw's own value: the arc about the rotation point its part file's !HELP line gives, certified from that line of the pinned file rather than by the field test",
+  ),
+);
+export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -196,6 +211,7 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
+    poseSource: v.optional(LdrawHelpPose),
   }),
   v.check(
     (piece) =>
@@ -303,6 +319,14 @@ export const LibraryEndFaces = v.strictObject({
   placed: v.array(PlacedCatalogTrack),
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
+
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
 
 export const ModelSection = v.object({
   name: v.string(),
@@ -492,6 +516,29 @@ export const ErratumEvidence = v.variant("kind", [
     course: v.pipe(v.array(OmrLine), v.minLength(2)),
     summary: v.string(),
   }),
+  v.strictObject({
+    kind: v.literal("inventory-colour"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    part: v.string(),
+    fromColor: Integer,
+    toColor: Integer,
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
+  v.strictObject({
+    kind: v.literal("inventory-part"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    fromPart: v.string(),
+    toPart: v.string(),
+    color: Integer,
+    relation: v.picklist(["revision", "alternate", "sibling-variant", "same-components"]),
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
 ]);
 export type ErratumEvidence = v.InferOutput<typeof ErratumEvidence>;
 
@@ -577,6 +624,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
@@ -826,8 +881,11 @@ export const RollingDiagnosticsFile = v.strictObject({
 });
 export type RollingDiagnosticsFile = v.InferOutput<typeof RollingDiagnosticsFile>;
 
-export const RollingDiagnosticsRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
-export type RollingDiagnosticsRef = v.InferOutput<typeof RollingDiagnosticsRef>;
+export const HashedFileRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type HashedFileRef = v.InferOutput<typeof HashedFileRef>;
+
+export const RollingDiagnosticsRef = HashedFileRef;
+export type RollingDiagnosticsRef = HashedFileRef;
 
 export const TOP_SURFACE_STEPS_PER_LDU = 16;
 
@@ -970,6 +1028,18 @@ export type LibraryConnectorsIndexRef = v.InferOutput<typeof LibraryConnectorsIn
 export const ShadowLibraryIndexRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 
+export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
+
+export const LIBRARY_FILES_FORMAT = 1;
+
+export const LibraryFilesFile = v.strictObject({
+  format: v.literal(LIBRARY_FILES_FORMAT),
+  source: v.strictObject(BundleSource.entries),
+  files: v.pipe(v.array(v.string()), v.readonly()),
+});
+export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
+
 export const BundleCompiler = v.object({
   file: v.string(),
   unofficialAllowlist: v.array(v.string()),
@@ -980,6 +1050,7 @@ export const BundleCompiler = v.object({
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
+  libraryFiles: v.optional(LibraryFilesRef),
 });
 export type BundleCompiler = v.InferOutput<typeof BundleCompiler>;
 
@@ -1009,11 +1080,45 @@ export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 export const StudioRead = v.variant("status", [StudioArchive, StudioRejection]);
 export type StudioRead = v.InferOutput<typeof StudioRead>;
 
+const ColorChannel = v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE));
+const ColorFraction = v.pipe(Finite, v.minValue(0), v.maxValue(1));
+const GrainSize = v.pipe(Finite, v.minValue(0));
+
+export const ColorFinish = v.picklist([
+  "chrome",
+  "pearlescent",
+  "rubber",
+  "matteMetallic",
+  "metal",
+]);
+export type ColorFinish = v.InferOutput<typeof ColorFinish>;
+
+const ColorGrains = {
+  rgb: v.string(),
+  alpha: v.optional(ColorChannel),
+  luminance: v.optional(ColorChannel),
+  fraction: ColorFraction,
+  size: v.optional(GrainSize),
+  minSize: v.optional(GrainSize),
+  maxSize: v.optional(GrainSize),
+};
+
+export const ColorMaterial = v.variant("kind", [
+  v.object({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.object({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.object({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+
 export const BundleColor = v.object({
   code: Integer,
   name: v.string(),
   rgb: v.string(),
-  alpha: v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE)),
+  alpha: ColorChannel,
+  edge: v.optional(v.string()),
+  finish: v.optional(ColorFinish),
+  luminance: v.optional(ColorChannel),
+  material: v.optional(ColorMaterial),
 });
 export type BundleColor = v.InferOutput<typeof BundleColor>;
 
@@ -1167,6 +1272,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  elementExistence: v.optional(HashedFileRef),
 });
 export type BundleIndex = v.InferOutput<typeof BundleIndex>;
 
@@ -1254,7 +1360,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 1;
+export const LIBRARY_PARTS_FORMAT = 2;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1264,6 +1370,7 @@ export const LibraryPartColumns = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
+  inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
 });
 export type LibraryPartColumns = v.InferOutput<typeof LibraryPartColumns>;
 
@@ -1282,6 +1389,7 @@ export const LibraryPartsFile = v.pipe(
       parts.keywords,
       parts.rebrickable,
       parts.colorCount,
+      parts.inventoryCount,
     ];
     const colors = parts.colorCount.reduce((sum, colorCount) => sum + colorCount, 0);
     return (
@@ -1292,6 +1400,52 @@ export const LibraryPartsFile = v.pipe(
   }, "library part columns are inconsistent"),
 );
 export type LibraryPartsFile = v.InferOutput<typeof LibraryPartsFile>;
+
+export const ELEMENT_EXISTENCE_FORMAT = 1;
+
+export const ElementExistenceParts = v.strictObject({
+  rebrickable: v.array(v.string()),
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+  family: v.array(v.pipe(Integer, v.minValue(NO_ELEMENT_FAMILY))),
+});
+export type ElementExistenceParts = v.InferOutput<typeof ElementExistenceParts>;
+
+export const ElementFamilies = v.strictObject({
+  colorCount: v.array(Count),
+  colors: v.array(Integer),
+});
+export type ElementFamilies = v.InferOutput<typeof ElementFamilies>;
+
+function strictlyAscending(values: ReadonlyArray<string>): boolean {
+  return values.every((value, i) => i === 0 || (values[i - 1] ?? "") < value);
+}
+
+function summed(values: ReadonlyArray<number>): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+export const ElementExistenceFile = v.pipe(
+  v.strictObject({
+    format: v.literal(ELEMENT_EXISTENCE_FORMAT),
+    sources: v.record(v.string(), CrosswalkSourcePin),
+    relaxedRelations: v.array(v.picklist(["P", "M"])),
+    parts: ElementExistenceParts,
+    families: ElementFamilies,
+  }),
+  v.check(({ parts, families }) => {
+    const count = parts.rebrickable.length;
+    return (
+      parts.colorCount.length === count &&
+      parts.family.length === count &&
+      parts.colors.length === summed(parts.colorCount) &&
+      families.colors.length === summed(families.colorCount) &&
+      parts.family.every((family) => family < families.colorCount.length) &&
+      strictlyAscending(parts.rebrickable)
+    );
+  }, "element existence columns are inconsistent"),
+);
+export type ElementExistenceFile = v.InferOutput<typeof ElementExistenceFile>;
 
 export const OmrLibraryPin = v.strictObject({
   source: BundleSource,
@@ -2304,3 +2458,10 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+
+export {
+  ElementExistence,
+  NO_ELEMENT_FAMILY,
+  REBRICKABLE_ANY_COLOR,
+  type ElementStatus,
+} from "./element-existence.ts";

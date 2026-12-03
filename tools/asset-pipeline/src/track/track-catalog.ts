@@ -1,4 +1,5 @@
 import type {
+  LdrawHelpPose,
   PieceKind,
   ThirdPartySourceId,
   TrackCatalog,
@@ -150,6 +151,8 @@ interface NativeDerivation {
   readonly pivotX?: number;
   readonly pivotZ?: number;
   readonly turn?: number;
+  readonly line?: number;
+  readonly text?: string;
 }
 
 interface NativePartFrame {
@@ -342,6 +345,7 @@ const BUNDLE_PART_PREFIX = "ldraw:";
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const FIELD_TEST = "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate";
 const REFERENCE_END = "reference end";
+const PART_FILE_EXTENSION = ".dat";
 const MEASURED_REFERENCE =
   "reference end: the radial joint plane at the identified centreline radius";
 const RADIAL_JOINT = "radial joint plane";
@@ -409,14 +413,30 @@ function railChecks(rail: NativeRail, section: NativeSection | null) {
   };
 }
 
-function derivationText(derivation: NativeDerivation): string {
+function helpPose(
+  library: LdrawLibrary,
+  part: string,
+  derivation: NativeDerivation,
+): LdrawHelpPose {
+  const reference = `${part}${PART_FILE_EXTENSION}`;
+  const file = library.resolve(reference);
+  const sha256 = library.sha256(reference);
+  const { line, text } = derivation;
+  if (file === undefined || sha256 === undefined || line === undefined || text === undefined)
+    throw new Error(`${part}'s exit comes from a !HELP line the library can't name`);
+  return { kind: "ldraw-help", file, line, text, sha256 };
+}
+
+function derivationText(library: LdrawLibrary, part: string, derivation: NativeDerivation): string {
   switch (derivation.kind) {
     case "field-test":
       return FIELD_TEST;
     case "reference":
       return REFERENCE_END;
-    case "arc-from-help":
-      return `arc: radius ${derivation.radiusStuds} studs from the file's !HELP rotation point (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified (no unique field candidate within the file's precision)`;
+    case "arc-from-help": {
+      const { file, line, text, sha256 } = helpPose(library, part, derivation);
+      return `LDraw's own value: arc of radius ${derivation.radiusStuds} studs about the rotation point (${derivation.pivotX}/${derivation.pivotZ}) that ${file} line ${line} gives ("${text}", sha256 ${sha256}), turn ${derivation.turn} step from the end faces; certified from that line of the part file, not by the field test`;
+    }
     default: {
       const unknown: never = derivation.kind;
       throw new Error(`unknown derivation ${String(unknown)}`);
@@ -447,11 +467,15 @@ function routeCheck(from: number, to: number, path: NativePath): RouteCheck {
   };
 }
 
-function officialPiece(native: NativePiece): {
+function officialPiece(
+  library: LdrawLibrary,
+  native: NativePiece,
+): {
   readonly piece: v.InferInput<typeof TrackPiece>;
   readonly checks: PieceChecks;
 } {
   const id = bundlePartId(native.part);
+  const fromHelp = native.checks.find((check) => check.derivation.kind === "arc-from-help");
   const piece: v.InferInput<typeof TrackPiece> = {
     id,
     part: id,
@@ -475,6 +499,9 @@ function officialPiece(native: NativePiece): {
       segments: path.segments.map(segment),
     })),
     partFrame: partFrame(native.partFrame),
+    ...(fromHelp === undefined
+      ? {}
+      : { poseSource: helpPose(library, native.part, fromHelp.derivation) }),
   };
   const checks: PieceChecks = {
     id,
@@ -482,7 +509,7 @@ function officialPiece(native: NativePiece): {
     connectors: native.checks.map((check, connector) => ({
       connector,
       marker: check.marker,
-      derivation: derivationText(check.derivation),
+      derivation: derivationText(library, native.part, check.derivation),
       markerResidualLdu: check.markerResidualLdu,
       ...railChecks(check.rail, check.section),
     })),
@@ -611,7 +638,7 @@ export function buildTrackCatalog(
     })),
   }) as NativeCatalog;
   rememberRailProfiles(library, parts, native.rails.map(railProfile));
-  const built = native.pieces.map(officialPiece);
+  const built = native.pieces.map((piece) => officialPiece(library, piece));
   const measured = thirdParty.map((source, index) => {
     const curves = native.curves[index]?.parts ?? [];
     return {

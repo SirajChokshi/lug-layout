@@ -52,6 +52,8 @@ pub enum Derivation {
         pivot_x: f64,
         pivot_z: f64,
         turn: i64,
+        line: usize,
+        text: String,
     },
 }
 
@@ -198,9 +200,16 @@ pub fn signed_turn(heading: i64) -> i64 {
     }
 }
 
-fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
+struct HelpRotationPoint {
+    x: f64,
+    z: f64,
+    line: usize,
+    text: String,
+}
+
+fn help_rotation_point(source: &str) -> Option<HelpRotationPoint> {
     const KEY: &str = "rotation point is at ";
-    for raw in source.split('\n') {
+    for (index, raw) in source.split('\n').enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
             continue;
@@ -221,13 +230,23 @@ fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
         if x.is_empty() || y.is_empty() || z.is_empty() {
             continue;
         }
-        return Some((x.parse().unwrap_or(f64::NAN), z.parse().unwrap_or(f64::NAN)));
+        return Some(HelpRotationPoint {
+            x: x.parse().unwrap_or(f64::NAN),
+            z: z.parse().unwrap_or(f64::NAN),
+            line: index + 1,
+            text: raw.trim().to_string(),
+        });
     }
     None
 }
 
 fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<ExactEnd> {
-    let (pivot_x, pivot_z) = help_rotation_point(source)?;
+    let HelpRotationPoint {
+        x: pivot_x,
+        z: pivot_z,
+        line,
+        text,
+    } = help_rotation_point(source)?;
     let heading = exit.heading_steps as i64;
     let turn = signed_turn(heading);
     if ends.len() != 2 || turn.abs() != 1 {
@@ -252,12 +271,14 @@ fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<E
         residual_ldu: residual_ldu(&position, exit),
         position,
         heading,
-        certified: false,
+        certified: true,
         derivation: Derivation::ArcFromHelp {
             radius_studs,
             pivot_x,
             pivot_z,
             turn,
+            line,
+            text,
         },
     })
 }

@@ -99,6 +99,8 @@ export class TrackEndFinder implements PartNamingFinder {
 
   placedChanged(): void {}
 
+  pinModels(): void {}
+
   proposeOnLattice(
     model: ModelConnectors,
     window: SnapWindow,

@@ -1,7 +1,7 @@
 import { pieceRails, RAILS_POWERED, RAILS_UNPOWERED } from "@brr/domain/track-power";
 import type { TrackPiece } from "@brr/schema/bundle";
 import type * as v from "valibot";
-import { ldconfigColors } from "../catalog/inputs.ts";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 
 const ELECTRIC_CONTACT = "Electric_Contact_";
 

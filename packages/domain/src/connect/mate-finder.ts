@@ -9,6 +9,7 @@ interface CommonMateFinder {
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void;
   clear(): void;
   placedChanged(): void;
+  pinModels(models: ReadonlySet<ModelConnectors>): void;
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   proposeOnLattice(
     model: ModelConnectors,
