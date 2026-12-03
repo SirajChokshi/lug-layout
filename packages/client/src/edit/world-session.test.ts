@@ -584,7 +584,7 @@ describe("print sheet sets", () => {
     );
   });
 
-  it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, and store them on Retry", async () => {
+  it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, keep the notice through a Retry that fails again, and store them on a Retry with room", async () => {
     const factory = new IDBFactory();
     const { session, edited, container } = await sessionOnIndexedDb(factory);
     const sheetSets = container.get(SHEET_SETS);
@@ -609,6 +609,17 @@ describe("print sheet sets", () => {
       expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
     );
     const failed = session.view();
+    storageFull.mockImplementation(function stillFull(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The disk is not ready.", "UnknownError");
+      }
+      return put.apply(this, args);
+    });
+    await session.retrySave();
+    const failedAgain = session.view();
     storageFull.mockRestore();
     await session.retrySave();
     const retried = session.view();
@@ -622,6 +633,15 @@ describe("print sheet sets", () => {
       unsavedEdits: failed.unsavedEdits,
     }).toEqual({
       fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: failedAgain.fileError,
+      save: failedAgain.world?.save,
+      unsavedEdits: failedAgain.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: The disk is not ready. They stay in this tab and are saved with the next change.`,
       save: "failed",
       unsavedEdits: true,
     });

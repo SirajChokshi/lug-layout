@@ -118,8 +118,8 @@ function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
 }
 
-function restoredWithoutSheetSetsText(name: string, reason: string): string {
-  return `${restoredWorldText(name)} Saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
+function noticeWithSheetSetFailure(notice: string, reason: string): string {
+  return `${notice} Saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
 }
 
 interface UnstoredSheetSets {
@@ -882,8 +882,11 @@ export class WorldSession implements IWorldSession {
 
   private sheetSetsUnstored(worldId: string, record: StoredSheetSets, error: unknown): void {
     const reason = errorText(error);
-    const fileError = sheetSetSaveFailure(reason);
-    this.unstoredSheetSets = { worldId, record, reason, fileError, fileErrorOnceStored: null };
+    const previous = this.unstoredSheetSets;
+    const notice = previous?.worldId === worldId ? previous.fileErrorOnceStored : null;
+    const fileError =
+      notice === null ? sheetSetSaveFailure(reason) : noticeWithSheetSetFailure(notice, reason);
+    this.unstoredSheetSets = { worldId, record, reason, fileError, fileErrorOnceStored: notice };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
   }
@@ -892,7 +895,7 @@ export class WorldSession implements IWorldSession {
     const restored = restoredWorldText(name);
     const unstored = this.unstoredSheetSets;
     if (unstored === null) return restored;
-    const fileError = restoredWithoutSheetSetsText(name, unstored.reason);
+    const fileError = noticeWithSheetSetFailure(restored, unstored.reason);
     this.unstoredSheetSets = { ...unstored, fileError, fileErrorOnceStored: restored };
     return fileError;
   }
