@@ -11,6 +11,8 @@ const PINCH_SPREAD_PX = 120;
 const PAN_PX = { x: 120, y: 80 };
 const TWIST_RADIANS = Math.PI / 6;
 const TILT_PX = 100;
+const ANCHORED_PINCH_PX = { still: -100, from: 20, to: 200 };
+const DIAGONAL_PINCH_PX = { half: 40, out: 40, drift: 30 };
 
 const USER_CABIN = [
   `0 ${CABIN_FILE}, a user's own signal cabin of official parts on a 6 x 8 plate`,
@@ -259,6 +261,63 @@ test.describe("on a touchscreen", () => {
     }).toEqual({ flatter: true, pageScale: 1, selected: 0 });
     expect(after.yaw).toBeCloseTo(before.yaw, 9);
     expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("a pinch with one finger still keeps the ground that was under the fingers' midpoint under it as the midpoint moves", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const still = { x: centre.x + ANCHORED_PINCH_PX.still, y: centre.y };
+    const from = { x: centre.x + ANCHORED_PINCH_PX.from, y: centre.y };
+    const to = { x: centre.x + ANCHORED_PINCH_PX.to, y: centre.y };
+    const midpointBefore = { sx: (still.x + from.x) / 2, sy: centre.y };
+    const midpointAfter = { sx: (still.x + to.x) / 2, sy: centre.y };
+    const groundBefore = await editor.hoverAt(midpointBefore);
+    const before = await cameraView(editor);
+
+    await fingers.slide([still, from], [still, to]);
+
+    const after = await cameraView(editor);
+    const groundAfter = await editor.hoverAt(midpointAfter);
+    expect({
+      zoomedIn: after.distance < before.distance,
+      groundStaysUnderMidpoint:
+        groundBefore !== null &&
+        groundAfter !== null &&
+        Math.abs(groundAfter.x - groundBefore.x) <= STUD &&
+        Math.abs(groundAfter.z - groundBefore.z) <= STUD,
+    }).toEqual({ zoomedIn: true, groundStaysUnderMidpoint: true });
+  });
+
+  test("a diagonal pinch out that drifts up as it goes zooms the view in, at the same tilt and heading", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const { half, out, drift } = DIAGONAL_PINCH_PX;
+    const lower = { x: centre.x - half, y: centre.y + half };
+    const upper = { x: centre.x + half, y: centre.y - half };
+    const before = await cameraView(editor);
+
+    await fingers.slide(
+      [lower, upper],
+      [
+        { x: lower.x, y: lower.y - drift },
+        { x: upper.x + out, y: upper.y - out - drift },
+      ],
+    );
+
+    const after = await cameraView(editor);
+    expect({
+      zoomedIn: after.distance < before.distance,
+      selected: await editor.selectionCount(),
+    }).toEqual({
+      zoomedIn: true,
+      selected: 0,
+    });
+    expect(after.pitch).toBeCloseTo(before.pitch, 9);
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
   });
 
   test("one finger dragging sideways across the view, the library, the side column or the top bar never takes the tab back out of the editor", async ({
