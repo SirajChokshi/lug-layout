@@ -315,7 +315,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       const unreachable: Record<string, ReadonlyArray<string>> = {};
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
@@ -372,10 +372,10 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
-    test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+    test("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
       page,
     }) => {
-      await openEditor(page, "main-street");
+      await openEditor(page, "station-street");
       const key = page.locator(".canvas-key");
       await expect(key).toBeVisible();
       await expect(key.locator("[data-cue]")).not.toHaveCount(0);
