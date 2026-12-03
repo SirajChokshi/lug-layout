@@ -69,7 +69,7 @@ async function worldMenu(page: Page) {
   return menu;
 }
 
-test("Check this layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, and the plan stays with its world", async ({
+test("Table under layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, and the plan stays with its world", async ({
   page,
 }) => {
   const cottageFile = test.info().outputPath(COTTAGE_FILE);
@@ -81,7 +81,7 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
   await editor.escape();
   await editor.zoom(400);
   const panel = page.locator(".plan-panel");
-  const check = panel.locator('[data-action="check-layout"]');
+  const check = panel.getByRole("button", { name: "Table under layout" });
   await editor.chooseMode("plan");
   await expect(check).toBeDisabled();
 

@@ -201,8 +201,16 @@ pub enum VehicleError {
     UnseparatedWheels { part: String },
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
-    DuplicateCoupler { instance: usize },
+    DuplicateCoupler { part: String },
     Surfaces(Box<BakeError>),
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        0 => format!("no {many}"),
+        1 => format!("1 {one}"),
+        _ => format!("{count} {many}"),
+    }
 }
 
 impl std::fmt::Display for VehicleError {
@@ -230,11 +238,14 @@ impl std::fmt::Display for VehicleError {
                 fixed_axles,
             } => write!(
                 f,
-                "running gear with {bogies} bogies and {fixed_axles} fixed axles is not supported"
+                "a vehicle in it rides on {} and {}, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies",
+                counted(*bogies, "bogie", "bogies"),
+                counted(*fixed_axles, "fixed axle", "fixed axles")
             ),
-            VehicleError::DuplicateCoupler { instance } => {
-                write!(f, "second coupler at the same end at instance {instance}")
-            }
+            VehicleError::DuplicateCoupler { part } => write!(
+                f,
+                "a vehicle in it has two couplers at the same end, and the second is {part}"
+            ),
             VehicleError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
         }
     }
@@ -1826,7 +1837,9 @@ fn analyse<L: Library>(
             &mut rear_coupler
         };
         if slot.is_some() {
-            return Err(VehicleError::DuplicateCoupler { instance: i });
+            return Err(VehicleError::DuplicateCoupler {
+                part: instances[i].part.clone(),
+            });
         }
         *slot = Some(Coupler {
             instance: i,

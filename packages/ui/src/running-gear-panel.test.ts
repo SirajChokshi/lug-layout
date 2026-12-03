@@ -1,0 +1,95 @@
+import type { GearSnapshot, GearView, IRunningGear } from "@brr/client";
+import { cleanup, render } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, expect, it } from "vitest";
+import { RunningGearPanel } from "./running-gear-panel.tsx";
+
+afterEach(cleanup);
+
+const LOG_TRAIN_SHA256 = "0de2f2be42c8df2921acab04c2646cd2b6f69858669c7bbdd50215da1edd896e";
+const MAGNET_FILES = [
+  "parts/73092.dat",
+  "parts/2959c01.dat",
+  "parts/4106.dat",
+  "parts/2959.dat",
+  "parts/70023.dat",
+];
+const SPEC = { lengthLdu: 630, frontBogieLdu: 175, rearBogieLdu: 455 };
+
+function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
+  return {
+    model: "my-log-train.ldr",
+    sha256: LOG_TRAIN_SHA256,
+    vehicle: 0,
+    source: "detected",
+    savedOverrideRefused: null,
+    boxes: [
+      {
+        instance: 5,
+        minX: -315,
+        maxX: 315,
+        minY: 0,
+        maxY: 40,
+        minZ: -60,
+        maxZ: 60,
+        bogie: null,
+        wheelset: false,
+        coupler: true,
+      },
+    ],
+    pivots: [],
+    axles: [],
+    couplers: [
+      { end: "front", instance: 5, face: [315, 8, 0], bogie: null, obsoleteSources: MAGNET_FILES },
+      { end: "rear", instance: 9, face: [-315, 8, 0], bogie: 0, obsoleteSources: MAGNET_FILES },
+    ],
+    obsoleteMagnets,
+    spec: SPEC,
+    detectedSpec: SPEC,
+    issues: [],
+  };
+}
+
+function panelText(shown: GearView): string {
+  const snapshot: GearSnapshot = {
+    models: [{ name: shown.model, sha256: shown.sha256, vehicles: 1, sources: ["detected"] }],
+    selected: { model: shown.model, vehicle: 0 },
+    view: shown,
+    dirty: false,
+    busy: false,
+    error: null,
+    storeProblem: null,
+  };
+  const gear: IRunningGear = {
+    subscribe: () => () => {},
+    snapshot: () => snapshot,
+    setModels: async () => {},
+    effectiveVehicles: () => [],
+    gearSource: () => "detected",
+    select: () => {},
+    assignPart: () => {},
+    setPivot: () => {},
+    setCouplerFace: () => {},
+    addBogie: () => {},
+    removeBogie: () => {},
+    save: async () => {},
+    reset: async () => {},
+  };
+  return render(createElement(RunningGearPanel, { gear })).container.textContent ?? "";
+}
+
+it("gives lengths in studs, names couplings by end, and shows no hash, part index or magnet file", () => {
+  const text = panelText(view(["73092"]));
+
+  expect(text).toContain("31.5 studs long, guides at 8.75 and 22.75 studs");
+  expect(text).toContain("Front coupling face (body)");
+  expect(text).toContain("Rear coupling face (bogie 1)");
+  expect(text).toContain("Obsolete magnets: 73092");
+  expect(text).not.toContain(LOG_TRAIN_SHA256.slice(0, 10));
+  expect(text).not.toMatch(/\bpart \d/u);
+  expect(text).not.toContain("parts/");
+});
+
+it("leaves out the obsolete magnets line when the vehicle places none, whatever its couplers are drawn from", () => {
+  expect(panelText(view([]))).not.toContain("Obsolete magnets");
+});

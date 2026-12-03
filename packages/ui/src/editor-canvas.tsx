@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
+import { LAYOUT_ID } from "./skip-links.tsx";
 
 const CLICK_SLOP_PX = 4;
 const LEFT_BUTTON = 0;
@@ -307,9 +308,9 @@ export function EditorCanvas({ editor, camera, play, paletteDrag, options }: Edi
   }, []);
 
   return (
-    <>
-      <canvas ref={canvasRef} className="scene" />
+    <main aria-label="Layout">
+      <canvas ref={canvasRef} id={LAYOUT_ID} className="scene" tabIndex={-1} />
       <div ref={marqueeRef} className="marquee" hidden />
-    </>
+    </main>
   );
 }

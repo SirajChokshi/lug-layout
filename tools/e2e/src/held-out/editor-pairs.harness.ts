@@ -323,6 +323,9 @@ it(
     );
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
+    const engine = (await startHeadlessEditor(BUNDLE_ROOT, bundle, fetchUrl)).editor.snapshot()
+      .engine.layout;
+    process.stdout.write(`layout module ${JSON.stringify(engine)}\n`);
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
       bundle.colors,

@@ -169,6 +169,7 @@ const REGION: PlanRegion = {
 
 const SHEET: PlanSheet = {
   name: REGION.name,
+  event: null,
   originX: 0,
   originZ: 0,
   room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
@@ -305,7 +306,7 @@ describe("PdfSheetWriter", () => {
     ]);
   });
 
-  it("names the standard Courier fonts in WinAnsi and keeps the full title in the document information", async () => {
+  it("names the standard Courier fonts in WinAnsi, keeps the full title in the document information for viewers to show as the window title, and states the language", async () => {
     const pdf = parse(
       (await writer.write({ title: "Attic ⟨east⟩", pages: [page([])] }, "attic")).bytes,
     );
@@ -315,6 +316,9 @@ describe("PdfSheetWriter", () => {
       "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>",
     ]);
     expect(pdf.text).toContain("/Title <FEFF00410074007400690063002027E8006500610073007427E9>");
+    expect([...pdf.objects.values()].find((body) => body.includes("/Type /Catalog"))).toMatch(
+      /\/Lang \(en\) \/ViewerPreferences << \/DisplayDocTitle true >>/u,
+    );
   });
 
   it("writes the same bytes for the same sheets and a different file identifier for different sheets", async () => {

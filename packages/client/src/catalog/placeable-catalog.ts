@@ -20,6 +20,7 @@ import type {
   LayoutPart,
   ModelBake,
   PlacedImport,
+  PlacementBake,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -51,7 +52,7 @@ import {
   type Placeable,
   type PlacementModel,
 } from "../edit/placeable.ts";
-import type { CustomPartCredit } from "../credits/credits-view.ts";
+import type { ImportPartCredits } from "../credits/credits-view.ts";
 import {
   diagnosedPart,
   type DiagnosedPart,
@@ -63,7 +64,7 @@ import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
-import { customPartCredits } from "./custom-part-credits.ts";
+import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
@@ -169,6 +170,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemRefId(itemId: string): number | null;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
+  movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
   itemModel(itemId: string): Promise<CatalogItemModel | null>;
   warmImports(): void;
@@ -179,9 +181,10 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
+  vehicleIssue(placeable: Placeable): string | null;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
-  customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null;
+  importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
   partSolids(): IPartSolids;
@@ -392,15 +395,17 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     undrawnParts: [],
   };
   private slots: CatalogSlot[] = [];
+  private movedRefs: ReadonlyMap<string, string> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private trainRefIds: ReadonlyArray<number> = [];
   private placeablesByRefId: Array<Placeable | null> = [];
   private readonly loads = new Map<number, Promise<Placeable>>();
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
-  private readonly customPartsById = new Map<string, ReadonlyArray<CustomPartCredit> | null>();
+  private readonly importPartsById = new Map<string, ImportPartCredits | null>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
+  private readonly vehicleIssues = new Map<string, string>();
   private readonly bakes = new Map<string, Pick<PartModel, "lattice" | "cells" | "glyph">>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
@@ -451,6 +456,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       detailed: { parts: palette.parts, studPrimitives },
       colorsSrgb: colors.toSrgb(),
       colorsAlpha: colors.toAlpha(),
+      colorsEdgeSrgb: colors.toEdgeSrgb(),
       ldrawColors: ldrawColors(colorSource),
     });
     this.installedColors = colors.size;
@@ -522,6 +528,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.trainRefIds = trains;
     this.slots = slots;
+    this.movedRefs = new Map(
+      index.catalogParts.flatMap((part) => (part.movedFrom ?? []).map((old) => [old, part.id])),
+    );
     this.placeablesByRefId = placeables;
     return skipped;
   }
@@ -571,6 +580,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   resolveRef(ref: string, color: number): PlacementTarget | null {
+    return this.slotTarget(ref, color) ?? this.slotTarget(this.movedRef(ref), color);
+  }
+
+  movedRef(ref: string): string | null {
+    if (this.slots.some((slot) => slot.group === ref)) return null;
+    return this.movedRefs.get(ref) ?? null;
+  }
+
+  private slotTarget(ref: string | null, color: number): PlacementTarget | null {
     const refId = this.slots.findIndex((slot) => slot.group === ref && slot.worldColor === color);
     const slot = this.slots[refId];
     return slot ? { refId, colorId: slot.worldColor } : null;
@@ -636,7 +654,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toSrgb(), colors.toAlpha());
+    this.backend.setColors(colors.toSrgb(), colors.toAlpha(), colors.toEdgeSrgb());
   }
 
   async itemModel(itemId: string): Promise<CatalogItemModel | null> {
@@ -798,6 +816,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     const added = await this.addPlaceable(file, placedModel(first), first, await naming);
+    this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
       item: added.slot.view,
@@ -842,8 +861,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
     const added = await this.addPlaceable(file, model, result, naming);
+    this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
-    this.customPartsById.set(added.placeable.id, customPartCredits(result.report));
+    this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     return { ...reports, kind: "placeable", item: added.slot.view, credit: added.credit };
   }
 
@@ -888,7 +908,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     this.installMerged(palette, before);
     this.bakes.set(placeable.id, remapped);
-    this.customPartsById.set(placeable.id, null);
+    this.importPartsById.set(placeable.id, null);
     this.placeablesByRefId.push(placeable);
     const plain = placeableSlot(placeable, this.bundleColors, new Map(), undefined);
     const view: CatalogItemView = {
@@ -919,7 +939,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     result: ImportResult,
   ): CheckedStuds {
     const reports = { report: result.report, studio: result.studio ?? null };
-    this.customPartsById.set(pending.id, customPartCredits(result.report));
+    this.importPartsById.set(pending.id, importPartCredits(result.report));
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
@@ -981,6 +1001,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.playModels.get(placeable.id) ?? null;
   }
 
+  vehicleIssue(placeable: Placeable): string | null {
+    return this.vehicleIssues.get(placeable.id) ?? null;
+  }
+
+  private noteVehicleIssue(placeable: Placeable, bake: Pick<PlacementBake, "vehicleIssue">): void {
+    if (bake.vehicleIssue !== null) this.vehicleIssues.set(placeable.id, bake.vehicleIssue);
+  }
+
   partSolids(): IPartSolids {
     if (!this.solids) throw new Error("the catalog has no part solids before it starts");
     return this.solids;
@@ -999,8 +1027,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.notDrawnSections.get(placeable) ?? [];
   }
 
-  customParts(placeable: Placeable): ReadonlyArray<CustomPartCredit> | null {
-    return this.customPartsById.get(placeable.id) ?? null;
+  importParts(placeable: Placeable): ImportPartCredits | null {
+    return this.importPartsById.get(placeable.id) ?? null;
   }
 
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {

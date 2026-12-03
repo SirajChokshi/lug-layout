@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
+  chooseShellMode,
   curveFarthestFrom,
   isCurve,
   nearestLattice,
@@ -18,7 +19,7 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const THROTTLE_PRESSES = 3;
 
-test("the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping a user's own train", async ({
+test("Play's HUD shows only Play until the trains run, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping a user's own train", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -46,8 +47,16 @@ test("the Play cab throws a switch dropped into a hand-drawn oval from its lever
   await editor.escape();
   expect(await editor.trainsOnRails()).toBe(1);
 
+  await chooseShellMode(page, "play");
+  const hud = page.locator(".tool-hud");
+  const hints = hud.locator(".tool-hints li");
+  await expect(hud.locator(".tool-title")).toHaveText("Play");
+  await expect(hints).toHaveCount(0);
+  await page.locator(":focus").blur();
   await editor.startPlay();
+  await expect(hints.and(page.locator('[data-hint="play"]'))).toHaveCount(1);
   const panel = page.locator("section.play-panel");
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   const lever = page.locator(".switch-lever");

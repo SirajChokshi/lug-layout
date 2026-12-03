@@ -1,5 +1,6 @@
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
+  FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
@@ -10,17 +11,36 @@ import {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
+  MEETING_AXIS,
+  MEETING_FLOATS,
+  MEETING_FROM,
+  MEETING_JOINED,
+  MEETING_LINE,
+  MEETING_TO,
   MODEL_SEGMENT,
+  NO_MEETINGS,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   NO_OVERLAP_PARTNER,
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
+  meetingStretches,
+  sameMeetings,
   toCatalog,
   type BomLine,
   type CatalogSystem,
   type Crosswalk,
+  type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
+import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
@@ -37,6 +57,30 @@ export interface SearchedModels {
 interface UnmappedParts {
   readonly rebrickable: number;
   readonly bricklink: number;
+}
+
+function boxesTouch(a: WorldBox, b: WorldBox): boolean {
+  return (
+    a.minX <= b.maxX &&
+    b.minX <= a.maxX &&
+    a.minZ <= b.maxZ &&
+    b.minZ <= a.maxZ &&
+    a.minY <= b.maxY &&
+    b.minY <= a.maxY
+  );
+}
+
+function sortedMeetings(met: ReadonlyArray<number>): number[] {
+  const starts = Array.from({ length: met.length / MEETING_FLOATS }, (_, k) => k * MEETING_FLOATS);
+  return starts
+    .toSorted(
+      (a, b) =>
+        (met[a + MEETING_AXIS] ?? 0) - (met[b + MEETING_AXIS] ?? 0) ||
+        (met[a + MEETING_LINE] ?? 0) - (met[b + MEETING_LINE] ?? 0) ||
+        (met[a + MEETING_FROM] ?? 0) - (met[b + MEETING_FROM] ?? 0) ||
+        (met[a + MEETING_TO] ?? 0) - (met[b + MEETING_TO] ?? 0),
+    )
+    .flatMap((at) => met.slice(at, at + MEETING_FLOATS));
 }
 
 function unmappedIn(
@@ -59,6 +103,14 @@ export class PlanFacts {
   private readonly unsupportedIds = new Set<number>();
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
+  private readonly standing = new Map<number, boolean>();
+  private readonly region = new Float64Array(REGION_FLOATS);
+  private readonly matedPairs = new Map<number, Map<number, boolean>>();
+  private readonly pairedIds = new Map<number, number>();
+  private readonly meetingsCurrent = new WeakSet<PlacedModel>();
+  private readonly partners = new Set<number>();
+  private readonly met: number[] = [];
+  private readonly stretches: number[] = [];
   private unmapped = new WeakMap<Placeable, UnmappedParts>();
   private readonly customParts = new WeakMap<Placeable, number>();
   private crosswalk: Crosswalk | null = null;
@@ -73,6 +125,14 @@ export class PlanFacts {
 
   get unsupported(): ReadonlySet<number> {
     return this.unsupportedIds;
+  }
+
+  keepsConnections(key: PlacementKey, dxLdu: number, dzLdu: number): boolean {
+    const model = this.placed
+      .models()
+      .find(({ handle }) => handle.chunkKey === key.chunkKey && handle.slot === key.slot);
+    const id = model === undefined ? NOT_PLACED : this.placedIdOf(model);
+    return id === NOT_PLACED || this.search.keepsConnectionsMoved(id, dxLdu, dzLdu);
   }
 
   mapWith(crosswalk: Crosswalk): void {
@@ -97,9 +157,12 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.unsupportedIds.clear();
+    this.matedPairs.clear();
+    this.pairedIds.clear();
     for (const model of models) {
       this.fresh.add(model);
       this.dirty.add(model);
+      this.meetingsCurrent.delete(model);
     }
   }
 
@@ -108,6 +171,7 @@ export class PlanFacts {
       this.unsupportedIds.delete(model.id);
       this.walked.delete(model.id);
       this.removedIds.add(model.id);
+      this.forgetPairs(model);
       this.nearbyOf(model);
     }
   }
@@ -116,7 +180,10 @@ export class PlanFacts {
     for (let i = 0; i < added.length; i++) {
       const from = removed[i];
       const to = added[i];
-      if (from && to) to.facts.set(from.facts);
+      if (!from || !to) continue;
+      this.forgetPairs(from);
+      to.facts.set(from.facts);
+      to.meetings = from.meetings;
     }
   }
 
@@ -139,6 +206,7 @@ export class PlanFacts {
 
   flush(out: PlacedModel[]): number {
     out.length = 0;
+    this.standing.clear();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -166,7 +234,10 @@ export class PlanFacts {
 
   private nearbyOf(model: PlacedModel): void {
     this.placed.touching(model.box, this.near);
-    for (const other of this.near) this.nearby.add(other);
+    for (const other of this.near) {
+      this.nearby.add(other);
+      this.meetingsCurrent.delete(other);
+    }
   }
 
   private addedMayOverlap(): boolean {
@@ -184,7 +255,130 @@ export class PlanFacts {
     const changed =
       rewalk || this.partnerRemoved(model.facts) ? this.writePartner(model, id) : false;
     this.writeHeld(model, id);
-    return changed;
+    const reconnected = this.writeConnections(model, id);
+    const met = this.refreshMeetings(model, id);
+    return changed || reconnected || met;
+  }
+
+  private writeConnections(model: PlacedModel, id: number): boolean {
+    const facts = model.facts;
+    const connections = model.carried === null ? 0 : this.search.connections(id);
+    if (facts[FACT_CONNECTIONS] === connections) return false;
+    facts[FACT_CONNECTIONS] = connections;
+    return true;
+  }
+
+  private refreshMeetings(model: PlacedModel, id: number): boolean {
+    if (this.meetingsCurrent.has(model)) return false;
+    this.meetingsCurrent.add(model);
+    return this.writeMeetings(model, id);
+  }
+
+  private writeMeetings(model: PlacedModel, id: number): boolean {
+    const meetings = this.meetingsOf(model, id);
+    if (sameMeetings(model.meetings, meetings)) return false;
+    model.meetings = meetings;
+    return true;
+  }
+
+  private meetingsOf(model: PlacedModel, id: number): Float64Array {
+    const footing = model.shape?.footing;
+    if (!footing || footing.length === 0 || !this.stands(id)) return NO_MEETINGS;
+    const met = this.met;
+    const stretches = this.stretches;
+    met.length = 0;
+    this.placed.touching(model.box, this.near);
+    for (const other of this.near) {
+      const theirs = other.shape?.footing;
+      if (other === model || !theirs || theirs.length === 0) continue;
+      stretches.length = 0;
+      meetingStretches(
+        footing,
+        model.handle.x,
+        model.handle.z,
+        theirs,
+        other.handle.x,
+        other.handle.z,
+        stretches,
+      );
+      const otherId = this.placedIdOf(other);
+      if (stretches.length === 0 || otherId === NOT_PLACED || !this.stands(otherId)) continue;
+      const joined = this.joined(model, id, other, otherId, this.near) ? 1 : 0;
+      for (let k = 0; k < stretches.length; k += MEETING_FLOATS) {
+        stretches[k + MEETING_JOINED] = joined;
+        for (let f = 0; f < MEETING_FLOATS; f++) met.push(stretches[k + f] ?? 0);
+      }
+    }
+    return met.length === 0 ? NO_MEETINGS : Float64Array.from(sortedMeetings(met));
+  }
+
+  private joined(
+    model: PlacedModel,
+    id: number,
+    other: PlacedModel,
+    otherId: number,
+    touchingModel: ReadonlyArray<PlacedModel>,
+  ): boolean {
+    if (this.mated(model, id, other, otherId)) return true;
+    for (const bridge of touchingModel) {
+      if (bridge === model || bridge === other || !boxesTouch(bridge.box, other.box)) continue;
+      const bridgeId = this.placedIdOf(bridge);
+      if (bridgeId === NOT_PLACED) continue;
+      if (this.mated(bridge, bridgeId, model, id) && this.mated(bridge, bridgeId, other, otherId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private mated(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const cached = this.matedPairs.get(aId)?.get(bId);
+    if (cached !== undefined) return cached;
+    const mated = this.matedWhereBoxesMeet(a, aId, b, bId);
+    this.pairsOf(a, aId).set(bId, mated);
+    this.pairsOf(b, bId).set(aId, mated);
+    return mated;
+  }
+
+  private pairsOf(model: PlacedModel, id: number): Map<number, boolean> {
+    const known = this.matedPairs.get(id);
+    if (known) return known;
+    const pairs = new Map<number, boolean>();
+    this.matedPairs.set(id, pairs);
+    this.pairedIds.set(model.id, id);
+    return pairs;
+  }
+
+  private forgetPairs(model: PlacedModel): void {
+    const id = this.pairedIds.get(model.id);
+    if (id === undefined) return;
+    this.pairedIds.delete(model.id);
+    for (const other of this.matedPairs.get(id)?.keys() ?? []) {
+      this.matedPairs.get(other)?.delete(id);
+    }
+    this.matedPairs.delete(id);
+  }
+
+  private matedWhereBoxesMeet(a: PlacedModel, aId: number, b: PlacedModel, bId: number): boolean {
+    const region = this.region;
+    const pad = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
+    region[REGION_MIN_X] = (Math.max(a.box.minX, b.box.minX) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Y] = (Math.max(a.box.minY, b.box.minY) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MIN_Z] = (Math.max(a.box.minZ, b.box.minZ) - pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_X] = (Math.min(a.box.maxX, b.box.maxX) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Y] = (Math.min(a.box.maxY, b.box.maxY) + pad) * SIXTEENTHS_PER_LDU;
+    region[REGION_MAX_Z] = (Math.min(a.box.maxZ, b.box.maxZ) + pad) * SIXTEENTHS_PER_LDU;
+    const fromA = this.search.connectorCount(aId) <= this.search.connectorCount(bId);
+    this.search.partnersReaching(fromA ? aId : bId, region, this.partners);
+    return this.partners.has(fromA ? bId : aId);
+  }
+
+  private stands(id: number): boolean {
+    const known = this.standing.get(id);
+    if (known !== undefined) return known;
+    const stands = this.search.standsOnTable(id, this.tableYPlates);
+    this.standing.set(id, stands);
+    return stands;
   }
 
   private partnerRemoved(facts: Int32Array): boolean {
@@ -220,15 +414,22 @@ export class PlanFacts {
     const searchable = id !== NOT_PLACED;
     const unmapped = this.unmappedOf(model.placeable);
     facts[FACT_FLAGS] = searchable && unmapped !== null ? 0 : FLAG_UNMEASURED;
+    let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);
       this.writePartner(model, id);
       this.writeHeld(model, id);
+      this.writeConnections(model, id);
+      meetingsChanged = this.refreshMeetings(model, id);
     } else {
       this.walked.delete(model.id);
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
+      facts[FACT_CONNECTIONS] = 0;
       this.unsupportedIds.delete(model.id);
+      this.meetingsCurrent.delete(model);
+      meetingsChanged = model.meetings !== NO_MEETINGS;
+      model.meetings = NO_MEETINGS;
     }
     facts[FACT_UNMAPPED_REBRICKABLE] = unmapped?.rebrickable ?? 0;
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
@@ -236,7 +437,7 @@ export class PlanFacts {
     for (let k = 0; k < FACT_STRIDE; k++) {
       if (facts[k] !== before[k]) return true;
     }
-    return false;
+    return meetingsChanged;
   }
 
   private partnerOf(id: number): number {
@@ -248,7 +449,7 @@ export class PlanFacts {
   }
 
   private held(id: number): boolean {
-    return this.search.standsOnTable(id, this.tableYPlates) || this.search.holdingMates(id) > 0;
+    return this.stands(id) || this.search.holdingMates(id) > 0;
   }
 
   private measurableIdOf(model: PlacedModel): number {

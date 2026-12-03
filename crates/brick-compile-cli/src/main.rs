@@ -27,6 +27,7 @@ use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
 use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
@@ -183,6 +184,38 @@ fn cover_json(cover: &ModelCover) -> Value {
         "visibleBits": cover.visible_bits(),
         "cells": cells,
     })
+}
+
+fn bake_color(entry: &Value) -> Option<u64> {
+    entry["displayColor"]["ldraw"]
+        .as_u64()
+        .or_else(|| entry["producedColors"]["colors"][0]["ldraw"].as_u64())
+}
+
+fn part_cells<'s, L: Library>(
+    baker: &mut ModelBaker<'_, L>,
+    shape_of: impl Fn(&str) -> Option<&'s LatticeShape>,
+    reference: &str,
+    color: u64,
+) -> Result<Value, String> {
+    let line = format!("1 {color} 0 0 0 1 0 0 0 1 0 0 0 1 {reference}\n");
+    let baked =
+        bake_model_with(&line, BakeOptions::default()).map_err(|e| format!("{reference}: {e}"))?;
+    let drawn_shapes = baked
+        .instances
+        .iter()
+        .map(|instance| {
+            shape_of(&instance.part)
+                .ok_or_else(|| format!("{reference}: {} has no lattice shape", instance.part))
+        })
+        .collect::<Result<Vec<&LatticeShape>, String>>()?;
+    let lattice = baker
+        .lattice(&baked.instances, &drawn_shapes)
+        .map_err(|e| format!("{reference}: {e}"))?;
+    let cover = baker
+        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .map_err(|e| format!("{reference}: {e}"))?;
+    Ok(cover_json(&cover)["cells"].clone())
 }
 
 fn cover_summary(cover: &ModelCover) -> Value {
@@ -724,6 +757,16 @@ fn run(args: &Args) -> Result<(), String> {
         shapes.push(shape);
     }
 
+    for (entry, summary) in palette_parts.iter().zip(parts.iter_mut()) {
+        let id = entry["id"].as_str().ok_or("part id must be a string")?;
+        let color = bake_color(entry).ok_or(format!("{id} has no display or produced colour"))?;
+        let shape_of = |part: &str| part_index.get(part).and_then(|&index| shapes.get(index));
+        let cells = part_cells(&mut baker, shape_of, &format!("{id}.dat"), color)?;
+        if !cells.is_null() {
+            summary["cells"] = cells;
+        }
+    }
+
     let rail_texts = rail_head_texts(&geometry)?;
     let rails = rail_heads(&rail_texts)?;
     let mut compiler = compiler;
@@ -1092,8 +1135,8 @@ fn run(args: &Args) -> Result<(), String> {
         let reference = format!("{}.dat", part.name);
         let Compiled {
             mut summary,
+            shape,
             dominant_color,
-            ..
         } = compile_entry(
             &library,
             PartRef {
@@ -1118,6 +1161,12 @@ fn run(args: &Args) -> Result<(), String> {
             format!("{}-{}.glyph", part.namespace, stem(&reference)),
             third_party_baker.part_glyph(&reference),
         )?;
+        let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        let color = bake_color(&summary).ok_or(format!("{reference} has no display colour"))?;
+        let cells = part_cells(&mut third_party_baker, |_| Some(&shape), &reference, color)?;
+        if !cells.is_null() {
+            summary["cells"] = cells;
+        }
         parts.push(summary);
     }
     let indexes = connector_records(&mut extractor, &mut extractions, &parts, &args.out)?;
@@ -1161,17 +1210,7 @@ fn run(args: &Args) -> Result<(), String> {
         LDCONFIG.to_string(),
         credit(&ldconfig_header.name, &ldconfig_header),
     );
-    let colors: Vec<Value> = parse_ldconfig(ldconfig)
-        .into_iter()
-        .map(|c| {
-            json!({
-                "code": c.code,
-                "name": c.name,
-                "rgb": format!("#{:02X}{:02X}{:02X}", c.rgb[0], c.rgb[1], c.rgb[2]),
-                "alpha": c.alpha,
-            })
-        })
-        .collect();
+    let colors = ldconfig_colors_json(ldconfig)?;
 
     let manifest = json!({
         "unit": "LDU",

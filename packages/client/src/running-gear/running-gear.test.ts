@@ -25,6 +25,7 @@ import {
 } from "@brr/schema/bundle";
 import { IndexedDbRunningGearOverrideStore } from "./override-store.ts";
 import { instanceBoxes } from "./instance-boxes.ts";
+import { obsoleteMagnets } from "./obsolete-magnets.ts";
 import { exactLduText, RunningGearEditor, type GearModelSource } from "./running-gear-editor.ts";
 import { MemoryOverrideStore } from "./memory-override-store.test-support.ts";
 
@@ -57,6 +58,7 @@ async function gearSource(name: string): Promise<GearModelSource> {
     sha256: loaded.entry.sha256,
     vehicles: loaded.model.vehicles,
     instanceBoxes: instanceBoxes(loaded.model, loaded.bundle),
+    obsoleteMagnets: obsoleteMagnets(loaded.model, loaded.bundle),
   };
 }
 
@@ -204,6 +206,26 @@ describe("Running gear overrides on 10133-1", () => {
 });
 
 describe("Running gear editor", () => {
+  it("names the obsolete magnets a vehicle places itself, not the files they're drawn from, and tells its front coupling from its rear", async () => {
+    const loaded = await bundleLoader().loadModel("standard", "10133-1");
+    const editor = new RunningGearEditor(new MemoryOverrideStore());
+    await editor.setModels([await gearSource("10133-1")]);
+    editor.select("10133-1", 0);
+    const view = editor.snapshot().view;
+    const withoutObsoleteParts = {
+      parts: loaded.bundle.parts.map((part) =>
+        part.id === "ldraw:73092" ? { ...part, id: "ldraw:2920" } : part,
+      ),
+    };
+
+    expect({
+      magnets: view?.obsoleteMagnets,
+      ends: view?.couplers.map((coupler) => coupler.end),
+      sources: view?.couplers.map((coupler) => coupler.obsoleteSources.length),
+    }).toEqual({ magnets: ["73092"], ends: ["front", "rear"], sources: [5, 5] });
+    expect(obsoleteMagnets(loaded.model, withoutObsoleteParts)).toEqual([[]]);
+  });
+
   it("refuses to save gear the sim would refuse, and reports a refused saved override instead of hiding it", async () => {
     const source = await gearSource("10133-1");
     const vehicle = source.vehicles[0];

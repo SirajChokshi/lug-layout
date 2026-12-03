@@ -21,6 +21,7 @@ import type { Decoded, Issue } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
+  BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
   noteShardEntry,
@@ -29,6 +30,7 @@ import {
   shardName,
   worldManifest,
   worldShards,
+  type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -60,7 +62,8 @@ import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type {
   IEditedWorld,
   IWorldSession,
-  MemberRecords,
+  KitContents,
+  WorldImportCredit,
   ModelFileOutcome,
   PlanContents,
   PlanOpening,
@@ -176,10 +179,15 @@ class BaseplateWorld implements IEditedWorld {
       consists: [],
       notes: [],
       groups: this.groups,
+      unresolved: [],
     };
   }
 
   placedCredits(): ReadonlyArray<ModelCredit> {
+    return [];
+  }
+
+  importedCredits(): ReadonlyArray<WorldImportCredit> {
     return [];
   }
 
@@ -217,14 +225,18 @@ class BaseplateWorld implements IEditedWorld {
     return { kind: "refused", issues: [{ path: "plan", message: "is not opened in this test" }] };
   }
 
-  selectionContents(): Decoded<MemberRecords> {
+  selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [] } };
+    return { ok: true, value: { placements, track: [], placed: [], imported: [] } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
   bomInput(): BomInput {
@@ -293,6 +305,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
@@ -581,6 +603,60 @@ describe("schema v2 document data", () => {
     });
   });
 
+  it("gives a new world, and a world opened without a notes layer, the Notes layer on top of its own, and saves it with the next edit", async () => {
+    const { session, repository, layers, edited } = await sessionOnIndexedDb();
+    const named = () => layers.table().layers.map(({ id, name, kind }) => [id, name, kind]);
+    const storedLayers = async (id: string) => {
+      const stored = await repository.read(id);
+      if (!stored.ok) throw new Error("the world didn't reopen");
+      return stored.value.manifest.layers.map(({ id: layer, name, kind }) => [layer, name, kind]);
+    };
+    const fresh = named();
+    const freshStored = await storedLayers(session.view().world?.id ?? "");
+    const tables: LayerRecordV2 = {
+      id: 1,
+      name: "Tables",
+      kind: "plan",
+      visible: true,
+      locked: false,
+      opacity: 100,
+    };
+    const unmarked: WorldHeader = { ...SHOW, layers: [{ ...BASE_LAYER, name: "Plates" }, tables] };
+    const shards = worldShards([PLATE], []);
+    const archive = repository.packArchive({
+      manifest: worldManifest(unmarked, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [],
+    });
+
+    expect(await session.importWorld(archive)).toBe(true);
+    const id = session.view().world?.id ?? "";
+    const opened = named();
+    const openedStored = await storedLayers(id);
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.placements).toBe(2));
+
+    expect({ fresh, freshStored, opened, openedStored, saved: await storedLayers(id) }).toEqual({
+      fresh: [
+        [BASE_LAYER_ID, "Parts", "parts"],
+        [1, "Notes", "notes"],
+      ],
+      freshStored: fresh,
+      opened: [
+        [BASE_LAYER_ID, "Plates", "parts"],
+        [1, "Tables", "plan"],
+        [2, "Notes", "notes"],
+      ],
+      openedStored: [
+        [BASE_LAYER_ID, "Plates", "parts"],
+        [1, "Tables", "plan"],
+      ],
+      saved: opened,
+    });
+  });
+
   it("saves an event edit as one undo step, saves the details each undo and redo restores, and brings them back when the world reopens", async () => {
     const { session, repository, container } = await sessionOnIndexedDb();
     const editor = container.get(EDITOR);
@@ -688,6 +764,7 @@ describe("schema v2 document data", () => {
       layers: [
         ["Tables", "plan"],
         ["Parts", "parts"],
+        ["Notes", "notes"],
         ["Scenery", "parts"],
       ],
       planLayer: "Tables",

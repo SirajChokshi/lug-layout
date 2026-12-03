@@ -1,5 +1,7 @@
 import {
+  STUD_LDU,
   exactLduText,
+  type CouplerEnd,
   type GearBox,
   type GearSnapshot,
   type GearView,
@@ -12,8 +14,8 @@ const GROUP_FILLS = ["#f2a541", "#4a90d9", "#5cb85c", "#b06ab3"];
 const BODY_FILL = "#c9ced6";
 const MARGIN_LDU = 24;
 const MARKER_LDU = 6;
-const SHA_PREFIX = 10;
-const SPEC_DIGITS = 2;
+const studs = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const END_LABEL: Readonly<Record<CouplerEnd, string>> = { front: "Front", rear: "Rear" };
 
 function fillOf(box: GearBox): string {
   return box.bogie === null
@@ -57,7 +59,7 @@ function PlanView({ gear, view }: { readonly gear: IRunningGear; readonly view: 
           strokeWidth={box.coupler || box.wheelset ? 1.5 : 0.4}
           onClick={() => gear.assignPart(box.instance, nextGroup(box, bogies))}
         >
-          <title>{`part ${box.instance}: ${box.bogie === null ? "body" : `bogie ${box.bogie + 1}`}${box.wheelset ? ", wheelset" : ""}${box.coupler ? ", coupler" : ""} (click to move)`}</title>
+          <title>{`${box.bogie === null ? "Body" : `Bogie ${box.bogie + 1}`}${box.wheelset ? ", wheelset" : ""}${box.coupler ? ", coupler" : ""} (click to move)`}</title>
         </rect>
       ))}
       {view.axles.map((axle, a) => (
@@ -199,9 +201,13 @@ function NumberField({
   );
 }
 
+function studsOf(ldu: number): string {
+  return studs.format(ldu / STUD_LDU);
+}
+
 function specText(spec: GearView["spec"]): string {
   if (!spec) return "invalid";
-  return `length ${spec.lengthLdu.toFixed(SPEC_DIGITS)}, guides at ${spec.frontBogieLdu.toFixed(SPEC_DIGITS)} and ${spec.rearBogieLdu.toFixed(SPEC_DIGITS)}`;
+  return `${studsOf(spec.lengthLdu)} studs long, guides at ${studsOf(spec.frontBogieLdu)} and ${studsOf(spec.rearBogieLdu)} studs`;
 }
 
 function Rows({ rows }: { readonly rows: ReadonlyArray<readonly [string, ReactNode]> }) {
@@ -226,13 +232,11 @@ function Editor({
   readonly snapshot: GearSnapshot;
   readonly view: GearView;
 }) {
-  const obsolete = [...new Set(view.couplers.flatMap((c) => c.obsoleteSources))];
   const valid = view.spec !== null && view.issues.length === 0;
   return (
     <>
       <Rows
         rows={[
-          ["Model sha256", view.sha256.slice(0, SHA_PREFIX)],
           [
             "Running gear",
             view.source === "override"
@@ -268,8 +272,8 @@ function Editor({
       </button>
       {view.couplers.map((coupler) => (
         <div key={`coupler-${coupler.instance}`} className="gear-row">
-          Coupling face (part {coupler.instance}
-          {coupler.bogie === null ? ", body" : `, bogie ${coupler.bogie + 1}`})
+          {END_LABEL[coupler.end]} coupling face (
+          {coupler.bogie === null ? "body" : `bogie ${coupler.bogie + 1}`})
           <NumberField
             label="x"
             value={coupler.face[0]}
@@ -282,7 +286,9 @@ function Editor({
           />
         </div>
       ))}
-      {obsolete.length > 0 && <p>Obsolete magnets: {obsolete.join(", ")}</p>}
+      {view.obsoleteMagnets.length > 0 && (
+        <p>Obsolete magnets: {view.obsoleteMagnets.join(", ")}</p>
+      )}
       {view.savedOverrideRefused && (
         <p className="error">Saved override can't run; using detected</p>
       )}

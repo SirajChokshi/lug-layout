@@ -1,5 +1,5 @@
 import { inject, injectable } from "inversify";
-import type { IEditor } from "../edit/editor.ts";
+import type { IEditor, ItemUse } from "../edit/editor.ts";
 import { EDITOR } from "../tokens.ts";
 import type { KeyChord } from "./key-chord.ts";
 
@@ -82,9 +82,14 @@ export class HotbarService implements IHotbar {
   private readonly listeners = new Set<() => void>();
   private hotbar = EMPTY_HOTBAR;
   private lastActive: string | null = null;
+  private lastUse = 0;
 
   constructor(@inject(EDITOR) private readonly editor: IEditor) {
-    editor.subscribe(() => this.notice(editor.snapshot().activeItem));
+    editor.subscribe(() => {
+      const { activeItem, lastUse } = editor.snapshot();
+      this.notice(activeItem);
+      if (lastUse) this.noticeUse(lastUse);
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -110,6 +115,12 @@ export class HotbarService implements IHotbar {
     this.lastActive = active;
     if (active === null) return;
     this.set(hotbarWith(this.hotbar, active));
+  }
+
+  private noticeUse(use: ItemUse): void {
+    if (use.serial === this.lastUse) return;
+    this.lastUse = use.serial;
+    this.set(hotbarWith(this.hotbar, use.item));
   }
 
   private set(hotbar: Hotbar): void {

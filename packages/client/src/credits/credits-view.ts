@@ -6,6 +6,9 @@ import type {
   ModelErratum,
 } from "@brr/schema/bundle";
 
+const COMPILED_LOD: BundleLod = "standard";
+const PARTS_STILL_CHECKED = "Parts not listed: its import was still being checked";
+
 export interface CreditedFile {
   readonly path: string;
   readonly title: string;
@@ -49,11 +52,16 @@ export interface GeneratedModelCredit {
   readonly source: string;
 }
 
-export interface CustomPartCredit {
+export interface PartFileCredit {
   readonly reference: string;
   readonly title: string;
   readonly author: string;
   readonly license: string | null;
+}
+
+export interface ImportPartCredits {
+  readonly custom: ReadonlyArray<PartFileCredit>;
+  readonly library: ReadonlyArray<PartFileCredit>;
 }
 
 export interface ImportedModelCredit {
@@ -61,7 +69,7 @@ export interface ImportedModelCredit {
   readonly sha256: string;
   readonly authors: ReadonlyArray<string>;
   readonly licenses: ReadonlyArray<string>;
-  readonly customParts: ReadonlyArray<CustomPartCredit>;
+  readonly parts: ImportPartCredits | null;
 }
 
 export interface DataSourceCredit {
@@ -237,19 +245,35 @@ function filesText(count: number): string {
   return count === 1 ? "1 file" : `${count} files`;
 }
 
-function importedLines(models: ReadonlyArray<ImportedModelCredit>): string[] {
+function partFileLines(heading: string, parts: ReadonlyArray<PartFileCredit>): string[] {
+  if (parts.length === 0) return [];
+  return [
+    `    ${heading}:`,
+    ...parts.map(
+      (part) =>
+        `      ${part.reference}: ${part.title}, by ${part.author || "no author given"}, ${licenseText(part.license)}`,
+    ),
+  ];
+}
+
+function importedLines(
+  models: ReadonlyArray<ImportedModelCredit>,
+  builds: ReadonlyArray<BundleBuild>,
+): string[] {
+  const modified = builds.find((build) => build.lod === COMPILED_LOD)?.modified ?? null;
+  const libraryHeading = `LDraw library parts compiled for this file, outside the bundle${modified === null ? "" : `. ${modified}`}`;
   return models.flatMap((model) => [
     `  ${model.name} (sha256 ${model.sha256})`,
     `    Authors: ${model.authors.join("; ") || "none given"}`,
-    `    License: ${model.licenses.join("; ") || "none given"}`,
-    ...(model.customParts.length === 0
-      ? []
+    `    License: ${model.licenses.join("; ") || licenseText(null)}`,
+    ...(model.parts === null
+      ? [`    ${PARTS_STILL_CHECKED}`]
       : [
-          "    Custom parts, compiled from this file and drawn only on the device that opens it:",
-          ...model.customParts.map(
-            (part) =>
-              `      ${part.reference}: ${part.title}, by ${part.author || "no author given"}, ${licenseText(part.license)}`,
+          ...partFileLines(
+            "Custom parts, compiled from this file and drawn only on the device that opens it",
+            model.parts.custom,
           ),
+          ...partFileLines(libraryHeading, model.parts.library),
         ]),
   ]);
 }
@@ -302,7 +326,9 @@ export function creditsText(view: CreditsView): string {
       lines.push(`  ${scene.name}: ${scene.authors.join("; ")}. ${scene.source}`);
     }
   }
-  if (view.imported.length > 0) lines.push("", "Imported models", ...importedLines(view.imported));
+  if (view.imported.length > 0) {
+    lines.push("", "Imported models", ...importedLines(view.imported, view.builds));
+  }
   lines.push("", "Connector data");
   for (const data of view.dataPackages) {
     lines.push(

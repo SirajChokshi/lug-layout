@@ -108,7 +108,7 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(module.status, module.text).toBe("placeable");
   const beside = await heldOffer(editor, module.item, at(1600));
   expect(beside).toMatchObject({ pose: [1600, ROW_Z], lifts: [[1600, ROW_Z]] });
-  expect(beside.shown).toContain("Click lifts 1 plate");
+  expect(beside.shown).toContain("Click replaces 1 plate");
   const point = await editor.screenOf(at(1600));
   await page.mouse.click(point.sx, point.sy);
   await expect

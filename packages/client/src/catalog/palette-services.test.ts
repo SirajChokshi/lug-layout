@@ -863,6 +863,20 @@ describe("palette item labels", () => {
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);
   }, 120_000);
+
+  it("names a set's car models by set number, set name and car, never by their file names", async () => {
+    const { editor } = await startEditor();
+    const label = (id: string): string | undefined =>
+      editor.snapshot().catalog.find((item) => item.id === id)?.label;
+
+    expect(label("omr:10022-1_Dining-Car")).toBe(
+      "10022-1 Santa Fe Cars - Set II (Dining, Observation, or Sleeping Car), Dining Car (2002)",
+    );
+    expect(label("omr:10025-1_Baggage-Car")).toBe(
+      "10025-1 Santa Fe Cars - Set I (Mail or Baggage Car), Baggage Car (2002)",
+    );
+    expect(label("omr:10020-1")).toBe("10020-1 Santa Fe Super Chief (2002)");
+  }, 120_000);
 });
 
 describe("palette drag", () => {

@@ -29,6 +29,7 @@ import {
   type CatalogPart,
   type ConnectorPacks,
   type HashedFileRef,
+  type LibraryFilesRef,
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
@@ -211,6 +212,10 @@ export class HttpAssetFetcher implements IAssetFetcher {
   }
 }
 
+function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): LibraryFilesRef | null {
+  return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -340,7 +345,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       this.json(PartShape, `${lod}/${part.shape.file}`),
       this.glyph(lod, part.glyph),
     ]);
-    return { ...shapeRecord(shape, studPrimitiveNamesOf(index)), ...glyph };
+    return {
+      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
+      ...glyph,
+      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+    };
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -523,6 +532,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryBake: manifest.compiler.libraryBake ?? null,
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
+      libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
     };
   }
 
@@ -748,7 +758,12 @@ function compiledPartAsset(
 ): { part: PartAsset; credits: ReadonlyArray<BundleCredit> } {
   const bytes = glb.slice().buffer;
   const { extras } = parseGlb(bytes, id).document;
-  const part = { id, title: id, role: COMPILED_PART_ROLE, bounds: extras.bounds } as const;
+  const part = {
+    id,
+    title: extras.ldraw.title,
+    role: COMPILED_PART_ROLE,
+    bounds: extras.bounds,
+  } as const;
   return {
     part: toPartAsset(part, bytes, studPrimitiveNames),
     credits: extras.sources.map((source) => ({
@@ -792,6 +807,7 @@ function studPrimitiveNamesOf(index: Pick<BundleIndex, "studPrimitives">): Reado
 }
 
 function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>): PartShapeRecord {
+  const cells = shape.cells ? modelCells(shape.cells, shape.id) : null;
   return {
     id: shape.id,
     title: shape.title,
@@ -806,6 +822,7 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     rolling: shape.rolling ?? null,
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
+    ...(cells ? { cells } : {}),
   };
 }
 

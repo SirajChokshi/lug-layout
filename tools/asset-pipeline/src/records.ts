@@ -7,6 +7,7 @@ import {
   BundleModelEntry,
   LevelCrossingFacts,
   ManifestPart,
+  ModelFileCells,
   TrackCatalog,
   type CatalogPart,
   type PartExtras,
@@ -28,8 +29,11 @@ const CATALOG_PART_ROLES: ReadonlySet<PartRole> = new Set(["ground", "road", "tr
 const TABLE_KEYS: ReadonlySet<string> = new Set(["parts", "credits"]);
 const UNSAFE_FILE_CHARACTERS = /[^A-Za-z0-9_-]/gu;
 
+const CompiledPart = v.object({ ...ManifestPart.entries, cells: v.optional(ModelFileCells) });
+type CompiledPart = v.InferOutput<typeof CompiledPart>;
+
 const CompiledTables = v.object({
-  parts: v.array(ManifestPart),
+  parts: v.array(CompiledPart),
   credits: v.array(BundleCredit),
   models: v.array(BundleModelEntry),
   trackCatalog: TrackCatalog,
@@ -89,6 +93,10 @@ function trackShape(
   };
 }
 
+function withoutCells({ cells: _cells, ...part }: CompiledPart): ManifestPart {
+  return part;
+}
+
 async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, JSON.stringify(value));
 }
@@ -121,6 +129,7 @@ export async function attachRecords(
     const { parts: ids } = decodedOrThrow(decode(RawModelFile, raw), model.file);
     await writeJson(path, { ...raw, shapes: ids.map((id) => shapeOf(id, model.file)) });
   }
+  const tableParts = parts.map(withoutCells);
   const catalogParts: CatalogPart[] = [];
   const shapeFiles = new Set<string>();
   const ramps = new Set(levelCrossing.ramps.map((ramp) => ramp.part));
@@ -129,8 +138,9 @@ export async function attachRecords(
     const file = shapeFileName(part.id);
     if (shapeFiles.has(file)) throw new Error(`two catalog parts share the shape file ${file}`);
     shapeFiles.add(file);
-    await writeJson(join(directory, file), shapeOf(part.id, file));
-    catalogParts.push({ ...part, shape: { file } });
+    const shape = shapeOf(part.id, file);
+    await writeJson(join(directory, file), part.cells ? { ...shape, cells: part.cells } : shape);
+    catalogParts.push({ ...withoutCells(part), shape: { file } });
   }
   const trackShapes = trackCatalog.pieces.map((piece) => {
     const mesh = positions.get(piece.part);
@@ -145,7 +155,7 @@ export async function attachRecords(
       withoutDegeneratePieces(pieceFrameOutline(outline, piece.partFrame)),
     );
   });
-  await writeJson(join(directory, PART_TABLE_FILE), { parts });
+  await writeJson(join(directory, PART_TABLE_FILE), { parts: tableParts });
   await writeJson(join(directory, CREDIT_TABLE_FILE), { credits });
   const rest = Object.fromEntries(Object.entries(compiled).filter(([key]) => !TABLE_KEYS.has(key)));
   await writeFile(

@@ -1,0 +1,13 @@
+0 My track module (fixed)
+0 Name: my-track-module-fixed.ldr
+0 Author: Siraj Chokshi
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 71 310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 -310 -24 -200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 71 -310 -24 200 0 0 1 0 1 0 -1 0 0 3700.dat
+1 0 320 -14 -200 1 0 0 0 1 0 0 0 1 2780.dat
+1 0 320 -14 200 1 0 0 0 1 0 0 0 1 2780.dat

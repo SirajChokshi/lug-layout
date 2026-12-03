@@ -73,6 +73,8 @@ const REFUSED: PlacementHover = {
   assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
   settled: true,
   turnSettled: true,
+  trackEnds: 0,
+  trackJoins: 0,
 };
 
 function services() {
@@ -130,7 +132,7 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, { snapshot, play, hotbar, hotbarShown: true }),
+      createElement(ToolHud, { snapshot, play, hotbar, shellMode: "build" }),
       createElement(PlacementChip, { snapshot }),
     );
   };

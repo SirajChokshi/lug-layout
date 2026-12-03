@@ -167,6 +167,7 @@ test("a selection is named, never shown by its raw id: a switch thrown to its br
     x: Math.round((points.xLdu + straight.xLdu) / 2 / 20) * 20,
     z: SWITCH_AT.z,
   });
+  await editor.throwSelectedSwitch();
   const thrown = await page.locator(".editor").getAttribute("data-selection");
   const hud = await editor.toolHint();
   const panelName = await page.locator("section.selection-panel .selection-name").innerText();

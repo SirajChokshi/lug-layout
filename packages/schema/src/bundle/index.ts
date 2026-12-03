@@ -176,6 +176,20 @@ export type TrackRoute = v.InferOutput<typeof TrackRoute>;
 export const TrackPartFrame = v.object({ xLdu: Finite, zLdu: Finite, headingHalfSteps: Integer });
 export type TrackPartFrame = v.InferOutput<typeof TrackPartFrame>;
 
+export const LdrawHelpPose = v.pipe(
+  v.object({
+    kind: v.literal("ldraw-help"),
+    file: v.pipe(v.string(), v.minLength(1)),
+    line: v.pipe(Integer, v.minValue(1)),
+    text: v.pipe(v.string(), v.minLength(1)),
+    sha256: Sha256Hex,
+  }),
+  v.description(
+    "a curve's exit taken as LDraw's own value: the arc about the rotation point its part file's !HELP line gives, certified from that line of the pinned file rather than by the field test",
+  ),
+);
+export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -189,6 +203,7 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
+    poseSource: v.optional(LdrawHelpPose),
   }),
   v.check(
     (piece) =>
@@ -288,6 +303,14 @@ export const LibraryEndFaces = v.strictObject({
   placed: v.array(PlacedCatalogTrack),
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
+
+export const LibraryMoves = v.strictObject({
+  ldraw: BundleSource,
+  rule: v.string(),
+  surveyed: Count,
+  moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
+});
+export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
 
 export const ModelSection = v.object({
   name: v.string(),
@@ -477,6 +500,29 @@ export const ErratumEvidence = v.variant("kind", [
     course: v.pipe(v.array(OmrLine), v.minLength(2)),
     summary: v.string(),
   }),
+  v.strictObject({
+    kind: v.literal("inventory-colour"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    part: v.string(),
+    fromColor: Integer,
+    toColor: Integer,
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
+  v.strictObject({
+    kind: v.literal("inventory-part"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    fromPart: v.string(),
+    toPart: v.string(),
+    color: Integer,
+    relation: v.picklist(["revision", "alternate", "sibling-variant", "same-components"]),
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
 ]);
 export type ErratumEvidence = v.InferOutput<typeof ErratumEvidence>;
 
@@ -562,6 +608,14 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  movedFrom: v.optional(
+    v.pipe(
+      v.array(v.string()),
+      v.description(
+        "the old numbers whose ~Moved to stubs in the pinned library end at this part, as bundle ids",
+      ),
+    ),
+  ),
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
@@ -868,6 +922,7 @@ export const PartShape = v.object({
   rolling: v.optional(PartRolling),
   topSurface: v.optional(PartTopSurface),
   outline: v.optional(PlanOutline),
+  cells: v.optional(ModelFileCells),
 });
 export type PartShape = v.InferOutput<typeof PartShape>;
 
@@ -957,6 +1012,18 @@ export type LibraryConnectorsIndexRef = v.InferOutput<typeof LibraryConnectorsIn
 export const ShadowLibraryIndexRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 
+export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
+export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
+
+export const LIBRARY_FILES_FORMAT = 1;
+
+export const LibraryFilesFile = v.strictObject({
+  format: v.literal(LIBRARY_FILES_FORMAT),
+  source: v.strictObject(BundleSource.entries),
+  files: v.pipe(v.array(v.string()), v.readonly()),
+});
+export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
+
 export const BundleCompiler = v.object({
   file: v.string(),
   unofficialAllowlist: v.array(v.string()),
@@ -967,6 +1034,7 @@ export const BundleCompiler = v.object({
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
   shadowLibrary: v.optional(ShadowLibraryIndexRef),
+  libraryFiles: v.optional(LibraryFilesRef),
 });
 export type BundleCompiler = v.InferOutput<typeof BundleCompiler>;
 
@@ -996,11 +1064,45 @@ export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 export const StudioRead = v.variant("status", [StudioArchive, StudioRejection]);
 export type StudioRead = v.InferOutput<typeof StudioRead>;
 
+const ColorChannel = v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE));
+const ColorFraction = v.pipe(Finite, v.minValue(0), v.maxValue(1));
+const GrainSize = v.pipe(Finite, v.minValue(0));
+
+export const ColorFinish = v.picklist([
+  "chrome",
+  "pearlescent",
+  "rubber",
+  "matteMetallic",
+  "metal",
+]);
+export type ColorFinish = v.InferOutput<typeof ColorFinish>;
+
+const ColorGrains = {
+  rgb: v.string(),
+  alpha: v.optional(ColorChannel),
+  luminance: v.optional(ColorChannel),
+  fraction: ColorFraction,
+  size: v.optional(GrainSize),
+  minSize: v.optional(GrainSize),
+  maxSize: v.optional(GrainSize),
+};
+
+export const ColorMaterial = v.variant("kind", [
+  v.object({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.object({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.object({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+
 export const BundleColor = v.object({
   code: Integer,
   name: v.string(),
   rgb: v.string(),
-  alpha: v.pipe(Integer, v.minValue(0), v.maxValue(ALPHA_OPAQUE)),
+  alpha: ColorChannel,
+  edge: v.optional(v.string()),
+  finish: v.optional(ColorFinish),
+  luminance: v.optional(ColorChannel),
+  material: v.optional(ColorMaterial),
 });
 export type BundleColor = v.InferOutput<typeof BundleColor>;
 
@@ -1173,14 +1275,21 @@ export type BundleManifest = v.InferOutput<typeof BundleManifest>;
 
 export const CROSSWALK_FORMAT = 1;
 const MOVED_VIA = /^moved:.+$/u;
+const OBSOLETE_VIA = /^obsolete:.+$/u;
+const VARIANTS_VIA = /^variants:.+$/u;
 
 export const RebrickableVia = v.union([
   v.picklist(["rebrickable-api", "ldraw-keyword", "bricklink-keyword"]),
   v.pipe(v.string(), v.regex(MOVED_VIA)),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
 ]);
 export type RebrickableVia = v.InferOutput<typeof RebrickableVia>;
 
-export const BrickLinkVia = v.picklist(["rebrickable-api", "ldraw-keyword"]);
+export const BrickLinkVia = v.union([
+  v.picklist(["rebrickable-api", "ldraw-keyword"]),
+  v.pipe(v.string(), v.regex(OBSOLETE_VIA)),
+  v.pipe(v.string(), v.regex(VARIANTS_VIA)),
+]);
 export type BrickLinkVia = v.InferOutput<typeof BrickLinkVia>;
 
 export const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
@@ -1235,7 +1344,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 1;
+export const LIBRARY_PARTS_FORMAT = 2;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1245,6 +1354,7 @@ export const LibraryPartColumns = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
+  inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
 });
 export type LibraryPartColumns = v.InferOutput<typeof LibraryPartColumns>;
 
@@ -1263,6 +1373,7 @@ export const LibraryPartsFile = v.pipe(
       parts.keywords,
       parts.rebrickable,
       parts.colorCount,
+      parts.inventoryCount,
     ];
     const colors = parts.colorCount.reduce((sum, colorCount) => sum + colorCount, 0);
     return (

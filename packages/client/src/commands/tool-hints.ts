@@ -36,6 +36,7 @@ import type {
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import { commandEnabled, type CommandId } from "./editor-commands.ts";
@@ -72,6 +73,7 @@ type HintView = HintBody & Partial<PlaceSpeechView>;
 const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
+const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -107,6 +109,10 @@ export function tallyText(tally: SelectionTally): string {
   return parts.length === 0 ? counted(0, "model", "models") : parts.join(" and ");
 }
 
+function opensText(joins: number): string {
+  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+}
+
 function gestureView(drag: GestureView): HintView {
   switch (drag.kind) {
     case "box":
@@ -120,7 +126,9 @@ function gestureView(drag: GestureView): HintView {
       return {
         tone: drag.refusal === null ? "select" : "warn",
         title: `Moving ${tallyText(drag)}`,
-        detail: drag.refusal ?? `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs`,
+        detail:
+          drag.refusal ??
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${opensText(drag.opensJoins)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -161,6 +169,7 @@ export const TOO_STEEP = "too steep";
 const NO_EXACT_JOIN = "no exact join";
 
 const SEARCH_TIMED_OUT = "search timed out";
+const NO_PART_FITS = "no part fits there exactly";
 
 function pieces(count: number): string {
   return counted(count, "piece", "pieces");
@@ -218,12 +227,26 @@ function withLaidOverhangs(
   return warned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
+function smartDetail(detail: string | null, replaces: number, noFit: boolean): string | null {
+  const parts = [
+    detail,
+    replaces > 0 ? replacedText(replaces, 0) : null,
+    noFit ? NO_PART_FITS : null,
+  ];
+  const shown = parts.filter((part): part is string => part !== null);
+  return shown.length === 0 ? null : shown.join("; ");
+}
+
 function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints"> {
   const title = `Laying ${pieces(drag.pieces)}`;
   const refused = "Nothing to lay";
+  const { replaces, noFit } = drag;
   switch (drag.closure) {
     case "exact":
-      return withOverhangs({ tone: "track", title, detail: "joins exactly" }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail("joins exactly", replaces, noFit) },
+        overhangs,
+      );
     case "impossible":
       return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
     case "blocked":
@@ -237,12 +260,16 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
+        const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
         return withOverhangs(
-          { tone: "warn", title, detail: `stops short: would ${trackBlockText(drag.blocked)}` },
+          { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
           overhangs,
         );
       }
-      return withOverhangs({ tone: "track", title, detail: null }, overhangs);
+      return withOverhangs(
+        { tone: "track", title, detail: smartDetail(null, replaces, noFit) },
+        overhangs,
+      );
     default: {
       const unhandled: never = drag.closure;
       throw new Error(`unhandled closure ${String(unhandled)}`);
@@ -484,10 +511,11 @@ function releaseMessage(
     };
   }
   if (block === null || track.lastCommit === "joined") return null;
+  const would = `would ${trackBlockText(block)}`;
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: `would ${trackBlockText(block)}`,
+    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
   };
 }
 
@@ -664,12 +692,15 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   };
 }
 
-function view(snapshot: EditorSnapshot): HintView {
+function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "loading") {
     return { tone: "idle", title: "Loading…", detail: null, hints: [] };
   }
   if (snapshot.status === "error") {
     return { tone: "warn", title: "The editor couldn't start", detail: snapshot.error, hints: [] };
+  }
+  if (snapshot.status === "stopped") {
+    return { tone: "warn", title: STOPPED_TITLE, detail: snapshot.error, hints: [] };
   }
   switch (snapshot.mode) {
     case "place": {
@@ -827,6 +858,7 @@ function view(snapshot: EditorSnapshot): HintView {
           ],
         };
       }
+      if (shellMode === "play") return playIdleView(snapshot);
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
@@ -848,6 +880,15 @@ function view(snapshot: EditorSnapshot): HintView {
   }
 }
 
+function playIdleView(snapshot: EditorSnapshot): HintView {
+  return {
+    tone: snapshot.selectionRefusal === null ? "play" : "warn",
+    title: "Play",
+    detail: snapshot.selectionRefusal,
+    hints: [],
+  };
+}
+
 function playView(play: PlaySnapshot): HintView {
   const derailed = play.derailSpeedLduPerS > 0;
   return {
@@ -865,9 +906,15 @@ function playView(play: PlaySnapshot): HintView {
   };
 }
 
-export function toolHints(snapshot: EditorSnapshot, play?: PlaySnapshot): ToolHintView {
+export function toolHints(
+  snapshot: EditorSnapshot,
+  play?: PlaySnapshot,
+  shellMode: ShellMode = "build",
+): ToolHintView {
   const hinted =
-    play?.status === "running" && snapshot.status === "ready" ? playView(play) : view(snapshot);
+    play?.status === "running" && snapshot.status === "ready"
+      ? playView(play)
+      : view(snapshot, shellMode);
   return {
     ...UNSPOKEN,
     ...hinted,

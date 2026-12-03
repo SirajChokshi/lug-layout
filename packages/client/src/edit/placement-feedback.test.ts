@@ -146,6 +146,8 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
+        trackEnds: 0,
+        trackJoins: 0,
         ...placement,
       },
     },
@@ -209,7 +211,7 @@ it.each([
     name: "a model whose own plates take the place of two plates under it, which it offers to lift",
     placement: { lifts: [BASEPLATE, model("Baseplate 32 x 32", 640)] },
     tone: "fits",
-    lines: ["Click lifts 2 plates"],
+    lines: ["Click replaces 2 plates"],
   },
   {
     name: "a refusal naming the hit part by id when its label is empty, and a turn that would meet pins",

@@ -569,7 +569,7 @@
       "kind": "curve",
       "system": "ldraw:53401",
       "joinClass": "lego-train",
-      "status": "unverified",
+      "status": "certified",
       "connectors": [
         {
           "coefficients": [
@@ -583,7 +583,7 @@
             "0"
           ],
           "heading": 8,
-          "status": "unverified",
+          "status": "certified",
           "residualLdu": 0,
           "railPart": "ldraw:53401"
         },
@@ -599,7 +599,7 @@
             "0"
           ],
           "heading": 1,
-          "status": "unverified",
+          "status": "certified",
           "residualLdu": 0.0014562446749266655,
           "railPart": "ldraw:53401"
         }
@@ -622,6 +622,13 @@
         "xLdu": 156.0730294984053,
         "zLdu": 15.371700497664731,
         "headingHalfSteps": 1
+      },
+      "poseSource": {
+        "kind": "ldraw-help",
+        "file": "parts/53400.dat",
+        "line": 7,
+        "text": "0 !HELP The rotation point is at 0/0/-800",
+        "sha256": "94e00ed2f7484caef460a8cc1c03674c5b7ccff06bdad9cb6f90a91aa5947a75"
       }
     },
     {
@@ -1456,7 +1463,7 @@
         {
           "connector": 1,
           "marker": "end face in s/53400s02.dat",
-          "derivation": "arc: radius 40 studs from the file's !HELP rotation point (0/-800), turn -1 step from the end faces; not certified (no unique field candidate within the file's precision)",
+          "derivation": "LDraw's own value: arc of radius 40 studs about the rotation point (0/-800) that parts/53400.dat line 7 gives (\"0 !HELP The rotation point is at 0/0/-800\", sha256 94e00ed2f7484caef460a8cc1c03674c5b7ccff06bdad9cb6f90a91aa5947a75), turn -1 step from the end faces; certified from that line of the part file, not by the field test",
           "markerResidualLdu": 0.0014562446749266655,
           "railCentreOffsetLdu": {
             "numerator": "195108374373855055069752931943429194095978908522043596733216293738449439116332647011437328213287617530297",
@@ -3973,10 +3980,8 @@
     },
     {
       "name": "plastic-oval",
-      "status": "unverified",
-      "unverifiedPieces": [
-        "ldraw:53400"
-      ],
+      "status": "certified",
+      "unverifiedPieces": [],
       "pieces": 24,
       "connectors": 48,
       "exactJoins": 24,

@@ -55,7 +55,7 @@ export function PlayPanel({
   checkingStuds,
 }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
-  const { trains } = useEditorSnapshot(editor);
+  const { trains, notRunning } = useEditorSnapshot(editor);
   useEffect(() => {
     followWith(camera, play, true);
     return () => play.follow(null);
@@ -107,6 +107,17 @@ export function PlayPanel({
             </ul>
           ) : (
             <p className="toolbar-hint">No trains on the rails</p>
+          )}
+          {notRunning.length > 0 && (
+            <ul className="play-trains" aria-label="Models that won't run">
+              {notRunning.map((model) => (
+                <li key={model.item} data-not-running={model.item}>
+                  {model.label}
+                  {model.placed > 1 ? ` ×${model.placed}` : ""}
+                  <span className="play-error"> — won&apos;t run on the rails: {model.reason}</span>
+                </li>
+              ))}
+            </ul>
           )}
           <button
             type="button"

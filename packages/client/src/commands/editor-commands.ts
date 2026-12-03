@@ -32,11 +32,13 @@ export type EditorActionId =
   | "next-track-choice"
   | "previous-track-choice"
   | "close-track-loop"
+  | "toggle-smart-track"
   | "raise-track"
   | "lower-track"
   | "raise-track-brick"
   | "lower-track-brick"
   | "delete"
+  | "throw-switch"
   | "duplicate"
   | "copy"
   | "paste"
@@ -260,6 +262,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "close loop gap join complete oval circuit ends",
   },
   {
+    id: "toggle-smart-track",
+    title: "Smart track",
+    group: "Edit",
+    keys: [{ key: "s" }],
+    keywords: "crossing switch turnout crossover junction diamond",
+  },
+  {
     id: "raise-track",
     title: "Raise track a plate",
     group: "Edit",
@@ -297,6 +306,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "Delete" }, { key: "Backspace" }],
     keywords: "remove erase",
+  },
+  {
+    id: "throw-switch",
+    title: "Throw switch",
+    group: "Edit",
+    keys: [],
+    keywords: "lever points turnout branch",
   },
   {
     id: "duplicate",
@@ -560,7 +576,7 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
   { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
-  { gesture: "Click a switch", action: "Throw it" },
+  { gesture: "Click a switch in Play or Draw track", action: "Throw it" },
 ];
 
 const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
@@ -658,6 +674,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "toggle-joins") return snapshot.showJoins;
+  if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
   return false;
@@ -794,6 +811,16 @@ export function commandEnabled(
         return snapshot.noteTool.selected !== null || snapshot.noteTool.draft === "polygon";
       }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
+    case "throw-switch":
+      return (
+        snapshot.mode === "select" &&
+        snapshot.gesture === null &&
+        !snapshot.readOnly &&
+        (snapshot.selection?.members.some(
+          (member) => member.kind === "track" && member.lever !== null,
+        ) ??
+          false)
+      );
     case "duplicate":
       return snapshot.selection?.members.length === 1 && !snapshot.readOnly;
     case "pick-slot":
@@ -837,6 +864,8 @@ export function commandEnabled(
       return snapshot.mode === "place" && !snapshot.readOnly;
     case "close-zone":
       return snapshot.noteTool?.draft === "polygon";
+    case "toggle-smart-track":
+      return snapshot.track !== null && !snapshot.readOnly;
     case "raise-track":
     case "raise-track-brick":
       return snapshot.mode === "track" && !snapshot.readOnly;
@@ -958,6 +987,9 @@ export function runEditorAction(
     case "close-track-loop":
       editor.closeTrackLoop(null, eventTimeMs);
       return;
+    case "toggle-smart-track":
+      editor.setSmartTrack(editor.snapshot().track?.smart !== true);
+      return;
     case "raise-track":
       editor.raiseTrack(1);
       return;
@@ -972,6 +1004,9 @@ export function runEditorAction(
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);
+      return;
+    case "throw-switch":
+      editor.throwSelectedSwitches(eventTimeMs);
       return;
     case "duplicate":
       placeMoreLikeSelection(editor, eventTimeMs);
