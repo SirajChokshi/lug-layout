@@ -152,6 +152,7 @@ import {
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  INPUT_CONTROLLER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
@@ -185,6 +186,7 @@ import { rampChunkKey } from "./crossing-ramps.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
+import { LAYOUT_FOCUS } from "../input/key-focus.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
@@ -2951,6 +2953,76 @@ describe("groups", () => {
       tooShort: { rule: "side", picked: [] },
       rightwardPart: { rule: "inside", picked: [] },
       leftwardPart: { rule: "touching", picked: [baseplate] },
+    });
+  }, 240_000);
+
+  it("drops a layer filter once its layer is gone, so Ctrl+A selects everything again: after Undo takes the layer back, and after opening another world, even one with a layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const selectAll = (): ReadonlyArray<string> => {
+      input.keyDown({
+        key: "a",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+      return picked();
+    };
+    const filterLayer = () => editor.snapshot().selectionFilter.layer;
+    const everything = selectAll();
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    const onEmptyLayer = { layer: filterLayer(), picked: selectAll() };
+    editor.undo(0);
+    const afterUndo = { layer: filterLayer(), picked: selectAll() };
+
+    editor.redo(0);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    const first = editor.snapshot().world?.id;
+    if (!first) throw new Error("no current world");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    expect(await editor.newWorld("Second")).toBe(true);
+    const inSecond = filterLayer();
+    const trees = layers.create("Trees", "parts");
+    if (!trees.ok) throw new Error("the second world's layer wasn't created");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: trees.value });
+    expect(await editor.openWorld(first)).toBe(true);
+    const reopened = {
+      sameId: trees.value === scenery,
+      sceneryBack: layers.table().layer(scenery)?.name ?? null,
+      layer: filterLayer(),
+      picked: selectAll(),
+    };
+
+    expect(everything.length).toBeGreaterThan(1);
+    expect({ onEmptyLayer, afterUndo, inSecond, reopened }).toEqual({
+      onEmptyLayer: { layer: scenery, picked: [] },
+      afterUndo: { layer: null, picked: everything },
+      inSecond: null,
+      reopened: { sameId: true, sceneryBack: "Scenery", layer: null, picked: everything },
     });
   }, 240_000);
 });
