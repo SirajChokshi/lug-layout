@@ -5,13 +5,15 @@ mod frame;
 mod reply;
 mod request;
 mod session;
+#[cfg(test)]
+mod session_tests;
 mod tracking;
 
 use std::cell::RefCell;
 
 use session::Session;
 
-const PROTOCOL: u32 = 2;
+const PROTOCOL: u32 = brick_compile::wire::protocol::VERSION;
 
 thread_local! {
     static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };

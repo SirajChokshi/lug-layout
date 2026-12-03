@@ -4,10 +4,12 @@ on:
   pull_request:
   push:
     branches: [main, "siraj/queue-tail-*"]
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -104,6 +106,8 @@ jobs:
       - run: pnpm lint:rust
       - run: pnpm format:check
       - run: pnpm check:infra
+      - name: The compiler wire corpus is what the compiler says
+        run: pnpm wire-corpus:check
       - run: pnpm check:rust
       - run: pnpm test:wasm
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
