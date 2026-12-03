@@ -18,7 +18,6 @@ const FRAME_MARGIN = 1.12;
 const TWEEN_MS = 420;
 const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
 const ZOOM_GLIDE_DONE = 1e-4;
-const MAX_FRAME_STEP_MS = 100;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
 const FULL_TURN = Math.PI * 2;
@@ -413,9 +412,7 @@ export class ViewCamera {
   }
 
   step(nowMs: number): void {
-    const dt = Number.isNaN(this.lastStepMs)
-      ? 0
-      : clamp(nowMs - this.lastStepMs, 0, MAX_FRAME_STEP_MS);
+    const dt = Number.isNaN(this.lastStepMs) ? 0 : Math.max(nowMs - this.lastStepMs, 0);
     this.lastStepMs = nowMs;
     if (this.tweening) this.stepTween(nowMs);
     if (this.glideLog !== 0) this.stepGlide(dt);

@@ -65,6 +65,7 @@ export function packedSheetFile(
   };
 }
 
+export const SHEET_LANGUAGE = "en";
 export const IMAGE_PIXELS_PER_MM = 4;
 export const MIN_PIXELS_PER_STUD = 1;
 export const MAX_PIXELS_PER_STUD = MM_PER_STUD * IMAGE_PIXELS_PER_MM;
