@@ -40,8 +40,56 @@ export interface CoupledVehicle {
 export interface ConsistPose {
   readonly refId: number;
   readonly colorId: number;
+  readonly leadReversed: boolean;
   readonly anchor: ConsistAnchor;
   readonly coupled: ReadonlyArray<CoupledVehicle>;
+}
+
+export function consistMembers(pose: ConsistPose): ReadonlyArray<CoupledVehicle> {
+  return [
+    { refId: pose.refId, colorId: pose.colorId, reversed: pose.leadReversed },
+    ...pose.coupled,
+  ];
+}
+
+export function consistOf(
+  members: ReadonlyArray<CoupledVehicle>,
+  anchor: ConsistAnchor,
+): ConsistPose {
+  const [lead, ...coupled] = members;
+  if (!lead) throw new RangeError("a consist holds at least one vehicle");
+  return {
+    refId: lead.refId,
+    colorId: lead.colorId,
+    leadReversed: lead.reversed,
+    anchor,
+    coupled,
+  };
+}
+
+export function turnedRound(members: ReadonlyArray<CoupledVehicle>): ReadonlyArray<CoupledVehicle> {
+  return members.toReversed().map((member) => ({ ...member, reversed: !member.reversed }));
+}
+
+export function memberTurned(
+  members: ReadonlyArray<CoupledVehicle>,
+  index: number,
+): ReadonlyArray<CoupledVehicle> {
+  return members.map((member, at) =>
+    at === index ? { ...member, reversed: !member.reversed } : member,
+  );
+}
+
+export function membersSwapped(
+  members: ReadonlyArray<CoupledVehicle>,
+  first: number,
+  second: number,
+): ReadonlyArray<CoupledVehicle> {
+  const a = members[first];
+  const b = members[second];
+  if (!a || !b)
+    throw new RangeError(`a consist of ${members.length} has no vehicle ${first} or ${second}`);
+  return members.map((member, at) => (at === first ? b : at === second ? a : member));
 }
 
 export class ConsistHandle {

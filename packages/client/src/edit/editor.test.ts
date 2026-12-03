@@ -3807,6 +3807,142 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
   expect(trainsOf(editor)).toEqual([[wagons, true]]);
 }, 120_000);
 
+const LONG_STRAIGHT_HALF_LDU = 2400;
+
+async function coupledTrainEditor() {
+  const started = await startTrainEditor([LOCOMOTIVE], LONG_STRAIGHT_HALF_LDU);
+  const { editor, backend, wagons } = started;
+  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  const hold = async (item: string, x: number, turned: boolean) => {
+    await chosen(editor, item);
+    if (turned) editor.rotate(0, 1);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await hold(caboose, -500, false);
+  await hold(wagons, -550, true);
+  editor.chooseItem(null);
+  return { ...started, caboose };
+}
+
+function trainLabels(editor: IEditor): ReadonlyArray<string> {
+  return editor.snapshot().trains.map((train) => train.label);
+}
+
+function pickVehicle(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  position: (count: number) => number,
+) {
+  for (let x = 600; x >= -LONG_STRAIGHT_HALF_LDU; x -= STUD) {
+    selectAt(editor, backend, x, 0);
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    if (primary?.kind === "vehicle" && primary.position === position(primary.count)) return primary;
+  }
+  return null;
+}
+
+it("picks a vehicle of a train with a builder's own models in it, turns it round, moves it toward the rear and takes out the rear vehicle, turns the whole train round, and undoes each", async () => {
+  const { editor, backend, caboose } = await coupledTrainEditor();
+  const coupled = trainLabels(editor);
+
+  const picked = pickVehicle(editor, backend, () => 1);
+  editor.rotate(0);
+  const turned = editor.snapshot().selection?.primary;
+  const turnUndo = editor.snapshot().history.undoLabel;
+  editor.moveSelectedVehicle("rear", 0);
+  const moved = editor.snapshot().selection?.primary;
+  const reordered = trainLabels(editor);
+  const rear = pickVehicle(editor, backend, (count) => count);
+  editor.deleteSelection(0);
+  const takenOut = trainLabels(editor);
+  editor.undo(0);
+  editor.undo(0);
+  editor.undo(0);
+  const undone = trainLabels(editor);
+  selectAt(editor, backend, 0, 0);
+  editor.rotate(0);
+  const wholeTurned = {
+    labels: trainLabels(editor),
+    onRails: trainsOf(editor),
+    undo: editor.snapshot().history.undoLabel,
+  };
+
+  const cabooseLabel = "my-blue-caboose.mpd";
+  expect(coupled).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
+  expect(picked).toMatchObject({ kind: "vehicle", position: 1, count: 3, reversed: false });
+  expect(turned).toMatchObject({ kind: "vehicle", position: 1, reversed: true });
+  expect(turnUndo).toBe("rotate");
+  expect(moved).toMatchObject({
+    kind: "vehicle",
+    position: 2,
+    reversed: true,
+    label: `${LOCOMOTIVE_NAME} (2004)`,
+  });
+  expect(reordered).toEqual([`${cabooseLabel} + 2`]);
+  expect(rear).toMatchObject({ kind: "vehicle", position: 3, label: MY_WAGONS_LABEL });
+  expect(takenOut).toEqual([`${cabooseLabel} + 1`]);
+  expect(undone).toEqual(coupled);
+  expect(wholeTurned).toEqual({
+    labels: [`${MY_WAGONS_LABEL} + 2`],
+    onRails: [[editor.snapshot().trains[0]?.item ?? "", true]],
+    undo: "rotate",
+  });
+  expect(caboose).not.toBe("");
+}, 240_000);
+
+it("refuses to take a vehicle out of the middle of a train, and to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
+  const { editor, backend } = await coupledTrainEditor();
+  pickVehicle(editor, backend, () => 2);
+  editor.deleteSelection(0);
+  const middle = editor.snapshot().selectionRefusal;
+  const kept = trainLabels(editor);
+  await editor.importModelFile({
+    name: "my-bare-nosed-coach.mpd",
+    bytes: await myBareNosedCoach(),
+  });
+  const coach = editor.snapshot().modelImport?.item ?? "";
+  await importUserFile(editor, "my-log-train.ldr", await readFile(MY_LOG_TRAIN));
+  const logTrain = editor.snapshot().modelImport?.item ?? "";
+  const farStraight = trackFarStraight(editor);
+  for (const [item, x] of [
+    [coach, 0],
+    [logTrain, 700],
+  ] as const) {
+    await chosen(editor, item);
+    backend.aim(x, farStraight);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  }
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, farStraight);
+  editor.click(0, 0, 0);
+  const coachPicked = editor.snapshot().selection?.primary;
+  editor.rotate(0);
+  const turnRefusal = editor.snapshot().selectionRefusal;
+
+  expect(middle).toContain(
+    "is coupled at both ends: move it to the front or the rear of the train first.",
+  );
+  expect(kept).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
+  expect(coachPicked).toMatchObject({
+    kind: "vehicle",
+    label: "my-bare-nosed-coach.mpd",
+    position: 1,
+  });
+  expect(turnRefusal).toBe(
+    "Can't turn it round. my-bare-nosed-coach.mpd would have no coupler facing my-log-train.ldr.",
+  );
+}, 240_000);
+
+function trackFarStraight(editor: IEditor): number {
+  return Math.max(...editor.trackRoutes().map((route) => route.from.zLdu));
+}
+
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
 const STRAIGHT_CLEAR_OF_THE_CRANE = 2;
