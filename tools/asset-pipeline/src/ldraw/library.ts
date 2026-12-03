@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { normalizeReference, parseLdraw, type LdrawFile } from "./parse.ts";
@@ -38,6 +39,14 @@ export class LdrawLibrary {
     return [...SEARCH_FOLDERS.map((folder) => `${folder}/${name}`), name].find((key) =>
       this.index.has(key),
     );
+  }
+
+  sha256(reference: string): string | undefined {
+    const key = this.resolve(reference);
+    const path = key === undefined ? undefined : this.index.get(key);
+    return path === undefined
+      ? undefined
+      : createHash("sha256").update(readFileSync(path)).digest("hex");
   }
 
   load(reference: string): LdrawFile | undefined {
