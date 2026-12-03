@@ -9,7 +9,7 @@ import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, PAPER, textStyle } from "./sheet-paints.ts";
 import type { TableHeights } from "./table-heights.ts";
 
-export type LegendExtra = "issue" | "tile" | "registration" | "seam";
+export type LegendExtra = "error" | "warning" | "tile" | "registration" | "seam";
 
 const REGISTRATION_RING = 0.6;
 const SWATCH_DIGIT = 0.6;
@@ -172,8 +172,8 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
 };
 
 const EXTRA_ENTRIES: Readonly<Record<LegendExtra, LegendEntry>> = {
-  issue: {
-    label: "Placement with a plan issue",
+  error: {
+    label: "Placement with a plan error (see key)",
     swatch: (box) => [
       ...swatchRect(PAINTS.modelFlagged)(box),
       ...numberMark(
@@ -181,6 +181,18 @@ const EXTRA_ENTRIES: Readonly<Record<LegendExtra, LegendEntry>> = {
         box.height / 2,
         PAINTS.numberFlagged,
         true,
+      ),
+    ],
+  },
+  warning: {
+    label: "Placement with a plan warning (see key)",
+    swatch: (box) => [
+      ...swatchRect(PAINTS.modelWarned)(box),
+      ...numberMark(
+        [box.x + box.width - box.height / 2, box.y + box.height / 2],
+        box.height / 2,
+        PAINTS.numberWarned,
+        false,
       ),
     ],
   },

@@ -147,7 +147,7 @@ const COTTAGE: SheetPlacement = {
   parts: 13,
   segment: "model",
   rings: square(6800, 3400, 160),
-  flagged: false,
+  issue: null,
 };
 
 const SHEET = sheetWith([COTTAGE]);
@@ -514,7 +514,7 @@ describe("a sheet fitted to one page", () => {
       parts: 1,
       segment: "model",
       rings: square(i * 40, 0, 40),
-      flagged: false,
+      issue: null,
     }));
     const squareRoom: PlanSheet = {
       ...sheetWith(placements),
@@ -551,7 +551,7 @@ describe("a sheet fitted to one page", () => {
       parts: 1,
       segment: "track",
       rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
-      flagged: false,
+      issue: null,
     }));
     const columns = composer
       .compose(
@@ -596,7 +596,7 @@ describe("a sheet fitted to one page", () => {
       parts: 1,
       segment: "track",
       rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
-      flagged: false,
+      issue: null,
     }));
     const pages = composer.compose(
       sheetWith(many),
@@ -692,7 +692,7 @@ describe("a table's notes on the plan", () => {
       parts: 21,
       segment: "model",
       rings: square(surface.minX + 400, surface.maxZ - 240, 160),
-      flagged: false,
+      issue: null,
     };
     const bare = drawn([]);
     const numbered = drawn([cottage]);
@@ -728,7 +728,7 @@ describe("placement markers on the plan", () => {
       parts: 120,
       segment: "model",
       rings: square(1000, 800, 640),
-      flagged: false,
+      issue: null,
     },
     {
       number: 2,
@@ -737,7 +737,7 @@ describe("placement markers on the plan", () => {
       parts: 96,
       segment: "model",
       rings: square(1000, 1440, 640),
-      flagged: true,
+      issue: { severity: "error", rules: ["open end"] },
     },
     {
       number: 3,
@@ -746,7 +746,7 @@ describe("placement markers on the plan", () => {
       parts: 400,
       segment: "model",
       rings: rectangle(2200, 700, 1280, 960),
-      flagged: false,
+      issue: null,
     },
     {
       number: 4,
@@ -755,7 +755,7 @@ describe("placement markers on the plan", () => {
       parts: 1,
       segment: "track",
       rings: rectangle(1700, 900, 320, 160),
-      flagged: false,
+      issue: null,
     },
   ];
 
@@ -809,7 +809,7 @@ describe("placement markers on the plan", () => {
       parts: 1,
       segment: "model",
       rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
-      flagged: false,
+      issue: null,
     }));
     const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
     const sheet: PlanSheet = {
@@ -969,7 +969,7 @@ const TRACK_PIECE: SheetPlacement = {
   parts: 1,
   segment: "track",
   rings: square(4000, 2000, 160),
-  flagged: false,
+  issue: null,
 };
 
 const TABLE_PLAN: SheetSelection = {
@@ -1027,6 +1027,57 @@ const RENUMBERED: PlanRegion = {
     ],
   },
 };
+
+describe("plan errors and warnings on a sheet", () => {
+  it("mark a placement with a warning apart from one with an error, in greyscale and in words: dotted with a ringed number against dashed with a filled one, the key naming each rule and the legend each mark", () => {
+    const sheet = sheetWith([
+      {
+        ...MY_MODULE,
+        rings: square(600, 600, 8),
+        issue: { severity: "warning", rules: ["dead-end siding"] },
+      },
+      {
+        ...MY_COTTAGE,
+        number: 2,
+        rings: square(4000, 600, 8),
+        issue: { severity: "error", rules: ["off the tables"] },
+      },
+    ]);
+    const [page] = composer.compose(sheet, { kind: "whole" }, selection(ROOM_AREA)).pages;
+    if (!page) throw new Error("a whole sheet has a page");
+    const drawn = walk(page.items);
+    const outline = (role: string) =>
+      drawn.flatMap(({ item }) =>
+        item.kind === "path" && item.role === role ? [item.paint.dashMm.join(" ")] : [],
+      );
+    const marker = (role: string) =>
+      drawn.flatMap(({ item }) =>
+        item.kind === "circle" && item.role === role
+          ? [{ filled: item.paint.fill?.r !== 255, ring: item.paint.dashMm.join(" ") }]
+          : [],
+      );
+    const key = textsIn(page, "key");
+
+    expect({
+      warned: outline("model warned"),
+      errored: outline("model flagged"),
+      warnedMarker: marker("number warned"),
+      erroredMarker: marker("number flagged"),
+      key: key.filter((text) => / · (error|warning): /u.test(text)),
+      legend: legendLabels(page).filter((label) => label.startsWith("Placement with")),
+    }).toEqual({
+      warned: ["0.4 0.7"],
+      errored: ["1.6 0.8"],
+      warnedMarker: [{ filled: false, ring: "0.4 0.7" }],
+      erroredMarker: [{ filled: true, ring: "" }],
+      key: [
+        "my-mils-straight.ldr · warning: dead-end siding",
+        "my-cottage.ldr · error: off the tables",
+      ],
+      legend: ["Placement with a plan error (see key)", "Placement with a plan warning (see key)"],
+    });
+  });
+});
 
 describe("table numbers", () => {
   it("number each table on the table plan and in its schedule by the table's own number, the one its name carries, whatever its place in the list", () => {
@@ -1386,7 +1437,7 @@ function modelAt(
         [x, bottom],
       ],
     ],
-    flagged: false,
+    issue: null,
   };
 }
 
@@ -1482,7 +1533,7 @@ const MY_MODULE: SheetPlacement = {
   parts: 29,
   segment: "model",
   rings: rectangle(540, 500, 1280, 640),
-  flagged: false,
+  issue: null,
 };
 
 const MY_STRAIGHT: SheetPlacement = {
@@ -1492,7 +1543,7 @@ const MY_STRAIGHT: SheetPlacement = {
   parts: 1,
   segment: "track",
   rings: square(2000, 1400, 160),
-  flagged: false,
+  issue: null,
 };
 
 const MY_COTTAGE: SheetPlacement = {
@@ -1502,7 +1553,7 @@ const MY_COTTAGE: SheetPlacement = {
   parts: 13,
   segment: "model",
   rings: square(4000, 600, 160),
-  flagged: false,
+  issue: null,
 };
 
 function selection(area: SheetSelection["area"]): SheetSelection {

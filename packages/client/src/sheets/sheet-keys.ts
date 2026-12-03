@@ -1,6 +1,7 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { cmText, studsText } from "../edit/size-labels.ts";
+import { issueNote, mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
 import { drawableRings } from "./plan-drawing.ts";
@@ -86,9 +87,16 @@ function keyEntries(placements: ReadonlyArray<SheetPlacement>): ReadonlyArray<Ke
   return [...byNumber].map(([number, listed]) => ({ number, placements: listed }));
 }
 
+function groupIssue(placements: ReadonlyArray<SheetPlacement>): PlacementIssue | null {
+  return placements.reduce<PlacementIssue | null>(
+    (all, placement) => mergedIssue(all, placement.issue),
+    null,
+  );
+}
+
 function placementLine(placement: SheetPlacement): string {
   const notes = [placement.name];
-  if (placement.flagged) notes.push("plan issue");
+  if (placement.issue) notes.push(issueNote(placement.issue));
   if (!drawableRings(placement.rings)) notes.push("not drawn: no finite footprint");
   return notes.join(" · ");
 }
@@ -98,7 +106,8 @@ function sideBySideLine(placements: ReadonlyArray<SheetPlacement>): string {
   const notes = [
     `${placements.length.toLocaleString("en-US")} × ${first?.name ?? ""} · side by side`,
   ];
-  if (placements.some((placement) => placement.flagged)) notes.push("plan issue");
+  const issue = groupIssue(placements);
+  if (issue) notes.push(issueNote(issue));
   return notes.join(" · ");
 }
 
@@ -110,7 +119,8 @@ function runLine(pieces: ReadonlyArray<SheetPlacement>): string {
     .map(([name, count]) => `${count.toLocaleString("en-US")} × ${name}`)
     .join(", ");
   const notes = [`Track run, ${plural(pieces.length, "piece", "pieces")}: ${listed}`];
-  if (pieces.some((piece) => piece.flagged)) notes.push("plan issue");
+  const issue = groupIssue(pieces);
+  if (issue) notes.push(issueNote(issue));
   const undrawn = pieces.filter((piece) => !drawableRings(piece.rings)).length;
   if (undrawn > 0)
     notes.push(`${plural(undrawn, "piece", "pieces")} not drawn: no finite footprint`);

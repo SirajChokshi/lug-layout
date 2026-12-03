@@ -13,6 +13,7 @@ import {
   type TableType,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
+import { placementIssues } from "./issue-labels.ts";
 import { tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
@@ -74,14 +75,6 @@ export interface IPlanSheetService {
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
   ): Promise<SheetFile>;
-}
-
-function flaggedKeys(issues: ReadonlyArray<PlanIssue>): ReadonlySet<string> {
-  const flagged = new Set<string>();
-  for (const issue of issues) {
-    for (const key of issue.placements) flagged.add(placementKeyText(key));
-  }
-  return flagged;
 }
 
 function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineRing> {
@@ -243,7 +236,7 @@ export class PlanSheetService implements IPlanSheetService {
     const shapes = source.planSheetShapes();
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
-    const flagged = flaggedKeys(issues);
+    const marked = placementIssues(issues, placementKeyText);
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
     const roadway: LduRect[] = [];
@@ -280,7 +273,7 @@ export class PlanSheetService implements IPlanSheetService {
         parts: shapes.partsOf(segment, id),
         segment,
         rings: ringsOf(shapes, rows, row),
-        flagged: flagged.has(placementKeyText(rows.keyOf(row))),
+        issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
       });
       if (segment === "model") roadway.push(...shapes.roadwayOf(id));
     });

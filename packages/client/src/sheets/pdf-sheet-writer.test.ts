@@ -200,7 +200,7 @@ const SHEET: PlanSheet = {
           [1000, 1160],
         ],
       ],
-      flagged: false,
+      issue: null,
     },
   ],
   partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
