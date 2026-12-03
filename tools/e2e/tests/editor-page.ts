@@ -775,8 +775,9 @@ export class EditorPage {
     return (await this.page.locator("#camera-state").textContent()) ?? "";
   }
 
-  async restingCameraView(): Promise<string> {
+  async restingView(): Promise<string> {
     await this.viewAtRest();
+    this.forgetView();
     return this.cameraView();
   }
 
