@@ -501,21 +501,36 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
   };
 }
 
-export function ghostVerdict(view: PlacementView): GhostVerdict | null {
+const NO_BLOCKERS: ReadonlyArray<WorldBox> = [];
+
+export function ghostVerdict(
+  view: PlacementView,
+  blockers: ReadonlyArray<WorldBox> = NO_BLOCKERS,
+): GhostVerdict | null {
   const group = heldGroup(view);
   if (group) {
-    const tone = group.refusal === null ? "fits" : "refused";
-    return { tone, hit: null, precise: chosenMode(view) === "precise" };
+    const refused = group.refusal !== null;
+    return {
+      tone: refused ? "refused" : "fits",
+      hit: null,
+      blockers: refused ? blockers : NO_BLOCKERS,
+      precise: chosenMode(view) === "precise",
+    };
   }
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
   const precise = shownMode(view) === "precise";
   const tone = heldTone(view, hover);
   if (view.ghostSettled || tone === "pending" || tone === "waiting") {
-    return { tone: null, hit: null, precise };
+    return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone, hit: hit ? hitBox(hit) : null, precise };
+  return {
+    tone,
+    hit: hit ? hitBox(hit) : null,
+    blockers: tone === "refused" ? blockers : NO_BLOCKERS,
+    precise,
+  };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
@@ -530,7 +545,20 @@ function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
   );
 }
 
+function sameBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!sameBox(a[i] ?? null, b[i] ?? null)) return false;
+  }
+  return true;
+}
+
 export function sameVerdict(a: GhostVerdict | null, b: GhostVerdict | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.tone === b.tone && a.precise === b.precise && sameBox(a.hit, b.hit);
+  return (
+    a.tone === b.tone &&
+    a.precise === b.precise &&
+    sameBox(a.hit, b.hit) &&
+    sameBoxes(a.blockers, b.blockers)
+  );
 }

@@ -24,11 +24,13 @@ import { effectivePlacementMode, otherPlacementMode } from "../edit/placement-mo
 import { cmText, studsText } from "../edit/size-labels.ts";
 import type {
   JoinWithheld,
-  TrackBlockView,
+  TrackBlock,
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { trackBlockText } from "../edit/track-drag.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
+import { builderName } from "../outcomes/builder-name.ts";
+import { TRACK_REASON } from "../edit/track-reasons.ts";
 import type {
   TrackChoicePiece,
   TrackChoiceView,
@@ -180,11 +182,11 @@ function replacedText(replaces: number, newOpenEnds: number): string {
   return newOpenEnds > 0 ? `${replaced} · ${counted(newOpenEnds, "end", "ends")} open` : replaced;
 }
 
-function blockedJoinText(block: TrackBlockView | null): string {
-  return block === null ? "join blocked" : `join would ${trackBlockText(block)}`;
+function blockedJoinText(block: TrackBlock | null): string {
+  return block === null ? "join blocked" : `the join ${reasonText(block)}`;
 }
 
-function withheldJoinText(withheld: JoinWithheld, block: TrackBlockView | null): string {
+function withheldJoinText(withheld: JoinWithheld, block: TrackBlock | null): string {
   switch (withheld) {
     case "unsupported":
       return blockedJoinText(block);
@@ -198,8 +200,11 @@ function withheldJoinText(withheld: JoinWithheld, block: TrackBlockView | null):
 }
 
 function unsupportedText({ pieces: count, block }: TrackUnsupportedView): string {
-  const where = block?.kind === "model" ? ` on ${block.label}` : "";
-  return `${pieces(count)} unsupported${where}`;
+  const on =
+    block?.code === TRACK_REASON.runsInto || block?.code === TRACK_REASON.onStudlessTop
+      ? block.subjects[0]?.name
+      : undefined;
+  return `${pieces(count)} unsupported${on === undefined ? "" : ` on ${builderName(on)}`}`;
 }
 
 export function lowClearanceText({ train, needPlates, hasPlates }: TrackLowClearanceView): string {
@@ -260,7 +265,7 @@ function dragView(drag: TrackDragView, overhangs: number): Omit<HintView, "hints
       return withheldDragView(drag, "pending", title, refused, overhangs);
     case null:
       if (drag.blocked) {
-        const stops = `stops short: would ${trackBlockText(drag.blocked)}`;
+        const stops = `stops short: ${reasonText(drag.blocked)}`;
         return withOverhangs(
           { tone: "warn", title, detail: smartDetail(stops, replaces, noFit) },
           overhangs,
@@ -319,7 +324,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   }
 }
 
-function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlockView | null): string {
+function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlock | null): string {
   switch (refusal) {
     case "impossible":
       return NO_EXACT_JOIN;
@@ -368,7 +373,7 @@ export function libraryPieceEndText({ end, ends }: TrackChoicePiece): string {
 
 function extendDetail(choice: TrackChoiceView, extend: TrackExtendView): string | null {
   if (extend.unjoined) return unjoinedText(extend.unjoined);
-  if (choice.blocked) return `would ${trackBlockText(choice.blocked)}`;
+  if (choice.blocked) return reasonText(choice.blocked);
   if (choice.joinsEnd) return "joins exactly";
   return choice.kind === "piece" ? libraryPieceEndText(choice.piece) : null;
 }
@@ -416,7 +421,7 @@ function heldPieceView(track: TrackView): HintView | null {
   if (!held) return null;
   const { blocked } = held;
   const fit = blocked
-    ? `would ${trackBlockText(blocked)}`
+    ? reasonText(blocked)
     : held.replaces > 0
       ? replacedText(held.replaces, held.newOpenEnds)
       : held.snapped
@@ -483,7 +488,7 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   };
 }
 
-function laidView(track: TrackView, block: TrackBlockView | null): Omit<HintView, "hints"> | null {
+function laidView(track: TrackView, block: TrackBlock | null): Omit<HintView, "hints"> | null {
   const message = releaseMessage(track, block);
   const laid = track.lastCommit === "laid" || track.lastCommit === "joined";
   return message !== null && laid ? withLaidOverhangs(message, track.lastOverhangs) : message;
@@ -491,7 +496,7 @@ function laidView(track: TrackView, block: TrackBlockView | null): Omit<HintView
 
 function releaseMessage(
   track: TrackView,
-  block: TrackBlockView | null,
+  block: TrackBlock | null,
 ): Omit<HintView, "hints"> | null {
   const unsupported = track.lastUnsupported ? unsupportedText(track.lastUnsupported) : null;
   if (track.lastWithheld) {
@@ -511,11 +516,11 @@ function releaseMessage(
     };
   }
   if (block === null || track.lastCommit === "joined") return null;
-  const would = `would ${trackBlockText(block)}`;
+  const stopped = reasonText(block);
   return {
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
-    detail: track.lastNoFit ? `${would}; ${NO_PART_FITS}` : would,
+    detail: track.lastNoFit ? `${stopped}; ${NO_PART_FITS}` : stopped,
   };
 }
 

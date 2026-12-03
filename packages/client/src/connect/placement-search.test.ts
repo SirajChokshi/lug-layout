@@ -2812,7 +2812,7 @@ class CanonicalHistory {
     const listed = this.live.listed.get(owner);
     if (!listed) return null;
     const item = this.recipe.items.get(listed.piece) ?? "unknown";
-    return { item, label: item, pose: listed.pose };
+    return { id: viewId(item, listed.pose), item, label: item, pose: listed.pose };
   };
 
   evaluate(probe: Probe): MateReport {
@@ -2860,6 +2860,10 @@ function shapeContent(shapes: SnapShapes, shape: number): unknown {
       shapes.span(first + s),
     ]),
   ];
+}
+
+function viewId(item: string, { x, z, yPlates, rot }: LatticePose): string {
+  return `${item}@${x},${yPlates},${z},${rot}`;
 }
 
 function talliesJson(mates: ReadonlyArray<HoverMateCount>): string {
@@ -3141,7 +3145,7 @@ describe("mateCounts' canonical join order", () => {
             const other = parts.live.listed.get(partner);
             if (!other) return null;
             const item = officialName(parts, other.piece);
-            return { item, label: item, pose: other.pose };
+            return { id: viewId(item, other.pose), item, label: item, pose: other.pose };
           }),
         );
       }),
@@ -3183,6 +3187,7 @@ describe("mateCounts' canonical join order", () => {
       rot: pick(4),
     }));
     const view = (owner: number): PlacedModelView => ({
+      id: String(owner),
       item: `item ${owner % 3}`,
       label: `item ${owner % 3}`,
       pose: poses[owner] ?? ORIGIN,

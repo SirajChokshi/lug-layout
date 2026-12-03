@@ -117,7 +117,7 @@ test("runs join both open ends of a user's own file of 9V straights, and a run a
   expect(onto.lastCommit).toBe("joined");
   expect(from).toMatchObject({ lastCommit: "laid", joins: 4, openEnds: 2 });
   expect(across.pieces).toBe(from.pieces + 1);
-  expect(await editor.toolHint()).toContain("cross the track laid there");
+  expect(await editor.toolHint()).toMatch(/crosses the Train Track 9V \w+ laid there/u);
 });
 
 test("a run stops short at a raised road plate, and the plate can't be dropped onto track", async ({
@@ -129,7 +129,7 @@ test("a run stops short at a raised road plate, and the plate can't be dropped o
   await editor.choose(TRACK_ITEM);
   const through = await editor.dragTrack({ x: -800, z: 0 }, { x: 480, z: 0 });
   expect(through.pieces).toBeLessThan(3);
-  expect(await editor.toolHint()).toContain("run into 69958");
+  expect(await editor.toolHint()).toContain("runs into 69958");
 
   await editor.escape();
   await editor.undo();
@@ -143,7 +143,7 @@ test("a run stops short at a raised road plate, and the plate can't be dropped o
   const before = await editor.counter("refused");
   await editor.placeAt(RAISED_ROAD, { x: 0, z: 0 });
   expect(await editor.counter("refused")).toBe(before + 1);
-  expect(await editor.hud("Last refusal")).toMatch(/69958 .*would cross the track laid there$/u);
+  expect(await editor.hud("Last refusal")).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
   expect(await editor.poses()).toEqual([]);
 });
 
@@ -157,26 +157,24 @@ test("a run stops short at a user's building, or with Smart track off at track i
   await editor.choose(TRACK_ITEM);
 
   await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
-  expect(await editor.toolHint()).toContain("run into my-cottage.ldr");
+  expect(await editor.toolHint()).toContain("runs into my-cottage");
 
   const beside = await editor.dragTrack({ x: -480, z: 400 }, { x: 480, z: 400 });
   expect(beside.lastCommit).toBe("laid");
   await editor.press("s");
   const acrossTrack = await editor.dragTrack({ x: 440, z: -240 }, { x: 440, z: 720 });
   expect(acrossTrack.pieces).toBe(beside.pieces + 1);
-  expect(await editor.toolHint()).toContain("cross the track laid there");
+  expect(await editor.toolHint()).toMatch(/crosses the Train Track 9V \w+ laid there/u);
 
   await editor.escape();
   const before = await editor.counter("refused");
   await editor.placeAt(STRAIGHT, { x: 0, z: 0 });
   expect(await editor.counter("refused")).toBe(before + 1);
-  expect(await editor.hud("Last refusal")).toBe(
-    "Train Track 9V Straight would run into my-cottage.ldr",
-  );
+  expect(await editor.hud("Last refusal")).toBe("Train Track 9V Straight: runs into my-cottage");
   await editor.escape();
   await editor.placeAt(cottage, { x: 0, z: 400 });
   expect(await editor.counter("refused")).toBe(before + 2);
-  expect(await editor.hud("Last refusal")).toBe("my-cottage.ldr would cross the track laid there");
+  expect(await editor.hud("Last refusal")).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
 });
 
 test("a fill of a user's own my-crossing-run.ldr across a road plate lays the tiles, reports the one on the roadway unsupported, and skips the tiles whose track would cross laid track", async ({
@@ -202,6 +200,6 @@ test("a fill of a user's own my-crossing-run.ldr across a road plate lays the ti
   await editor.choose(run);
   await editor.dragFrom({ x: -1440, z: 1800 }, { x: 1440, z: 1820 });
   expect(await editor.toolHint()).toMatch(
-    /\d+ skipped: my-crossing-run\.ldr would cross the track laid there/u,
+    /\d+ skipped: my-crossing-run: crosses the Train Track 9V \w+ laid there/u,
   );
 });

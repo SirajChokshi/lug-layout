@@ -34,12 +34,8 @@ const SWEEP_STEP_MS = 100;
 const FINDING_A_FIT = "Finding a fit…";
 const TURN_LINE = "Turn it to snap here";
 
-const HELD = "custom-modular-holes.ldr";
-
 function refusalOf(hit: HoverRefusalHit | null): string {
-  return hit
-    ? `${HELD} overlaps ${hit.partLabel} in ${hit.placed.label}`
-    : `${HELD}: nothing to rest on`;
+  return hit ? `Overlaps ${hit.placed.label.replace(/\.ldr$/u, "")}` : "Nothing here to rest on";
 }
 
 const REFUSED: PlacementHover = {
@@ -47,6 +43,7 @@ const REFUSED: PlacementHover = {
   accepted: false,
   hit: {
     placed: {
+      id: "0:0:1",
       item: "custom:pinned",
       label: "custom-modular-pinned.ldr",
       pose: { x: -320, z: 0, yPlates: 0, rot: 0 },
@@ -114,6 +111,7 @@ function placing(
       onRails: false,
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
+      cause: null,
       waiting,
       placement: hovered,
     },
@@ -214,20 +212,18 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     settled: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0° · Overlaps custom-modular-pinned",
+      chip: "Overlaps custom-modular-pinned",
       busy: "false",
       said: "",
     },
     steady: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0° · Overlaps custom-modular-pinned",
+      chip: "Overlaps custom-modular-pinned",
       busy: "false",
-      said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      said: "Magnetic, 0°. Refused: Overlaps custom-modular-pinned",
     },
   });
 });
@@ -267,9 +263,7 @@ it("speaks nothing while the pointer sweeps across models and the verdict where 
   wait(STEADY_SPEECH_MS);
   heard.push(verdict.textContent ?? "");
 
-  expect(heard.filter((said) => said !== "")).toEqual([
-    "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in module-6.ldr",
-  ]);
+  expect(heard.filter((said) => said !== "")).toEqual(["Magnetic, 0°. Refused: Overlaps module-6"]);
 });
 
 const SHAPES_WAIT: Partial<PlacementHover> = {

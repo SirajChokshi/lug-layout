@@ -86,6 +86,42 @@
       }
     },
     {
+      "name": "a refusal with what blocks it, where, and a turn that fits",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [{ "kind": "core:placement", "id": "9", "name": "10264-1 Corner Garage" }],
+            "at": { "x": 5280, "y": 0, "z": -2080 },
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 4 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal counting what it meets, and a remedy naming what to clear first",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          { "code": "brick-roads:overlap", "subjects": [], "count": 12 },
+          {
+            "code": "brick-rolling:cuts-train",
+            "subjects": [{ "kind": "lug:train", "id": "1", "name": "10205-1 Locomotive (2002)" }],
+            "remedies": [
+              {
+                "code": "core:clear",
+                "subjects": [{ "kind": "lug:train", "id": "1", "name": "10205-1 Locomotive (2002)" }]
+              },
+              { "code": "core:turn", "subjects": [], "turn": 12 }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "nothing to do, with skips",
       "outcome": {
         "status": "no-change",
@@ -226,6 +262,73 @@
     {
       "name": "an unknown status",
       "outcome": { "status": "half-done", "changes": [], "reasons": [] }
+    },
+    {
+      "name": "a reason listing no remedies",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:collides", "subjects": [], "remedies": [] }]
+      }
+    },
+    {
+      "name": "a remedy turning by nothing",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 0 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remedy turning all the way round",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 16 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remedy without its subjects list",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:collides", "subjects": [], "remedies": [{ "code": "core:turn" }] }]
+      }
+    },
+    {
+      "name": "a remedy with an unknown field",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "nudge": 1 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a negative count",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "brick-roads:overlap", "subjects": [], "count": -1 }]
+      }
     }
   ]
 }
+

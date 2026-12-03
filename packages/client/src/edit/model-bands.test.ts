@@ -300,7 +300,7 @@ function bandFacts(band: SupportBand, models: ReadonlyArray<PlacedModel>) {
     unseated: Array.from(obstacles.unseated),
     outlines: obstacles.outlines.map((outline) => Array.from(outline)),
     outlineOwners: Array.from(obstacles.outlineOwners),
-    labels: obstacles.labels,
+    blockers: obstacles.blockers,
     pending,
     seated: seatProbe(obstacles.seats, models),
   };

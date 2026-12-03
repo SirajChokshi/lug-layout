@@ -39,6 +39,8 @@ import {
 import type { SupportBandAt } from "./track-bands.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
+import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -208,7 +210,7 @@ function raisedOnly([minX, minZ, maxX, maxZ]: readonly [
     rects: Float64Array.from([minX, minZ, maxX, maxZ], (studs) => studs * STUD_LDU),
     owners: new Int32Array(1),
     unseated: new Uint8Array(1),
-    labels: ["Raised deck"],
+    blockers: [{ kind: SUBJECT.placement, id: "raised-deck", name: "Raised deck" }],
   };
   return (_low, high) => ({ obstacles: high > 0 ? obstacles : NO_TRACK_OBSTACLES, pending: false });
 }
@@ -354,8 +356,11 @@ it(
       ),
     ).toEqual([]);
     expect(first.laid.filter(isCrossing)).toHaveLength(1);
-    expect(first.view).toMatchObject({ noFit: true, blocked: { kind: "track" } });
-    expect(first.outcome).toMatchObject({ noFit: true, blocked: { kind: "track" } });
+    expect(first.view).toMatchObject({ noFit: true, blocked: { code: TRACK_REASON.crossesPiece } });
+    expect(first.outcome).toMatchObject({
+      noFit: true,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(
       endsJoinedOrOpen(
         outOfStep,
@@ -413,7 +418,11 @@ it(
     const view = layout.dragView();
     const outcome = layout.endDrag();
 
-    expect(view).toMatchObject({ noFit: false, replaces: 0, blocked: { kind: "track" } });
+    expect(view).toMatchObject({
+      noFit: false,
+      replaces: 0,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(outcome.change.lift).toEqual([]);
   },
   TIMEOUT_MS,
@@ -519,7 +528,10 @@ it(
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
     expect(exact.layout.openEnds()).toHaveLength(4);
     expect(exact.faults).toEqual([]);
-    expect(wider.drawn.view).toMatchObject({ noFit: true, blocked: { kind: "track" } });
+    expect(wider.drawn.view).toMatchObject({
+      noFit: true,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(wider.drawn.outcome.change.lift).toHaveLength(2);
     expect(wider.faults).toEqual([]);
   },
@@ -626,7 +638,7 @@ it(
       const faults = endsJoinedOrOpen(layout, allPieces(layout));
       layout.applyTrack({ lift: outcome.change.lay, lay: outcome.change.lift });
 
-      expect(outcome.blocked).toMatchObject({ kind: "model" });
+      expect(outcome.blocked).toMatchObject({ code: TRACK_REASON.runsInto });
       expect(crossing).toMatchObject({ yPlates: 0, rise: 0 });
       expect(outcome.change.lift.map((at) => [at.index, at.piece])).toEqual([
         [crossed, pieceIndex(STRAIGHT)],

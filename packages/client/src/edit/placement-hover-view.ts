@@ -13,6 +13,15 @@ import {
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  CORE_REASON,
+  PLACEMENT_SUBJECT,
+  reasonFor,
+  type Reason,
+  type Subject,
+} from "@brr/schema/outcome";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -21,7 +30,8 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
-import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
+
+const HALF_STUD_LDU = STUD_LDU / 2;
 
 function sectionProfile(code: number): SectionProfile {
   switch (code) {
@@ -323,22 +333,19 @@ function hoverCounts(tallies: ReadonlyMap<number, MateTally>): ReadonlyArray<Hov
   }));
 }
 
-export function refusalText(
-  heldLabel: string,
-  hit: HoverRefusalHit | null,
-  liftWithheld: string | null = null,
-): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
-  const part = hit.partLabel || hit.part;
-  const model = hit.placed.label || hit.placed.item;
-  const overlap = `${heldLabel} overlaps ${part} in ${model}`;
-  return liftWithheld === null ? overlap : `${overlap} · ${liftWithheld}`;
+export function hitReason(hit: HoverRefusalHit | null): Reason {
+  if (!hit) return reasonFor(CORE_REASON.noSupport);
+  return {
+    code: CORE_REASON.collides,
+    subjects: [{ kind: PLACEMENT_SUBJECT, id: hit.placed.id, name: hit.placed.label }],
+    at: {
+      x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+      y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
+      z: (hit.cellZ * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+    },
+  };
 }
 
-export function liftWithheldText(piece: string): string {
-  return `lift strands ${piece}`;
-}
-
-export function blockRefusalText(label: string, block: TrackBlockView): string {
-  return `${label} would ${trackBlockText(block)}`;
+export function liftStrandsReason(stranded: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, [stranded]);
 }
