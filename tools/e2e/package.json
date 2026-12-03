@@ -21,11 +21,13 @@
   "dependencies": {
     "@brr/catalog": "workspace:*",
     "@brr/client": "workspace:*",
+    "@brr/engine-wasm": "workspace:*",
     "@brr/import": "workspace:*",
     "@brr/math": "workspace:*",
     "@brr/render": "workspace:*",
     "@brr/schema": "workspace:*",
     "@brr/storage": "workspace:*",
+    "@brr/test-fixtures": "workspace:*",
     "inversify": "8.3.0",
     "valibot": "1.5.0"
   },
