@@ -21,26 +21,8 @@ const TABLE: readonly [LatticePoint, LatticePoint] = [
 ];
 const BOOTH_ON_THE_FRONT_EDGE: LatticePoint = { x: 6560, z: 5440 };
 
-type VenueList = "rooms" | "obstacles" | "aisles";
-
 function mmRect(x: number, z: number, width: number, depth: number): PlanRect {
   return { x, z, width, depth };
-}
-
-async function addVenueItem(
-  page: Page,
-  list: VenueList,
-  rect: Partial<PlanRect>,
-  choice?: string,
-): Promise<void> {
-  await page.locator(`[data-action="add-${list}"]`).click();
-  const item = page.locator(`[data-venue="${list}"]`).last();
-  if (choice !== undefined) await item.locator("select").selectOption(choice);
-  for (const [key, value] of Object.entries(rect)) {
-    const field = item.locator(`input[name$="-${key}"]`);
-    await field.fill(String(value));
-    await field.press("Enter");
-  }
 }
 
 function withoutId<T extends { readonly id: string }>({ id: _id, ...rest }: T) {
@@ -118,13 +100,13 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
   await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
   const beforeVenue = await rowsOf(editor);
 
-  await addVenueItem(page, "rooms", {});
-  await addVenueItem(page, "rooms", { width: 1200, depth: 1600, x: 4000 });
-  await addVenueItem(page, "obstacles", {});
-  await addVenueItem(page, "obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
-  await addVenueItem(page, "obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
-  await addVenueItem(page, "aisles", { x: 640, z: 0, width: 1920, depth: 768 });
-  await addVenueItem(page, "aisles", { x: 640, z: 1536, width: 1920, depth: 900 }, "public");
+  await editor.addVenueItem("rooms", {});
+  await editor.addVenueItem("rooms", { width: 1200, depth: 1600, x: 4000 });
+  await editor.addVenueItem("obstacles", {});
+  await editor.addVenueItem("obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
+  await editor.addVenueItem("obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
+  await editor.addVenueItem("aisles", { x: 640, z: 0, width: 1920, depth: 768 });
+  await editor.addVenueItem("aisles", { x: 640, z: 1536, width: 1920, depth: 900 }, "public");
   await editor.saved();
   const publicFront = { venue: await venueOf(editor), rows: await rowsOf(editor) };
   await page.locator('.plan-panel [data-action="view-plan"]').click();
