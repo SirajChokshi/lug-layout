@@ -1,4 +1,11 @@
-import type { EditorOptions, IEditor, IEditorCamera, IPaletteDrag, ITrainPlay } from "@brr/client";
+import {
+  TwoFingerTouch,
+  type EditorOptions,
+  type IEditor,
+  type IEditorCamera,
+  type IPaletteDrag,
+  type ITrainPlay,
+} from "@brr/client";
 import { useEffect, useRef, type ReactNode } from "react";
 import { controlTakesKey, isTyping } from "./use-editor-keys.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
@@ -9,12 +16,15 @@ const CLICK_SLOP_PX = 4;
 const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
+const TOUCH = "touch";
 
 type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "move";
 
 interface Drag {
   kind: DragKind;
+  pending: boolean;
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly startX: number;
   readonly startY: number;
   readonly startNdcX: number;
@@ -94,6 +104,8 @@ export function EditorCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     let drag: Drag | null = null;
+    const twoFingers = new TwoFingerTouch(camera);
+    const ignoredTouches = new Set<number>();
     let gestureLastScale = 1;
     const hideMarquee = (): void => {
       if (marqueeRef.current) marqueeRef.current.hidden = true;
@@ -101,6 +113,41 @@ export function EditorCanvas({
     const setKind = (active: Drag, kind: DragKind): void => {
       active.kind = kind;
       canvas.dataset["drag"] = kind;
+    };
+    const settleTouch = (active: Drag): void => {
+      active.pending = false;
+      if (active.kind !== "click" || play.snapshot().status === "running") return;
+      if (editor.dragStart(active.startNdcX, active.startNdcY)) setKind(active, "tool");
+    };
+    const touchDown = (event: PointerEvent): boolean => {
+      if (twoFingers.active || ignoredTouches.has(event.pointerId)) {
+        ignoredTouches.add(event.pointerId);
+        return true;
+      }
+      if (drag?.pointerType !== TOUCH) return false;
+      if (!drag.pending) {
+        ignoredTouches.add(event.pointerId);
+        return true;
+      }
+      canvas.setPointerCapture(event.pointerId);
+      twoFingers.begin(
+        canvas.getBoundingClientRect(),
+        drag.pointerId,
+        drag.lastX,
+        drag.lastY,
+        event.pointerId,
+        event.clientX,
+        event.clientY,
+      );
+      drag = null;
+      canvas.dataset["drag"] = "pinch";
+      return true;
+    };
+    const liftTwoFingers = (event: PointerEvent): void => {
+      ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
+      twoFingers.end();
+      delete canvas.dataset["drag"];
+      canvas.releasePointerCapture(event.pointerId);
     };
     const startDragging = (active: Drag, event: PointerEvent, x: number, y: number): void => {
       if (active.kind === "extend") {
@@ -123,13 +170,17 @@ export function EditorCanvas({
         event.button !== RIGHT_BUTTON
       )
         return;
+      if (event.pointerType === TOUCH && touchDown(event)) return;
       canvas.setPointerCapture(event.pointerId);
       const kind = dragKind(event, camera, pointer.current.spaceHeld);
       const [x, y] = ndc(canvas, event);
       const playing = play.snapshot().status === "running";
+      const pending = event.pointerType === TOUCH;
       drag = {
-        kind: kind === "click" && !playing && editor.dragStart(x, y) ? "tool" : kind,
+        kind: kind === "click" && !playing && !pending && editor.dragStart(x, y) ? "tool" : kind,
+        pending,
         pointerId: event.pointerId,
+        pointerType: event.pointerType,
         startX: event.clientX,
         startY: event.clientY,
         startNdcX: x,
@@ -143,6 +194,11 @@ export function EditorCanvas({
       canvas.dataset["drag"] = drag.kind;
     };
     const onPointerMove = (event: PointerEvent): void => {
+      if (twoFingers.holds(event.pointerId)) {
+        twoFingers.move(event);
+        return;
+      }
+      if (ignoredTouches.has(event.pointerId)) return;
       const [x, y] = ndc(canvas, event);
       pointer.current.ndcX = x;
       pointer.current.ndcY = y;
@@ -152,6 +208,7 @@ export function EditorCanvas({
           !active.moved &&
           Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > CLICK_SLOP_PX;
         if (crossing) active.moved = true;
+        if (crossing && active.pending) settleTouch(active);
         if (crossing && (active.kind === "click" || active.kind === "extend")) {
           startDragging(active, event, x, y);
         } else if (active.kind === "orbit") {
@@ -170,6 +227,11 @@ export function EditorCanvas({
       if (active?.kind === "box") showMarquee(marqueeRef.current, active, event);
     };
     const onPointerUp = (event: PointerEvent): void => {
+      if (twoFingers.holds(event.pointerId)) {
+        liftTwoFingers(event);
+        return;
+      }
+      if (ignoredTouches.delete(event.pointerId)) return;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const finished = drag;
       drag = null;
@@ -177,6 +239,10 @@ export function EditorCanvas({
       canvas.releasePointerCapture(event.pointerId);
       hideMarquee();
       const [x, y] = ndc(canvas, event);
+      if (finished.pending) {
+        if (event.type === "pointercancel") return;
+        settleTouch(finished);
+      }
       if (finished.kind === "tool") {
         editor.dragEnd(x, y, event.timeStamp);
         return;
@@ -212,12 +278,13 @@ export function EditorCanvas({
     };
     const onGestureStart = (event: Event): void => {
       event.preventDefault();
+      if (twoFingers.active) return;
       gestureLastScale = gestureScale(event) ?? 1;
     };
     const onGestureChange = (event: Event): void => {
       event.preventDefault();
       const scale = gestureScale(event);
-      if (scale === null) return;
+      if (scale === null || twoFingers.active) return;
       camera.pinch(scale / gestureLastScale, pointer.current.ndcX, pointer.current.ndcY);
       gestureLastScale = scale;
       editor.pointerMove(pointer.current.ndcX, pointer.current.ndcY);
