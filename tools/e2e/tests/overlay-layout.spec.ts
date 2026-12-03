@@ -5,9 +5,9 @@ const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
 
 const VIEWPORTS = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-  { width: 1440, height: 900 },
+  { width: 1024, height: 768, compact: true },
+  { width: 1280, height: 800, compact: true },
+  { width: 1440, height: 900, compact: false },
 ] as const;
 
 const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
@@ -22,6 +22,7 @@ const MIN_LIBRARY_LIST_SHARE = 0.5;
 interface Viewport {
   readonly width: number;
   readonly height: number;
+  readonly compact: boolean;
 }
 
 interface OverlayBox {
@@ -250,9 +251,12 @@ async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void>
 
 for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}×${viewport.height}`, () => {
-    test.use({ viewport, actionTimeout: ACTION_TIMEOUT_MS });
+    test.use({
+      viewport: { width: viewport.width, height: viewport.height },
+      actionTimeout: ACTION_TIMEOUT_MS,
+    });
     for (const mode of MODES) {
-      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, and nothing covers the library's own header controls`, async ({
+      test(`overlays never overlap or catch each other's clicks in ${mode} mode, library shown or folded, right column folded in the compact layout, and nothing covers the library's own header controls`, async ({
         page,
       }) => {
         await openEditor(page);
@@ -263,6 +267,12 @@ for (const viewport of VIEWPORTS) {
         const toggle = page.locator('[data-action="toggle-library"]');
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expectOverlaysApart(page, viewport);
+        const sideToggle = page.locator('[data-action="toggle-side-panel"]');
+        await expect(sideToggle).toHaveCount(viewport.compact ? 1 : 0);
+        if (!viewport.compact) return;
+        await sideToggle.click();
+        await expect(sideToggle).toHaveAttribute("aria-expanded", "false");
         await expectOverlaysApart(page, viewport);
       });
     }
@@ -281,31 +291,39 @@ for (const viewport of VIEWPORTS) {
       await expectOverlaysApart(page, viewport);
     });
 
-    test("the tool HUD docks flush above the status bar with one box whether selecting, holding a part or laying track, so Fit all's room for it holds", async ({
+    test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, across the canvas column wherever the panels end, so Fit all's room for it holds", async ({
       page,
     }) => {
       await openEditor(page);
-      const docked = (): Promise<string> =>
+      const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
         page.evaluate(() => {
           const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
           const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
-          if (!hud || !footer) return "missing";
-          return [hud.left, hud.top, hud.width, hud.height, footer.top - hud.bottom]
-            .map(Math.round)
-            .join(" ");
+          const library = document.querySelector(".library");
+          const side = document.querySelector(".side-panel")?.getBoundingClientRect();
+          if (!hud || !footer || !side) return { box: "missing", spansColumn: false };
+          const libraryBox = library?.getBoundingClientRect();
+          const libraryDown = libraryBox && libraryBox.bottom >= footer.top - 1;
+          const left = libraryDown ? libraryBox.right : 0;
+          const right = side.bottom >= footer.top - 1 ? side.left : innerWidth;
+          return {
+            box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
+            spansColumn: Math.abs(hud.left - left) < 1 && Math.abs(hud.right - right) < 1,
+          };
         });
-      const boxes: string[] = [];
+      const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];
       for (const mode of ["select", "place", "track"] as const) {
         await enterMode(page, mode);
         await settle(page);
-        boxes.push(await docked());
+        seen.push(await docked());
         await page.keyboard.press("Escape");
         await page.keyboard.press("Escape");
       }
-      const [selecting] = boxes;
+      const [selecting] = seen;
 
-      expect(boxes).toEqual([selecting, selecting, selecting]);
-      expect(selecting?.endsWith(" 0")).toBe(true);
+      expect(seen.map(({ box }) => box)).toEqual(seen.map(() => selecting?.box));
+      expect(selecting?.box.endsWith(" 0")).toBe(true);
+      expect(seen.map(({ spansColumn }) => spansColumn)).toEqual([true, true, true]);
     });
 
     test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
