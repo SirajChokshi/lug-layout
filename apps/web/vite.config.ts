@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,10 @@ const LIBRARY_BAKE_PATH = /^\/library-bake\/(?<file>(?:[\w.-]+\/)?[\w.-]+)$/u;
 const HTTP_NOT_FOUND = 404;
 const BUNDLE_PATH = /^\/bundle\/[^/]+\/(?<file>.+)$/u;
 const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png)$/u;
+const WASM_MODULE = /\.wasm$/u;
+const WASM_MODULE_URL =
+  /new URL\(\s*"(?<specifier>@brr\/[\w-]+-wasm\/[\w.-]+\.wasm)"\s*,\s*import\.meta\.url\s*\)/gu;
+const BUILD_WASM_MODULES = 'pnpm --filter "@brr/web^..." --if-present run build';
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
 const MANIFEST_FILE = "manifest.json";
@@ -61,6 +65,22 @@ const libraryBakeFiles: Plugin = {
   },
 };
 
+const wasmModulesBuilt: Plugin = {
+  name: "brr-wasm-modules-built",
+  enforce: "pre",
+  async transform(code, id) {
+    for (const match of code.matchAll(WASM_MODULE_URL)) {
+      const specifier = match.groups?.["specifier"];
+      if (specifier === undefined) continue;
+      const resolved = await this.resolve(specifier, id);
+      if (resolved === null || !existsSync(resolved.id)) {
+        this.error(`${specifier} isn't built: run ${BUILD_WASM_MODULES}`);
+      }
+    }
+    return null;
+  },
+};
+
 const bundleCacheHeaders: Plugin = {
   name: "brr-bundle-cache-headers",
   configurePreviewServer(server) {
@@ -103,12 +123,14 @@ export default defineConfig(({ mode }) => {
   const remote = servesRemoteBundle(env);
   return {
     plugins: remote
-      ? [react(), bundleCacheHeaders]
-      : [react(), bundleCacheHeaders, libraryBakeFiles],
+      ? [react(), wasmModulesBuilt, bundleCacheHeaders]
+      : [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles],
+    worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote ? false : assetBundleRoot,
     build: {
       target: "es2022",
-      assetsInlineLimit: (file: string) => (file.startsWith(startersRoot) ? false : undefined),
+      assetsInlineLimit: (file: string) =>
+        file.startsWith(startersRoot) || WASM_MODULE.test(file) ? false : undefined,
     },
   };
 });
