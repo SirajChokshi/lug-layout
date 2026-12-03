@@ -7300,7 +7300,6 @@ export class Editor implements IEditor, IEditedWorld {
     const reachLdu = subject.mode === "assist" ? this.assistLdu : PRECISE_RADIUS;
     const heightFixed = held.pieces.length > 0;
     const dyPlates = heightFixed ? 0 : this.aimedAt(held.exempt).yPlates - held.grabYPlates;
-    this.searchLaidTrack(held.trackSkip.moving);
     this.query.propose(
       subject,
       {
