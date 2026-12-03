@@ -12,7 +12,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "catalog" | "file" | "frame";
+type NoticeSource = "model-import" | "catalog" | "file" | "frame" | "load";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -75,6 +75,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private fileError: string | null = null;
   private frameRefusal: string | null = null;
+  private loadNote: string | null = null;
 
   constructor(@inject(EDITOR) editor: IEditor) {
     editor.subscribe(() => this.notice(editor.snapshot()));
@@ -95,7 +96,13 @@ export class NoticeService implements INotices {
     this.changed();
   }
 
-  private notice({ modelImport, catalogError, fileError, frameRefusal }: EditorSnapshot): void {
+  private notice({
+    modelImport,
+    catalogError,
+    fileError,
+    frameRefusal,
+    loadNote,
+  }: EditorSnapshot): void {
     const before = this.shown;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
@@ -115,6 +122,10 @@ export class NoticeService implements INotices {
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
+    }
+    if (loadNote !== this.loadNote) {
+      this.loadNote = loadNote;
+      this.show("load", loadNote === null ? null : { tone: "note", text: loadNote });
     }
     if (this.shown !== before) this.changed();
   }
