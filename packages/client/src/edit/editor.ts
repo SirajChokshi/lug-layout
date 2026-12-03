@@ -1596,6 +1596,20 @@ function railSeatOf(aim: RailAim): RailSeat | null {
   return aim.kind === "off" ? null : aim.seat;
 }
 
+type ReplayDirection = "undo" | "redo";
+
+function reselected(
+  added: ReadonlyArray<PlacedModel>,
+  edit: AppliedEdit,
+  direction: ReplayDirection,
+): ReadonlyArray<PlacedModel> {
+  if (direction === "redo" || edit.kind === "remove") return added;
+  const movedBack = new Set(
+    edit.changes.flatMap((change) => (change.from === null ? [] : [change.placement])),
+  );
+  return added.filter((model) => movedBack.has(model.placement));
+}
+
 function restoredMembers(
   added: ReadonlyArray<PlacedModel>,
   track: TrackChange,
@@ -7685,16 +7699,16 @@ export class Editor implements IEditor, IEditedWorld {
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
     if (this.state.readOnly || this.throwRefused(next)) return;
-    this.replay(this.history.undo(), eventTimeMs);
+    this.replay(this.history.undo(), eventTimeMs, "undo");
   }
 
   redo(eventTimeMs: number): void {
     const next = this.history.nextRedo();
     if (this.state.readOnly || this.throwRefused(next)) return;
-    this.replay(this.history.redo(), eventTimeMs);
+    this.replay(this.history.redo(), eventTimeMs, "redo");
   }
 
-  private replay(edit: AppliedEdit | null, eventTimeMs: number): void {
+  private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
     if (!edit) return;
     this.cancelGesture();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
@@ -7702,7 +7716,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
     const restoredTrain = edit.consists.at(-1)?.added;
-    const restored = restoredMembers(added, edit.track);
+    const restored = restoredMembers(reselected(added, edit, direction), edit.track);
     if (restoredTrain) this.select([{ kind: "train", train: restoredTrain }]);
     else if (restored.length > 0) this.select(restored, pivot);
     else this.followSelection(edit.track);

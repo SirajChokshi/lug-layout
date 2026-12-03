@@ -8516,7 +8516,7 @@ async function myModuleOverFourPlates() {
 
 type ModuleTable = Awaited<ReturnType<typeof myModuleOverFourPlates>>;
 
-it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, one undo step each", async () => {
+it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, one undo step each, and undoing the drag leaves only my module selected", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
   await place(module, MODULE_AWAY_X, 0);
   const table = posesOf(editor);
@@ -8557,6 +8557,7 @@ it("my own module on its own baseplate replaces the 4 plates it would sit in ali
   const dragOffer = await heldAt(0, 0);
   editor.selectDragEnd(0, 0, 0);
   const dragged = outcome(dragOffer);
+  const selectedAfterUndo = editor.snapshot().selection?.members.map((member) => member.item);
 
   const replaced = {
     offered: { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, lifts: 4 },
@@ -8566,6 +8567,7 @@ it("my own module on its own baseplate replaces the 4 plates it would sit in ali
   };
   expect({ picked, pasted }).toEqual({ picked: replaced, pasted: replaced });
   expect(dragged).toEqual({ ...replaced, poses: [`${module} 0,0 y0`] });
+  expect(selectedAfterUndo).toEqual([module]);
 }, 120_000);
 
 const MODULE_AWAY_X = 2560;
