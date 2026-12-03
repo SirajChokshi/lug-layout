@@ -6017,6 +6017,33 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   ]);
 }, 120_000);
 
+it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stopped = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = toolHints(editor.snapshot());
+  const smartHints = turnedOn.hints.filter(
+    (hint) => hint.kind === "key" && hint.command === "toggle-smart-track",
+  );
+
+  expect(stopped.released).toMatch(SMART_OFF_REFUSAL);
+  expect(`${turnedOn.title} ${turnedOn.detail ?? ""}`).not.toMatch(/Smart track is off/u);
+  expect(smartHints).toEqual([
+    { kind: "key", command: "toggle-smart-track", text: "Smart track: on" },
+  ]);
+}, 120_000);
+
 it("selects a laid track piece by clicking it and deletes it as one step that undo restores and re-selects", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
