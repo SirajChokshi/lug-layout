@@ -107,6 +107,7 @@ jobs:
       - run: pnpm check:rust
       - run: pnpm test:wasm
       - run: pnpm --filter @brr/asset-pipeline verify-ldraw
+      - run: pnpm --filter @brr/asset-pipeline starter-inputs verify
       - run: pnpm --filter @brr/asset-pipeline facts --check
       - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
@@ -142,7 +143,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .cache/library-bake
-          key: library-bake-subset-v1-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}-${{ hashFiles('tools/e2e/tests/**', 'tools/e2e/playwright.config.ts', 'packages/test-fixtures/**', 'packages/import/test-data/**', 'packages/import/src/**', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/fixture-models.json') }}-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          key: library-bake-subset-v1-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}-${{ hashFiles('tools/e2e/tests/**', 'tools/e2e/playwright.config.ts', 'packages/test-fixtures/**', 'packages/import/test-data/**', 'packages/import/src/**', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/fixture-models.json', 'apps/web/starters/**') }}-${{ matrix.shard }}-of-${{ strategy.job-total }}
       - if: ${{ steps.bake-subset.outputs.cache-hit != 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:

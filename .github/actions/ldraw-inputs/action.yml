@@ -14,10 +14,13 @@ runs:
           .cache/omr
           .cache/catalog
           .cache/third-party
-        key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json') }}
+          .cache/ldraw-starters
+        key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json', 'tools/asset-pipeline/starter-inputs.json') }}
         restore-keys: ldraw-inputs-v4-
     - shell: bash
       run: pnpm --filter @brr/asset-pipeline restore-ldraw
+    - shell: bash
+      run: pnpm --filter @brr/asset-pipeline starter-inputs restore
     - if: ${{ github.event_name != 'pull_request' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
@@ -29,4 +32,5 @@ runs:
           .cache/omr
           .cache/catalog
           .cache/third-party
+          .cache/ldraw-starters
         key: ${{ steps.restore.outputs.cache-primary-key }}

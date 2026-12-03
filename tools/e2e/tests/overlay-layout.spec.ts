@@ -267,10 +267,10 @@ for (const viewport of VIEWPORTS) {
       });
     }
 
-    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station stop train, with the library folded away", async ({
+    test("overlays never overlap or catch each other's clicks in Play, before and while the cab runs the Station Street trains, with the library folded away", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await chooseShellMode(page, "play");
       const cab = page.locator("section.play-panel");
       await expect(cab).toBeVisible();

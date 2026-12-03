@@ -26,7 +26,7 @@ import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/toke
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
-const FIXTURE_STARTER = "station-stop";
+const FIXTURE_STARTER = "train-loop";
 const SHELF_WAITS = 500;
 const SHELF_WAIT_MS = 10;
 const LOAD_WAIT_MS = 10;

@@ -22,6 +22,7 @@ const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", impo
 const pinnedLibraries = [
   new URL("../../../../.cache/ldraw/", import.meta.url),
   new URL("../../../../.cache/ldraw-audit/", import.meta.url),
+  new URL("../../../../.cache/ldraw-starters/", import.meta.url),
 ];
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
