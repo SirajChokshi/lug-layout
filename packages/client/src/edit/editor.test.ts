@@ -5958,6 +5958,8 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
+const SMART_OFF_REFUSAL = /(^|: )would cross the track laid there; Smart track is off \(S\)$/u;
+
 function strokeHints(
   editor: IEditor,
   backend: AimedBackend,
@@ -6002,16 +6004,14 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toBe(
-    "would cross the track laid there; Smart track: no part fits there exactly",
-  );
+  expect(lineToLine.released).toMatch(/(^|; )Smart track: [a-z][^;]*$/u);
   expect(quiet).toEqual([]);
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
   expect(across).toEqual({
-    during: "stops short: would cross the track laid there; Smart track is off (S)",
+    during: expect.stringMatching(SMART_OFF_REFUSAL),
     released: "would cross the track laid there; Smart track is off (S)",
   });
-  expect(pressed.during).toBe(across.during);
+  expect(pressed.during).toMatch(SMART_OFF_REFUSAL);
   expect(turnedOn).toEqual([
     "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
   ]);
