@@ -496,6 +496,34 @@ it("keeps what a looping stroke laid when it comes back to its start where no ex
   expect(stroke.commit.laid).toBeGreaterThan(0);
 });
 
+it("keeps what a looping stroke laid, Smart track's crossing included, when it crosses laid track on the way round and comes back to its start where no exact close exists, its own two ends left open", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  drawStroke(layout, linePoints([40, -56], [40, 40]));
+  const lineEnds = layout.openEnds().length;
+  layout.setSmart(true);
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+  expect(layout.records().filter((piece) => piece.ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(layout.openEnds()).toHaveLength(lineEnds + 2);
+});
+
 it("gives the plan the same extent as the rendered geometry of the laid pieces", () => {
   const union = unionOf(footprints.map((f) => f.box));
   expect(union.minX).toBeCloseTo(rendered.minX, -Math.log10(RENDER_FLOAT_LDU));
@@ -1324,6 +1352,7 @@ it("drops its offers and the preview while the ends change, offers again once a 
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
+const NINE_VOLT_CROSSING = "ldraw:32087";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const SWITCH_ENTRY = 0;
 const CURVE_REVERSED = 1;
