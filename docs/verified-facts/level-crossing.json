@@ -21,6 +21,11 @@
       "system": "ldraw:53401",
       "straight": "ldraw:53401",
       "railTopLdu": 24
+    },
+    {
+      "system": "ldraw:3240bc01",
+      "straight": "ldraw:3240bc01",
+      "railTopLdu": 24
     }
   ],
   "ramps": [

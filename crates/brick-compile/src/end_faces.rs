@@ -1,15 +1,16 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
 use crate::exact::{Exact, ExactRational};
 use crate::exact_tree::{
-    apply, compose, exact_identity, flat_polygons_of, plan_point, rational_to_f64, ExactMatrix,
+    apply, compose, exact_identity, plan_point, rail_surfaces_of, rational_to_f64, ExactMatrix,
     ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
 };
 use crate::flatten::Library;
 use crate::rail_scan::{
-    crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, top_rail_pair, Interval,
-    ScanLine,
+    crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, running_rails,
+    scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
 };
 use crate::trig::atan2;
 
@@ -22,6 +23,7 @@ const CELL_ROW: i64 = 1 << 20;
 const PROVENANCE: &str = "end face in";
 const UNROUNDED_TOLERANCE_LDU: f64 = 1e-6;
 const SIDES: [i64; 2] = [1, -1];
+const REACH_PER_EXTENT: f64 = 3.0;
 
 #[derive(Clone, Debug)]
 pub struct FaceEnd {
@@ -31,6 +33,8 @@ pub struct FaceEnd {
     pub outward: f64,
     pub tolerance_ldu: f64,
     pub face: [PlanPoint; 2],
+    pub span: [PlanPoint; 2],
+    pub rail_ends: Vec<[PlanPoint; 2]>,
     pub outward_normal: PlanPoint,
     pub holder: usize,
     pub polygons: Vec<usize>,
@@ -79,6 +83,7 @@ struct Candidate {
 
 struct RailPair {
     top_y: Exact,
+    floor_y: Exact,
     line: ScanLine,
     heads: [Interval; 2],
 }
@@ -343,6 +348,17 @@ impl FlatIndex {
         }
     }
 
+    fn reach(&self) -> ExactRational {
+        let farthest = self
+            .boxes
+            .iter()
+            .flat_map(|area| [area.min_x, area.max_x, area.min_z, area.max_z])
+            .map(f64::abs)
+            .fold(0.0, f64::max);
+        let whole = (farthest * REACH_PER_EXTENT).ceil();
+        rational(if whole.is_finite() { whole as i64 } else { 0 } + STUD_LDU)
+    }
+
     fn near(&self, line: &ScanLine) -> Vec<&FlatPolygon> {
         let ends: Vec<PlanPoint> = [&line.face_span.from, &line.face_span.to]
             .iter()
@@ -372,6 +388,7 @@ impl FlatIndex {
 struct RailScan {
     pair: Option<RailPair>,
     top_heads: usize,
+    levels: Vec<LevelScan>,
 }
 
 fn rail_scan(index: &FlatIndex, line: ScanLine) -> RailScan {
@@ -379,12 +396,85 @@ fn rail_scan(index: &FlatIndex, line: ScanLine) -> RailScan {
     let top_heads = levels
         .first()
         .map_or(0, |level| merged_intervals(&level.intervals).len());
-    let pair = top_rail_pair(&levels).map(|pair| RailPair {
-        top_y: pair.top_y,
-        heads: pair.heads,
-        line,
-    });
-    RailScan { pair, top_heads }
+    let floor = (1..=levels.len())
+        .find(|&length| {
+            merged_intervals(
+                &levels[..length]
+                    .iter()
+                    .flat_map(|level| level.intervals.iter().cloned())
+                    .collect::<Vec<_>>(),
+            )
+            .len()
+                == PAIR_HEADS
+        })
+        .map(|length| levels[length - 1].y.clone());
+    let pair = top_rail_pair(&levels)
+        .zip(floor)
+        .map(|(pair, floor_y)| RailPair {
+            top_y: pair.top_y,
+            floor_y,
+            heads: pair.heads,
+            line,
+        });
+    RailScan {
+        pair,
+        top_heads,
+        levels,
+    }
+}
+
+fn point_at(line: &ScanLine, offset: &ExactRational) -> PlanPoint {
+    shifted(&line.centre, &scaled(&line.normal, offset))
+}
+
+fn across_range(normal: &PlanPoint, line: &ScanLine, head: &Interval) -> Interval {
+    let from = across(normal, &point_at(line, &head.from));
+    let to = across(normal, &point_at(line, &head.to));
+    Interval {
+        from: lesser(&from, &to),
+        to: greater(&from, &to),
+    }
+}
+
+fn level_below_head(levels: &[LevelScan], rails: &RailPair, head: &Interval) -> Option<Exact> {
+    levels
+        .iter()
+        .filter(|level| level.y.compare(&rails.top_y) == Ordering::Greater)
+        .find(|level| level.intervals.iter().any(|part| overlaps(part, head)))
+        .map(|level| level.y.clone())
+}
+
+fn holds_rail_ends(
+    face: &Face,
+    normal: &PlanPoint,
+    rails: &RailPair,
+    levels: &[LevelScan],
+) -> bool {
+    rails.heads.iter().all(|head| {
+        let span = across_range(normal, &rails.line, head);
+        let below = level_below_head(levels, rails, head);
+        face.polygons.iter().any(|polygon| {
+            polygon.least.across.compare(&span.from) != Ordering::Greater
+                && span.to.compare(&polygon.greatest.across) != Ordering::Greater
+                && below
+                    .as_ref()
+                    .is_none_or(|below| polygon.highest.compare(below) == Ordering::Less)
+        })
+    })
+}
+
+fn rails_reach_face(index: &FlatIndex, face: &Face, outward: &PlanPoint, rails: &RailPair) -> bool {
+    let centre = midpoint(&face.least.point, &face.greatest.point);
+    let inward = scaled(outward, &rational(-1));
+    let start = shifted(&centre, &scaled(outward, &rational(STUD_LDU)));
+    let line = scan_from(face, &start, &inward);
+    let levels = level_scans_from_top(&index.near(&line), &line);
+    rails.heads.iter().all(|head| {
+        levels.iter().any(|level| {
+            level.y.compare(&rails.floor_y) != Ordering::Greater
+                && level.intervals.iter().any(|part| overlaps(part, head))
+        })
+    })
 }
 
 fn nothing_rises_across(index: &FlatIndex, line: &ScanLine, lowest: &Exact) -> bool {
@@ -467,7 +557,11 @@ fn verdict_of(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> Ve
     if !nothing_rises_across(index, &scan_from(face, &centre, &outward), &face.lowest) {
         return Verdict::None;
     }
-    let RailScan { pair, top_heads } = rail_scan(index, scan_from(face, &centre, &inward));
+    let RailScan {
+        pair,
+        top_heads,
+        levels,
+    } = rail_scan(index, scan_from(face, &centre, &inward));
     let Some(rails) = pair else {
         return if top_heads > PAIR_HEADS {
             Verdict::AcrossPairs
@@ -478,7 +572,13 @@ fn verdict_of(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> Ve
     if rails.top_y.compare(&face.highest) == Ordering::Greater {
         return Verdict::None;
     }
-    if !strictly_inside(&rails) || !covers_midline(face, normal, &rails) {
+    if !strictly_inside(&rails) && top_heads > PAIR_HEADS {
+        return Verdict::AcrossPairs;
+    }
+    if !strictly_inside(&rails)
+        || !(covers_midline(face, normal, &rails) || holds_rail_ends(face, normal, &rails, &levels))
+        || !rails_reach_face(index, face, &outward, &rails)
+    {
         return Verdict::None;
     }
     let deeper_start = shifted(&centre, &scaled(&inward, &rational(STUD_LDU)));
@@ -555,6 +655,64 @@ fn split_at_holder(tree: &PlacementTree, face: &Face) -> Vec<Face> {
         .collect()
 }
 
+#[derive(PartialEq, Eq)]
+enum Part {
+    Section,
+    RailEnd,
+    Other,
+}
+
+fn own_rails(index: &FlatIndex, planes: &[Plane], face: &Face, side: i64) -> RailScan {
+    let inward = scaled(&outward_of(&planes[face.plane].normal, side), &rational(-1));
+    let centre = midpoint(&face.least.point, &face.greatest.point);
+    rail_scan(index, scan_from(face, &centre, &inward))
+}
+
+fn part_kind(index: &FlatIndex, planes: &[Plane], part: &Face, side: i64) -> Part {
+    let scan = own_rails(index, planes, part, side);
+    if verdict_of(index, planes, part, side) == Verdict::End {
+        let normal = &planes[part.plane].normal;
+        return if scan
+            .pair
+            .as_ref()
+            .is_some_and(|rails| covers_midline(part, normal, rails))
+        {
+            Part::Section
+        } else {
+            Part::Other
+        };
+    }
+    if scan.top_heads == 1 {
+        Part::RailEnd
+    } else {
+        Part::Other
+    }
+}
+
+fn end_section(
+    tree: &PlacementTree,
+    index: &FlatIndex,
+    planes: &[Plane],
+    face: Face,
+    side: i64,
+) -> Face {
+    let parts = split_at_holder(tree, &face);
+    let kinds: Vec<Part> = parts
+        .iter()
+        .map(|part| part_kind(index, planes, part, side))
+        .collect();
+    let sections = kinds.iter().filter(|kind| **kind == Part::Section).count();
+    let rail_ends = kinds.iter().filter(|kind| **kind == Part::RailEnd).count();
+    if sections != 1 || sections + rail_ends != parts.len() {
+        return face;
+    }
+    parts
+        .into_iter()
+        .zip(kinds)
+        .find(|(_, kind)| *kind == Part::Section)
+        .map_or(face, |(part, _)| part)
+}
+
 fn end_faces_within(
     tree: &PlacementTree,
     index: &FlatIndex,
@@ -563,7 +721,7 @@ fn end_faces_within(
     side: i64,
 ) -> Vec<Face> {
     match verdict_of(index, planes, &face, side) {
-        Verdict::End => vec![face],
+        Verdict::End => vec![end_section(tree, index, planes, face, side)],
         Verdict::None => Vec::new(),
         Verdict::AcrossPairs => split_at_holder(tree, &face)
             .into_iter()
@@ -755,8 +913,241 @@ fn tolerance_of(tree: &PlacementTree, holder: usize, face: &Face) -> f64 {
     along(X_ROW).max(along(Z_ROW)).max(UNROUNDED_TOLERANCE_LDU)
 }
 
-fn end_of(tree: &PlacementTree, planes: &[Plane], candidate: &Candidate) -> FaceEnd {
+fn rail_body(levels: &[LevelScan], head: &Interval) -> Option<Interval> {
+    let all: Vec<Interval> = levels
+        .iter()
+        .flat_map(|level| level.intervals.iter().cloned())
+        .collect();
+    merged_intervals(&all).into_iter().find(|body| {
+        body.from.compare(&head.to) != Ordering::Greater
+            && head.from.compare(&body.to) != Ordering::Greater
+    })
+}
+
+struct Running {
+    line: ScanLine,
+    across_part: ScanLine,
+    heads: [Interval; 2],
+    levels: Vec<LevelScan>,
+    span: [PlanPoint; 2],
+}
+
+fn running_of(
+    tree: &PlacementTree,
+    index: &FlatIndex,
+    planes: &[Plane],
+    candidate: &Candidate,
+) -> Option<Running> {
     let face = &candidate.face;
+    let extremes = [face.least.point.clone(), face.greatest.point.clone()];
+    let RailScan { pair, levels, .. } = own_rails(index, planes, face, candidate.side);
+    let own = pair?;
+    let unwidened = |levels: Vec<LevelScan>| Running {
+        line: own.line.clone(),
+        across_part: own.line.clone(),
+        heads: own.heads.clone(),
+        levels,
+        span: extremes.clone(),
+    };
+    let reach = index.reach();
+    let across_part = [
+        point_at(&own.line, &reach),
+        point_at(&own.line, &reach.neg()),
+    ];
+    let inward = scaled(
+        &outward_of(&planes[face.plane].normal, candidate.side),
+        &rational(-1),
+    );
+    let centre = midpoint(&face.least.point, &face.greatest.point);
+    let wide = scan_line_along(&centre, &inward, &across_part);
+    let wide_levels = level_scans_from_top(&index.near(&wide), &wide);
+    let Some(running) = running_rails(&wide_levels) else {
+        return Some(unwidened(levels));
+    };
+    let [near, far] = &running.heads;
+    let [own_near, own_far] = &own.heads;
+    let beside = near.to.compare(&own_near.from) == Ordering::Less
+        && far.from.compare(&own_far.to) == Ordering::Greater;
+    let bodies = (rail_body(&wide_levels, near), rail_body(&wide_levels, far));
+    let (true, Some(near_body), Some(far_body)) = (beside, bodies.0, bodies.1) else {
+        return Some(unwidened(levels));
+    };
+    let low = lesser(&own.line.face_span.from, &near_body.from);
+    let high = greater(&own.line.face_span.to, &far_body.to);
+    let widened = Running {
+        span: [point_at(&own.line, &low), point_at(&own.line, &high)],
+        line: own.line.clone(),
+        across_part: wide,
+        heads: running.heads,
+        levels: wide_levels,
+    };
+    if rail_ends_of(tree, index, &planes[face.plane], &widened).is_empty() {
+        return Some(unwidened(levels));
+    }
+    Some(widened)
+}
+
+fn level_beneath(levels: &[LevelScan], head: &Interval) -> Option<Exact> {
+    let mut touching = levels
+        .iter()
+        .filter(|level| level.intervals.iter().any(|part| overlaps(part, head)));
+    touching.next()?;
+    touching.next().map(|level| level.y.clone())
+}
+
+fn within_residual(plane: &Plane, point: &ExactPoint) -> bool {
+    let at = plan_point(point);
+    let off = absolute(
+        &plane
+            .normal
+            .x
+            .mul(&at.x)
+            .add(&plane.normal.z.mul(&at.z))
+            .sub(&plane.offset),
+    );
+    let scale = absolute(&plane.normal.x).add(&absolute(&plane.normal.z));
+    off.compare(&residual_limit().mul(&scale)) != Ordering::Greater
+}
+
+struct LyingFace {
+    least: PlanPoint,
+    most: PlanPoint,
+    extent: Interval,
+    top: Exact,
+}
+
+fn lying_face(plane: &Plane, vertices: &[ExactPoint]) -> Option<LyingFace> {
+    let points: Vec<PlanPoint> = vertices.iter().map(plan_point).collect();
+    let by_across = |point: &&PlanPoint| across(&plane.normal, point);
+    let least = points
+        .iter()
+        .min_by(|a, b| by_across(a).compare(&by_across(b)))?
+        .clone();
+    let most = points
+        .iter()
+        .max_by(|a, b| by_across(a).compare(&by_across(b)))?
+        .clone();
+    let (first, rest) = vertices.split_first()?;
+    let top = rest
+        .iter()
+        .map(|vertex| &vertex[1])
+        .fold(first[1].clone(), higher);
+    Some(LyingFace {
+        extent: Interval {
+            from: across(&plane.normal, &least),
+            to: across(&plane.normal, &most),
+        },
+        least,
+        most,
+        top,
+    })
+}
+
+fn holds(tree: &PlacementTree, ancestor: usize, node: usize) -> bool {
+    let mut at = node;
+    loop {
+        if at == ancestor {
+            return true;
+        }
+        match tree.nodes[at].parent {
+            Some(up) => at = up,
+            None => return false,
+        }
+    }
+}
+
+fn head_nodes(index: &FlatIndex, running: &Running, head: &Interval) -> Vec<usize> {
+    let Some(level) = running
+        .levels
+        .iter()
+        .find(|level| level.intervals.iter().any(|part| overlaps(part, head)))
+    else {
+        return Vec::new();
+    };
+    index
+        .near(&running.across_part)
+        .into_iter()
+        .filter(|polygon| polygon.y.compare(&level.y) == Ordering::Equal)
+        .filter(|polygon| {
+            scan_intervals(&polygon.outline, &running.across_part)
+                .is_some_and(|part| overlaps(&part, head))
+        })
+        .map(|polygon| polygon.node)
+        .collect()
+}
+
+fn rail_ends_of(
+    tree: &PlacementTree,
+    index: &FlatIndex,
+    plane: &Plane,
+    running: &Running,
+) -> Vec<[PlanPoint; 2]> {
+    let spans: Vec<Interval> = running
+        .heads
+        .iter()
+        .map(|head| across_range(&plane.normal, &running.line, head))
+        .collect();
+    let lying: Vec<(usize, LyingFace)> = tree
+        .polygons
+        .iter()
+        .filter(|polygon| vertical_line(&polygon.vertices).is_some())
+        .filter(|polygon| {
+            polygon
+                .vertices
+                .iter()
+                .all(|vertex| within_residual(plane, vertex))
+        })
+        .filter_map(|polygon| Some((polygon.node, lying_face(plane, &polygon.vertices)?)))
+        .filter(|(_, face)| {
+            spans
+                .iter()
+                .filter(|span| overlaps(&face.extent, span))
+                .count()
+                == 1
+        })
+        .collect();
+    let nodes: Vec<Vec<usize>> = running
+        .heads
+        .iter()
+        .map(|head| head_nodes(index, running, head))
+        .collect();
+    running
+        .heads
+        .iter()
+        .zip(&spans)
+        .enumerate()
+        .filter_map(|(at, (head, span))| {
+            let beneath = level_beneath(&running.levels, head)?;
+            let others: Vec<usize> = nodes
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != at)
+                .flat_map(|(_, list)| list.iter().copied())
+                .collect();
+            lying
+                .iter()
+                .filter(|(node, face)| {
+                    face.top.compare(&beneath) == Ordering::Less
+                        && overlaps(&face.extent, span)
+                        && nodes[at].iter().any(|&own| {
+                            let shared = common_ancestor(tree, own, *node);
+                            !others.iter().any(|&other| holds(tree, shared, other))
+                        })
+                })
+                .min_by(|a, b| a.1.top.compare(&b.1.top))
+                .map(|(_, face)| [face.least.clone(), face.most.clone()])
+        })
+        .collect()
+}
+
+fn end_of(
+    index: &FlatIndex,
+    tree: &PlacementTree,
+    planes: &[Plane],
+    candidate: &Candidate,
+) -> FaceEnd {
+    let face = &candidate.face;
+    let running = running_of(tree, index, planes, candidate);
     let holder = holder_of(tree, face);
     let node = &tree.nodes[holder];
     let outward = outward_of(&planes[face.plane].normal, candidate.side);
@@ -777,6 +1168,14 @@ fn end_of(tree: &PlacementTree, planes: &[Plane], candidate: &Candidate) -> Face
         ),
         tolerance_ldu: tolerance_of(tree, holder, face),
         face: [face.least.point.clone(), face.greatest.point.clone()],
+        span: running.as_ref().map_or_else(
+            || [face.least.point.clone(), face.greatest.point.clone()],
+            |running| running.span.clone(),
+        ),
+        rail_ends: running
+            .as_ref()
+            .map(|running| rail_ends_of(tree, index, &planes[face.plane], running))
+            .unwrap_or_default(),
         outward_normal: outward,
         holder,
         polygons: face
@@ -787,8 +1186,19 @@ fn end_of(tree: &PlacementTree, planes: &[Plane], candidate: &Candidate) -> Face
     }
 }
 
+impl FaceEnd {
+    pub fn line(&self) -> EndFaceLine {
+        EndFaceLine {
+            centre: midpoint_of(&self.face),
+            outward: self.outward,
+            extremes: self.span.clone(),
+            rail_ends: self.rail_ends.clone(),
+        }
+    }
+}
+
 pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
-    let index = FlatIndex::new(flat_polygons_of(tree));
+    let index = FlatIndex::new(rail_surfaces_of(tree));
     let planes = vertical_planes(tree);
     let mut candidates = Vec::new();
     for (at, plane) in planes.iter().enumerate() {
@@ -808,7 +1218,7 @@ pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
     }
     let mut ends: Vec<FaceEnd> = outermost_per_side(&planes, candidates)
         .iter()
-        .map(|candidate| end_of(tree, &planes, candidate))
+        .map(|candidate| end_of(&index, tree, &planes, candidate))
         .collect();
     ends.sort_by(|p, q| {
         let dx = p.x - q.x;

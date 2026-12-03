@@ -89,6 +89,7 @@ import {
 } from "./fetch-ldraw.ts";
 import { LdrawLibrary } from "./ldraw/library.ts";
 import {
+  ldconfigColors,
   producedColors,
   readProducedColorInputs,
   REBRICKABLE_EXPORT,
@@ -97,7 +98,11 @@ import { omrSetNumber, readSetExport, rebrickableSets } from "./catalog/rebricka
 import {
   bundleTrackBrushes,
   deriveTrackBrushes,
+  readShortcut,
+  readShortcutColorInputs,
   readTrackBrushInputs,
+  shortcutColorSource,
+  shortcutProducedColors,
   trackBrushSource,
 } from "./catalog/track-brushes.ts";
 import {
@@ -641,6 +646,33 @@ function producedColorSource(): string {
   return `Rebrickable database export (${files}), docs/verified-facts.md S13; a colour counts only when its Rebrickable id and name equal an LDConfig code and name`;
 }
 
+async function shortcutDisplayColors(
+  palette: Palette,
+  roles: Awaited<ReturnType<typeof readPartRoles>>,
+  rebrickableDirectory: string,
+): Promise<ReadonlyMap<string, { ldraw: number; source: string }>> {
+  const unshown = palette.parts.filter(
+    (part) =>
+      roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track" &&
+      (part.displayColor === undefined || part.displayColor.source.startsWith(`${part.id}: `)),
+  );
+  if (unshown.length === 0) return new Map();
+  const inputs = await readShortcutColorInputs(rebrickableDirectory, ldrawRoot);
+  const names = ldconfigColors(inputs.ldconfig);
+  const shown = new Map<string, { ldraw: number; source: string }>();
+  for (const part of unshown) {
+    const shortcut = await readShortcut(ldrawRoot, part.id);
+    const [first] = shortcut ? shortcutProducedColors(shortcut, inputs) : [];
+    if (!first) throw new Error(`no produced colour for track part ${part.id}`);
+    const name = names.get(first.ldraw)?.name.replaceAll("_", " ") ?? String(first.ldraw);
+    shown.set(part.id, {
+      ldraw: first.ldraw,
+      source: shortcutColorSource(part.id, first, name),
+    });
+  }
+  return shown;
+}
+
 async function colorsCommand(
   rebrickableDirectory: string | undefined,
   check: boolean,
@@ -672,12 +704,15 @@ async function colorsCommand(
       `no produced colour for ${unproduced.map(([id, entry]) => `${id} (${entry.rebrickable})`).join(", ")}`,
     );
   }
+  const displayColors = await shortcutDisplayColors(palette, roles, rebrickableDirectory);
   const updated: Palette = {
     ...palette,
     producedColorSource: producedColorSource(),
     parts: palette.parts.map((part) => {
       const entry = report.parts.get(part.id);
-      return entry ? { ...part, producedColors: entry } : part;
+      const shown = displayColors.get(part.id);
+      const colored = shown ? { ...part, displayColor: shown } : part;
+      return entry ? { ...colored, producedColors: entry } : colored;
     }),
   };
   const text = `${JSON.stringify(updated, null, 2)}\n`;

@@ -1,9 +1,7 @@
 use std::f64::consts::PI;
 
 use crate::end_faces::FaceEnd;
-use crate::end_rails::{
-    identify_end_rail, midpoint_of, rational_from_f64, EndFaceLine, EndRail, MeasuredRail,
-};
+use crate::end_rails::{identify_end_rail, rational_from_f64, EndRail, MeasuredRail};
 use crate::exact::ExactRational;
 use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::measured_curve::js_hypot;
@@ -52,7 +50,15 @@ pub enum Derivation {
         pivot_x: f64,
         pivot_z: f64,
         turn: i64,
+        stated_in: Option<String>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct RotationPoint {
+    pub x: f64,
+    pub z: f64,
+    pub stated_in: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -197,7 +203,7 @@ pub fn signed_turn(heading: i64) -> i64 {
     }
 }
 
-fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
+pub fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
     const KEY: &str = "rotation point is at ";
     for raw in source.split('\n') {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
@@ -225,8 +231,31 @@ fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
     None
 }
 
-fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<ExactEnd> {
-    let (pivot_x, pivot_z) = help_rotation_point(source)?;
+pub fn help_rotation_centre(source: &str) -> Option<[f64; 3]> {
+    const KEY: [&str; 2] = ["ROTATION", "CENTER"];
+    source.split('\n').find_map(|raw| {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
+            return None;
+        }
+        let at = tokens.windows(KEY.len()).position(|pair| pair == KEY)?;
+        let numbers: Vec<f64> = tokens
+            .get(at + KEY.len()..at + KEY.len() + 3)?
+            .iter()
+            .map(|token| token.parse::<f64>())
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some([numbers[0], numbers[1], numbers[2]])
+    })
+}
+
+fn arc_from_help(
+    rotation: Option<&RotationPoint>,
+    ends: &[EndPose],
+    exit: &RelativeEnd,
+) -> Option<ExactEnd> {
+    let rotation = rotation?;
+    let (pivot_x, pivot_z) = (rotation.x, rotation.z);
     let heading = exit.heading_steps as i64;
     let turn = signed_turn(heading);
     if ends.len() != 2 || turn.abs() != 1 {
@@ -257,12 +286,13 @@ fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<E
             pivot_x,
             pivot_z,
             turn,
+            stated_in: rotation.stated_in.clone(),
         },
     })
 }
 
 fn exact_end(
-    source: &str,
+    rotation: Option<&RotationPoint>,
     ends: &[EndPose],
     end: &RelativeEnd,
     index: usize,
@@ -287,7 +317,7 @@ fn exact_end(
             residual_ldu: 0.0,
         });
     }
-    arc_from_help(source, ends, end).ok_or_else(|| {
+    arc_from_help(rotation, ends, end).ok_or_else(|| {
         format!(
             "track end {index} ({}) has no certified or derivable pose",
             end.marker
@@ -406,7 +436,7 @@ pub fn no_path_message(label: &str, failure: &NoPath) -> String {
 
 pub fn build_track_piece(
     part: &str,
-    source: &str,
+    rotation: Option<&RotationPoint>,
     title: &str,
     face_ends: &[FaceEnd],
     flat: &[FlatPolygon],
@@ -417,7 +447,7 @@ pub fn build_track_piece(
     let measured = relative
         .iter()
         .enumerate()
-        .map(|(index, end)| exact_end(source, &ends, end, index))
+        .map(|(index, end)| exact_end(rotation, &ends, end, index))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{part}: {e}"))?;
     let order = order_connectors(&measured);
@@ -433,22 +463,14 @@ pub fn build_track_piece(
         .iter()
         .zip(&order)
         .map(|(end, &index)| {
-            end_scan_line(&frame, &end.position, end.heading, &face_ends[index].face)
+            end_scan_line(&frame, &end.position, end.heading, &face_ends[index].span)
         })
         .collect();
     let end_rails: Vec<EndRail> = order
         .iter()
         .map(|&index| {
             let found = &face_ends[index];
-            identify_end_rail(
-                flat,
-                &EndFaceLine {
-                    centre: midpoint_of(&found.face),
-                    outward: found.outward,
-                    extremes: found.face.clone(),
-                },
-                rails,
-            )
+            identify_end_rail(flat, &found.line(), rails)
         })
         .collect();
     let heads: RailHeads = rail_heads_at_end(flat, &scans[0])

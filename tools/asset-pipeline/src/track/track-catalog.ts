@@ -146,6 +146,7 @@ interface NativeDerivation {
   readonly pivotX?: number;
   readonly pivotZ?: number;
   readonly turn?: number;
+  readonly statedIn?: string;
 }
 
 interface NativePartFrame {
@@ -411,7 +412,7 @@ function derivationText(derivation: NativeDerivation): string {
     case "reference":
       return REFERENCE_END;
     case "arc-from-help":
-      return `arc: radius ${derivation.radiusStuds} studs from the file's !HELP rotation point (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified (no unique field candidate within the file's precision)`;
+      return `arc: radius ${derivation.radiusStuds} studs from ${derivation.statedIn === undefined ? "the file's !HELP rotation point" : `the !HELP rotation centre ${derivation.statedIn} states, placed in the part's frame`} (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified (no unique field candidate within the file's precision)`;
     default: {
       const unknown: never = derivation.kind;
       throw new Error(`unknown derivation ${String(unknown)}`);
