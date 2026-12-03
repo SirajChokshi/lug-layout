@@ -268,6 +268,39 @@ it(
 );
 
 it(
+  "with the RC / Powered Up system picked, a stroke across a laid 9V run lays the crossing, which joins the plastic either side exactly, and draws the rest of the run in that system",
+  async () => {
+    const layout = drawing(true);
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+    const plastic = layout.brushes().find((brush) => brush.system === "ldraw:53401");
+    if (!plastic) throw new Error("no brush draws the plastic system");
+    const picked = layout.useBrush(plastic.id);
+    const crossed = stroke(
+      layout,
+      polyline([
+        [64.4, -44],
+        [65.1, 0],
+        [63.6, 44],
+      ]),
+    );
+    const laidPieces = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+
+    expect({ picked, active: layout.activeBrush?.id }).toEqual({
+      picked: true,
+      active: plastic.id,
+    });
+    expect(crossed.laid.filter(isCrossing)).toEqual(["ldraw:32087"]);
+    const drawn = crossed.laid.filter((id) => !isCrossing(id));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.filter((id) => id !== "ldraw:53401" && id !== "ldraw:53400")).toEqual([]);
+    expect(endsJoinedOrOpen(layout, laidPieces)).toEqual([]);
+    expect(layout.openEnds()).toHaveLength(4);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount - 1);
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "crosses both lines of a double track a straight apart, and stops short saying no part fits where the second line is out of step",
   async () => {
     const inStep = drawing(true);
