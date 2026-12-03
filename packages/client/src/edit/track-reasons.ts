@@ -7,6 +7,10 @@ export const TRACK_REASON = {
   runsInto: "brick-track:runs-into",
   onStudlessTop: "brick-track:on-studless-top",
   trainOnPiece: "brick-track:train-on-piece",
+  endHigher: "brick-track:end-higher",
+  endLower: "brick-track:end-lower",
+  endTurned: "brick-track:end-turned",
+  endShort: "brick-track:end-short",
 } as const;
 
 export type TrackReasonCode = (typeof TRACK_REASON)[keyof typeof TRACK_REASON];

@@ -797,7 +797,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     track.setSmart(this.smartOn);
     track.beginDrag(hitX, hitZ, latticeX, latticeZ, {
-      canLift: (piece) => this.lockedOn(piece) === null && this.trainOn(piece) === null,
+      liftRefusal: (piece) => this.lockedOn(piece) ?? this.trainBlock(piece),
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };

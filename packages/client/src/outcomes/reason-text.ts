@@ -1,3 +1,4 @@
+import { ZETA16_ORDER } from "@brr/math";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -34,6 +35,11 @@ const REMEDY_LEAD = " · ";
 const QUARTER_TURN = 4;
 const HALF_TURN = 8;
 const THREE_QUARTER_TURN = 12;
+const FULL_TURN_DEGREES = 360;
+
+function turnDegrees(sixteenths: number): string {
+  return String(Number(((sixteenths * FULL_TURN_DEGREES) / ZETA16_ORDER).toFixed(1)));
+}
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -227,7 +233,18 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `runs into ${otherName(subjects[0], context)}`,
   [TRACK_REASON.onStudlessTop]: ({ subjects }) =>
     `would sit on ${nameOf(subjects[0])} where it has no studs`,
-  [TRACK_REASON.trainOnPiece]: ({ subjects }) => `${nameOf(subjects[0])} stands on this track`,
+  [TRACK_REASON.trainOnPiece]: ({ subjects }) =>
+    subjects[1] === undefined
+      ? `${nameOf(subjects[0])} stands on this track`
+      : `${nameOf(subjects[0])} stands on the ${nameOf(subjects[1], "track")} it would replace`,
+  [TRACK_REASON.endHigher]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "plate", "plates")} higher`,
+  [TRACK_REASON.endLower]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "plate", "plates")} lower`,
+  [TRACK_REASON.endTurned]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is turned ${turnDegrees(count ?? 0)}° to it, and a model turns only a quarter turn at a time`,
+  [TRACK_REASON.endShort]: ({ subjects, count }) =>
+    `its track stops ${counted(count ?? 0, "stud", "studs")} short of the end of the ${nameOf(subjects[0], "track")} it faces`,
   [RAIL_REASON.offRails]: "not on the rails",
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,

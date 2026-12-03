@@ -111,10 +111,12 @@ import {
   type RampShear,
   type RunHeights,
 } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
 import {
   CHUNK_LDU,
   HALF_TURN_16,
   PLATE_LDU,
+  QUARTER_TURN_16,
   STUD_LDU,
   ZETA16_ORDER,
   chunkKey,
@@ -157,6 +159,7 @@ import {
   type DragTargetView,
   type DragRefusal,
   type JoinWithheld,
+  type LiftRefusalOf,
   type SupportedPiece,
   type TrackDragView,
 } from "./track-drag.ts";
@@ -197,8 +200,9 @@ import {
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { TableOverhang } from "./table-overhang.ts";
-import type { TrackBlock } from "./track-reasons.ts";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
+import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { ItemSize } from "./size-labels.ts";
 
 export type {
@@ -235,6 +239,19 @@ const HEADING_SIN = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.sin(heading * HEADING_RADIANS),
 );
 const GROUND_PLATES = 0;
+const SAME_SPOT = 0;
+const OFF_QUARTER = 1;
+const AHEAD = 2;
+
+interface MissedEnd {
+  readonly rank: number;
+  readonly reason: Reason;
+}
+
+function signedTurn16(steps: number): number {
+  const turn = normalizeHeading16(steps);
+  return turn > HALF_TURN_16 ? turn - ZETA16_ORDER : turn;
+}
 const HELD_LEVEL: LevelVerdict = { held: true };
 const RAMP_HIGH_END = 1;
 const RAMP_CONNECTORS = 2;
@@ -304,11 +321,11 @@ function midpoint(
 }
 
 export interface SmartDragOptions {
-  readonly canLift: (placement: number) => boolean;
+  readonly liftRefusal: LiftRefusalOf;
   readonly thirdParty: boolean;
 }
 
-const ANY_PIECE_LIFTS: SmartDragOptions = { canLift: () => true, thirdParty: false };
+const ANY_PIECE_LIFTS: SmartDragOptions = { liftRefusal: () => null, thirdParty: false };
 const SMART_SITE_PIECES = 5;
 
 interface ScoredInsertion {
@@ -1540,6 +1557,60 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     );
   }
 
+  nearMiss(end: Pose16, yPlates: number): Reason | null {
+    const studs = this.endStuds();
+    const at = zeta16ToStuds(end.position);
+    let best: MissedEnd | null = null;
+    let bestApart = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < this.ends.length; index++) {
+      const open = this.ends[index];
+      if (!open) continue;
+      const apart = planeHypot((studs[2 * index] ?? 0) - at.x, (studs[2 * index + 1] ?? 0) - at.z);
+      if (apart * STUD_LDU > NEAR_MISS_RADIUS_LDU) continue;
+      const missed = this.missedEnd(end, yPlates, index, open);
+      if (!missed) continue;
+      if (
+        best === null ||
+        missed.rank < best.rank ||
+        (missed.rank === best.rank && apart < bestApart)
+      ) {
+        best = missed;
+        bestApart = apart;
+      }
+    }
+    return best?.reason ?? null;
+  }
+
+  private missedEnd(end: Pose16, yPlates: number, index: number, open: Pose16): MissedEnd | null {
+    const plates = this.endPlates[index] ?? GROUND_PLATES;
+    const turned = signedTurn16(open.heading - end.heading - HALF_TURN_16);
+    const owner = this.endOwners[index] ?? -1;
+    const subjects = [trackPieceSubject(owner, this.blockerPiece(owner)?.label ?? null)];
+    if (turned % QUARTER_TURN_16 !== 0) {
+      return {
+        rank: OFF_QUARTER,
+        reason: { code: TRACK_REASON.endTurned, subjects, count: Math.abs(turned) },
+      };
+    }
+    if (turned !== 0) return null;
+    const [along = 0n, ...aside] = rotateZeta16(
+      subtractZeta16(open.position, end.position),
+      -end.heading,
+    );
+    if (aside.some((coefficient) => coefficient !== 0n)) return null;
+    if (along === 0n && plates !== yPlates) {
+      const code = plates > yPlates ? TRACK_REASON.endHigher : TRACK_REASON.endLower;
+      return { rank: SAME_SPOT, reason: { code, subjects, count: Math.abs(plates - yPlates) } };
+    }
+    if (along > 0n && plates === yPlates) {
+      return {
+        rank: AHEAD,
+        reason: { code: TRACK_REASON.endShort, subjects, count: Number(along) },
+      };
+    }
+    return null;
+  }
+
   meetsOpenEnd(end: Pose16, yPlates: number): boolean {
     return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
       const open = this.ends[index];
@@ -1655,10 +1726,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
       band.field,
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
+      this.smartOn && level ? smart.liftRefusal : null,
     );
   }
 
-  private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+  private smartRun({ liftRefusal, thirdParty }: SmartDragOptions): SmartRun {
     return new SmartRun(
       this.active.router,
       this.active.outlines,
@@ -1668,7 +1740,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
       },
       this.layout.count,
-      canLift,
+      (placement) => liftRefusal(placement) === null,
     );
   }
 

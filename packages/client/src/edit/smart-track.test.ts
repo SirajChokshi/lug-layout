@@ -40,6 +40,7 @@ import type { SupportBandAt } from "./track-bands.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -393,8 +394,10 @@ it(
   TIMEOUT_MS,
 );
 
+const loco = trainSubject("10133-1 Burlington Northern");
+
 it(
-  "never lifts a laid piece it may not, so the run stops short as with smart track off",
+  "never lifts a laid piece it may not, so the run stops short as with smart track off and says what holds the piece",
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
@@ -410,7 +413,7 @@ it(
       first[0] * STUD_LDU,
       first[1] * STUD_LDU,
       {
-        canLift: () => false,
+        liftRefusal: () => ({ code: TRACK_REASON.trainOnPiece, subjects: [loco] }),
         thirdParty: false,
       },
     );
@@ -421,7 +424,10 @@ it(
     expect(view).toMatchObject({
       noFit: false,
       replaces: 0,
-      blocked: { code: TRACK_REASON.crossesPiece },
+      blocked: {
+        code: TRACK_REASON.trainOnPiece,
+        subjects: [loco, { kind: SUBJECT.trackPiece, name: "Train Track 9V Straight" }],
+      },
     });
     expect(outcome.change.lift).toEqual([]);
   },

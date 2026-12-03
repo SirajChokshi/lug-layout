@@ -29,6 +29,8 @@ import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts"
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
+export type LiftRefusalOf = (placement: number) => TrackBlock | null;
+
 export type ClosureState =
   | "exact"
   | "impossible"
@@ -270,6 +272,7 @@ export class TrackDrag {
     field: DragField,
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
+    private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
@@ -504,7 +507,7 @@ export class TrackDrag {
       closure: this.closure,
       goal: this.goal,
       goalEnd: this.goal === null ? null : this.target,
-      blocked: this.field.describe(this.blocker),
+      blocked: this.blockedReason(),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
       noFit: smart?.noFit ?? false,
@@ -514,6 +517,17 @@ export class TrackDrag {
     this.routeField = this.field;
     this.routeSmart = smart;
     return route;
+  }
+
+  private blockedReason(): TrackBlock | null {
+    const described = this.field.describe(this.blocker);
+    if (this.liftRefusal === null || described?.code !== TRACK_REASON.crossesPiece)
+      return described;
+    const placement = this.field.placementOf(this.blocker);
+    const held = placement === null ? null : this.liftRefusal(placement);
+    return held === null
+      ? described
+      : { ...held, subjects: [...held.subjects, ...described.subjects] };
   }
 
   view(solveMs: number): TrackDragView {
