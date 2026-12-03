@@ -4,6 +4,7 @@ import { FINE_MM, SMALL_MM, TEXT_MM, TITLE_MM, textStyle } from "./sheet-paints.
 
 const A4_SHORT_MM = 210;
 const PRINTED_TYPE = 7 / 6;
+const TYPE_GROWTH_WITH_PAPER = 1 / 4;
 
 export interface TypeOptions {
   readonly bold?: boolean;
@@ -15,7 +16,9 @@ export class SheetType {
   static readonly ACTUAL = new SheetType(1);
 
   static forPaper(paper: PaperSize): SheetType {
-    return new SheetType(PRINTED_TYPE * Math.sqrt(Math.max(1, paper.shortMm / A4_SHORT_MM)));
+    return new SheetType(
+      PRINTED_TYPE * Math.max(1, paper.shortMm / A4_SHORT_MM) ** TYPE_GROWTH_WITH_PAPER,
+    );
   }
 
   private constructor(readonly scale: number) {}

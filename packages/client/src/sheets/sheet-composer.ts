@@ -191,6 +191,18 @@ interface PaperPage {
   readonly content: Box;
 }
 
+interface KeyPlacement {
+  readonly page: PageDraft;
+  readonly block: Block;
+  readonly at: Point;
+}
+
+interface KeyFlow {
+  readonly placements: ReadonlyArray<KeyPlacement>;
+  readonly next: number;
+  readonly left: KeyRegion[];
+}
+
 interface KeyedPages {
   readonly pages: PageDraft[];
   readonly keyPages: number;
@@ -235,9 +247,12 @@ function bestBy<T extends object>(candidates: ReadonlyArray<T>, cost: (candidate
   return best;
 }
 
+const MOST_SHRINK_FOR_THE_KEY = 2;
+
 function nextScaleDown(denominator: number): number | null {
   const at = ISO_SCALE_DENOMINATORS.indexOf(denominator);
-  return at < 0 ? null : (ISO_SCALE_DENOMINATORS[at + 1] ?? null);
+  const next = at < 0 ? undefined : ISO_SCALE_DENOMINATORS[at + 1];
+  return next !== undefined && next <= denominator * MOST_SHRINK_FOR_THE_KEY ? next : null;
 }
 
 function tableLine(sheet: PlanSheet, table: TableTop): string {
@@ -273,6 +288,7 @@ type Arrangement = "legend-beside" | "legend-below";
 const ARRANGEMENTS: ReadonlyArray<Arrangement> = ["legend-beside", "legend-below"];
 
 interface FitCandidate {
+  readonly arrangement: Arrangement;
   readonly page: PaperPage;
   readonly denominator: number;
   readonly keyed: KeyedPages;
@@ -490,7 +506,7 @@ export class SheetComposer implements ISheetComposer {
             },
             arrangement,
           );
-          return { page, denominator, keyed: this.withKey(job, page, first) };
+          return { arrangement, page, denominator, keyed: this.withKey(job, page, first) };
         };
         const atLargest = candidate(largest);
         const smaller = nextScaleDown(largest);
@@ -499,12 +515,17 @@ export class SheetComposer implements ISheetComposer {
           : [atLargest, candidate(smaller)];
       }),
     );
-    const keptTogether = candidates.filter((candidate) => candidate.keyed.keyPages <= 1);
+    const best = bestBy(candidates, (candidate) => candidate.denominator).denominator;
+    const keptTogether = candidates.filter(
+      (candidate) =>
+        candidate.keyed.keyPages <= 1 && candidate.denominator <= best * MOST_SHRINK_FOR_THE_KEY,
+    );
     const pool = keptTogether.length > 0 ? keptTogether : candidates;
     const largest = bestBy(pool, (candidate) => candidate.denominator).denominator;
     return bestBy(
       pool.filter((candidate) => candidate.denominator === largest),
-      (candidate) => candidate.keyed.pages.length,
+      (candidate) =>
+        candidate.keyed.pages.length + (candidate.arrangement === "legend-beside" ? 0 : 0.5),
     ).keyed.pages;
   }
 
@@ -714,41 +735,72 @@ export class SheetComposer implements ISheetComposer {
       this.placeNotes(job, page, pages, together);
       return { pages, keyPages: 1 };
     }
-    const key = this.flowingKey(job, first);
+    const flowing = this.flowingKey(job, first);
+    const onFirst = this.flow(flowing, first.regions, 0, false);
+    if (onFirst.next >= flowing.rowCount) {
+      this.commit(onFirst.placements);
+      this.placeNotes(job, page, pages, onFirst.left);
+      return { pages, keyPages: 1 };
+    }
+    const key = this.keyTable(job, page.content.width);
+    let left: KeyRegion[] = [];
+    let next = 0;
+    while (next < key.rowCount) {
+      const region = this.keyPage(job, pages, page, next === 0 ? "key" : "key, continued");
+      const flowed = this.flow(key, [region], next, true);
+      this.commit(flowed.placements);
+      next = flowed.next;
+      left = flowed.left;
+    }
+    this.placeNotes(job, page, pages, left);
+    return { pages, keyPages: pages.length };
+  }
+
+  private commit(placements: ReadonlyArray<KeyPlacement>): void {
+    for (const { page, block, at } of placements) page.items.push(placed("key", block, at));
+  }
+
+  private flow(
+    key: KeyTable,
+    regions: ReadonlyArray<KeyRegion>,
+    from: number,
+    fresh: boolean,
+  ): KeyFlow {
+    const placements: KeyPlacement[] = [];
+    const left: KeyRegion[] = [];
     const width = key.widthMm;
     const rowMm = key.rowHeightMm;
-    const regions = [...first.regions];
-    let next = 0;
-    let keyPages = 1;
-    while (next < key.rowCount) {
-      const shifted = regions.shift();
-      const region = shifted ?? this.keyPage(job, pages, page, "key, continued");
-      if (shifted === undefined) keyPages = pages.length;
+    let next = from;
+    for (const region of regions) {
       const capacity = Math.floor(region.box.height / rowMm);
-      const fresh = shifted === undefined;
-      if (!fresh && (width > region.box.width || capacity < MIN_KEY_ROWS)) continue;
+      const usable = fresh || (width <= region.box.width && capacity >= MIN_KEY_ROWS);
+      if (next >= key.rowCount || !usable) {
+        left.push(region);
+        continue;
+      }
       const columns = Math.max(1, Math.floor((region.box.width + GAP_MM) / (width + GAP_MM)));
       let tallest = 0;
       for (let column = 0; column < columns && next < key.rowCount; column++) {
         const continuing = next > 0;
         const to = columnEnd(key, next, next + capacity - (continuing ? CONTINUING_ROWS : 0));
         const block = key.column(next, to, continuing);
-        region.page.items.push(
-          placed("key", block, [region.box.x + column * (width + GAP_MM), region.box.y]),
-        );
+        placements.push({
+          page: region.page,
+          block,
+          at: [region.box.x + column * (width + GAP_MM), region.box.y],
+        });
         tallest = Math.max(tallest, block.height);
         next = to;
       }
       if (next >= key.rowCount) {
         const used = tallest + GAP_MM;
-        regions.unshift({
+        left.push({
           page: region.page,
           box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
         });
       }
     }
-    this.placeNotes(job, page, pages, regions);
-    return { pages, keyPages };
+    return { placements, next, left };
   }
 
   private placeNotes(

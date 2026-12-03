@@ -5,6 +5,7 @@ import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
 import { drawableRings } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
+import { longestNamePiece, wrappedName } from "./sheet-names.ts";
 import { plural, text, type Block } from "./sheet-blocks.ts";
 import { PAINTS, SMALL_MM, TEXT_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -68,19 +69,6 @@ class KeyType {
 
 function rule(from: Point, to: Point, paint: Paint = PAINTS.rule): DrawItem {
   return { kind: "line", role: "rule", paint, from, to };
-}
-
-const NAME_BREAKS = /(?<=[-_./])/u;
-
-function namePieces(word: string): ReadonlyArray<string> {
-  return word.split(NAME_BREAKS).filter((piece) => piece !== "");
-}
-
-function longestPiece(line: string): number {
-  return Math.max(
-    0,
-    ...line.split(" ").flatMap((word) => namePieces(word).map((piece) => [...piece].length)),
-  );
 }
 
 interface KeyEntry {
@@ -283,33 +271,6 @@ export class PlacementKey implements KeyTable {
     return this.typeface.widthMm(content, sizeMm);
   }
 
-  private wrappedName(name: string, sizeMm: number, widthMm: number): ReadonlyArray<string> {
-    const fits = (line: string): boolean => this.widthOf(line, sizeMm) <= widthMm;
-    const lines: string[] = [];
-    let line = "";
-    for (const word of name.split(" ")) {
-      const spaced = line === "" ? word : `${line} ${word}`;
-      if (fits(spaced)) {
-        line = spaced;
-        continue;
-      }
-      if (line !== "") lines.push(line);
-      line = "";
-      for (const piece of namePieces(word)) {
-        if (fits(`${line}${piece}`)) {
-          line = `${line}${piece}`;
-          continue;
-        }
-        if (line !== "") lines.push(line);
-        const broken = this.typeface.wrapped(piece, sizeMm, widthMm);
-        lines.push(...broken.slice(0, -1));
-        line = broken.at(-1) ?? "";
-      }
-    }
-    if (line !== "" || lines.length === 0) lines.push(line);
-    return lines;
-  }
-
   private columnsFor(groups: ReadonlyArray<EntryGroup>, maxWidthMm: number): KeyColumns {
     const { type } = this.keyType;
     const size = type.smallMm;
@@ -343,7 +304,7 @@ export class PlacementKey implements KeyTable {
     );
     const longest = Math.max(
       NARROWEST_NAME_CHARACTERS,
-      ...placed.map(({ line }) => longestPiece(line)),
+      ...placed.map(({ line }) => longestNamePiece(line)),
     );
     const narrowest = this.widthOf("x".repeat(longest), size);
     const titleWidth = this.widthOf(PLACEMENT_TITLE, type.textMm);
@@ -367,7 +328,12 @@ export class PlacementKey implements KeyTable {
     for (const group of groups) {
       if (group.title !== null) rows.push({ kind: "group", title: group.title, continued: false });
       for (const placed of group.entries) {
-        const [label = "", ...more] = this.wrappedName(placed.line, size, labelWidth);
+        const [label = "", ...more] = wrappedName(
+          this.typeface,
+          placed.line,
+          size,
+          labelWidth,
+        ).lines;
         rows.push(
           { kind: "placement", placed, label, group: group.title },
           ...more.map((line): PlacementRow => ({

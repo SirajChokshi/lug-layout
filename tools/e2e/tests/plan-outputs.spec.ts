@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { readZip } from "@brr/storage/zip";
 
 const MODULE_FILE = "my-track-module.ldr";
 const USER_MODULE = [
@@ -67,9 +68,17 @@ async function mainSheetTexts(page: Page): Promise<ReadonlyArray<string>> {
     page.waitForEvent("download"),
     sheets.getByRole("button", { name: "Download sheet" }).click(),
   ]);
-  const bytes = await readFile(await file.path(), "utf8");
+  const bytes = await readFile(await file.path());
   await writeFile(test.info().outputPath(file.suggestedFilename()), bytes);
-  return [...bytes.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? "");
+  const zip = file.suggestedFilename().endsWith(".zip") ? await readZip(bytes) : null;
+  if (zip !== null && !zip.ok) throw new Error(`${file.suggestedFilename()} is not a readable zip`);
+  const pages =
+    zip === null
+      ? [new TextDecoder().decode(bytes)]
+      : [...zip.value.values()].map((entry) => new TextDecoder().decode(entry));
+  return pages.flatMap((svg) =>
+    [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? ""),
+  );
 }
 
 function counted(count: number, one: string, many: string): string {

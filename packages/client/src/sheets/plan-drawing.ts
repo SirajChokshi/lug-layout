@@ -15,6 +15,7 @@ import {
 } from "./draw-list.ts";
 import { AISLE_PAINTS, FINE_MM, OBSTACLE_PAINTS, PAINTS, SMALL_MM } from "./sheet-paints.ts";
 import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
+import { wrappedName } from "./sheet-names.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 import type { TableHeights } from "./table-heights.ts";
@@ -201,8 +202,8 @@ export function sheetBounds(sheet: PlanSheet): LduRect {
   ]);
 }
 
-function bandFor(layers: ReadonlySet<SheetLayerId>, type: SheetType): number {
-  return type.mm(layers.has("dimensions") ? DIMENSION_BAND_MM : PLAIN_BAND_MM);
+function bandFor(layers: ReadonlySet<SheetLayerId>): number {
+  return layers.has("dimensions") ? DIMENSION_BAND_MM : PLAIN_BAND_MM;
 }
 
 function rectInside(outer: LduRect, inner: LduRect): boolean {
@@ -231,7 +232,7 @@ class DrawingFrame {
     this.type = options.type;
     this.crop = options.crop !== null && isFiniteRect(options.crop) ? options.crop : null;
     this.bounds = this.crop ?? sheetBounds(sheet);
-    this.bandMm = bandFor(layers, options.type);
+    this.bandMm = bandFor(layers);
   }
 
   shows(rect: LduRect): boolean {
@@ -829,9 +830,14 @@ export class PlanDrawing implements IPlanDrawing {
     const along = TextFrame.alongLongSide(box);
     const { above, below } = this.bounds.textExtent(style);
     const pitch = above + below;
-    const text = `${placement.number} · ${placement.name}`;
-    const lines = this.typeface.wrapped(text, style.sizeMm, along.length - 2 * inset);
-    if (lines.length > NAME_LINES || lines.join(" ") !== text) return [];
+    const wrapped = wrappedName(
+      this.typeface,
+      `${placement.number} · ${placement.name}`,
+      style.sizeMm,
+      along.length - 2 * inset,
+    );
+    const { lines } = wrapped;
+    if (lines.length > NAME_LINES || wrapped.broken) return [];
     const first = (along.depth - (lines.length - 1) * pitch) / 2 + (above - below) / 2;
     return [
       {

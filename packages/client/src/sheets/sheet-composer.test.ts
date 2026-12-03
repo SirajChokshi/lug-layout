@@ -373,7 +373,7 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
-    const placements = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+    const placements = Array.from({ length: 28 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
@@ -403,20 +403,20 @@ describe("a sheet fitted to one page", () => {
       pages: fitted.map((pages) => pages.length),
       auto: fitted[2]?.[0]?.size,
     }).toEqual({
-      scales: ["1:10", "1:20", "1:10"],
+      scales: ["1:20", "1:10", "1:10"],
       pages: [1, 1, 1],
-      auto: { widthMm: 297, heightMm: 420 },
+      auto: { widthMm: 420, heightMm: 297 },
     });
   });
 
   it("continues a key in its next column at a whole row, repeating the column header and the table it's listing, and never ends a column on a table's title", () => {
-    const placements = Array.from({ length: 40 }, (_, i): SheetPlacement => ({
+    const placements = Array.from({ length: 90 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
-      rings: square(400 + i * 160, 800, 160),
+      rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
       flagged: false,
     }));
     const columns = composer
@@ -454,7 +454,7 @@ describe("a sheet fitted to one page", () => {
     });
   });
 
-  it("flows a long key onto continuation pages, listing every placement once and in order", () => {
+  it("puts a key too long for the plan's page whole on pages of its own, listing every placement once and in order", () => {
     const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `Train Track 9V Straight #${i + 1}`,
@@ -480,7 +480,9 @@ describe("a sheet fitted to one page", () => {
           : [],
       ),
     );
+    const [plan] = pages;
     expect(pages.length).toBeGreaterThan(1);
+    expect(plan?.items.some((item) => item.role === "key")).toBe(false);
     expect(listed).toEqual(many.map((placement) => placement.number));
   });
 });
