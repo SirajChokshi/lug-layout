@@ -2,7 +2,9 @@ import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
+  type IPartBundleLoader,
   type PartAsset,
+  type PartBundle,
 } from "@brr/catalog";
 import {
   ConnectorTable,
@@ -26,6 +28,7 @@ import {
   type TurnSign,
 } from "@brr/domain";
 import {
+  HALF_TURN_16,
   addZeta16,
   lduFromMm,
   PLATE_LDU,
@@ -58,7 +61,18 @@ import { PLAN_SERVICE, SNAP_SHAPES } from "../tokens.ts";
 import { fixtureModel, fixtureModelChecks } from "./fixture-model.test-support.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
-import type { FramedTrackPiece } from "../connect/model-track-ends.ts";
+import {
+  heldPieces,
+  latticeFrame,
+  modelTrackEnds,
+  type FramedTrackPiece,
+  type ModelTrackEnds,
+  type TrackInstances,
+} from "../connect/model-track-ends.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../import/in-thread-importer.test-support.ts";
 import {
   TrackDrawing,
   type ClosureState,
@@ -3779,36 +3793,65 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
   }).toEqual({ pieces: 3, unjoined: [2, 3], endRowsAtUnjoinedPoints: 0, endRows: 1 });
 });
 
-const MY_REPEATED_STRAIGHT = [
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-];
-const LDRAW_IDENTITY = "1 0 0 0 1 0 0 0 1";
+const MY_REPEATED_STRAIGHT = new URL(
+  "../../../import/test-data/my-repeated-straight.ldr",
+  import.meta.url,
+);
 
-function carriedFile(
-  catalog: ReadonlyArray<{ readonly id: string }>,
-  lines: ReadonlyArray<string>,
-  origin: Pose16,
-): ReadonlyArray<FramedTrackPiece> {
-  const [x = 0n, , , , z = 0n] = origin.position;
-  return lines.map((line, instance) => {
-    const fields = line.trim().split(/\s+/u);
-    if (fields.slice(5, 14).join(" ") !== LDRAW_IDENTITY) {
-      throw new Error(`${line} is turned, and this file is placed unturned`);
-    }
-    const id = `ldraw:${(fields[14] ?? "").replace(/\.dat$/u, "")}`;
-    return {
-      catalogIndex: catalog.findIndex((piece) => piece.id === id),
-      placement: studPose(
-        Number(x) + Number(fields[2]) / STUD_LDU,
-        Number(z) + Number(fields[4]) / STUD_LDU,
-        0,
-      ),
-      yPlates: 0,
-      instance,
-      frame: WORLD_TRACK_FRAME,
-    };
+async function importedTrack(
+  loader: IPartBundleLoader,
+  bundle: PartBundle,
+  fileName: string,
+  file: URL,
+): Promise<TrackInstances> {
+  const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
+    fileName,
+    await readFile(file, "utf8"),
+  );
+  const partIndex = Array.from(imported.partIndex.subarray(0, imported.instanceCount), (part) => {
+    const id = imported.partIds[part];
+    const index = bundle.parts.findIndex((candidate) => candidate.id === id);
+    if (index < 0) throw new Error(`${id} is not a bundle part`);
+    return index;
   });
+  return { count: imported.instanceCount, partIndex, matrices: imported.partTransforms };
+}
+
+function withoutRepeatedInstances(instances: TrackInstances): TrackInstances {
+  const matrixOf = (instance: number) =>
+    instances.matrices.subarray(
+      instance * INSTANCE_MATRIX_FLOATS,
+      (instance + 1) * INSTANCE_MATRIX_FLOATS,
+    );
+  const repeats = (earlier: number, instance: number) =>
+    instances.partIndex[earlier] === instances.partIndex[instance] &&
+    matrixOf(earlier).every((value, k) => value === matrixOf(instance)[k]);
+  const kept: number[] = [];
+  for (let instance = 0; instance < instances.count; instance++) {
+    if (!kept.some((earlier) => repeats(earlier, instance))) kept.push(instance);
+  }
+  return {
+    count: kept.length,
+    partIndex: kept.map((instance) => instances.partIndex[instance] ?? 0),
+    matrices: Float64Array.from(kept.flatMap((instance) => Array.from(matrixOf(instance)))),
+  };
+}
+
+const LAID_STRAIGHT_PLATES = 0;
+
+function carriedAt(layout: TrackDrawing, track: ModelTrackEnds, westEndAt: Pose16): void {
+  const west = track.openEnds.find((end) => end.pose.heading === HALF_TURN_16);
+  if (!west) throw new Error("the file has no open end facing west");
+  const [toX = 0n, , , , toZ = 0n] = westEndAt.position;
+  const [fromX = 0n, , , , fromZ = 0n] = west.pose.position;
+  const frame = latticeFrame(Number(toX - fromX) * STUD_LDU, Number(toZ - fromZ) * STUD_LDU, 0);
+  if (!frame) throw new Error("the file's west end can't reach that point on the lattice");
+  const pieces: ReadonlyArray<FramedTrackPiece> = heldPieces(
+    track,
+    frame,
+    LAID_STRAIGHT_PLATES - west.yPlates,
+  );
+  layout.syncHeld(pieces, [carrierAtOrigin(pieces.length)]);
 }
 
 function offeredAt(layout: TrackDrawing, xLdu: number, zLdu: number): ReadonlyArray<number> {
@@ -3825,10 +3868,21 @@ function extendsFrom(layout: TrackDrawing, end: Pose16 | undefined): boolean {
 }
 
 it("lays a piece toward a user's file that repeats one 9V straight, whose coincident ends crowd one point, without joining any of them, as the track network judges that point, and joins, offers a held piece and extends from only an end that's alone there; where the file's ends crowd a laid straight's end, none of the three is offered or extended from", async () => {
-  const bundle = await container
-    .get(PART_BUNDLE_LOADER)
-    .load("standard", (part) => part.role === "track");
-  const carrying = (lines: ReadonlyArray<string>, gapPieces: number) => {
+  const loader = container.get(PART_BUNDLE_LOADER);
+  const bundle = await loader.load("standard", (part) => part.role === "track");
+  const asAuthored = await importedTrack(
+    loader,
+    bundle,
+    "my-repeated-straight.ldr",
+    MY_REPEATED_STRAIGHT,
+  );
+  const authored = modelTrackEnds(asAuthored, bundle.parts, bundle.trackCatalog);
+  const unrepeated = modelTrackEnds(
+    withoutRepeatedInstances(asAuthored),
+    bundle.parts,
+    bundle.trackCatalog,
+  );
+  const carrying = (track: ModelTrackEnds, gapPieces: number) => {
     const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
     const straight = layout.pieceParts().find((part) => part.piece.id === "ldraw:74746");
     if (!straight) throw new Error("the 9V straight is not placeable");
@@ -3838,15 +3892,11 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
       east,
       Array.from({ length: gapPieces }, () => layout.kit.straight),
     ).end;
-    const origin = layMoves(gap, [layout.kit.straight]).placed[0]?.placement;
-    if (!origin) throw new Error("no straight starts at the file's west end");
-    layout.syncHeld(carriedFile(bundle.trackCatalog.pieces, lines, origin), [
-      carrierAtOrigin(lines.length),
-    ]);
+    carriedAt(layout, track, gap);
     return { layout, east, gap };
   };
-  const beyondTheGap = (lines: ReadonlyArray<string>) => {
-    const { layout: toward, east, gap } = carrying(lines, 1);
+  const beyondTheGap = (track: ModelTrackEnds) => {
+    const { layout: toward, east, gap } = carrying(track, 1);
     const from = toward.endPoses().indexOf(east);
     const beyond = toward
       .endPoses()
@@ -3864,7 +3914,7 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
     };
   };
   const againstTheStraight = () => {
-    const { layout: against, east } = carrying(MY_REPEATED_STRAIGHT, 0);
+    const { layout: against, east } = carrying(authored, 0);
     const crowd = against
       .endPoses()
       .flatMap((pose, index) =>
@@ -3880,10 +3930,12 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
   };
 
   expect({
-    alone: beyondTheGap(MY_REPEATED_STRAIGHT.slice(0, 1)),
-    crowded: beyondTheGap(MY_REPEATED_STRAIGHT),
+    pieces: [unrepeated.pieces.length, authored.pieces.length],
+    alone: beyondTheGap(unrepeated),
+    crowded: beyondTheGap(authored),
     againstTheStraight: againstTheStraight(),
   }).toEqual({
+    pieces: [1, 2],
     alone: {
       joined: true,
       fits: true,
