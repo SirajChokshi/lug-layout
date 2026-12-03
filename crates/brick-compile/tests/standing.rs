@@ -604,3 +604,25 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
         assert!(summary.cells.is_some(), "{set} has cells on its seat frame");
     }
 }
+
+#[test]
+fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed_by_the_anti_studs_it_stands_on(
+) {
+    let model = "0 Two 2 x 2 tiles, and a 2 x 2 plate lying on one a quarter LDU off it
+1 15 0.25 0 0 1 0 0 0 1 0 0 0 1 3068b.dat
+1 15 40.25 0 0 1 0 0 0 1 0 0 0 1 3068b.dat
+1 4 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
+";
+    let summary = Bench::new().seated(model, BakeOptions::default());
+
+    assert!(
+        summary.exact.is_ok(),
+        "the plate's stud frames it by today's phases"
+    );
+    let lattice = summary.lattice.expect("its anti-studs frame it");
+    assert!(
+        (lattice.seat_offset[0] + 0.25).abs() < 1e-12 && lattice.seat_offset[1] == 0.0,
+        "{:?}",
+        lattice.seat_offset
+    );
+}
