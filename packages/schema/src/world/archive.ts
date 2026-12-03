@@ -44,7 +44,7 @@ export type WorldArchive = WorldFiles & {
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const PIECE_TOKEN = /^[a-z][a-z0-9]*$/u;
 const PIECE_SPEC_SEPARATOR = "-";
-const PIECE_SEAT_SEPARATOR = "+";
+const PIECE_SEGMENT_SEPARATOR = ".";
 const OWN_SEAT = "own";
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
@@ -69,34 +69,37 @@ export interface PieceOfFile extends PieceSpec {
   readonly seat: PieceSeat;
 }
 
-function pieceSpecText({ keep, without, seat = "set" }: PieceSpec): string {
+function pieceSpecText({ keep, without }: PieceSpec): string {
   const dropped = [...without];
   dropped.sort();
   const tokens = [keep, ...dropped];
   if (!tokens.every((token) => PIECE_TOKEN.test(token))) {
     throw new RangeError(`${tokens.join(", ")} are not all piece tokens`);
   }
-  const text = tokens.join(PIECE_SPEC_SEPARATOR);
-  return seat === "own" ? `${text}${PIECE_SEAT_SEPARATOR}${OWN_SEAT}` : text;
+  return tokens.join(PIECE_SPEC_SEPARATOR);
 }
 
 export function pieceRef(sha256: string, spec: PieceSpec): string {
   if (!SHA256_HEX.test(sha256)) throw new RangeError(`${sha256} is not a SHA-256`);
-  return `${PIECE_REF_PREFIX}${pieceSpecText(spec)}.${sha256}`;
+  const seat = spec.seat === "own" ? [OWN_SEAT] : [];
+  const segments = [pieceSpecText(spec), ...seat, sha256];
+  return `${PIECE_REF_PREFIX}${segments.join(PIECE_SEGMENT_SEPARATOR)}`;
 }
 
 export function pieceOfRef(ref: string): PieceOfFile | null {
   if (!ref.startsWith(PIECE_REF_PREFIX)) return null;
-  const [spec = "", sha256 = "", ...rest] = ref.slice(PIECE_REF_PREFIX.length).split(".");
-  const [tokens = "", marker, ...markers] = spec.split(PIECE_SEAT_SEPARATOR);
-  const [keep = "", ...without] = tokens.split(PIECE_SPEC_SEPARATOR);
+  const segments = ref.slice(PIECE_REF_PREFIX.length).split(PIECE_SEGMENT_SEPARATOR);
+  const [spec = "", ...rest] = segments;
+  const sha256 = rest.at(-1) ?? "";
+  const markers = rest.slice(0, -1);
+  const [keep = "", ...without] = spec.split(PIECE_SPEC_SEPARATOR);
   const valid =
-    rest.length === 0 &&
-    markers.length === 0 &&
-    (marker === undefined || marker === OWN_SEAT) &&
+    rest.length > 0 &&
+    markers.length <= 1 &&
+    markers.every((marker) => marker === OWN_SEAT) &&
     SHA256_HEX.test(sha256) &&
     [keep, ...without].every((token) => PIECE_TOKEN.test(token));
-  const seat: PieceSeat = marker === OWN_SEAT ? "own" : "set";
+  const seat: PieceSeat = markers.length === 1 ? "own" : "set";
   return valid ? { sha256, keep, without, seat } : null;
 }
 
