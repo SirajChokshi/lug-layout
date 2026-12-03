@@ -341,14 +341,16 @@ import {
 } from "../plan/plan-producer.ts";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { PlayModel } from "../play/play-models.ts";
-import type {
-  CoupledEnd,
-  IRailYard,
-  PlanarMove,
-  RailAim,
-  RailSeat,
-  TrainMember,
-  VehicleFootprint,
+import {
+  FOOTPRINT_OUTLINE_FLOATS,
+  type CoupledEnd,
+  type FootprintOut,
+  type IRailYard,
+  type PlanarMove,
+  type RailAim,
+  type RailSeat,
+  type TrainMember,
+  type VehicleFootprint,
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { consistLabel } from "../catalog/model-label.ts";
@@ -1512,20 +1514,22 @@ function restoredMembers(
   ];
 }
 
-function planarMove(from: Pose16, to: Pose16): PlanarMove {
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
+function writePlanarMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): void {
   const before = zeta16ToStuds(from.position);
   const after = zeta16ToStuds(to.position);
-  return {
-    turn: ((to.heading - from.heading) * 2 * HALF_TURN_RADIANS) / HEADINGS_PER_TURN,
-    fromX: before.x * STUD_LDU,
-    fromZ: before.z * STUD_LDU,
-    toX: after.x * STUD_LDU,
-    toZ: after.z * STUD_LDU,
-  };
+  out.turn = ((to.heading - from.heading) * 2 * HALF_TURN_RADIANS) / HEADINGS_PER_TURN;
+  out.fromX = before.x * STUD_LDU;
+  out.fromZ = before.z * STUD_LDU;
+  out.toX = after.x * STUD_LDU;
+  out.toZ = after.z * STUD_LDU;
 }
 
 function addedTrains(edit: AppliedEdit): ReadonlyArray<ConsistHandle> {
-  return edit.consists.flatMap((change) => (change.added ? [change.added] : []));
+  return edit.consists.flatMap((change) =>
+    change.added && !change.ridesAlong ? [change.added] : [],
+  );
 }
 
 interface EditSample {
@@ -1950,6 +1954,19 @@ export class Editor implements IEditor, IEditedWorld {
     maxZ: 0,
   };
   private readonly trainNeighbours: PlacedModel[] = [];
+  private readonly ridingPieces = new Set<number>();
+  private readonly ridingPlanarMove: Writable<PlanarMove> = {
+    turn: 0,
+    fromX: 0,
+    fromZ: 0,
+    toX: 0,
+    toZ: 0,
+  };
+  private readonly ridingFootprint: FootprintOut = {
+    outline: new Float64Array(FOOTPRINT_OUTLINE_FLOATS),
+    railTopLdu: 0,
+    topLdu: 0,
+  };
   private readonly posedModel = new PosedPlaceable();
   private readonly clash = clashOut();
   private readonly modelClash = clashOut();
@@ -4951,12 +4968,28 @@ export class Editor implements IEditor, IEditedWorld {
       case "track":
         return this.trackWorld.drawing()?.pieceLayer(member.placement) ?? null;
       case "train":
-        return null;
+        return this.trainLayer(member.train);
       default: {
         const unhandled: never = member;
         throw new Error(`unhandled selection member ${String(unhandled)}`);
       }
     }
+  }
+
+  private trainLayer(handle: ConsistHandle): number | null {
+    const seat = this.railYard.seatOf(handle);
+    const rails = this.railYard.rails();
+    if (!seat || !rails) return null;
+    const placement = rails.placementOf(seat.head.edge);
+    const laid = this.trackWorld.pieceCount;
+    if (placement < laid) return this.trackWorld.drawing()?.pieceLayer(placement) ?? null;
+    for (const model of this.placed.models()) {
+      const range = this.trackWorld.carriedRange(model);
+      if (range && placement >= laid + range[0] && placement < laid + range[1]) {
+        return model.handle.layer;
+      }
+    }
+    return null;
   }
 
   private lockedSelectionRefusal(member: SelectionMember): string | null {
@@ -6775,20 +6808,25 @@ export class Editor implements IEditor, IEditedWorld {
     edit: GroupEdit,
     train: RidingTrain,
     targets: GroupTargets,
-  ): PlanarMove | null {
+    out: Writable<PlanarMove>,
+  ): boolean {
     if (train.piece !== null) {
       const from = edit.pieces[train.piece]?.pose;
       const to = targets.piecePoses[train.piece];
-      return from && to ? planarMove(from, to) : null;
+      if (!from || !to) return false;
+      writePlanarMove(from, to, out);
+      return true;
     }
     if (train.carrier !== null) {
       const from = edit.models[train.carrier]?.pose;
       const to = targets.modelPoses[train.carrier];
       const fromFrame = from ? latticeFrame(from.x, from.z, from.rot) : null;
       const toFrame = to ? latticeFrame(to.x, to.z, to.rot) : null;
-      return fromFrame && toFrame ? planarMove(fromFrame, toFrame) : null;
+      if (!fromFrame || !toFrame) return false;
+      writePlanarMove(fromFrame, toFrame, out);
+      return true;
     }
-    return null;
+    return false;
   }
 
   private movedAnchor(
@@ -6812,30 +6850,44 @@ export class Editor implements IEditor, IEditedWorld {
     return edit.action === "delete" ? null : pose;
   }
 
+  private meetsRaisedTrack(
+    seat: RailSeat,
+    track: TrackDrawing,
+    moving: ReadonlySet<number>,
+  ): boolean {
+    const footprint = this.ridingFootprint;
+    for (let v = 0; v < seat.consist.vehicles.length; v++) {
+      this.railYard.footprintInto(seat, v, footprint);
+      const { outline, railTopLdu, topLdu } = footprint;
+      if (track.raisedTrackOverlaps(outline, railTopLdu, topLdu, moving)) return true;
+    }
+    return false;
+  }
+
   private ridingRequests(edit: GroupEdit, targets: GroupTargets): ConsistRequest[] {
     return edit.trains.map((train) => ({
       consist: train.ref,
       to: edit.action === "delete" ? null : this.movedAnchor(edit, train, targets),
+      ridesAlong: !train.selected,
     }));
   }
 
   private ridingRefusal(edit: GroupEdit, targets: GroupTargets): RefusedClick | null {
     if (edit.action === "delete") return null;
     const track = this.trackWorld.drawing();
-    const moving = new Set<number>();
-    for (const { index } of edit.pieces) if (index !== null) moving.add(index);
-    for (const train of edit.trains) {
-      const move = this.ridingMove(edit, train, targets);
-      if (!move) continue;
+    const moving = this.ridingPieces;
+    moving.clear();
+    for (let p = 0; p < edit.pieces.length; p++) {
+      const index = edit.pieces[p]?.index ?? null;
+      if (index !== null) moving.add(index);
+    }
+    const move = this.ridingPlanarMove;
+    for (let t = 0; t < edit.trains.length; t++) {
+      const train = edit.trains[t];
+      if (!train || !this.ridingMove(edit, train, targets, move)) continue;
       const seat = this.railYard.movedSeat(train.seat, move);
       const meetsTrack =
-        track !== null &&
-        track.raisedCount() > 0 &&
-        this.railYard
-          .seatFootprints(seat, train.label)
-          .some(({ outline, railTopLdu, topLdu }) =>
-            track.raisedTrackOverlaps(outline, railTopLdu, topLdu, moving),
-          );
+        track !== null && track.raisedCount() > 0 && this.meetsRaisedTrack(seat, track, moving);
       if (meetsTrack) {
         const reason = `${train.label} would run into raised track there.`;
         return this.trainRefusal(train.handle, seat, reason);
