@@ -31,6 +31,7 @@ import {
   FACT_STRIDE,
   type PlacementFacts,
 } from "./plan-facts.ts";
+import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.ts";
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
 import { HELD, type PlanRows } from "./plan-rows.ts";
@@ -143,6 +144,7 @@ export interface PlanIssue {
   readonly entirelyOffTables: boolean;
   readonly offTableMm2: number;
   readonly end?: TrackEndPoint;
+  readonly loop?: ReversingLoop;
 }
 
 export interface TableTop {
@@ -444,6 +446,7 @@ export interface PlanRegionContext {
   readonly reach: ReachContext | null;
   readonly reachStanding: ReachStanding | null;
   readonly marks: EndMarks;
+  readonly loops: LoopMarks;
 }
 
 export class CoverageScratch {
@@ -523,6 +526,7 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
       ? { standing, open, obstacles: obstaclesCuttingStanding(standing, open, blockers), limitLdu }
       : null,
     marks: new EndMarks(markedEnds(region)),
+    loops: new LoopMarks(isolatedLoops(region)),
   };
 }
 
