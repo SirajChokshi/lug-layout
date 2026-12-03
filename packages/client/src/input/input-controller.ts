@@ -21,7 +21,7 @@ import type { IEditor } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, TRAIN_PLAY } from "../tokens.ts";
-import { activatesWithEnter, controlOwnsKey, type KeyFocus } from "./key-focus.ts";
+import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
   readonly repeat: boolean;
@@ -209,8 +209,7 @@ export class InputController implements IInputController {
     const overlay = this.shell?.overlayOpen() === true;
     const match = commandForKey(press, typing, (id) => this.enabled(id));
     const spec = match === null ? null : commandSpec(match.id);
-    const outranks = spec?.winsOverButtons === true && match !== null && this.enabled(match.id);
-    const takes = this.editorTakes(focus, key, outranks);
+    const takes = this.editorTakes(focus, key);
     const panKey = key === SPACE && !typing && !overlay && takes;
     if (panKey) this.holdSpace(true);
     if (match === null || spec === null || !takes) {
@@ -233,16 +232,14 @@ export class InputController implements IInputController {
     return "editor";
   }
 
-  private editorTakes(focus: KeyFocus, key: string, outranksButtons: boolean): boolean {
+  private editorTakes(focus: KeyFocus, key: string): boolean {
     switch (focus.kind) {
       case "layout":
       case "text":
         return true;
       case "control": {
         if (!controlOwnsKey(focus.role, key)) return true;
-        if (focus.inDialog) return false;
-        if (focus.origin === "pointer") return true;
-        return outranksButtons && key !== ENTER && activatesWithEnter(focus.role);
+        return !focus.inDialog && focus.origin === "pointer";
       }
       default: {
         const unhandled: never = focus;
