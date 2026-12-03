@@ -62,6 +62,7 @@ import {
 import {
   WORLD_LOCKS,
   WORLD_REPOSITORY,
+  WorldNotStored,
   contentSha256,
   type IWorldLocks,
   type IWorldRepository,
@@ -104,6 +105,10 @@ import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
+
+function restoredWorldText(name: string): string {
+  return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+}
 
 function modelImportFailure(file: string, error: unknown): string {
   if (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) {
@@ -352,11 +357,11 @@ function owned(record: { readonly owner?: number }): boolean {
   return record.owner !== undefined;
 }
 
-function layerTable(document: WorldDocument): LayerTable {
+function openedLayers(document: WorldDocument): LayerTable {
   const table = LayerTable.of(document.layers, "layers");
   if (!table.ok)
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
-  return table.value;
+  return table.value.withDefaultLayers();
 }
 
 function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
@@ -663,13 +668,21 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.setWorldView(current, { save: "saving" });
     try {
-      const summary = await this.repository.save(current.id, {
-        header: this.header(current),
-        put: change.put,
-        drop: change.drop,
-        putNotes: noteChange.put,
-        dropNotes: noteChange.drop,
-      });
+      let restored = false;
+      const { id } = current;
+      const summary = await this.repository
+        .save(id, {
+          header: this.header(current),
+          put: change.put,
+          drop: change.drop,
+          putNotes: noteChange.put,
+          dropNotes: noteChange.drop,
+        })
+        .catch(async (error: unknown) => {
+          if (!(error instanceof WorldNotStored)) throw error;
+          restored = true;
+          return this.restoreClearedWorld(current, id);
+        });
       this.savedNotes.accept(noteChange);
       this.current = { ...current, pinnedBundleVersion: this.bundleVersion };
       const unsaved = this.unsavedContent() || this.cameraDirty;
@@ -682,6 +695,7 @@ export class WorldSession implements IWorldSession {
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
         ...(this.saveFailed ? { fileError: null } : {}),
+        ...(restored ? { fileError: restoredWorldText(current.name) } : {}),
       });
       this.saveFailed = false;
       this.lastSaveError = null;
@@ -843,7 +857,8 @@ export class WorldSession implements IWorldSession {
 
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
-    const summary = await this.repository.create(this.freshHeader(name), [], []);
+    const header = { ...this.freshHeader(name), layers: [...LayerTable.defaults.layers] };
+    const summary = await this.repository.create(header, [], []);
     await this.takeLease(summary.id);
     const current: OpenWorld = {
       id: summary.id,
@@ -864,7 +879,7 @@ export class WorldSession implements IWorldSession {
     if (issues.length > 0) {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
     }
-    this.layers.reset(layerTable(stored.document));
+    this.layers.reset(openedLayers(stored.document));
   }
 
   private async loadShards(
@@ -952,6 +967,15 @@ export class WorldSession implements IWorldSession {
         fileError: `"${opened}" opened, but the names of its model files couldn't be stored on this device (${errorText(error)})`,
       });
     }
+  }
+
+  private async restoreClearedWorld(current: OpenWorld, id: string) {
+    const contents = this.editedWorld().contents();
+    const shards = worldShards(worldPlacements(contents.world, contents.refs), contents.track);
+    for (const file of this.loadedImports(shards, contents.consists)) {
+      await this.repository.putImportedFile(this.libraryImport(file));
+    }
+    return this.repository.restore(id, this.header(current), shards, noteShards(contents.notes));
   }
 
   private libraryImport(file: ImportedFile): LibraryImport {
