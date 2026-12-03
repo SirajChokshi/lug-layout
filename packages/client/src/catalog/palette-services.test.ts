@@ -260,6 +260,23 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
 }
 
+function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.items[0]?.theme;
+    case "unplaceable":
+      return row.model.item.theme;
+    case "set":
+      return row.set.theme;
+    case "part":
+      return undefined;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled row ${String(unhandled)}`);
+    }
+  }
+}
+
 function titleOf(row: CatalogRow | undefined): string {
   switch (row?.kind) {
     case "part":
@@ -1002,6 +1019,57 @@ describe("parts library", () => {
         countsTheList: true,
       })),
     );
+  }, 120_000);
+
+  it("browses the sets of a theme and a part of it on the Sets tab without a query, the palette's and the downloadable ones together, leaves out and counts the sets with no model when asked, and keeps the theme to the Sets tab", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const nineVolt = ["Train", "9V"];
+    const listed = async (modelledOnly: boolean) => {
+      search.setSetFilter({ modelledOnly, theme: nineVolt });
+      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      const { ranked, browsingSets, omrSets } = search.snapshot();
+      return {
+        browsingSets,
+        palette: ranked.some((row) => row.kind === "item"),
+        downloadable: ranked.some((row) => row.kind === "set" && row.set.models.length > 0),
+        withoutModel: ranked.filter((row) => row.kind === "set" && row.set.models.length === 0)
+          .length,
+        hidden: omrSets?.withoutModel ?? 0,
+        allNineVolt: ranked.every((row) => nineVolt.every((name, d) => themeOf(row)?.[d] === name)),
+      };
+    };
+
+    search.setTab("sets");
+    const everySet = await listed(false);
+    const modelledOnly = await listed(true);
+    search.setTab("all");
+    search.setQuery("train");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    const otherThemesOnAll = search
+      .snapshot()
+      .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
+
+    expect({ everySet, modelledOnly, otherThemesOnAll }).toEqual({
+      everySet: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: everySet.withoutModel,
+        hidden: 0,
+        allNineVolt: true,
+      },
+      modelledOnly: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: 0,
+        hidden: everySet.withoutModel,
+        allNineVolt: true,
+      },
+      otherThemesOnAll: true,
+    });
+    expect(everySet.withoutModel).toBeGreaterThan(0);
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {

@@ -54,6 +54,22 @@ function variants(index: OmrSetIndex, text: string, inCatalog: ReadonlySet<strin
 describe("OmrSetIndex", () => {
   const index = new OmrSetIndex(FILE);
 
+  const browsed = (theme: ReadonlyArray<string>, modelledOnly = false) => {
+    const { hits, total, withoutModel } = index.browse(
+      { modelledOnly, theme },
+      10,
+      NOTHING_IN_CATALOG,
+    );
+    return { sets: hits.map((set) => set.number), total, withoutModel };
+  };
+  const searched = (text: string, modelledOnly: boolean) => {
+    const { hits, withoutModel } = index.search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG, {
+      modelledOnly,
+      theme: [],
+    });
+    return { sets: hits.map((set) => set.number).toSorted(), withoutModel };
+  };
+
   it("finds a set by number with its pinned model, downloaded from the index's own base URL", () => {
     const [crocodile] = index.search(LibraryQuery.parse("4551"), 10, NOTHING_IN_CATALOG).hits;
 
@@ -71,6 +87,37 @@ describe("OmrSetIndex", () => {
       ["10022-1", ["Observation Car", "Sleeping Car"]],
     ]);
     expect({ size: index.size, modelled: index.modelled }).toEqual({ size: 4, modelled: 3 });
+  });
+
+  it("offers each theme, and each part of a theme, with how many sets it holds and how many have a model", () => {
+    expect({ roots: index.themes([]), train: index.themes(["Train"]) }).toEqual({
+      roots: [
+        { theme: ["City"], sets: 1, modelled: 0 },
+        { theme: ["Train"], sets: 3, modelled: 3 },
+      ],
+      train: [
+        { theme: ["Train", "12V"], sets: 1, modelled: 1 },
+        { theme: ["Train", "9V"], sets: 2, modelled: 2 },
+      ],
+    });
+  });
+
+  it("browses a theme or a part of it without a query, newest first, and leaves out and counts the sets with no model when asked", () => {
+    expect({
+      train: browsed(["Train"]),
+      nineVolt: browsed(["Train", "9V"]),
+      city: browsed(["City"]),
+      cityModelled: browsed(["City"], true),
+      trainSearch: searched("train", false),
+      trainSearchModelled: searched("train", true),
+    }).toEqual({
+      train: { sets: ["10022-1", "4551-1", "7740-1"], total: 3, withoutModel: 0 },
+      nineVolt: { sets: ["10022-1", "4551-1"], total: 2, withoutModel: 0 },
+      city: { sets: ["60197-1"], total: 1, withoutModel: 0 },
+      cityModelled: { sets: [], total: 0, withoutModel: 1 },
+      trainSearch: { sets: ["10022-1", "4551-1", "60197-1", "7740-1"], withoutModel: 0 },
+      trainSearchModelled: { sets: ["10022-1", "4551-1", "7740-1"], withoutModel: 1 },
+    });
   });
 
   it("ranks a set with a model before an equally good match without one, which it still lists", () => {
