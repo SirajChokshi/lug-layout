@@ -1127,7 +1127,7 @@ function IssueRows({
 }
 
 function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
-  const stale = plans.isolatedLoops(plan.id).filter((loop) => !loop.matched);
+  const stale = plans.isolatedLoops(plan.id).filter((loop) => loop.stale);
   if (stale.length === 0) return null;
   return (
     <ul className="plan-marked-list">

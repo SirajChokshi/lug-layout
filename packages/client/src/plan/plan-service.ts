@@ -146,7 +146,7 @@ export interface MarkedEndView extends MarkedEnd {
 }
 
 export interface IsolatedLoopView extends IsolatedLoop {
-  readonly matched: boolean;
+  readonly stale: boolean;
 }
 
 export interface IPlanService {
@@ -1051,7 +1051,7 @@ export class PlanService implements IPlanService {
     const checked = !this.evaluation.unchecked();
     return isolatedLoops(region).map((loop, i) => ({
       ...loop,
-      matched: checked && this.evaluation.isolatedLoopMatches(index, i),
+      stale: checked && !this.evaluation.isolatedLoopMatches(index, i),
     }));
   }
 
