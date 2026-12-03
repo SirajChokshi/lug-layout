@@ -11,6 +11,7 @@ const TYPED_ARRAYS = [
 
 export async function typedArraysConstructedDuring(
   run: () => void | Promise<void>,
+  counted: () => boolean = () => true,
 ): Promise<number> {
   const global = globalThis as unknown as Record<string, new (...args: never[]) => unknown>;
   const originals = TYPED_ARRAYS.map((name) => global[name]);
@@ -21,7 +22,7 @@ export async function typedArraysConstructedDuring(
     global[name] = class extends (Original as new (...args: unknown[]) => object) {
       constructor(...args: unknown[]) {
         super(...args);
-        constructed++;
+        if (counted()) constructed++;
       }
     } as unknown as new (...args: never[]) => unknown;
   });
