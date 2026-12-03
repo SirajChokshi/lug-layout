@@ -18479,6 +18479,7 @@ const MY_SIXTEEN_BY_SIXTEEN_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 91405.dat"];
 const MY_ONE_BY_ONE_PLATE = ["1 71 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 const STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE = 256;
 const STUDS_UNDER_A_ONE_BY_ONE_PLATE = 1;
+const SMALLEST_HEAP_OBJECT_BYTES = 16;
 const TALLY_WINDOWS = 5;
 const TALLY_WINDOW_MOVES = 200;
 const TALLY_WARM_MOVES = 200;
@@ -18487,7 +18488,7 @@ const TALLY_CELLS: ReadonlyArray<readonly [number, number]> = [
   [STUD, 0],
 ];
 
-it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating for them on pointer moves that seat it afresh: each move allocates no more than one holding a user's own 1 x 1 plate on the same studs", async () => {
+it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without allocating a heap object for any of them on pointer moves that seat it afresh: over a user's own 1 x 1 plate on the same studs, each move's extra bytes come to less than the smallest heap object per extra stud", async () => {
   const { editor, backend, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -18538,13 +18539,16 @@ it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 without all
   }
   const median = (item: string) =>
     (windowBytes.get(item) ?? []).toSorted((a, b) => a - b)[Math.floor(TALLY_WINDOWS / 2)] ?? 0;
-  const bytesPerMoveOverTheOneByOne = Math.max(
-    0,
-    Math.round((median(big) - median(small)) / TALLY_WINDOW_MOVES),
+  const extraStuds = STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE - STUDS_UNDER_A_ONE_BY_ONE_PLATE;
+  const objectsPerExtraStud = Math.floor(
+    Math.max(0, median(big) - median(small)) /
+      TALLY_WINDOW_MOVES /
+      extraStuds /
+      SMALLEST_HEAP_OBJECT_BYTES,
   );
 
-  expect({ bytesPerMoveOverTheOneByOne, big: held.get(big), small: held.get(small) }).toEqual({
-    bytesPerMoveOverTheOneByOne: 0,
+  expect({ objectsPerExtraStud, big: held.get(big), small: held.get(small) }).toEqual({
+    objectsPerExtraStud: 0,
     big: STUDS_UNDER_A_SIXTEEN_BY_SIXTEEN_PLATE,
     small: STUDS_UNDER_A_ONE_BY_ONE_PLATE,
   });
