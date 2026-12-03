@@ -7623,6 +7623,7 @@ class GatedModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
   private result: ImportResult | null = null;
+  private failure: Error | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
     this.open = resolve;
@@ -7633,6 +7634,11 @@ class GatedModelImporter implements IModelImporter {
   }
 
   release(): void {
+    this.open();
+  }
+
+  fail(failure: Error): void {
+    this.failure = failure;
     this.open();
   }
 
@@ -7653,6 +7659,7 @@ class GatedModelImporter implements IModelImporter {
       bake: placement,
     });
     await this.opened;
+    if (this.failure) throw this.failure;
     return result;
   }
 
@@ -7821,6 +7828,71 @@ it("says a file imported again while its studs are still checked is that same im
     },
   });
 }, 120_000);
+
+async function gatedEditorOn(repository: MemoryRepository) {
+  const importer = new GatedModelImporter();
+  const record = await fixtureBundleLoader().loadModelRecord("standard", PLAIN_MODULE_MODEL);
+  importer.serve(importedRecord("checking.mpd", record, undefined, null));
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  });
+  return { ...started, importer };
+}
+
+async function worldPlacingSignalBox(repository: MemoryRepository, bytes: Uint8Array) {
+  const sharing = await gatedEditorOn(repository);
+  sharing.importer.release();
+  expect(await sharing.editor.importModelFile({ name: "my-signal-box.ldr", bytes })).toBe(true);
+  await vi.waitFor(() => expect(sharing.editor.snapshot().studChecks).toBe(0));
+  await placer(sharing.editor, sharing.backend)(
+    sharing.editor.snapshot().modelImport?.item ?? "",
+    0,
+    0,
+  );
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1), { timeout: 30_000 });
+}
+
+it.each([
+  ["lands", (importer: GatedModelImporter) => importer.release(), "my-signal-box-v2.ldr added"],
+  [
+    "fails",
+    (importer: GatedModelImporter) => importer.fail(new Error("the bake worker stopped")),
+    "my-signal-box-v2.ldr added: stud check failed: the bake worker stopped",
+  ],
+])(
+  "tells a file imported again while the world that places it still checks its studs once, under the name just chosen, when the check %s, and says nothing for the world's own load",
+  async (_ending, end, said) => {
+    const repository = new MemoryRepository();
+    const bytes = new TextEncoder().encode("0 checked while placed\n");
+    await worldPlacingSignalBox(repository, bytes);
+    const { editor, importer, container } = await gatedEditorOn(repository);
+    const outcomes = container.get(OUTCOMES);
+    const told = () =>
+      outcomes
+        .recent()
+        .filter((reported) => reported.surface === "document")
+        .map((reported) => spokenText(reported.text));
+    await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 30_000 });
+    const opened = told();
+
+    expect(await editor.importModelFile({ name: "my-signal-box-v2.ldr", bytes })).toBe(true);
+    const whileChecking = {
+      told: told(),
+      line: [editor.snapshot().modelImport?.status, editor.snapshot().modelImport?.file],
+    };
+    end(importer);
+    await vi.waitFor(() => expect(told()).toHaveLength(1));
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+    expect({ opened, whileChecking, landed: told() }).toEqual({
+      opened: [],
+      whileChecking: { told: [], line: ["checking", "my-signal-box-v2.ldr"] },
+      landed: [said],
+    });
+  },
+  120_000,
+);
 
 const IMPORTED_GLYPH_COLOR = 4;
 
