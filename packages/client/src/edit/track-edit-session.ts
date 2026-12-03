@@ -275,6 +275,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
   nextConnector(): void;
@@ -569,6 +570,7 @@ export class TrackEditSession implements ITrackEditSession {
   setSmart(on: boolean): void {
     if (on === this.smartOn) return;
     this.smartOn = on;
+    this.clearLayOutcome();
     this.smartStore.save(on);
   }
 
@@ -1209,6 +1211,22 @@ export class TrackEditSession implements ITrackEditSession {
 
   clearEnds(): void {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
+  }
+
+  resetWorld(): void {
+    this.clearLayOutcome();
+    this.clearEnds();
+  }
+
+  private clearLayOutcome(): void {
+    this.lastCommit = null;
+    this.lastBlock = null;
+    this.lastWithheld = null;
+    this.lastNoFit = false;
+    this.lastUnsupported = null;
+    this.lastOverhangs = 0;
+    this.lastLow = null;
+    this.lastSmartSkip = null;
   }
 
   targetEnds(targets: ReadonlyArray<number>): void {

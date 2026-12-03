@@ -182,6 +182,10 @@ function smartSaid(reason: string): string {
   return `${SMART_TRACK}: ${reason}`;
 }
 
+function smartHint(on: boolean): ToolHint {
+  return key("toggle-smart-track", `${SMART_TRACK}: ${on ? "on" : "off"}`);
+}
+
 function smartKeyText(): string {
   return commandSpec("toggle-smart-track").keys[0]?.key.toUpperCase() ?? "";
 }
@@ -426,6 +430,7 @@ function extendView(
   extend: TrackExtendView,
   released: Omit<HintView, "hints"> | null,
   overhangs: number,
+  smart: boolean,
 ): HintView {
   const choice = extend.choices[extend.index];
   const blocked = choice?.blocked ?? null;
@@ -449,6 +454,7 @@ function extendView(
       key("extend-preview", choice?.joinsEnd ? "join" : "lay it"),
       key("next-connector", "next end"),
       key("next-track-choice", "other choices"),
+      smartHint(smart),
       key("undo", "undo"),
       key("select-tool", extend.continuing ? "let go of the end" : "done"),
     ],
@@ -794,11 +800,12 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
       const released = track ? releaseWithSkip(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track.overhangs);
+      if (track?.extend) return extendView(track.extend, released, track.overhangs, track.smart);
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const hints = [
         gesture("Drag", "lay track"),
         ...(closable ? [key("close-track-loop", "close gap")] : []),
+        ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
         key("draw-track", "done"),
       ];
