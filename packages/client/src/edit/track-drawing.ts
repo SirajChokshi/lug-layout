@@ -1653,6 +1653,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   private onLaidTrack(x: number, z: number): boolean {
     const boxes = this.pieceBoxes;
     for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.yPlates(p) !== this.dragPlates) continue;
       const at = p * PIECE_BOX_FLOATS;
       if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
       if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
