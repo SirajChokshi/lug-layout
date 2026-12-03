@@ -19,6 +19,7 @@ export {
   WORLD_DATABASE_PREFIX,
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
+  WorldNotStored,
   type IWorldRepository,
   type LibraryImport,
   type ShardFile,

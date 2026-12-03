@@ -39,7 +39,6 @@ export interface FrameTimes {
 
 export interface FrameLoopView {
   readonly tier: ChunkTier | null;
-  readonly stats: EditorStats | null;
   readonly measuring: boolean;
   readonly measurement: FrameMeasurement | null;
   readonly coldStartMs: number | null;
@@ -48,6 +47,8 @@ export interface FrameLoopView {
 export interface IEditorFrameLoop {
   view(): FrameLoopView;
   subscribe(listener: () => void): () => void;
+  stats(): EditorStats | null;
+  subscribeStats(listener: () => void): () => void;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -71,9 +72,10 @@ function quantileOfSorted(sorted: Float64Array, fraction: number): number {
 @injectable()
 export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly listeners = new Set<() => void>();
+  private readonly statsListeners = new Set<() => void>();
+  private latestStats: EditorStats | null = null;
   private state: FrameLoopView = {
     tier: null,
-    stats: null,
     measuring: false,
     measurement: null,
     coldStartMs: null,
@@ -121,6 +123,15 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  stats(): EditorStats | null {
+    return this.latestStats;
+  }
+
+  subscribeStats(listener: () => void): () => void {
+    this.statsListeners.add(listener);
+    return () => this.statsListeners.delete(listener);
   }
 
   private update(patch: Partial<FrameLoopView>): void {
@@ -234,20 +245,19 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     const elapsed = now - this.statsSince;
     if (elapsed < STATS_INTERVAL_MS) return;
     const stats = this.frameStats;
-    this.update({
-      stats: {
-        fps: (this.framesSinceStats * 1000) / elapsed,
-        drawCalls: stats.drawCalls,
-        triangles: stats.triangles,
-        renderOriginChunkX: stats.renderOriginChunkX,
-        renderOriginChunkZ: stats.renderOriginChunkZ,
-        rebases: stats.rebaseCount,
-        nearChunks: stats.nearChunks,
-        midChunks: stats.midChunks,
-        farChunks: stats.farChunks,
-        nearestStudPitchPx: stats.nearestStudPitchPx,
-      },
-    });
+    this.latestStats = {
+      fps: (this.framesSinceStats * 1000) / elapsed,
+      drawCalls: stats.drawCalls,
+      triangles: stats.triangles,
+      renderOriginChunkX: stats.renderOriginChunkX,
+      renderOriginChunkZ: stats.renderOriginChunkZ,
+      rebases: stats.rebaseCount,
+      nearChunks: stats.nearChunks,
+      midChunks: stats.midChunks,
+      farChunks: stats.farChunks,
+      nearestStudPitchPx: stats.nearestStudPitchPx,
+    };
+    for (const listener of this.statsListeners) listener();
     this.framesSinceStats = 0;
     this.statsSince = now;
   }
