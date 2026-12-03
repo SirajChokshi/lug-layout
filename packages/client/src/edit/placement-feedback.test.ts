@@ -148,6 +148,8 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
+        trackEnds: 0,
+        trackJoins: 0,
         ...placement,
       },
     },
