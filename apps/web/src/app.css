@@ -2000,6 +2000,21 @@ footer a {
   overflow: auto;
 }
 
+.bom details.bom-unloaded {
+  max-height: none;
+  margin-bottom: var(--space-4);
+}
+
+.bom-unloaded p {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-small);
+}
+
+.bom-unloaded ul {
+  max-height: 160px;
+  overflow: auto;
+}
+
 .shopping-list {
   margin-bottom: var(--space-4);
 }

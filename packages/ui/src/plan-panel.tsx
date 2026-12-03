@@ -846,6 +846,7 @@ const PLAN_CHECKS = {
   overlap: "No overlaps",
   roadJoin: "Roads join",
   bomMapping: "Parts have catalog ids",
+  unloaded: "Every placement loaded",
   trackOpenEnd: "No open track ends",
   trackJoin: "Track joins exactly",
   trackUnverified: "Track poses verified",
@@ -1162,6 +1163,12 @@ function ActivePlan({
       <p className="plan-meta">
         {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
         {plans.sandboxCount()} in the sandbox
+        {plans.unloadedCount(plan.id) > 0 && (
+          <span className="plan-errors" data-unloaded={plans.unloadedCount(plan.id)}>
+            {" "}
+            · {plans.unloadedCount(plan.id)} not loaded
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>

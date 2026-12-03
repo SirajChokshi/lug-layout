@@ -4335,6 +4335,11 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     models,
   ]);
   expect(bom.shopping?.asParts.at(-1)?.section).toBe("parts");
+  const looseLabels = bom.shopping?.asParts.at(-1)?.lines.map((line) => line.label) ?? [];
+  expect({
+    movedNamedByCurrentNumber: looseLabels.some((label) => label.startsWith("3023b (was 3023), ")),
+    rawLDrawMarks: looseLabels.filter((label) => label.includes("~")),
+  }).toEqual({ movedNamedByCurrentNumber: true, rawLDrawMarks: [] });
   expect({
     asSets: shoppedParts(bom.shopping?.asSets),
     asParts: shoppedParts(bom.shopping?.asParts),
@@ -15481,6 +15486,77 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     saved: kept,
     exported: kept,
     placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
+  });
+}, 120_000);
+
+it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 640, 0);
+  await place(BASEPLATE, 1280, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === 640
+        ? { ...placement, ref: "ldraw:3811m", color: 2 }
+        : placement.x === 1280
+          ? { ...placement, ref: "ldraw:3811", color: 14 }
+          : placement,
+    ),
+  }));
+  await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -320, minZ: -320, maxX: 1600, maxZ: 320 });
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+
+  expect({
+    rows: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unloaded")
+      .map((issue) => [issue.severity, issue.message])
+      .toSorted(),
+    notLoaded: plans.unloadedCount(planId),
+    parts: bom.parts,
+    unloaded: bom.unloaded.map((line) => [line.label, line.quantity]),
+    spreadsheet: bom.files.plainCsv
+      .split("\r\n")
+      .filter((row) => row.startsWith("ldraw:3811m,") || row.startsWith("ldraw:3811,14,"))
+      .map((row) => row.split(",").slice(0, 3).join(",")),
+    rebrickableFile: bom.files.rebrickableCsv.includes("3811m"),
+  }).toEqual({
+    rows: [
+      [
+        "error",
+        "3811 in Yellow at stud 64, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+      [
+        "error",
+        "3811m in Green at stud 32, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+    ],
+    notLoaded: 2,
+    parts: 1,
+    unloaded: [
+      ["3811 in Yellow", 1],
+      ["3811m in Green", 1],
+    ],
+    spreadsheet: ["ldraw:3811,14,1", "ldraw:3811m,2,1"],
+    rebrickableFile: false,
   });
 }, 120_000);
 
