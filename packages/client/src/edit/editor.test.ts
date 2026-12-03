@@ -13625,9 +13625,9 @@ const ONE_STRAIGHT_LDU = 320;
 
 type PlanPoint = readonly [number, number];
 
-function trackDrawer(editor: IEditor, backend: AimedBackend) {
+function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRACK_ITEM_ID) {
   return (from: PlanPoint, to: PlanPoint, beforeRelease: () => void = () => undefined) => {
-    editor.chooseItem(TRACK_ITEM_ID);
+    editor.chooseItem(item);
     backend.aim(from[0], from[1]);
     editor.pointerMove(0, 0);
     editor.dragStart(0, 0);
@@ -13958,6 +13958,98 @@ it("snaps a held paste and a held move of a user's own track file onto laid trac
   });
 }, 120_000);
 
+it("a user's own track file dragged off the table onto a user's raised module, beside a run laid on that module, counts its join with the run and shows the run's end as the target at the module's height, mates with the module's studs as a pick there does, and drops joined", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [PLAIN_MODULE_MODEL],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  const file = await importUserFile(
+    editor,
+    "my-wide-halt.ldr",
+    userRoadFile("my-wide-halt.ldr", [
+      "1 72 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 72 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 4 0 -24 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(PLAIN_MODULE, 0, 0);
+  await place(PLAIN_MODULE, 2 * STRAIGHT_53401_LDU, 0);
+  await place(file, 0, 0);
+  const onModule = posesOf(editor).find((pose) => pose.startsWith(file));
+  const haltEast = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!onModule || !haltEast) throw new Error("the halt isn't on the module with an open end");
+  const [haltX = 0, haltZ = 0] = onModule.split(" ")[1]?.split(",").map(Number) ?? [];
+  const raised = Number(onModule.split(" y")[1]);
+  editor.chooseItem(PLASTIC_TRACK);
+  editor.raiseTrack(haltEast.yPlates - (editor.snapshot().track?.height.drawingPlates ?? 0));
+  dragTrack(
+    editor,
+    backend,
+    [haltEast.xLdu, haltEast.zLdu],
+    [haltEast.xLdu + 2 * STRAIGHT_53401_LDU, haltEast.zLdu],
+  );
+  editor.chooseItem(null);
+  expect(selectAt(editor, backend, haltX, haltZ)?.item).toBe(file);
+  editor.deleteSelection(0);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd) throw new Error("the run laid on the module has no open west end");
+  await chosen(editor, file);
+  backend.aim(haltX, haltZ);
+  editor.pointerMove(0, 0);
+  const picked = (await settledHover(editor, frame))?.placement;
+  await place(file, haltX, TABLE_AWAY_Z);
+  editor.chooseItem(null);
+  const apart = groupOutcome(editor);
+  expect(selectAt(editor, backend, haltX, TABLE_AWAY_Z)?.item).toBe(file);
+  backend.aim(haltX, TABLE_AWAY_Z);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(haltX, haltZ);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "move" ? gesture : null;
+  const hint = toolHints(editor.snapshot()).detail;
+  const targets = backend.trackEnds
+    .filter((marker) => marker.kind === "target")
+    .map((marker) => [marker.xLdu, marker.zLdu]);
+  editor.selectDragEnd(0, 0, 0);
+  const dropped = groupOutcome(editor);
+
+  expect(raised).toBeGreaterThan(0);
+  expect(picked?.joints ?? 0).toBeGreaterThan(1);
+  expect({
+    pose: held?.placement?.pose,
+    joints: held?.placement?.joints,
+    mates: held?.placement?.mates,
+    trackJoins: held?.trackJoins,
+    refusal: held?.refusal,
+    hint,
+    targets,
+  }).toEqual({
+    pose: { x: haltX, z: haltZ, yPlates: raised, rot: 0 },
+    joints: picked?.joints,
+    mates: picked?.mates,
+    trackJoins: 1,
+    refusal: null,
+    hint: `by 0, ${(haltZ - TABLE_AWAY_Z) / STUD} studs · joins 1 track end`,
+    targets: [[runEnd.xLdu, runEnd.zLdu]],
+  });
+  expect({ openEnds: dropped.openEnds, joins: dropped.joins }).toEqual({
+    openEnds: (apart.openEnds ?? 0) - 2,
+    joins: (apart.joins ?? 0) + 1,
+  });
+}, 120_000);
+
+const TABLE_AWAY_Z = 2000;
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
