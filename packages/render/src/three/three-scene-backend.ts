@@ -42,9 +42,18 @@ import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
+  PERSPECTIVE_VIEW,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
+  VIEW_AT_X,
+  VIEW_AT_Y,
+  VIEW_AT_Z,
+  VIEW_EYE_X,
+  VIEW_EYE_Y,
+  VIEW_EYE_Z,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -89,7 +98,14 @@ import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
 import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
-import { DisplayGround } from "./display-ground.ts";
+import {
+  DisplayGround,
+  GROUND_CENTRE_X,
+  GROUND_CENTRE_Z,
+  GROUND_EYE_DISTANCE,
+  GROUND_HALF_HEIGHT,
+  GROUND_HALF_WIDTH,
+} from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
@@ -149,6 +165,7 @@ import {
   type MaterialTint,
   type StudLookups,
 } from "./plastic-materials.ts";
+import { writeLookRotation } from "./look-rotation.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import { ShadowRange } from "./shadow-range.ts";
@@ -158,6 +175,10 @@ import { skyEnvironment } from "./sky-environment.ts";
 
 const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
+const VIEW_EYE_MOVED_AT = VIEW_FLOATS;
+const ORTHOGRAPHIC_RAY_NDC_Z = -1;
+const PERSPECTIVE_RAY_NDC_Z = 0.5;
+const BACKEND_VIEW_FLOATS = VIEW_FLOATS + 1;
 const REBASE_LOG_LIMIT = 256;
 const CAMERA_NEAR_LDU = 20;
 const CAMERA_FAR_LDU = 400_000;
@@ -757,7 +778,6 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private camera: PerspectiveCamera | OrthographicCamera = this.perspective;
   private aspect = 1;
   private viewHeightPx = 1;
-  private orthoHalfHeight = 0;
   private ghost: Group | undefined;
   private ghostX = 0;
   private ghostZ = 0;
@@ -783,7 +803,9 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private ghostBodyShown = true;
   private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
-  private readonly trackEndArrows = new TrackEndArrows((marker) => this.trackEndScale(marker));
+  private readonly trackEndArrows = new TrackEndArrows((marker, out) =>
+    this.measureTrackEndScale(marker, out),
+  );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private planObjects: Anchored[] = [];
   private issueObjects: Anchored[] = [];
@@ -826,18 +848,15 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   private focalLengthPx = 1;
   private renderOriginX = 0;
   private renderOriginZ = 0;
-  private eyeX = 0;
-  private eyeY = 0;
-  private eyeZ = 0;
-  private atX = 0;
-  private atY = 0;
-  private atZ = 0;
+  private readonly view = new Float64Array(BACKEND_VIEW_FLOATS);
+  private readonly aimTarget = new Vector3();
+  private readonly aimRotation = new Matrix4();
+  private eyeMoveUnstamped = false;
   private changed = true;
   private readonly sceneBounds = new SceneBounds();
   private frame = 0;
   private readonly rebases: RebaseEvent[] = [];
   private rebaseCount = 0;
-  private eyeMovedAt = 0;
   private readonly scratchColor = new Color();
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
@@ -1244,8 +1263,8 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
       replaced?.rowSpheres,
     );
     record.key = key;
-    record.studPitchPx = this.studPitchPx(record, this.orthoStudPitchPx());
-    record.applyTier(this.tierOf(record.studPitchPx));
+    this.measureStudPitch(record, this.camera === this.orthographic);
+    record.applyTier(this.tierOf(record));
     this.inheritHolds(record, replaced);
     this.syncNeeds(record);
     this.placeGroup(record.group, page.originX, page.originZ);
@@ -1563,15 +1582,16 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     this.trackEndArrows.place(this.renderOriginX, this.renderOriginZ);
   }
 
-  private trackEndScale(marker: TrackEndMarker): number {
+  private measureTrackEndScale(marker: TrackEndMarker, out: Float64Array): void {
+    const view = this.view;
+    const dx = marker.xLdu - (view[VIEW_EYE_X] ?? 0);
+    const dy = marker.yLdu - (view[VIEW_EYE_Y] ?? 0);
+    const dz = marker.zLdu - (view[VIEW_EYE_Z] ?? 0);
     const lduPerPx =
       this.camera === this.orthographic
-        ? (2 * this.orthoHalfHeight) / this.viewHeightPx
-        : (2 *
-            HALF_FOV_TANGENT *
-            Math.hypot(marker.xLdu - this.eyeX, marker.yLdu - this.eyeY, marker.zLdu - this.eyeZ)) /
-          this.viewHeightPx;
-    return Math.max(1, (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU);
+        ? (2 * (view[VIEW_PLAN_HALF_HEIGHT] ?? 0)) / this.viewHeightPx
+        : (2 * HALF_FOV_TANGENT * Math.sqrt(dx * dx + dy * dy + dz * dz)) / this.viewHeightPx;
+    out[0] = Math.max(1, (TRACK_END_LEAST_ARROW_PX * lduPerPx) / TRACK_END_ARROW_LENGTH_LDU);
   }
 
   setGround(ground: GroundSettings | null): void {
@@ -1582,26 +1602,29 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private aimGround(): void {
-    this.ground.anchor(this.renderOriginX, this.renderOriginZ);
-    const centreX = this.atX - this.renderOriginX;
-    const centreZ = this.atZ - this.renderOriginZ;
+    const ground = this.ground;
+    ground.anchor(this.renderOriginX, this.renderOriginZ);
+    const view = this.view;
+    const aim = ground.aim;
+    const atX = view[VIEW_AT_X] ?? 0;
+    const atY = view[VIEW_AT_Y] ?? 0;
+    const atZ = view[VIEW_AT_Z] ?? 0;
+    aim[GROUND_CENTRE_X] = atX - this.renderOriginX;
+    aim[GROUND_CENTRE_Z] = atZ - this.renderOriginZ;
     if (this.camera === this.orthographic) {
-      this.ground.followOrthographic(
-        centreX,
-        centreZ,
-        this.orthoHalfHeight * this.aspect,
-        this.orthoHalfHeight,
-      );
+      const halfHeight = view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
+      aim[GROUND_HALF_WIDTH] = halfHeight * this.aspect;
+      aim[GROUND_HALF_HEIGHT] = halfHeight;
+      ground.followOrthographic();
       return;
     }
-    const eyeOffsetX = this.eyeX - this.atX;
-    const eyeOffsetY = this.eyeY - this.atY;
-    const eyeOffsetZ = this.eyeZ - this.atZ;
-    this.ground.followPerspective(
-      centreX,
-      centreZ,
-      Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ),
+    const eyeOffsetX = (view[VIEW_EYE_X] ?? 0) - atX;
+    const eyeOffsetY = (view[VIEW_EYE_Y] ?? 0) - atY;
+    const eyeOffsetZ = (view[VIEW_EYE_Z] ?? 0) - atZ;
+    aim[GROUND_EYE_DISTANCE] = Math.sqrt(
+      eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ,
     );
+    ground.followPerspective();
   }
 
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
@@ -1777,21 +1800,38 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
     const camera = this.camera;
+    const point = this.rayPoint;
+    point.x = ndcX;
+    point.y = ndcY;
     if (camera === this.orthographic) {
-      this.rayPoint.set(ndcX, ndcY, -1).unproject(camera);
-      out[0] = this.rayPoint.x + this.renderOriginX;
-      out[1] = this.rayPoint.y;
-      out[2] = this.rayPoint.z + this.renderOriginZ;
-      camera.getWorldDirection(this.rayPoint);
-    } else {
-      this.rayPoint.set(ndcX, ndcY, 0.5).unproject(camera).sub(camera.position).normalize();
-      out[0] = camera.position.x + this.renderOriginX;
-      out[1] = camera.position.y;
-      out[2] = camera.position.z + this.renderOriginZ;
+      point.z = ORTHOGRAPHIC_RAY_NDC_Z;
+      point.unproject(camera);
+      out[0] = point.x + this.renderOriginX;
+      out[1] = point.y;
+      out[2] = point.z + this.renderOriginZ;
+      const world = camera.matrixWorld.elements;
+      const backX = world[8] ?? 0;
+      const backY = world[9] ?? 0;
+      const backZ = world[10] ?? 0;
+      const unit = 1 / (Math.sqrt(backX * backX + backY * backY + backZ * backZ) || 1);
+      out[3] = -(backX * unit);
+      out[4] = -(backY * unit);
+      out[5] = -(backZ * unit);
+      return;
     }
-    out[3] = this.rayPoint.x;
-    out[4] = this.rayPoint.y;
-    out[5] = this.rayPoint.z;
+    point.z = PERSPECTIVE_RAY_NDC_Z;
+    point.unproject(camera);
+    const eye = camera.position;
+    out[0] = eye.x + this.renderOriginX;
+    out[1] = eye.y;
+    out[2] = eye.z + this.renderOriginZ;
+    const alongX = point.x - eye.x;
+    const alongY = point.y - eye.y;
+    const alongZ = point.z - eye.z;
+    const unit = 1 / (Math.sqrt(alongX * alongX + alongY * alongY + alongZ * alongZ) || 1);
+    out[3] = alongX * unit;
+    out[4] = alongY * unit;
+    out[5] = alongZ * unit;
   }
 
   private clearChunks(): void {
@@ -2204,59 +2244,53 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     built.append(source, kind, start, count, sphere);
   }
 
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void {
-    const eyeMoved = eyeX !== this.eyeX || eyeY !== this.eyeY || eyeZ !== this.eyeZ;
-    if (eyeMoved) this.eyeMovedAt = performance.now();
-    const camera = orthoHalfHeightLdu === undefined ? this.perspective : this.orthographic;
-    const viewChanged =
-      eyeMoved ||
-      atX !== this.atX ||
-      atY !== this.atY ||
-      atZ !== this.atZ ||
-      camera !== this.camera ||
-      (orthoHalfHeightLdu !== undefined && orthoHalfHeightLdu !== this.orthoHalfHeight);
+  setView(next: Float64Array): void {
+    const view = this.view;
+    const halfHeight = next[VIEW_PLAN_HALF_HEIGHT] ?? PERSPECTIVE_VIEW;
+    const flat = halfHeight !== PERSPECTIVE_VIEW;
+    const camera = flat ? this.orthographic : this.perspective;
+    const eyeMoved =
+      next[VIEW_EYE_X] !== view[VIEW_EYE_X] ||
+      next[VIEW_EYE_Y] !== view[VIEW_EYE_Y] ||
+      next[VIEW_EYE_Z] !== view[VIEW_EYE_Z];
+    const targetMoved =
+      next[VIEW_AT_X] !== view[VIEW_AT_X] ||
+      next[VIEW_AT_Y] !== view[VIEW_AT_Y] ||
+      next[VIEW_AT_Z] !== view[VIEW_AT_Z];
+    const cameraChanged = camera !== this.camera;
+    const halfHeightChanged = flat && halfHeight !== view[VIEW_PLAN_HALF_HEIGHT];
+    const viewChanged = eyeMoved || targetMoved || cameraChanged || halfHeightChanged;
+    const tiersChanged = cameraChanged || (flat ? halfHeightChanged : eyeMoved);
+    if (eyeMoved) this.eyeMoveUnstamped = true;
     if (viewChanged) this.changed = true;
-    this.eyeX = eyeX;
-    this.eyeY = eyeY;
-    this.eyeZ = eyeZ;
-    this.atX = atX;
-    this.atY = atY;
-    this.atZ = atZ;
+    for (let i = VIEW_EYE_X; i <= VIEW_AT_Z; i++) view[i] = next[i] ?? 0;
     const rebases = this.rebaseCount;
     this.followEye();
     if (this.rebaseCount !== rebases) this.changed = true;
     this.camera = camera;
-    if (orthoHalfHeightLdu !== undefined && orthoHalfHeightLdu !== this.orthoHalfHeight) {
-      this.orthoHalfHeight = orthoHalfHeightLdu;
+    if (halfHeightChanged) {
+      view[VIEW_PLAN_HALF_HEIGHT] = halfHeight;
       this.fitOrthographic();
     }
-    this.aim(this.perspective, eyeX, eyeY, eyeZ, atX, atY, atZ);
-    this.aim(this.orthographic, eyeX, eyeY, eyeZ, atX, atY, atZ);
+    this.aim(this.perspective);
+    this.aim(this.orthographic);
     this.aimGround();
-    if (!viewChanged) return;
-    this.applyTiers();
-    this.positionTrackEnds();
+    if (tiersChanged) this.applyTiers();
+    if (viewChanged) this.positionTrackEnds();
   }
 
-  private aim(
-    camera: PerspectiveCamera | OrthographicCamera,
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-  ): void {
-    camera.position.set(eyeX - this.renderOriginX, eyeY, eyeZ - this.renderOriginZ);
-    camera.lookAt(atX - this.renderOriginX, atY, atZ - this.renderOriginZ);
+  private aim(camera: PerspectiveCamera | OrthographicCamera): void {
+    const view = this.view;
+    const position = camera.position;
+    position.x = (view[VIEW_EYE_X] ?? 0) - this.renderOriginX;
+    position.y = view[VIEW_EYE_Y] ?? 0;
+    position.z = (view[VIEW_EYE_Z] ?? 0) - this.renderOriginZ;
+    const target = this.aimTarget;
+    target.x = (view[VIEW_AT_X] ?? 0) - this.renderOriginX;
+    target.y = view[VIEW_AT_Y] ?? 0;
+    target.z = (view[VIEW_AT_Z] ?? 0) - this.renderOriginZ;
+    writeLookRotation(position, target, camera.up, this.aimRotation);
+    camera.quaternion.setFromRotationMatrix(this.aimRotation);
     camera.updateMatrixWorld();
   }
 
@@ -2295,14 +2329,14 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private followEye(): void {
-    const chunkX = chunkOf(this.eyeX);
-    const chunkZ = chunkOf(this.eyeZ);
+    const chunkX = chunkOf(this.view[VIEW_EYE_X] ?? 0);
+    const chunkZ = chunkOf(this.view[VIEW_EYE_Z] ?? 0);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
       Math.abs(chunkX - originChunkX) > REBASE_DISTANCE_CHUNKS ||
       Math.abs(chunkZ - originChunkZ) > REBASE_DISTANCE_CHUNKS;
-    if (this.rebaseCount > 0 && !far && !this.settleDue()) return;
+    if (this.rebaseCount > 0 && !far && (this.eyeMoveUnstamped || !this.settleDue())) return;
     const started = performance.now();
     this.renderOriginX = chunkX * CHUNK_LDU;
     this.renderOriginZ = chunkZ * CHUNK_LDU;
@@ -2354,20 +2388,54 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private eyeInOriginChunk(): boolean {
     return (
-      chunkOf(this.eyeX) === this.renderOriginX / CHUNK_LDU &&
-      chunkOf(this.eyeZ) === this.renderOriginZ / CHUNK_LDU
+      chunkOf(this.view[VIEW_EYE_X] ?? 0) === this.renderOriginX / CHUNK_LDU &&
+      chunkOf(this.view[VIEW_EYE_Z] ?? 0) === this.renderOriginZ / CHUNK_LDU
     );
   }
 
   private settleDue(): boolean {
-    return !this.eyeInOriginChunk() && performance.now() - this.eyeMovedAt >= SETTLED_EYE_MS;
+    if (this.eyeInOriginChunk()) return false;
+    if (this.eyeMoveUnstamped) {
+      this.eyeMoveUnstamped = false;
+      this.view[VIEW_EYE_MOVED_AT] = performance.now();
+      return false;
+    }
+    return performance.now() - (this.view[VIEW_EYE_MOVED_AT] ?? 0) >= SETTLED_EYE_MS;
+  }
+
+  private get eyeX(): number {
+    return this.view[VIEW_EYE_X] ?? 0;
+  }
+
+  private get eyeY(): number {
+    return this.view[VIEW_EYE_Y] ?? 0;
+  }
+
+  private get eyeZ(): number {
+    return this.view[VIEW_EYE_Z] ?? 0;
+  }
+
+  private get atX(): number {
+    return this.view[VIEW_AT_X] ?? 0;
+  }
+
+  private get atY(): number {
+    return this.view[VIEW_AT_Y] ?? 0;
+  }
+
+  private get atZ(): number {
+    return this.view[VIEW_AT_Z] ?? 0;
+  }
+
+  private get orthoHalfHeight(): number {
+    return this.view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
   }
 
   private settleIfDue(): void {
     if (!this.settleDue()) return;
     this.followEye();
-    this.aim(this.perspective, this.eyeX, this.eyeY, this.eyeZ, this.atX, this.atY, this.atZ);
-    this.aim(this.orthographic, this.eyeX, this.eyeY, this.eyeZ, this.atX, this.atY, this.atZ);
+    this.aim(this.perspective);
+    this.aim(this.orthographic);
     this.aimGround();
   }
 
@@ -2504,14 +2572,15 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
   }
 
   private applyTiers(): void {
-    const orthoStudPitchPx = this.orthoStudPitchPx();
-    const flat = this.camera === this.orthographic;
+    if (this.camera === this.orthographic) {
+      this.measureOrthoStudPitch();
+      return;
+    }
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (!record) continue;
-      record.studPitchPx = this.studPitchPx(record, orthoStudPitchPx);
-      if (flat) continue;
-      const tier = this.tierOf(record.studPitchPx);
+      this.measureStudPitch(record, false);
+      const tier = this.tierOf(record);
       if (tier === record.tier) continue;
       this.changed = true;
       if (record.needsRebuild) {
@@ -2535,25 +2604,38 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
 
   private orthoStudPitchPx(): number {
     return (
-      (STUD_PITCH_LDU * this.focalLengthPx * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360)) /
+      (STUD_PITCH_LDU * this.focalLengthPx * HALF_FOV_TANGENT) /
       Math.max(this.orthoHalfHeight, CAMERA_NEAR_LDU)
     );
   }
 
-  private studPitchPx(record: ChunkRecord, orthoStudPitchPx: number): number {
-    if (this.camera === this.orthographic) return orthoStudPitchPx;
-    const dx = Math.max(record.minX - this.eyeX, 0, this.eyeX - record.maxX);
-    const dz = Math.max(record.minZ - this.eyeZ, 0, this.eyeZ - record.maxZ);
-    const distance = Math.max(
-      Math.sqrt(dx * dx + this.eyeY * this.eyeY + dz * dz),
-      CAMERA_NEAR_LDU,
-    );
-    return (STUD_PITCH_LDU * this.focalLengthPx) / distance;
+  private measureOrthoStudPitch(): void {
+    const studPitchPx = this.orthoStudPitchPx();
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record) record.studPitchPx = studPitchPx;
+    }
   }
 
-  private tierOf(studPitchPx: number): number {
+  private measureStudPitch(record: ChunkRecord, flat: boolean): void {
+    if (flat) {
+      record.studPitchPx = this.orthoStudPitchPx();
+      return;
+    }
+    const view = this.view;
+    const eyeX = view[VIEW_EYE_X] ?? 0;
+    const eyeY = view[VIEW_EYE_Y] ?? 0;
+    const eyeZ = view[VIEW_EYE_Z] ?? 0;
+    const dx = Math.max(record.minX - eyeX, 0, eyeX - record.maxX);
+    const dz = Math.max(record.minZ - eyeZ, 0, eyeZ - record.maxZ);
+    const distance = Math.max(Math.sqrt(dx * dx + eyeY * eyeY + dz * dz), CAMERA_NEAR_LDU);
+    record.studPitchPx = (STUD_PITCH_LDU * this.focalLengthPx) / distance;
+  }
+
+  private tierOf(record: ChunkRecord): number {
     if (!this.tiered) return TIER_NEAR;
     if (this.forcedTier !== null) return this.forcedTier;
+    const studPitchPx = record.studPitchPx;
     if (studPitchPx >= NEAR_MIN_STUD_PITCH_PX) return TIER_NEAR;
     if (studPitchPx >= MID_MIN_STUD_PITCH_PX) return TIER_MID;
     return TIER_FAR;

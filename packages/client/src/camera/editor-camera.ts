@@ -208,7 +208,7 @@ export class EditorCamera implements IEditorCamera {
 
   pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomAt(ndcX, ndcY, -Math.log(scaleRatio));
+    this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
     this.view.apply(this.backend);
   }
 

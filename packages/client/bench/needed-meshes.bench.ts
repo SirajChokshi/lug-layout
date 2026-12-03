@@ -2,6 +2,8 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, undrawnPart, type IAssetFetcher } fr
 import {
   INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
+  VIEW_FLOATS,
+  writePerspectiveView,
   type ChunkInstances,
   type ChunkTier,
   type ISceneBackend,
@@ -181,8 +183,12 @@ function syntheticChunk(chunk: number, parts: number): ChunkInstances {
   };
 }
 
+const looked = new Float64Array(VIEW_FLOATS);
+
 function lookFrom(eyeY: number): void {
-  backend.setView(EYE_X_LDU, eyeY, EYE_Z_LDU, EYE_X_LDU, 0, EYE_Z_LDU + 1);
+  backend.setView(
+    writePerspectiveView(looked, EYE_X_LDU, eyeY, EYE_Z_LDU, EYE_X_LDU, 0, EYE_Z_LDU + 1),
+  );
 }
 
 const container = new Container();
