@@ -79,6 +79,7 @@ import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
+  decodeWorldShard,
   noteShardEntry,
   noteShards,
   shardEntry,
@@ -237,6 +238,22 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 
   async text(path: string): Promise<string> {
     return readFile(new URL(path, bundleRoot), "utf8");
+  }
+}
+
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
   }
 }
 
@@ -737,8 +754,11 @@ it("a failure after the editor is ready says it stopped and to reload, not that 
   });
 }, 120_000);
 
-it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
-  const { editor } = await startEditor();
+it("starts with a set the bake found no seat for, leaving it out of the catalog and reporting it as skipped", async () => {
+  const { editor } = await startEditor(
+    [PLACEABLE_SET, STUDLESS_SET],
+    new UnseatedSetFetcher(STUDLESS_SET),
+  );
 
   const snapshot = editor.snapshot();
   expect(snapshot.error).toBeNull();
@@ -3238,8 +3258,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   expect(notice).toMatchObject({
     file: "brick-layout.ldr",
     status: "held",
-    reason:
-      "Left out: tower.ldr (2): its height isn't a whole number of plates from brick-layout.ldr's.",
+    reason: "Left out: tower.ldr (2): its height isn't a whole number of plates from tower.ldr's.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -3250,6 +3269,87 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     "0 0 -1 0 1 0 1 0 0 at 100 0 -20",
     "0 0 -1 0 1 0 1 0 0 at 100 24 -20",
   ]);
+}, 240_000);
+
+const HALF_STUD_LAYOUT = [
+  "0 FILE half-stud-layout.ldr",
+  "0 A user's layout with a tower set half a stud off the brick beside it",
+  "0 Author: lug-layout test",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 16 150 0 30 1 0 0 0 1 0 0 0 1 tower.ldr",
+  "0 FILE tower.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 2 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("moves a layout's piece that sits off the stud grid onto it, says by how much, and saves every piece it drops", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+
+  const held = await editor.importLayoutFile({
+    name: "half-stud-layout.ldr",
+    bytes: new TextEncoder().encode(HALF_STUD_LAYOUT),
+  });
+  const notice = editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const [stored] = await repository.list();
+  const read = await repository.read(stored?.id ?? "");
+  const shards = read.ok ? read.value.shards : [];
+
+  expect(held).toBe(true);
+  expect(shards.flatMap((shard) => shard.placements)).toHaveLength(2);
+  expect(
+    shards.flatMap((shard, i) => {
+      const decoded = decodeWorldShard(shard, `shard ${i}`);
+      return decoded.ok ? [] : decoded.issues;
+    }),
+  ).toEqual([]);
+  expect(notice).toMatchObject({
+    status: "held",
+    reason: "Moved onto the stud grid: half-stud-layout.ldr by 10 LDU in x and 10 LDU in z.",
+  });
+  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect(editor.snapshot().world?.save).toBe("saved");
+}, 240_000);
+
+function usersFigure(stationText: string, x: number, z: number): Uint8Array {
+  const name = "4557 - minifig 1.ldr";
+  const start = stationText.indexOf(`0 FILE ${name}`);
+  const end = stationText.indexOf("\n0 FILE ", start + 1);
+  const figure = stationText.slice(start, end < 0 ? undefined : end);
+  return new TextEncoder().encode(
+    [
+      "0 FILE my-figure.ldr",
+      "0 A user's figure, taken whole out of a set's file",
+      "0 Author: lug-layout test",
+      `1 16 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 ${name}`,
+      figure,
+      "",
+    ].join("\n"),
+  );
+}
+
+it("places a user's whole minifig wherever its file puts its origin, framed by the connectors it stands on", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const station = await readFile(FREIGHT_STATION, "utf8");
+  const place = placer(editor, backend);
+
+  const offGrid = await importUserFile(editor, "my-figure.ldr", usersFigure(station, 0, 0));
+  const offGridPlaced = await place(offGrid, OPEN_TABLE_X, 0);
+  const shifted = await importUserFile(
+    editor,
+    "my-figure-moved.ldr",
+    usersFigure(station, 13.5, -7.25),
+  );
+  const shiftedPlaced = await place(shifted, OPEN_TABLE_X + 200, 0);
+
+  expect(offGridPlaced).toEqual({ placements: 1, refusedClicks: 0, reason: null });
+  expect(shiftedPlaced).toEqual({ placements: 2, refusedClicks: 0, reason: null });
 }, 240_000);
 
 function drawTable(
