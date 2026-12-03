@@ -198,6 +198,7 @@ import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import type { IEditorCamera } from "../camera/editor-camera.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
@@ -16066,6 +16067,7 @@ it("reads raised track's own exact heights out of the track tool: one pill per r
   if (moduleTrackZ === undefined) throw new Error("the user's module has no raised track end");
   const laid = laidHeights(editor);
   const drawn = heightPills(editor);
+  editor.pointerLeave();
   editor.chooseItem(null);
   const selectIdle = heightPills(editor);
   const hoverAt = (x: number, z: number) => {
@@ -16149,6 +16151,48 @@ it("reads raised track's own exact heights out of the track tool: one pill per r
   });
   expect(supports.length).toBe(pierCount(editor, module));
   expect(supports.every((support) => support.widthStuds < 8 && support.underRun)).toBe(true);
+}, 180_000);
+
+function pressToolKey(editor: IEditor, camera: IEditorCamera, key: string): void {
+  const match = commandForKey(
+    { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false },
+    false,
+    (id) => commandEnabled(id, editor.snapshot()),
+  );
+  if (match?.id !== "measure" && match?.id !== "draw-track") {
+    throw new Error(`${key} doesn't pick a tool`);
+  }
+  runEditorAction(editor, camera, match.id, 0);
+}
+
+it("shows the hover height pill for the tool a key switches to without waiting for the pointer to move: gone in Measure, back in Select over a user's own module, and for the piece under the pointer after Draw track", async () => {
+  const { editor, backend, container } = await viaductAndModule();
+  const camera = container.get(EDITOR_CAMERA);
+  const moduleTrackZ = editor.dump().trackEnds.find((end) => end.yPlates > 0 && end.zLdu > 0)?.zLdu;
+  if (moduleTrackZ === undefined) throw new Error("the user's module has no raised track end");
+  editor.chooseItem(null);
+  backend.aim(0, moduleTrackZ);
+  editor.pointerMove(0, 0);
+  const overModule = heightPills(editor);
+  pressToolKey(editor, camera, "u");
+  const measuring = { mode: editor.snapshot().mode, pills: heightPills(editor) };
+  pressToolKey(editor, camera, "u");
+  const selectingAgain = { mode: editor.snapshot().mode, pills: heightPills(editor) };
+  pressToolKey(editor, camera, "t");
+  backend.aim(72 * STUD, 0);
+  editor.pointerMove(0, 0);
+  const drawing = { mode: editor.snapshot().mode, pills: heightPills(editor) };
+  pressToolKey(editor, camera, "t");
+  const selectingOverDeck = { mode: editor.snapshot().mode, pills: heightPills(editor) };
+
+  expect(overModule).toEqual(["4 plates (12.8 mm)"]);
+  expect(measuring).toEqual({ mode: "measure", pills: [] });
+  expect(selectingAgain).toEqual({ mode: "select", pills: ["4 plates (12.8 mm)"] });
+  expect(drawing).toEqual({
+    mode: "track",
+    pills: ["4 plates (12.8 mm)", "8 plates (25.6 mm)", "Ramp 0–8 plates"],
+  });
+  expect(selectingOverDeck).toEqual({ mode: "select", pills: ["8 plates (25.6 mm)"] });
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;

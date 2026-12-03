@@ -1773,6 +1773,7 @@ export class Editor implements IEditor, IEditedWorld {
   private playView = false;
   private ghostOnRails = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
+  private readonly rehoverRay = new Float64Array(RAY_FLOATS);
   private readonly tileRay = new Float64Array(RAY_FLOATS);
   private readonly check: PlacementCheck = {
     aim: null,
@@ -2101,6 +2102,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const merged = { ...before, ...patch };
+    if (merged.mode !== before.mode) this.rehoverTrack(merged.mode);
     const ghostSettled = ghostSettles(before, merged, this.dropping);
     const next = merged.ghostSettled === ghostSettled ? merged : { ...merged, ghostSettled };
     this.state =
@@ -2199,17 +2201,31 @@ export class Editor implements IEditor, IEditedWorld {
     return pieces;
   }
 
+  private trackUnderRay(
+    mode: EditorMode,
+    track: TrackDrawing | null,
+    ray: Float64Array,
+  ): number | null {
+    return mode === "select" && this.gesture === null && this.hovering && track
+      ? track.pieceUnderRay(ray, this.layers.table())
+      : null;
+  }
+
   private hoverTrack(): void {
     const track = this.trackWorld.drawing();
-    const hovered =
-      this.state.mode === "select" && this.gesture === null && this.hovering && track
-        ? track.pieceUnderRay(this.ray, this.layers.table())
-        : null;
+    const hovered = this.trackUnderRay(this.state.mode, track, this.ray);
     const profile = track?.heightProfile() ?? null;
     if (hovered === this.hoveredTrack && profile === this.hoveredProfile) return;
     this.hoveredTrack = hovered;
     this.hoveredProfile = profile;
     this.update({ labels: this.labelsOf(this.state) });
+  }
+
+  private rehoverTrack(mode: EditorMode): void {
+    const track = this.trackWorld.drawing();
+    if (this.hovering) this.backend.rayThrough(this.pointerNdcX, this.pointerNdcY, this.rehoverRay);
+    this.hoveredTrack = this.trackUnderRay(mode, track, this.rehoverRay);
+    this.hoveredProfile = track?.heightProfile() ?? null;
   }
 
   private showGhostVerdict(): void {
