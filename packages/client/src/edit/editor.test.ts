@@ -7192,6 +7192,36 @@ it("cancels an import the part library never answers, with the rest of the files
   });
 }, 120_000);
 
+const signalBoxStalls: FetchFunction = async (url) => {
+  if (url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
+  return pinnedMirror(url);
+};
+
+it("cancels every import running or waiting when Cancel is pressed: the second of two parts picked while the first stalls, and a file dropped meanwhile, never import", async () => {
+  const { editor } = await startImportingEditor(undefined, [], signalBoxStalls);
+
+  const picked = editor.importModelFiles([
+    pickedFile("my-signal-box.ldr", SIGNAL_BOX),
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  const dropped = editor.importModelFiles([
+    pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  const cancelled = editor.cancelImport();
+  const batches = await Promise.all([picked, dropped]);
+  await Promise.all(batches.map((batch) => batch.reported));
+
+  expect({
+    cancelled,
+    offered: batches.map((batch) => batch.offered),
+    imported: editor
+      .snapshot()
+      .catalog.filter((item) => item.label.startsWith("my-"))
+      .map((item) => item.label),
+  }).toEqual({ cancelled: true, offered: [0, 0], imported: [] });
+}, 120_000);
+
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
   let serving = false;
   const mirror: FetchFunction = async (url) => {

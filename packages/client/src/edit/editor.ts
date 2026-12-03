@@ -1425,6 +1425,10 @@ const SEATS_UNKNOWN: SeatsAfter = { kind: "pending" };
 const NO_MEMBERS: ReadonlyArray<SelectionMember> = [];
 const NOTHING_DRAWN = "nothing in the file is drawn";
 
+interface ImportBatch {
+  cancelled: boolean;
+}
+
 interface StartedImport {
   readonly chosen: string | null;
   readonly offered: boolean;
@@ -2150,7 +2154,8 @@ export class Editor implements IEditor, IEditedWorld {
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
-  private importBatch: { cancelled: boolean } | null = null;
+  private readonly importBatches = new Set<ImportBatch>();
+  private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
   private nextSearchId = 1;
@@ -3092,13 +3097,25 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const batch = { cancelled: false };
-    this.importBatch = batch;
+    const batch: ImportBatch = { cancelled: false };
+    this.importBatches.add(batch);
+    const turn = this.importTurn.then(() => this.startBatch(files, batch));
+    this.importTurn = turn.catch(() => undefined);
+    try {
+      return await turn;
+    } finally {
+      this.importBatches.delete(batch);
+    }
+  }
+
+  private async startBatch(
+    files: ReadonlyArray<ChosenFile>,
+    batch: ImportBatch,
+  ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
       started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
     }
-    if (this.importBatch === batch) this.importBatch = null;
     const offered = started.filter((start) => start.offered).length;
     if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
@@ -3135,9 +3152,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cancelImport(): boolean {
-    const batch = this.importBatch;
-    if (batch === null || this.state.modelImport?.status !== "importing") return false;
-    batch.cancelled = true;
+    if (this.importBatches.size === 0 || this.state.modelImport?.status !== "importing") {
+      return false;
+    }
+    for (const batch of this.importBatches) batch.cancelled = true;
     this.catalog.cancelImports();
     return true;
   }
