@@ -90,12 +90,12 @@ import {
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
-  type NoteShardV2,
+  NoteShardV2,
   type TrackRecordV2,
   type WorldArchive,
-  type WorldHeader,
+  WorldHeader,
   type WorldIndexEntry,
-  type WorldShardV2,
+  WorldShardV2,
 } from "@brr/schema/world";
 import {
   WORLD_LOCKS,
@@ -3003,7 +3003,9 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
   editor.redo(0);
   editor.redo(0);
   const redone = placedRefs(editor);
-  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+  await vi.waitFor(() =>
+    expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
+  );
   const reopened = await startImportingEditor(() => repository);
   await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
     timeout: 120_000,
@@ -4344,6 +4346,8 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const WORLD_NOT_SAVED = "the world wasn't saved";
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly imports = new Map<string, LibraryImport>();
@@ -4418,6 +4422,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    decodedOrThrow(decode(WorldHeader, change.header, "world header"), WORLD_NOT_SAVED);
+    for (const shard of change.put) {
+      const path = `shard ${shardName(shard.superChunk)}`;
+      decodedOrThrow(decode(WorldShardV2, shard, path), WORLD_NOT_SAVED);
+    }
+    for (const shard of change.putNotes) {
+      const path = `note shard ${shardName(shard.superChunk)}`;
+      decodedOrThrow(decode(NoteShardV2, shard, path), WORLD_NOT_SAVED);
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
