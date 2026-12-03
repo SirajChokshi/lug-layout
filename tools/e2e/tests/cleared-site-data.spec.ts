@@ -26,7 +26,7 @@ test("a world the browser clears while it's open is stored again from the tab, w
     storageTypes: "indexeddb,local_storage",
   });
 
-  await expect(page.locator(".toast")).toContainText(
+  await expect(page.getByRole("alert")).toContainText(
     `This browser cleared the saved copy of ${name}. It's saved again from this tab.`,
   );
   await editor.saved();
