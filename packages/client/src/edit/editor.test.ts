@@ -13626,6 +13626,46 @@ it("never counts the studs of a model a lift sets aside as support: a user's bas
   });
 }, 120_000);
 
+const MODULE_PLATE_TOP_PLATES = 4;
+const SECOND_MODULE_X = 1600;
+
+it("lays a 9V curve held over a user's own MILS module's studded plates on the click itself, as a straight does, rather than sending it down the pier path", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      ),
+  );
+  const plain = await importUserFile(
+    editor,
+    "my-mils-plain.ldr",
+    await readFile(MY_MILS_PLAIN_FILE),
+  );
+  const place = placer(editor, backend);
+  await place(plain, 0, 0);
+  await place(plain, SECOND_MODULE_X, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  drawnAt(editor, MODULE_PLATE_TOP_PLATES);
+
+  const straight = holdAndClick(editor, backend, NINE_VOLT_STRAIGHT, [SECOND_MODULE_X, 0]);
+  const pieringAfterTheStraight = editor.snapshot().track?.placingPiers;
+  editor.dropTrackEnd();
+  const curve = holdAndClick(editor, backend, NINE_VOLT_CURVE, [0, 0]);
+  const pieringAfterTheCurve = editor.snapshot().track?.placingPiers;
+
+  expect({ straight, pieringAfterTheStraight, curve, pieringAfterTheCurve }).toEqual({
+    straight: { pieces: 1, refusedClicks: 0, reason: null },
+    pieringAfterTheStraight: false,
+    curve: { pieces: 2, refusedClicks: 0, reason: null },
+    pieringAfterTheCurve: false,
+  });
+}, 120_000);
+
 const BASEPLATE_OVERLAP =
   "my-single-baseplate.ldr overlaps Baseplate 32 x 32 in my-single-baseplate.ldr";
 const MY_SIXTEEN_PLATE = [

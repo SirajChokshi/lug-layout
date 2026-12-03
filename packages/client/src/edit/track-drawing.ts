@@ -2000,39 +2000,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
   }
 
   private judgeLevel(entry: TrackPlacement, support: TrackSupport, band: LayingBand): LevelVerdict {
-    const outline = this.outlines.get(entry.piece);
-    const piece = this.pieces[entry.piece];
-    if (!outline || !piece) throw new Error(`track piece ${entry.piece} has no outline to judge`);
-    const box = this.collisionBox;
-    const onTable = entry.yPlates === GROUND_PLATES;
-    const placed = framedOutlineInto(
-      outline,
+    const { held, top } = this.levelHold(
+      entry.piece,
       entry.pose,
+      entry.yPlates,
       entry.frame,
-      this.framedScratchFor(outline.length),
+      support,
+      band,
     );
-    outlineBox(placed, box, 0);
-    const { studlessTops } = band.field.support;
-    const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
-    if (
-      (top === NO_OBSTACLE &&
-        (onTable || studUnderOutline(placed, box, band.obstacles.studTops))) ||
-      support.supported(
-        entry.piece,
-        piece.partFrame,
-        entry.pose,
-        band.seats,
-        studlessTops,
-        entry.frame,
-        onTable,
-      )
-    ) {
-      return HELD_LEVEL;
-    }
+    if (held) return HELD_LEVEL;
     return {
       held: false,
       block: top === NO_OBSTACLE ? null : band.field.describe(studlessTopBlocker(top)),
     };
+  }
+
+  private levelHold(
+    catalogIndex: number,
+    pose: Pose16,
+    yPlates: number,
+    frame: TrackFrame,
+    support: TrackSupport,
+    band: LayingBand,
+  ): { readonly held: boolean; readonly top: number } {
+    const outline = this.outlines.get(catalogIndex);
+    const piece = this.pieces[catalogIndex];
+    if (!outline || !piece) throw new Error(`track piece ${catalogIndex} has no outline to judge`);
+    const box = this.collisionBox;
+    const onTable = yPlates === GROUND_PLATES;
+    const placed = framedOutlineInto(outline, pose, frame, this.framedScratchFor(outline.length));
+    outlineBox(placed, box, 0);
+    const { studlessTops } = band.field.support;
+    const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
+    const held =
+      (top === NO_OBSTACLE &&
+        (onTable || studUnderOutline(placed, box, band.obstacles.studTops))) ||
+      support.supported(
+        catalogIndex,
+        piece.partFrame,
+        pose,
+        band.seats,
+        studlessTops,
+        frame,
+        onTable,
+      );
+    return { held, top };
   }
 
   private rampRests(
@@ -4075,19 +4087,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite {
     const support = this.support;
     if (!support) return false;
     const band = this.bands.laying(piece.yPlates, piece.yPlates);
-    const { partFrame } = this.pieceByIndex(piece.catalogIndex).piece;
-    const { studlessTops } = band.field.support;
-    const { placement, catalogIndex } = piece;
-    const world = WORLD_TRACK_FRAME;
-    return support.supported(
-      catalogIndex,
-      partFrame,
-      placement,
-      band.seats,
-      studlessTops,
-      world,
-      false,
-    );
+    return this.levelHold(
+      piece.catalogIndex,
+      piece.placement,
+      piece.yPlates,
+      WORLD_TRACK_FRAME,
+      support,
+      band,
+    ).held;
   }
 
   changeOverlaps(change: TrackChange, except: ReadonlyArray<number>, box: WorldBox): boolean {
