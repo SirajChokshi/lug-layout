@@ -899,15 +899,14 @@ export const PalettePanel = memo(function PalettePanel({
                   data-filter={option}
                   data-filtered={filteredTabs.has(option)}
                   aria-selected={tab === option}
-                  aria-label={
-                    option === "favorites"
-                      ? `Favourites${filteredTabs.has(option) ? ", filtered" : ""}`
-                      : undefined
-                  }
                   onClick={() => showTab(option)}
                 >
                   <Icon name={TAB_ICONS[option]} />
-                  {option === "favorites" ? null : tabName(option)}
+                  {option === "favorites" ? (
+                    <span className="visually-hidden">{tabName(option)}</span>
+                  ) : (
+                    tabName(option)
+                  )}
                   <span className="palette-tab-count">{counts.get(option) ?? 0}</span>
                   {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
                 </button>
