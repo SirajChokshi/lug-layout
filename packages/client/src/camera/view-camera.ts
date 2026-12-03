@@ -18,7 +18,6 @@ const FRAME_MARGIN = 1.12;
 const TWEEN_MS = 420;
 const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
 const ZOOM_GLIDE_DONE = 1e-4;
-const MAX_FRAME_STEP_MS = 100;
 const GRAZING_RAY_Y = -1e-3;
 const MAX_GRAB_DISTANCE_FACTOR = 12;
 const FULL_TURN = Math.PI * 2;
@@ -86,6 +85,7 @@ export class ViewCamera {
   private mode: ViewMode = "orbit";
   private orthographic = false;
   private tweening = false;
+  private framing: WorldBox | null = null;
   private tweenStartMs = Number.NaN;
   private lastStepMs = Number.NaN;
   private glideLog = 0;
@@ -129,6 +129,7 @@ export class ViewCamera {
     this.safeTopPx = Math.max(topPx, 0);
     this.safeRightPx = Math.max(rightPx, 0);
     this.safeBottomPx = Math.max(bottomPx, 0);
+    if (this.tweening && this.framing) this.framePose(this.framing, this.mode, this.to);
   }
 
   private get safeWidthShare(): number {
@@ -301,6 +302,7 @@ export class ViewCamera {
     if (!this.tweening) this.to.copy(this.pose);
     this.framePose(box, this.mode, this.to);
     this.startTween();
+    this.framing = box;
   }
 
   centreOn(x: number, z: number): void {
@@ -329,6 +331,7 @@ export class ViewCamera {
     this.mode = mode;
     if (box) this.framePose(box, mode, this.to);
     this.startTween();
+    this.framing = box;
   }
 
   private framePose(box: WorldBox, mode: ViewMode, out: Pose): void {
@@ -395,6 +398,7 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.framing = null;
     this.glideLog = 0;
     this.from.copy(this.pose);
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);
@@ -413,9 +417,7 @@ export class ViewCamera {
   }
 
   step(nowMs: number): void {
-    const dt = Number.isNaN(this.lastStepMs)
-      ? 0
-      : clamp(nowMs - this.lastStepMs, 0, MAX_FRAME_STEP_MS);
+    const dt = Number.isNaN(this.lastStepMs) ? 0 : Math.max(nowMs - this.lastStepMs, 0);
     this.lastStepMs = nowMs;
     if (this.tweening) this.stepTween(nowMs);
     if (this.glideLog !== 0) this.stepGlide(dt);

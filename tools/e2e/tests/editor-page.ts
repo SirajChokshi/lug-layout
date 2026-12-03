@@ -200,7 +200,14 @@ export interface HoverState {
   readonly placement: DumpedPlacementHover | null;
 }
 
+export interface LayoutModuleState {
+  readonly state: string;
+  readonly protocol?: number;
+  readonly plugins?: ReadonlyArray<{ readonly id: string; readonly format: number }>;
+}
+
 interface EditState {
+  readonly engine: { readonly layout: LayoutModuleState };
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
   readonly hover: HoverState | null;
@@ -768,6 +775,12 @@ export class EditorPage {
     return (await this.page.locator("#camera-state").textContent()) ?? "";
   }
 
+  async restingView(): Promise<string> {
+    await this.viewAtRest();
+    this.forgetView();
+    return this.cameraView();
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }
@@ -855,6 +868,10 @@ export class EditorPage {
       bogiesOff: Number(await read("bogies-off")),
       derailSpeed: Number(await read("derail-speed")),
     };
+  }
+
+  async layoutModule(): Promise<LayoutModuleState> {
+    return (await this.editState()).engine.layout;
   }
 
   private async editState(): Promise<EditState> {
