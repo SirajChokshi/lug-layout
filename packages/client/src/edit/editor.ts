@@ -738,6 +738,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
+  selectAll(): void;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -803,6 +804,7 @@ const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
+const EVERY_BOX = (): boolean => true;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
@@ -4592,6 +4594,25 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     this.select(members);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
+  }
+
+  selectAll(): void {
+    if (this.state.mode !== "select" || this.gesture) return;
+    const shown: SelectionMember[] = [];
+    let locked = 0;
+    const layers = this.layers.table();
+    const take = (member: SelectionMember): void => {
+      const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
+      if (layers.isHidden(layer)) return;
+      if (layers.isLocked(layer)) locked++;
+      else shown.push(member);
+    };
+    for (const model of this.placed.models()) take({ kind: "model", model });
+    const placements = this.boxedPlacements;
+    this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
+    for (const placement of placements) take({ kind: "track", placement });
+    this.select(shown);
+    this.reportLeftOut(locked, shown);
   }
 
   private onShownLockedLayer(member: SelectionMember): boolean {

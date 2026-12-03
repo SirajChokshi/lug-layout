@@ -4,7 +4,6 @@ import {
   heldItem,
   meshesSettled,
   placementFeedback,
-  runEditorAction,
   shellModeCommand,
   shellModeForTool,
   shownShellMode,
@@ -17,6 +16,8 @@ import {
   type IEditorCamera,
   type IEventDetails,
   type IHotbar,
+  type IInputController,
+  type InputShell,
   type INotices,
   type ILayoutSize,
   type IOwnedParts,
@@ -34,7 +35,7 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -62,7 +63,7 @@ import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useCompactLayout } from "./use-compact-layout.ts";
 import { useEditorSnapshot } from "./use-editor.ts";
-import { useEditorKeys } from "./use-editor-keys.ts";
+import { useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
@@ -99,6 +100,7 @@ interface EditorAppProps {
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
+  readonly input: IInputController;
   readonly notices: INotices;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
@@ -199,6 +201,7 @@ export function EditorApp({
   palette,
   panels,
   hotbar,
+  input,
   notices,
   runningGear,
   starters,
@@ -246,16 +249,19 @@ export function EditorApp({
     [chooseMode],
   );
   const runAction = useCallback(
-    (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
-    [editor, camera],
+    (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
+    [input],
   );
-  useEditorKeys(editor, camera, {
-    play,
-    onShellCommand: runShellCommand,
-    hotbar,
-    overlayOpen: overlay !== null || welcome.open,
-    closeOverlay: closeTopOverlay,
-  });
+  const overlayOpen = overlay !== null || welcome.open;
+  const shell = useMemo<InputShell>(
+    () => ({
+      runShellCommand,
+      overlayOpen: () => overlayOpen,
+      closeOverlay: closeTopOverlay,
+    }),
+    [runShellCommand, overlayOpen, closeTopOverlay],
+  );
+  useEditorInput(input, shell);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
   const compact = useCompactLayout();
@@ -289,13 +295,7 @@ export function EditorApp({
       data-latency-samples={snapshot.latencies.length}
     >
       <SkipLinks libraryShown={mode !== "play"} />
-      <EditorCanvas
-        editor={editor}
-        camera={camera}
-        play={play}
-        paletteDrag={palette.drag}
-        options={options}
-      />
+      <EditorCanvas editor={editor} input={input} paletteDrag={palette.drag} options={options} />
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
@@ -401,7 +401,7 @@ export function EditorApp({
       {overlay === "open-palette" && (
         <CommandPalette
           editor={editor}
-          camera={camera}
+          input={input}
           play={play}
           search={palette.commandSearch}
           snapshot={snapshot}

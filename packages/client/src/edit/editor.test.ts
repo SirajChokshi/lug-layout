@@ -2719,7 +2719,7 @@ describe("groups", () => {
     }).toEqual({ poses: redone, groups, clicked: { selected: twoCottages, ...group1 } });
   }, 240_000);
 
-  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection, and deleting the group then undoing gives every member its group back", async () => {
+  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection and out of Select everything, and deleting the group then undoing gives every member its group back", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
     const created = layers.create("Scenery", "parts");
@@ -2749,6 +2749,8 @@ describe("groups", () => {
     const lockedClick = groupedSelection(editor);
     boxSelect(editor, backend, [-800, -400], [800, 1800]);
     const lockedBox = groupedSelection(editor);
+    editor.selectAll();
+    const lockedAll = groupedSelection(editor);
     layers.setLocked(scenery, false);
     layers.setVisible(scenery, false);
     selectAt(editor, backend, 0, 0);
@@ -2778,6 +2780,7 @@ describe("groups", () => {
         refusal: null,
       },
     });
+    expect(lockedAll).toEqual(lockedBox);
     expect({ lockedClick, lockedBox, hiddenClick }).toEqual({
       lockedClick: {
         selected: [],

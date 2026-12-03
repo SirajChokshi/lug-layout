@@ -42,6 +42,7 @@ import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
+import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
@@ -128,6 +129,7 @@ import {
   PALETTE_CATALOG,
   PALETTE_DRAG,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -261,6 +263,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_MEMORY).to(PaletteMemoryService).inSingletonScope();
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
+  bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
