@@ -306,6 +306,13 @@
   color: var(--text-secondary);
 }
 
+@media (hover: none) {
+  .tool-hints,
+  .cmdk-footer {
+    display: none;
+  }
+}
+
 .tool-gesture {
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
