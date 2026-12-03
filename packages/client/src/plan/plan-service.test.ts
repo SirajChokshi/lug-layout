@@ -7,7 +7,7 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { emptyFacts, PlanDelta } from "@brr/domain";
+import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -100,6 +100,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
         shape: null,
         carried: null,
         facts: emptyFacts(),
+        meetings: NO_MEETINGS,
       },
     ],
     null,

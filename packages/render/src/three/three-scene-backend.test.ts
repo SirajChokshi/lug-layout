@@ -101,6 +101,7 @@ function palette(parts: ReadonlyArray<PartAsset>): PartPalette {
     detailed: { parts, studPrimitives: [] },
     colorsSrgb: Uint8Array.of(200, 0, 0),
     colorsAlpha: Uint8Array.of(255),
+    colorsEdgeSrgb: new Uint8Array(3),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: 255 }]]),
   };
 }
@@ -575,6 +576,7 @@ function edgeBackend(): ThreeSceneBackend {
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
     colorsSrgb: TWO_COLOURS_SRGB,
     colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
+    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   backend.setFarStuds([stud()]);
@@ -766,13 +768,18 @@ it("keeps edge ids when colours are appended, and refuses colours that change wh
   backend.setColors(
     Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
     Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
+    new Uint8Array(TWO_COLOURS_SRGB.length + 3),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
-  expect(() => backend.setColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))).toThrow(
-    "setColors may only append colours",
-  );
+  expect(() =>
+    backend.setColors(
+      TWO_COLOURS_SRGB,
+      Uint8Array.of(OPAQUE, TRANSLUCENT),
+      new Uint8Array(TWO_COLOURS_SRGB.length),
+    ),
+  ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
 
@@ -1180,6 +1187,7 @@ function untieredBackend(): ThreeSceneBackend {
     detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
     colorsSrgb: TWO_COLOURS_SRGB,
     colorsAlpha: Uint8Array.of(OPAQUE, OPAQUE),
+    colorsEdgeSrgb: new Uint8Array(TWO_COLOURS_SRGB.length),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   return backend;
