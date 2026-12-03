@@ -69,7 +69,7 @@ export type EditorActionId =
 
 export type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ShellCommandId = "show-shortcuts" | "open-palette" | ShellModeCommandId;
+export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
@@ -593,6 +593,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "help keys hotkeys cheat sheet",
   },
   {
+    id: "show-layers",
+    title: "Layers",
+    group: "View",
+    keys: [],
+    keywords: "layer hide show lock unlock visibility notes parts add rename",
+  },
+  {
     id: "play",
     title: "Run or leave play",
     group: "Play",
@@ -672,6 +679,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
       return "play";
     case "show-shortcuts":
     case "open-palette":
+    case "show-layers":
       return null;
     default: {
       const unhandled: never = id;
@@ -683,6 +691,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
 const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
   "open-palette",
+  "show-layers",
   "build-mode",
   "plan-mode",
   "play-mode",
@@ -839,6 +848,17 @@ export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undef
   }
 }
 
+function armsAnEnd(snapshot: EditorSnapshot): boolean {
+  const track = snapshot.track;
+  return (
+    snapshot.mode === "track" &&
+    track != null &&
+    track.held == null &&
+    track.drag == null &&
+    track.openEnds > 0
+  );
+}
+
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -898,12 +918,13 @@ export function commandEnabled(
     case "flip-switch":
       return snapshot.track?.held?.mirror != null;
     case "next-connector":
-      return snapshot.track?.held != null || previewsLibraryPiece(snapshot);
-    case "extend-straight":
+      return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot);
     case "extend-left":
+      return snapshot.track?.extend != null && !snapshot.readOnly;
+    case "extend-straight":
     case "extend-right":
     case "extend-preview":
-      return snapshot.track?.extend != null && !snapshot.readOnly;
+      return (snapshot.track?.extend != null || armsAnEnd(snapshot)) && !snapshot.readOnly;
     case "next-track-choice":
     case "previous-track-choice":
       return (

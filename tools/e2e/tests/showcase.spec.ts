@@ -263,6 +263,24 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
   });
 });
 
+test("Layers, which only Ctrl+K offers and which reveals the right column, leaves the showcase so its panel shows", async ({
+  page,
+}) => {
+  await openTrainLoop(page);
+  const editor = page.locator(".editor");
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await expect(page.locator(".side-panel")).toBeHidden();
+
+  await page.keyboard.press("Control+k");
+  await page.locator(".cmdk-input").fill("layers");
+  await page.keyboard.press("Enter");
+
+  await expect(editor).toHaveAttribute("data-showcase", "off");
+  await expect(page.locator(".layers-panel")).toBeVisible();
+  await expect(page.locator(".cmdk")).toHaveCount(0);
+});
+
 test.describe("on a touchscreen", () => {
   test.use({ hasTouch: true });
 
