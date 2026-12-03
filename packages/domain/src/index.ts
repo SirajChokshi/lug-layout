@@ -80,6 +80,7 @@ export {
 } from "./notes/ruler-snap.ts";
 export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
+  DEFAULT_NOTES_LAYER_NAME,
   LayerTable,
   type CreatedLayer,
   type LayerAction,
@@ -310,6 +311,7 @@ export {
   PlanRows,
   RowList,
   TRACK_SEGMENT,
+  placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";

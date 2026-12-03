@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp(plan: PlanRegion = PLAN) {
+function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -68,12 +68,19 @@ function setUp(plan: PlanRegion = PLAN) {
   const sheets: IPlanSheetService = {
     printable: () => "",
     download: async (_source, _planId, request) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       single.push(request);
-      return file(`${request.selection.name}.${request.format}`, 3, request.format);
+      return {
+        ok: true,
+        file: file(`${request.selection.name}.${request.format}`, 3, request.format),
+      };
     },
     downloadAll: async (_source, _planId, requests, format) => {
+      const refused = refusing();
+      if (refused.length > 0) return { ok: false, refused };
       all.push({ requests, format });
-      return file(`all.${format}`, 9, format);
+      return { ok: true, file: file(`all.${format}`, 9, format) };
     },
   };
   const downloads: string[] = [];
@@ -304,4 +311,31 @@ it("offers the tables, each table, the room and every one of the plan's tables a
   expect(single.map((request) => request.selection.area)).toEqual([
     { kind: "table", tableId: "t2" },
   ]);
+});
+
+it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
+  const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
+  let refusing = true;
+  const { single, all, downloads } = setUp(PLAN, () => (refusing ? [tooLarge] : []));
+
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
+  await screen.findByText(tooLarge);
+  const refused = [...document.querySelectorAll("[data-sheet-refused]")].map(
+    (line) => line.textContent,
+  );
+  expect({ refused, single: single.length, all: all.length, downloads }).toEqual({
+    refused: [tooLarge],
+    single: 0,
+    all: 0,
+    downloads: [],
+  });
+
+  refusing = false;
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved /u);
+  expect({
+    refused: document.querySelectorAll("[data-sheet-refused]").length,
+    downloads: downloads.length,
+  }).toEqual({ refused: 0, downloads: 1 });
 });
