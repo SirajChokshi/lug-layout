@@ -280,19 +280,29 @@ The index is two levels, so a reader fetches only what its parts need:
 
 `pnpm library-bake:check` runs both, as does CI's `library-bake` job; the required `check` status needs it.
 
-**Reusing `main`'s pass on pull requests.**
-- **The key:** a SHA-256 over the path and SHA-256 of every tracked file under the inputs that `tools/asset-pipeline/src/library-bake/parity-key.ts` lists:
+**Reusing `main`'s passes on pull requests.** One mechanism serves three CI passes: the three WASM sweeps in `library-bake` (`wasm-parity`), the `library-connectors` job's checks (`library-connectors`) and the `glyph-parity` job's bake (`glyph-parity`).
+- **The key:** per pass, a SHA-256 over the path and SHA-256 of every tracked file under the inputs `tools/asset-pipeline/src/ci/pass-key.ts` lists for it. That covers:
   - every crate and the Cargo and toolchain files;
-  - the workspace packages the parity scripts load;
+  - the workspace modules the pass's scripts load;
   - the pins and the data files they read;
   - the scripts themselves;
-  - the lockfiles;
-  - `ci.yml`.
-- **On `main`:** every run (each push, the nightly schedule, and a dispatch) runs the three sweeps in full: `library-bake-parity`, `wheelset-rides-parity` and `track-geometry-parity`. When all three pass and no marker exists for the key yet, the run saves one to the Actions cache under it. The nightly has its own concurrency group, so it never cancels a push run or is cancelled by one.
-- **On a pull request:** CI skips the three sweeps, and the WASM, `wheelset-rides` and `track-geometry` builds only they use, only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full.
-- **What always runs:** `library-bake --check`, the editor scenarios and the `glyph-parity` job run every time.
-- **A failed sweep on `main`** shows as a red run there. It deletes no marker: a pull request can still reuse an earlier marker for the same key until the key changes or the marker goes unused for 7 days.
-- **The guard:** `parity-key.test.ts` fails when a file under an input could change without the key changing, when an input no longer matches a tracked file, or when a gated step loads a module or reads a repository file the key doesn't hash.
+  - the lockfiles, `ci.yml` and the repository's actions.
+- **The actions:** `.github/actions/input-key-pass` computes the key and looks for `main`'s marker under it, and `.github/actions/record-input-key-pass` saves one.
+- **On `main`:** every run (each push, the nightly schedule, and a dispatch) runs every pass in full. When a pass's steps all pass and no marker exists for its key yet, the run saves one to the Actions cache under it. The nightly has its own concurrency group, so it never cancels a push run or is cancelled by one.
+- **On a pull request:** CI skips a pass's steps only when its own key finds `main`'s marker exactly.
+  - **`wasm-parity`:** `library-bake-parity`, `wheelset-rides-parity`, `track-geometry-parity`, and the WASM, `wheelset-rides` and `track-geometry` builds only they use.
+  - **`library-connectors`:** `shadow-patches --check`, `library-connectors --check`, and the catalog restore and records save and upload only they need. It also needs the connector records `main` saved under their pin's key, which the e2e shards restore.
+  - **`glyph-parity`:** `pnpm glyph-parity` and the toolchain, Rust cache and LDraw inputs only it uses.
+
+  Any other run, and any miss, runs them in full. The jobs still run and pass, so the required `check` status means the same as before.
+- **What always runs:** `library-bake --check`, the editor scenarios, the e2e shards, `verify`, `import-bundle-models` and Held-out models.
+- **A failed pass on `main`** shows as a red run there. It deletes no marker: a pull request can still reuse an earlier marker for the same key until the key changes or the marker goes unused for 7 days.
+- **The guard:** `pass-key.test.ts` fails:
+  - when a file under a pass's input could change without its key changing;
+  - when an input no longer matches a tracked file;
+  - when a gated step loads a module, reads a repository file by default, or passes a native command a repository path the key doesn't hash;
+  - when a step outside the allowed setup and cache actions is gated;
+  - when anything but the exact gate condition skips a step.
 
 The `compile` op returns records only at the standard LOD, and refuses `records` at any other.
 

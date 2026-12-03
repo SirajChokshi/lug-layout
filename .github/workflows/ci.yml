@@ -205,26 +205,44 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: ./.github/actions/pnpm-install
-      - id: catalog-cache
+      - id: records-key
+        run: echo "key=library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}" >> "$GITHUB_OUTPUT"
+      - id: library-connectors-pass
+        name: Look for main's pass of the library connector checks on byte-identical inputs, with the records it saved
+        uses: ./.github/actions/input-key-pass
+        with:
+          name: library-connectors
+          require-key: ${{ steps.records-key.outputs.key }}
+          require-path: tools/asset-pipeline/dist/library-connectors
+      - if: ${{ github.event_name != 'pull_request' || steps.library-connectors-pass.outputs.hit != 'true' }}
+        id: catalog-cache
         uses: actions/cache/restore@v4
         with:
           path: .cache/catalog
           key: library-connector-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-connector-inputs-
-      - run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
-      - run: pnpm --filter @brr/asset-pipeline library-connectors --check
-      - id: records-key
-        run: echo "key=library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/save@v4
+      - if: ${{ github.event_name != 'pull_request' || steps.library-connectors-pass.outputs.hit != 'true' }}
+        run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
+      - if: ${{ github.event_name != 'pull_request' || steps.library-connectors-pass.outputs.hit != 'true' }}
+        run: pnpm --filter @brr/asset-pipeline library-connectors --check
+      - if: ${{ github.event_name != 'pull_request' || steps.library-connectors-pass.outputs.hit != 'true' }}
+        uses: actions/cache/save@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: ${{ steps.records-key.outputs.key }}
-      - uses: actions/upload-artifact@v4
+      - if: ${{ github.event_name != 'pull_request' || steps.library-connectors-pass.outputs.hit != 'true' }}
+        uses: actions/upload-artifact@v4
         with:
           name: library-connector-records
           path: tools/asset-pipeline/dist/library-connectors
           if-no-files-found: error
           retention-days: 1
+      - if: ${{ github.ref == 'refs/heads/main' && steps.library-connectors-pass.outputs.hit != 'true' }}
+        name: Record main's pass of the library connector checks for these inputs
+        uses: ./.github/actions/record-input-key-pass
+        with:
+          name: library-connectors
+          key: ${{ steps.library-connectors-pass.outputs.key }}
       - if: ${{ github.event_name != 'pull_request' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -268,18 +286,11 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
       - uses: ./.github/actions/pnpm-install
-      - id: wasm-parity
-        name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - id: wasm-parity-pass
-        name: Look for main's pass of the WASM parity steps on byte-identical inputs
-        uses: actions/cache/restore@v4
+        name: Look for main's pass of the WASM parity sweeps on byte-identical inputs
+        uses: ./.github/actions/input-key-pass
         with:
-          path: .cache/wasm-parity-pass
-          key: ${{ steps.wasm-parity.outputs.key }}
-      - if: ${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
-        name: Reuse main's pass of the WASM parity steps, whose inputs are byte-identical to this run's
-        run: cat .cache/wasm-parity-pass/pass.txt
+          name: wasm-parity
       - id: catalog-cache
         uses: actions/cache/restore@v4
         with:
@@ -293,37 +304,30 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Build the shipped WASM compiler
         run: cargo build --release --target wasm32-wasip1 -p brick-compile-wasm
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes
         run: pnpm --filter @brr/e2e library-bake-parity
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
-      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.hit != 'true' }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
         run: pnpm --filter @brr/e2e track-geometry-parity
-      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
-        name: Record main's pass of the WASM parity steps for these inputs
-        env:
-          KEY: ${{ steps.wasm-parity.outputs.key }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
-      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.hit != 'true' }}
+        name: Record main's pass of the WASM parity sweeps for these inputs
+        uses: ./.github/actions/record-input-key-pass
         with:
-          path: .cache/wasm-parity-pass
-          key: ${{ steps.wasm-parity.outputs.key }}
+          name: wasm-parity
+          key: ${{ steps.wasm-parity-pass.outputs.key }}
       - id: bundle-cache
         uses: actions/cache/restore@v4
         with:
@@ -353,17 +357,32 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/pnpm-install
+      - id: glyph-parity-pass
+        name: Look for main's pass of the glyph parity bake on byte-identical inputs
+        uses: ./.github/actions/input-key-pass
+        with:
+          name: glyph-parity
+      - if: ${{ github.event_name != 'pull_request' || steps.glyph-parity-pass.outputs.hit != 'true' }}
+        uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
           targets: wasm32-wasip1
-      - uses: Swatinem/rust-cache@v2
+      - if: ${{ github.event_name != 'pull_request' || steps.glyph-parity-pass.outputs.hit != 'true' }}
+        uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: ./.github/actions/pnpm-install
-      - uses: ./.github/actions/ldraw-inputs
-      - name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
+      - if: ${{ github.event_name != 'pull_request' || steps.glyph-parity-pass.outputs.hit != 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ github.event_name != 'pull_request' || steps.glyph-parity-pass.outputs.hit != 'true' }}
+        name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
         run: pnpm glyph-parity
+      - if: ${{ github.ref == 'refs/heads/main' && steps.glyph-parity-pass.outputs.hit != 'true' }}
+        name: Record main's pass of the glyph parity bake for these inputs
+        uses: ./.github/actions/record-input-key-pass
+        with:
+          name: glyph-parity
+          key: ${{ steps.glyph-parity-pass.outputs.key }}
 
   check:
     if: ${{ always() }}
