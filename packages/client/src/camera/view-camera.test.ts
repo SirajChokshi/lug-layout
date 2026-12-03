@@ -6,6 +6,7 @@ const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
+const SLOW_FRAME_MS = 1_000;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -86,6 +87,22 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
       }
     },
   );
+
+  it("a wheel glide has landed by its second frame when each frame takes a second", () => {
+    const cursor = [0.62, -0.35] as const;
+    const instant = settledCamera(mode);
+    instant.zoomAt(...cursor, 1.3);
+    const glided = settledCamera(mode);
+
+    glided.glideZoomAt(...cursor, 1.3);
+    glided.step(SETTLED_MS + SLOW_FRAME_MS);
+    glided.step(SETTLED_MS + 2 * SLOW_FRAME_MS);
+
+    const [x, z] = ground(glided, 0, 0);
+    const [instantX, instantZ] = ground(instant, 0, 0);
+    expect(x).toBeCloseTo(instantX, LDU_TOLERANCE_DIGITS);
+    expect(z).toBeCloseTo(instantZ, LDU_TOLERANCE_DIGITS);
+  });
 
   it("dragging the ground carries the grabbed point with the cursor", () => {
     const camera = settledCamera(mode);
