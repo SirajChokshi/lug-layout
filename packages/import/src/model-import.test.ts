@@ -514,6 +514,7 @@ it(
         placed: {
           ...shape,
           sections: report.sections,
+          fileInstanceCount: report.instanceCount,
           refusedConnectorRecords: report.refusedConnectorRecords,
           bake: placement,
         },
