@@ -32,6 +32,7 @@ import type { IStudClearance } from "./connect/stud-clearance.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
+import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
@@ -209,6 +210,7 @@ export const LIBRARY_FILTER_STORE: ServiceIdentifier<ILibraryFilterStore> = Symb
 );
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
+export const OUTCOMES: ServiceIdentifier<IOutcomes> = Symbol.for("brr.client.Outcomes");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
 );

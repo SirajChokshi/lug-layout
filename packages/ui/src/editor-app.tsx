@@ -18,6 +18,7 @@ import {
   type IEventDetails,
   type IHotbar,
   type INotices,
+  type IOutcomes,
   type ILayoutSize,
   type IOwnedParts,
   type IPalette,
@@ -34,7 +35,7 @@ import {
   type ShellCommandId,
   type ShellMode,
 } from "@brr/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -100,6 +101,7 @@ interface EditorAppProps {
   readonly panels: IPanelLayout;
   readonly hotbar: IHotbar;
   readonly notices: INotices;
+  readonly outcomes: IOutcomes;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
   readonly options: EditorOptions;
@@ -173,6 +175,26 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
   return <pre id="camera-state" ref={dump} />;
 }
 
+function OutcomeState({ outcomes }: { readonly outcomes: IOutcomes }) {
+  const recent = useSyncExternalStore(
+    (listener) => outcomes.subscribe(listener),
+    () => outcomes.recent(),
+  );
+  return (
+    <pre id="outcome-state" data-outcomes={recent.length}>
+      {JSON.stringify(
+        recent.map(({ serial, action, outcome, surface, text }) => ({
+          serial,
+          action: action.name,
+          surface,
+          ...outcome,
+          text,
+        })),
+      )}
+    </pre>
+  );
+}
+
 function PlanState({ plans }: { readonly plans: IPlanService }) {
   usePlanVersion(plans);
   return (
@@ -200,6 +222,7 @@ export function EditorApp({
   panels,
   hotbar,
   notices,
+  outcomes,
   runningGear,
   starters,
   options,
@@ -253,6 +276,7 @@ export function EditorApp({
     play,
     onShellCommand: runShellCommand,
     hotbar,
+    outcomes,
     overlayOpen: overlay !== null || welcome.open,
     closeOverlay: closeTopOverlay,
   });
@@ -299,7 +323,13 @@ export function EditorApp({
       <NoteTexts notes={notes} />
       <SceneLabels editor={editor} snapshot={snapshot} />
       <SwitchLevers play={play} />
-      <ToolHud snapshot={snapshot} play={playSnapshot} hotbar={hotbar} shellMode={mode} />
+      <ToolHud
+        snapshot={snapshot}
+        play={playSnapshot}
+        hotbar={hotbar}
+        outcomes={outcomes}
+        shellMode={mode}
+      />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <div className="chrome">
@@ -350,6 +380,7 @@ export function EditorApp({
             editor={editor}
             camera={camera}
             play={play}
+            outcomes={outcomes}
             runningGear={runningGear}
             ready={snapshot.status === "ready"}
             checkingStuds={snapshot.studChecks > 0}
@@ -395,6 +426,7 @@ export function EditorApp({
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
       {showState && <CameraState camera={camera} />}
+      {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer} />
       {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
@@ -403,6 +435,7 @@ export function EditorApp({
           editor={editor}
           camera={camera}
           play={play}
+          outcomes={outcomes}
           search={palette.commandSearch}
           snapshot={snapshot}
           onClose={closeOverlay}
