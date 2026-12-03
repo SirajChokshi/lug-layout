@@ -1,5 +1,6 @@
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import { rgb, type Paint, type Rgb, type TextAnchor, type TextStyle } from "./draw-list.ts";
+import type { SheetColour } from "./glyph-colours.ts";
 
 export const INK = rgb("#1b1f23");
 export const PAPER = rgb("#ffffff");
@@ -7,6 +8,11 @@ const ISSUE = rgb("#c62828");
 const ISSUE_DASH_MM = [1.6, 0.8];
 const WARNING = rgb("#b45309");
 const WARNING_DOT_MM = [0.4, 0.7];
+const MODEL_COLOUR_STRENGTH = 0.5;
+const OPAQUE_ALPHA = 255;
+const BYTE = 0xff;
+const RED_SHIFT = 16;
+const GREEN_SHIFT = 8;
 
 function outline(stroke: Rgb, strokeMm: number, dashMm: ReadonlyArray<number> = []): Paint {
   return { fill: null, fillOpacity: 1, stroke, strokeMm, dashMm };
@@ -60,6 +66,19 @@ export const PAINTS = {
   registration: outline(rgb("#000000"), 0.15),
   tileCell: outline(rgb("#1565c0"), 0.3, [1.5, 1]),
 } as const satisfies Record<string, Paint>;
+
+function towardPaper(channel: number, paper: number, strength: number): number {
+  return Math.round(paper + (channel - paper) * strength);
+}
+
+export function modelColourPaint(colour: SheetColour): Paint {
+  const strength = (MODEL_COLOUR_STRENGTH * colour.alpha) / OPAQUE_ALPHA;
+  return filled({
+    r: towardPaper((colour.srgb >> RED_SHIFT) & BYTE, PAPER.r, strength),
+    g: towardPaper((colour.srgb >> GREEN_SHIFT) & BYTE, PAPER.g, strength),
+    b: towardPaper(colour.srgb & BYTE, PAPER.b, strength),
+  });
+}
 
 export const HALO_MM = 0.8;
 export const TITLE_MM = 8;

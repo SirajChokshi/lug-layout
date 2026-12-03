@@ -17,6 +17,7 @@ import { placementIssues } from "./issue-labels.ts";
 import { tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { IBomSource } from "../bom/bom-service.ts";
+import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
 import type { ISheetComposer } from "../sheets/sheet-composer.ts";
 import {
@@ -56,6 +57,7 @@ import { buildableAsPlanned, issueTally, UNCHECKED_PLAN_RULES } from "./plan-ver
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
   roadwayOf(model: number): ReadonlyArray<LduRect>;
+  coloursOf(model: number): ReadonlyArray<SheetColourPatch>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
   trackRunOf(piece: number): number;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
@@ -266,6 +268,7 @@ export class PlanSheetService implements IPlanSheetService {
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
+      const colours = segment === "model" ? shapes.coloursOf(id) : [];
       placements.push({
         number,
         name: rows.nameOf(row),
@@ -273,9 +276,11 @@ export class PlanSheetService implements IPlanSheetService {
         parts: shapes.partsOf(segment, id),
         segment,
         rings: ringsOf(shapes, rows, row),
+        top: rows.maxY(row),
+        colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
       });
-      if (segment === "model") roadway.push(...shapes.roadwayOf(id));
+      if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     return {
       name: region.name,

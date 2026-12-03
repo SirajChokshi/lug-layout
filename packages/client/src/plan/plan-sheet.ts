@@ -1,6 +1,7 @@
 import type { IssueSeverity, LduRect, OutlineRing, TableTop } from "@brr/domain";
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import type { PlanRowSegment } from "./plan-service.ts";
+import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { PlacementIssue } from "./issue-labels.ts";
 import type { IssueTally } from "./plan-verdict.ts";
 
@@ -11,6 +12,8 @@ export interface SheetPlacement {
   readonly parts: number;
   readonly segment: PlanRowSegment;
   readonly rings: ReadonlyArray<OutlineRing>;
+  readonly top: number;
+  readonly colours: ReadonlyArray<SheetColourPatch>;
   readonly issue: PlacementIssue | null;
 }
 

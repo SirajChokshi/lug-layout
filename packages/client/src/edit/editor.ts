@@ -1,9 +1,15 @@
-import type { BundleColor, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import {
+  decodePlanGlyph,
+  type BundleColor,
+  type BundleLod,
+  type TrackPiece,
+} from "@brr/schema/bundle";
 import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
 import {
+  INHERIT_COLOR,
   PART_BUNDLE_LOADER,
   type IPartBundleLoader,
   type ModelCells,
@@ -144,7 +150,12 @@ import {
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
-import type { ModelCredit } from "../scene/viewer-scene.ts";
+import { ldrawColorOf, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
+import {
+  glyphColourCells,
+  posedColourPatches,
+  type GlyphColourCells,
+} from "../sheets/glyph-colours.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   CONNECTOR_TABLES,
@@ -1020,6 +1031,15 @@ interface PlacementCheck {
 
 function railSeatRefusal(placeable: Placeable): string {
   return `${placeable.label} would stand on the rails there. Set it on the rails with a click.`;
+}
+
+function sheetGlyphCells(placeable: Placeable, bytes: Uint8Array): ReadonlyArray<GlyphColourCells> {
+  const decoded = decodePlanGlyph(bytes);
+  if (!decoded.ok) {
+    const reasons = decoded.issues.map((issue) => issue.message).join("; ");
+    throw new Error(`${placeable.label}'s plan glyph doesn't decode: ${reasons}`);
+  }
+  return glyphColourCells(decoded.value, placeable.frameShift[0], placeable.frameShift[2]);
 }
 
 function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -6045,6 +6065,15 @@ export class Editor implements IEditor, IEditedWorld {
       if (!track) throw new Error("no track has been laid");
       return track;
     };
+    const colours = ldrawColors({ colors: [...(this.bundleColors ?? [])], parts: [] });
+    const glyphCells = new Map<string, ReadonlyArray<GlyphColourCells>>();
+    const cellsOf = (placeable: Placeable): ReadonlyArray<GlyphColourCells> => {
+      const known = glyphCells.get(placeable.id);
+      if (known) return known;
+      const cells = placeable.glyph ? sheetGlyphCells(placeable, placeable.glyph) : [];
+      glyphCells.set(placeable.id, cells);
+      return cells;
+    };
     return {
       partsOf: (segment, source) => {
         const tally = new PartTally();
@@ -6066,6 +6095,12 @@ export class Editor implements IEditor, IEditedWorld {
         const model = modelOf(id);
         const surface = model.placeable.road;
         return surface ? roadwayCells(roadPlacementOf(id, model, surface)) : [];
+      },
+      coloursOf: (id) => {
+        const { placeable, handle, box } = modelOf(id);
+        return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
+          ldrawColorOf(colours, code === INHERIT_COLOR ? placeable.worldColor : code),
+        );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
       trackRunOf: (piece) => runs?.[piece] ?? piece,

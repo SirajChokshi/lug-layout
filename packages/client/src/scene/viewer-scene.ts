@@ -113,7 +113,7 @@ export class ColorTable {
     const lookup = ldrawColors(this.bundle);
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => {
-      const value = colorOf(lookup, code).srgb;
+      const value = ldrawColorOf(lookup, code).srgb;
       srgb[i * COLOR_CHANNELS] = (value >> 16) & 0xff;
       srgb[i * COLOR_CHANNELS + 1] = (value >> 8) & 0xff;
       srgb[i * COLOR_CHANNELS + 2] = value & 0xff;
@@ -144,11 +144,11 @@ export class ColorTable {
 
   toAlpha(): Uint8Array {
     const lookup = ldrawColors(this.bundle);
-    return Uint8Array.from(this.codes, (code) => colorOf(lookup, code).alpha);
+    return Uint8Array.from(this.codes, (code) => ldrawColorOf(lookup, code).alpha);
   }
 }
 
-function colorOf(lookup: ReadonlyMap<number, LdrawColor>, code: number): LdrawColor {
+export function ldrawColorOf(lookup: ReadonlyMap<number, LdrawColor>, code: number): LdrawColor {
   if (isDirectColor(code)) return { srgb: directColorSrgb(code), alpha: DIRECT_COLOR_ALPHA };
   const color = lookup.get(code);
   if (color === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);

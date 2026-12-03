@@ -14813,6 +14813,12 @@ function sheetMarks(svg: string): number {
   return circled + named;
 }
 
+function sheetColourFills(svg: string): string[] {
+  return [...svg.matchAll(/<g fill="(#[0-9a-f]{6})" stroke="none">\n<path class="colour" /gu)].map(
+    (match) => match[1] ?? "",
+  );
+}
+
 function sheetPaths(svg: string, kind: string): string[] {
   return [...svg.matchAll(/<path class="([^"]*)" d="([^"]*)"\/>/gu)]
     .filter((match) => (match[1] ?? "").split(" ")[0] === kind)
@@ -15338,6 +15344,45 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   });
 }, 120_000);
 
+it("prints a user's own baseplate and the user's shop built on it in their own colours from their plan glyphs, lightened toward the paper, the shop over the baseplate and each boxed by its footprint", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const place = placer(editor, backend);
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  await place(baseplate, 0, 0);
+  const shop = await importUserFile(
+    editor,
+    "my-shop.ldr",
+    membersModule("my-shop.ldr", "lug-layout test", [
+      "1 15 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(shop, 100, 100);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+
+  expect({
+    colours: sheetColourFills(svg),
+    footprints: sheetPaths(svg, "model").length,
+    roadway: svg.includes('class="roadway"'),
+    legend: sheetTexts(svg).filter((text) => text.startsWith("Model ")),
+  }).toEqual({
+    colours: ["#80c295", "#da8080", "#fafafa"],
+    footprints: 2,
+    roadway: false,
+    legend: ["Model in its own colours, lightened, boxed by its footprint"],
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, each model and each joined track run numbered once in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -15402,7 +15447,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(sheetPaths(svg, "model")).toHaveLength(2);
   expect(sheetPaths(svg, "track").map((d) => d.split("M").length - 1)).toEqual([8, 8, 8]);
-  expect(svg).toContain('class="roadway"');
+  expect(svg).not.toContain('class="roadway"');
   expect(sheetPaths(svg, "ramp")).toHaveLength(4);
 
   const tiled = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {

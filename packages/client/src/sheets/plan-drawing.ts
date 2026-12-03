@@ -17,7 +17,15 @@ import {
   type Point,
   type Similarity,
 } from "./draw-list.ts";
-import { AISLE_PAINTS, FINE_MM, OBSTACLE_PAINTS, PAINTS, PAPER, SMALL_MM } from "./sheet-paints.ts";
+import {
+  AISLE_PAINTS,
+  FINE_MM,
+  modelColourPaint,
+  OBSTACLE_PAINTS,
+  PAINTS,
+  PAPER,
+  SMALL_MM,
+} from "./sheet-paints.ts";
 import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
 import { wrappedName } from "./sheet-names.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -594,7 +602,7 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(isFiniteRect)
           .map((run) => rectItem("roadway", PAINTS.roadway, frame.localBox(run)));
       case "models":
-        return this.placementItems(sheet, frame, "model");
+        return this.modelItems(sheet, frame);
       case "track":
         return this.placementItems(sheet, frame, "track");
       case "ramps":
@@ -612,6 +620,22 @@ export class PlanDrawing implements IPlanDrawing {
         throw new Error(`unhandled sheet layer ${String(unhandled)}`);
       }
     }
+  }
+
+  private modelItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
+    return sheet.placements
+      .filter((placement) => placement.segment === "model" && drawableRings(placement.rings))
+      .toSorted((a, b) => a.top - b.top)
+      .flatMap((placement) => [
+        ...placement.colours.map((patch) =>
+          path("colour", modelColourPaint(patch), frame.localRings(patch.rings)),
+        ),
+        path(
+          placementRole(placement),
+          placementPaint(placement),
+          frame.localRings(placement.rings),
+        ),
+      ]);
   }
 
   private placementItems(

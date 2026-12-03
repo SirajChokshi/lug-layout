@@ -146,6 +146,8 @@ const COTTAGE: SheetPlacement = {
   label: "my-cottage.ldr at 6800, 3400",
   parts: 13,
   segment: "model",
+  top: 0,
+  colours: [],
   rings: square(6800, 3400, 160),
   issue: null,
 };
@@ -513,6 +515,8 @@ describe("a sheet fitted to one page", () => {
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       parts: 1,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: square(i * 40, 0, 40),
       issue: null,
     }));
@@ -550,6 +554,8 @@ describe("a sheet fitted to one page", () => {
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
       issue: null,
     }));
@@ -595,6 +601,8 @@ describe("a sheet fitted to one page", () => {
       label: `Train Track 9V Straight #${i + 1}`,
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
       issue: null,
     }));
@@ -691,6 +699,8 @@ describe("a table's notes on the plan", () => {
       label: "my-cottage.ldr at stud 20, 30",
       parts: 21,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: square(surface.minX + 400, surface.maxZ - 240, 160),
       issue: null,
     };
@@ -727,6 +737,8 @@ describe("placement markers on the plan", () => {
       label: "module.mpd",
       parts: 120,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: square(1000, 800, 640),
       issue: null,
     },
@@ -736,6 +748,8 @@ describe("placement markers on the plan", () => {
       label: "module.mpd (2)",
       parts: 96,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: square(1000, 1440, 640),
       issue: { severity: "error", rules: ["open end"] },
     },
@@ -745,6 +759,8 @@ describe("placement markers on the plan", () => {
       label: "2150-1 Train Station",
       parts: 400,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: rectangle(2200, 700, 1280, 960),
       issue: null,
     },
@@ -754,6 +770,8 @@ describe("placement markers on the plan", () => {
       label: "Train Track 9V Straight",
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: rectangle(1700, 900, 320, 160),
       issue: null,
     },
@@ -808,6 +826,8 @@ describe("placement markers on the plan", () => {
       label: `plate ${i + 1}`,
       parts: 1,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
       issue: null,
     }));
@@ -968,6 +988,8 @@ const TRACK_PIECE: SheetPlacement = {
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
+  top: 0,
+  colours: [],
   rings: square(4000, 2000, 160),
   issue: null,
 };
@@ -1429,6 +1451,8 @@ function modelAt(
     label,
     parts: 1,
     segment: "model",
+    top: 0,
+    colours: [],
     rings: [
       [
         [x, z],
@@ -1532,6 +1556,8 @@ const MY_MODULE: SheetPlacement = {
   label: "my-mils-straight.ldr at stud 27, 25",
   parts: 29,
   segment: "model",
+  top: 0,
+  colours: [],
   rings: rectangle(540, 500, 1280, 640),
   issue: null,
 };
@@ -1542,6 +1568,8 @@ const MY_STRAIGHT: SheetPlacement = {
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
+  top: 0,
+  colours: [],
   rings: square(2000, 1400, 160),
   issue: null,
 };
@@ -1552,6 +1580,8 @@ const MY_COTTAGE: SheetPlacement = {
   label: "my-cottage.ldr at stud 200, 30",
   parts: 13,
   segment: "model",
+  top: 0,
+  colours: [],
   rings: square(4000, 600, 160),
   issue: null,
 };

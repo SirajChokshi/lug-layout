@@ -95,6 +95,8 @@ const SHEET: PlanSheet = {
       label: "my-cottage.ldr at -1000, 900",
       parts: 13,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-1060, 840],
@@ -111,6 +113,8 @@ const SHEET: PlanSheet = {
       label: "Train Track 9V Curve #1",
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-700.1234567, 1000],
@@ -371,6 +375,8 @@ describe("the whole plan sheet", () => {
           label: "a stored model at an unreadable pose",
           parts: 4,
           segment: "model",
+          top: 0,
+          colours: [],
           rings: [
             [
               [Number.NaN, 0],
