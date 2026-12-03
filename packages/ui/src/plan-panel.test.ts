@@ -323,3 +323,28 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
     opened: 9,
   });
 });
+
+it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+
+  expect(
+    Array.from(
+      document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
+      (element) => (element.textContent ?? "").split(":")[0],
+    ),
+  ).toEqual([
+    "View from above",
+    "Delete plan",
+    "Plan rules",
+    "Table library",
+    "Tables",
+    "Rooms",
+    "Obstacles",
+    "Aisles",
+    "Print sheets",
+    "Save plan file",
+    "Open plan file",
+  ]);
+});
