@@ -432,8 +432,10 @@ export {
   type BomLine,
   type PartSink,
 } from "./bom/bom-counter.ts";
+export { ChunkQueryCache } from "./chunk-query-cache.ts";
 export {
   countPlacements,
+  PlacedCounts,
   regionHolds,
   type PlacementContents,
   type PlacementRegion,

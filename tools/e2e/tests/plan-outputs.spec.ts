@@ -99,35 +99,33 @@ async function hallOfTwoPlans(page: Page): Promise<Hall> {
   return { editor, panel };
 }
 
-test("in a hall of two plans, the parts list shows only the list built for the plan it names: switching plans hides it, with its downloads, until it's built for that plan", async ({
+test("in a hall of two plans, the parts list always shows the plan it names: switching plans shows that plan's list and downloads at once, with no list to build", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
   const select = panel.locator("> select");
   const bom = page.getByRole("region", { name: "Parts list" });
-  const shown = async () => ({
-    scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
-    placements: await bom.locator("dl").count(),
-    downloads: await bom.locator(".bom-downloads").count(),
-  });
+  const shown = async () => {
+    await expect(bom).toHaveAttribute("data-parts-list", "current");
+    return {
+      scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
+      listed: (await bom.getAttribute("data-scope")) === `plan:${await select.inputValue()}`,
+      placements: await bom.locator("dl").count(),
+      downloads: await bom.locator(".bom-downloads").count(),
+    };
+  };
   await select.selectOption({ index: 0 });
   await bom.locator('input[value="plan"]').check();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan1 = await shown();
+  const plan1 = await shown();
   await select.selectOption({ index: 1 });
   const switchedToPlan2 = await shown();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan2 = await shown();
   await select.selectOption({ index: 0 });
   const backToPlan1 = await shown();
 
-  expect([builtForPlan1, switchedToPlan2, builtForPlan2, backToPlan1]).toEqual([
-    { scope: "Plan (Plan 1)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 2)", placements: 0, downloads: 0 },
-    { scope: "Plan (Plan 2)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 1)", placements: 0, downloads: 0 },
+  expect([plan1, switchedToPlan2, backToPlan1]).toEqual([
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 2)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
   ]);
 });
 

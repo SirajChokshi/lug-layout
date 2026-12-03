@@ -241,6 +241,10 @@ export class ImportScene implements IImportScene {
     return out.toSorted((a, b) => a.module - b.module);
   }
 
+  bomRevision(): number {
+    return 0;
+  }
+
   bomInput(scope: BomScope): BomInput {
     const counter = new BomCounter(this.partIds, this.ldconfigCodes);
     const placedCounts = new Map<number, number>();
@@ -263,6 +267,7 @@ export class ImportScene implements IImportScene {
       name: IMPORTED_WORLD_NAME,
       lod: this.lod,
       placements,
+      vehicles: 0,
       counter,
       uncounted,
       shopping: null,

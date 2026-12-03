@@ -59,7 +59,7 @@ async function downloaded(page: Page, button: Locator): Promise<string> {
   return readFile(await file.path(), "utf8");
 }
 
-test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids, and the owned parts survive a reload", async ({
+test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids, the list follows undo and redo with nothing to rebuild, and the owned parts survive a reload", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -83,7 +83,6 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
   await expect(ownVsBuy).toHaveAttribute("data-owned", "17");
   await expect(ownVsBuy).toHaveAttribute("data-rejected", "2");
   await page.locator('input[name="bom-scope"][value="plan"]').check();
-  await page.getByRole("button", { name: "Build parts list" }).click();
 
   await expect(ownVsBuy).toHaveAttribute("data-buy", "3");
   await expect(ownVsBuy).toHaveAttribute("data-own", "8");
@@ -106,6 +105,14 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
     "ldraw:3700,14,1,3700,14,3700,3,,",
     "ldraw:3811,2,1,3811,2,3811,6,,",
   ]);
+  const placedParts = page.locator(".bom dd[data-parts]");
+  await expect(placedParts).toHaveAttribute("data-parts", "11");
+  await editor.undo();
+  await expect(placedParts).toHaveAttribute("data-parts", "0");
+  await expect(ownVsBuy).toHaveAttribute("data-buy", "0");
+  await editor.redo();
+  await expect(placedParts).toHaveAttribute("data-parts", "11");
+  await expect(ownVsBuy).toHaveAttribute("data-buy", "3");
 
   await page.reload();
   await expect(editor.root).toHaveAttribute("data-status", "ready", {

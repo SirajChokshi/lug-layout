@@ -47,17 +47,11 @@ async function open(browser: Browser, query: string): Promise<Page> {
 
 async function buildAndDownload(page: Page, directory: string): Promise<string> {
   mkdirSync(directory, { recursive: true });
-  const previous = await page
-    .locator(".bom dl")
-    .textContent({ timeout: 100 })
-    .catch(() => null);
-  await page.getByRole("button", { name: "Build parts list" }).click();
   await page.waitForFunction(
-    (before) => {
-      const text = document.querySelector(".bom dl")?.textContent ?? null;
-      return text !== null && text !== before;
-    },
-    previous,
+    () =>
+      document.querySelector('.bom[data-parts-list="current"] dl') !== null &&
+      document.querySelector(".bom")?.getAttribute("aria-busy") === "false",
+    undefined,
     { timeout: LOAD_TIMEOUT_MS },
   );
   for (const label of DOWNLOAD_BUTTONS) {

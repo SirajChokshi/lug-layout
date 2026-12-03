@@ -89,6 +89,18 @@ function OwnedSummary({
   );
 }
 
+function toBuyText({ buy, inFiles, unmatched }: OwnVsBuyReport): string {
+  const files =
+    inFiles.rebrickable === inFiles.bricklink
+      ? `${integer.format(inFiles.rebrickable)} are in both to-buy files`
+      : `${integer.format(inFiles.rebrickable)} are in the Rebrickable to-buy file and ${integer.format(inFiles.bricklink)} in the BrickLink one`;
+  const noId =
+    unmatched > 0
+      ? `; ${integer.format(unmatched)} ${unmatched === 1 ? "has" : "have"} no Rebrickable id, so only the plain CSV lists ${unmatched === 1 ? "it" : "them"}`
+      : "";
+  return `Of the ${integer.format(buy)} to buy, ${files}${noId}.`;
+}
+
 function Report({
   report,
   tables,
@@ -101,13 +113,19 @@ function Report({
   const needed = report.own + report.buy;
   return (
     <>
-      <p>
+      <p data-own-buy-summary>
         Own {integer.format(report.own)} of {integer.format(needed)} · buy{" "}
         {integer.format(report.buy)}
-        {report.unmatched > 0 && ` · ${integer.format(report.unmatched)} unmapped`}
-        {report.custom > 0 && ` · ${integer.format(report.custom)} custom`}
         {tables && tables.toGet > 0 && ` · ${tablesToGetText(tables)}`}
       </p>
+      {report.buy > 0 && <p className="bom-note">{toBuyText(report)}</p>}
+      {report.custom > 0 && (
+        <p className="bom-note">
+          {integer.format(report.custom)} custom {report.custom === 1 ? "part" : "parts"} from your
+          own files can't be bought, so {report.custom === 1 ? "it isn't" : "they aren't"} counted
+          here.
+        </p>
+      )}
       {report.unknown.length > 0 && (
         <details>
           <summary>Unmapped owned rows ({integer.format(report.unknown.length)})</summary>

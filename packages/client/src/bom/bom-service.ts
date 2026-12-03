@@ -49,6 +49,7 @@ export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
   readonly placements: number;
+  readonly vehicles: number;
   readonly counter: BomCounter;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly shopping: ShoppingList | null;
@@ -94,6 +95,7 @@ export function notDrawnItems(
 
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
+  bomRevision(): number;
 }
 
 export interface BomFiles {
@@ -107,7 +109,9 @@ export interface BillOfMaterials {
   readonly scope: BomScope;
   readonly lod: BundleLod;
   readonly placements: number;
+  readonly vehicles: number;
   readonly parts: number;
+  readonly splitAssemblies: number;
   readonly ldraw: ReadonlyArray<BomLine>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly rebrickable: CatalogBom;
@@ -117,10 +121,16 @@ export interface BillOfMaterials {
   readonly tables: TableNeeds | null;
 }
 
+export interface ToBuyCounts {
+  readonly rebrickable: number;
+  readonly bricklink: number;
+}
+
 export interface OwnVsBuyReport {
   readonly lines: ReadonlyArray<OwnBuyLine>;
   readonly own: number;
   readonly buy: number;
+  readonly inFiles: ToBuyCounts;
   readonly unmatched: number;
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
@@ -133,6 +143,20 @@ export interface IBomService {
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
+
+function catalogParts(catalog: CatalogBom): number {
+  let parts = 0;
+  for (const line of catalog.lines) parts += line.quantity;
+  return parts;
+}
+
+function splitAssemblies(ldraw: ReadonlyArray<BomLine>, crosswalk: Crosswalk): number {
+  let assemblies = 0;
+  for (const line of ldraw) {
+    if ((crosswalk.parts.get(line.part)?.components?.length ?? 0) > 0) assemblies += line.quantity;
+  }
+  return assemblies;
+}
 
 function catalogViews(
   resolved: ReadonlyArray<ResolvedLine>,
@@ -176,7 +200,9 @@ export class BomService implements IBomService {
       scope,
       lod: input.lod,
       placements: input.placements,
+      vehicles: input.vehicles,
       parts: input.counter.total(),
+      splitAssemblies: splitAssemblies(ldraw, crosswalk),
       ldraw,
       uncounted: input.uncounted,
       shopping: input.shopping,
@@ -188,14 +214,19 @@ export class BomService implements IBomService {
   async ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport> {
     const { crosswalk, disclaimer } = await this.crosswalkOf(bom.lod);
     const compared = ownVsBuy(resolveLines(bom.ldraw, crosswalk), crosswalk, owned);
+    const shortfall = catalogViews(compared.shortfall, NOTHING_UNCOUNTED, crosswalk, disclaimer);
     return {
       lines: compared.lines,
       own: compared.own,
       buy: compared.buy,
+      inFiles: {
+        rebrickable: catalogParts(shortfall.rebrickable),
+        bricklink: catalogParts(shortfall.bricklink),
+      },
       unmatched: compared.unmatched,
       custom: compared.custom,
       unknown: compared.unknown,
-      shortfall: catalogViews(compared.shortfall, NOTHING_UNCOUNTED, crosswalk, disclaimer).files,
+      shortfall: shortfall.files,
     };
   }
 }
