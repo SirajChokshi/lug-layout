@@ -1623,6 +1623,7 @@ function counted(count: number, one: string, many: string): string {
 }
 
 const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
+const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 
 function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
@@ -1640,6 +1641,20 @@ function fillSkips({ refused, alreadyThere, reason: refusal }: FillResult): Edit
     skipped.push({ kind: "skipped", count: alreadyThere, reason: reasons.length - 1 });
   }
   return { skipped, reasons };
+}
+
+function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
+  return {
+    reasons: kept.map(({ label, x, z, reason }) =>
+      explained(`${label} at x ${x}, z ${z}: ${reason}`),
+    ),
+    skipped: kept.map((_, index) => ({
+      kind: "skipped",
+      subject: { kind: SUBJECT.placement, id: `kept ${index}` },
+      count: 1,
+      reason: index,
+    })),
+  };
 }
 
 function emptyFillOutcome(result: FillResult, { skipped, reasons }: EditExtra): Outcome {
@@ -2557,12 +2572,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelGesture();
     this.select([]);
     const { replaced, kept } = this.replacements(this.olderCopies(fresh), fresh, refId);
+    const extra = keptSkips(kept);
     if (replaced.length > 0) {
       const requests = replaced.flatMap((copy) => {
         const to = replacementPose(copy, fresh, refId);
         return to === null ? [] : [{ placement: copy.placement, to }];
       });
-      this.show(this.history.commit("replace", requests), eventTimeMs);
+      this.show(this.history.commit("replace", requests), eventTimeMs, undefined, undefined, extra);
+    } else if (kept.length > 0) {
+      this.outcomes.report(REPLACE, settleOutcome(extra.skipped, extra.reasons, "refused"));
     }
     const current = this.state.modelImport;
     if (current?.item !== item) return;
