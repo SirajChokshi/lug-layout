@@ -13,7 +13,7 @@ use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
-use brick_compile::record::BakeRecord;
+use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::studio::read_io;
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
@@ -48,6 +48,7 @@ use crate::tracking::TrackingLibrary;
 pub struct Session {
     library: TrackingLibrary,
     records: RecordShelf,
+    other_format_records: HashSet<String>,
     records_key: String,
     records_offered: bool,
     decoded_since_bake: Duration,
@@ -351,24 +352,32 @@ impl Session {
         self.records_offered = true;
         if records.key != self.records_key {
             self.records.clear();
+            self.other_format_records.clear();
             self.records_key.clone_from(&records.key);
         }
         let decoding = Instant::now();
         for file in &records.files {
-            let record = BakeRecord::decode(request.range(file.bytes)?)
-                .map_err(|e| format!("bake record for {}: {e}", file.reference))?;
-            self.records
-                .insert(file.reference.clone(), Arc::new(record));
+            match BakeRecord::decode(request.range(file.bytes)?) {
+                Ok(record) => {
+                    self.records
+                        .insert(file.reference.clone(), Arc::new(record));
+                }
+                Err(RecordError::Magic) => {
+                    self.other_format_records.insert(file.reference.clone());
+                }
+                Err(error) => return Err(format!("bake record for {}: {error}", file.reference)),
+            }
         }
         self.decoded_since_bake += decoding.elapsed();
         let offered: HashSet<&str> = records.references.iter().map(String::as_str).collect();
         self.records
             .retain(|reference, _| offered.contains(reference.as_str()));
-        if let Some(missing) = records
-            .references
-            .iter()
-            .find(|reference| !self.records.contains_key(*reference))
-        {
+        self.other_format_records
+            .retain(|reference| offered.contains(reference.as_str()));
+        if let Some(missing) = records.references.iter().find(|reference| {
+            !self.records.contains_key(*reference)
+                && !self.other_format_records.contains(*reference)
+        }) {
             return Err(format!("the bake record for {missing} was never sent"));
         }
         Ok(())
@@ -903,4 +912,113 @@ fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
     }
     body.blob("visibleBits", &cover.visible_bits());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    const RECORDED: &str = "recorded.dat";
+    const OTHER_FORMAT: &str = "other-format.dat";
+    const PLATE: &str =
+        "0 A one-quad test part\n0 Name: recorded.dat\n4 16 0 0 0 20 0 0 20 0 20 0 0 20\n";
+    const OTHER_FORMAT_RECORD: &[u8] = b"BRRBAKE0 written by a compiler of another record format";
+    const SPACING_LDU: usize = 40;
+    const TRUNCATED_RECORD_BYTES: usize = 20;
+
+    fn readable_record() -> Vec<u8> {
+        let mut library = TrackingLibrary::default();
+        library.extend(
+            "plate",
+            [(format!("parts/{RECORDED}"), PLATE.to_string())],
+            [],
+        );
+        let options = CompileOptions {
+            lod: Lod::Standard,
+            ..CompileOptions::default()
+        };
+        let compiled = compile_part(&library, RECORDED, &options).expect("the plate compiles");
+        let bounds = part_bounds(&library, RECORDED).expect("the plate has bounds");
+        BakeRecord::of(&compiled, bounds)
+            .encode()
+            .expect("the record encodes")
+    }
+
+    fn bake_needs(offered: &[(&str, &[u8])]) -> Value {
+        let source: String = offered
+            .iter()
+            .enumerate()
+            .map(|(i, (reference, _))| {
+                format!(
+                    "1 16 {} 0 0 1 0 0 0 1 0 0 0 1 {reference}\n",
+                    i * SPACING_LDU
+                )
+            })
+            .collect();
+        let mut payload = Vec::new();
+        let mut range = |bytes: &[u8]| {
+            let offset = payload.len();
+            payload.extend_from_slice(bytes);
+            json!([offset, bytes.len()])
+        };
+        let source_range = range(source.as_bytes());
+        let drawn_range = range(&vec![1; offered.len()]);
+        let files: Vec<Value> = offered
+            .iter()
+            .map(|(reference, bytes)| json!({ "reference": reference, "bytes": range(bytes) }))
+            .collect();
+        let references: Vec<&str> = offered.iter().map(|(reference, _)| *reference).collect();
+        let header = serde_json::to_vec(&json!({
+            "request": { "op": "bakeNeeds", "studPrimitives": [] },
+            "segments": { "source": source_range, "drawn": drawn_range },
+            "records": { "key": "records", "files": files, "references": references },
+        }))
+        .expect("the header encodes");
+        let mut input = u32::try_from(header.len())
+            .expect("the header fits")
+            .to_le_bytes()
+            .to_vec();
+        input.extend_from_slice(&header);
+        input.extend_from_slice(&payload);
+        let reply = Session::default().handle(&input);
+        let length = u32::from_le_bytes(reply[..4].try_into().expect("a length prefix")) as usize;
+        serde_json::from_slice(&reply[4..4 + length]).expect("a JSON reply header")
+    }
+
+    #[test]
+    fn a_bake_compiles_a_part_whose_record_is_in_another_format_and_bakes_the_rest_from_their_records(
+    ) {
+        let readable = readable_record();
+
+        let reply = bake_needs(&[(RECORDED, &readable), (OTHER_FORMAT, OTHER_FORMAT_RECORD)]);
+
+        assert_eq!(reply["status"], "need", "{reply}");
+        let paths: Vec<&str> = reply["paths"]
+            .as_array()
+            .expect("the reply lists paths")
+            .iter()
+            .map(|path| path.as_str().expect("a path"))
+            .collect();
+        assert!(!paths.is_empty());
+        assert!(
+            paths.iter().all(|path| path.ends_with(OTHER_FORMAT)),
+            "{paths:?}"
+        );
+    }
+
+    #[test]
+    fn a_bake_refuses_a_malformed_record_in_its_own_format() {
+        let readable = readable_record();
+
+        let reply = bake_needs(&[(RECORDED, &readable[..TRUNCATED_RECORD_BYTES])]);
+
+        assert_eq!(reply["status"], "error", "{reply}");
+        assert!(
+            reply["message"]
+                .as_str()
+                .is_some_and(|message| message.starts_with(&format!("bake record for {RECORDED}"))),
+            "{reply}"
+        );
+    }
 }
