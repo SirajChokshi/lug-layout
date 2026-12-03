@@ -17,6 +17,7 @@ import {
   type IEditorCamera,
   type IEventDetails,
   type IHotbar,
+  type ILayerService,
   type INotices,
   type ILayoutSize,
   type IOwnedParts,
@@ -42,6 +43,7 @@ import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, EditorHud, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 import { EventPanel } from "./event-panel.tsx";
 import { KitLibrary } from "./kit-library.tsx";
+import { LayersPanel } from "./layers-panel.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
@@ -89,6 +91,7 @@ interface EditorAppProps {
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
+  readonly layers: ILayerService;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly events: IEventDetails;
@@ -189,6 +192,7 @@ export function EditorApp({
   plans,
   annotations,
   notes,
+  layers,
   sheets,
   sheetSets,
   events,
@@ -233,8 +237,17 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (id === "show-layers") {
+        setOverlay(null);
+        if (mode === "play") chooseMode("build");
+        setLayersOpen(true);
+        setLayersRevealed((count) => count + 1);
+        return;
+      }
       const next = shellModeCommand(id);
       if (next === null) {
         setOverlay((open) => (open === id ? null : id));
@@ -243,7 +256,7 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode],
+    [chooseMode, mode],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => runEditorAction(editor, camera, id, eventTimeMs),
@@ -331,6 +344,13 @@ export function EditorApp({
       <aside id={SIDE_PANEL_ID} className="side-panel" aria-label="Side panel" tabIndex={-1}>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} starters={starters} />
+          <LayersPanel
+            layers={layers}
+            readOnly={snapshot.readOnly}
+            open={layersOpen}
+            onOpenChange={setLayersOpen}
+            revealed={layersRevealed}
+          />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />

@@ -2025,7 +2025,14 @@ export class Editor implements IEditor, IEditedWorld {
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
+    layers.subscribe(() => this.showLayers());
     notes.subscribe(() => this.noteToolChanged());
+  }
+
+  private showLayers(): void {
+    const table = this.layers.table();
+    this.placed.showLayers(table);
+    this.trackWorld.showLayers(table);
   }
 
   private noteToolChanged(): void {
