@@ -43,6 +43,7 @@ import {
   inventoryPartsPath,
   readCrosswalkInputs,
   readElementsAndRelationships,
+  readPartGroups,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import {
@@ -983,7 +984,7 @@ function reportElementExistence({ report }: DerivedElementExistence): void {
 
 function reportLibraryParts({ report }: DerivedLibraryParts): void {
   process.stdout.write(
-    `library parts: ${report.listed} of ${report.scanned} listed; left out ${report.unlisted} moved, alias, "~", baked-colour or inactive-category files, ${report.unofficial} unofficial, ${report.withoutRebrickable} without a Rebrickable part and ${report.withoutProducedColor} without a produced colour\n`,
+    `library parts: ${report.listed} of ${report.scanned} listed; left out ${report.unlisted} moved, alias, "~", baked-colour or inactive-category files, ${report.unofficial} unofficial, ${report.withoutRebrickable} without a Rebrickable part and ${report.withoutProducedColor} without a produced colour; ${report.withoutGroup} listed parts have no Rebrickable part category\n`,
   );
 }
 
@@ -1064,6 +1065,7 @@ async function bundleCommand(): Promise<void> {
       crosswalk,
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
+      partGroups: await readPartGroups(catalog, catalogRoot),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
