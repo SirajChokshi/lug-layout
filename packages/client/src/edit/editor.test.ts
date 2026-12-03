@@ -3274,7 +3274,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2): its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2) · lug-layout test: its height isn't a whole number of plates from brick-layout.ldr's.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -4335,6 +4335,11 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     models,
   ]);
   expect(bom.shopping?.asParts.at(-1)?.section).toBe("parts");
+  const looseLabels = bom.shopping?.asParts.at(-1)?.lines.map((line) => line.label) ?? [];
+  expect({
+    movedNamedByCurrentNumber: looseLabels.some((label) => label.startsWith("3023b (was 3023), ")),
+    rawLDrawMarks: looseLabels.filter((label) => label.includes("~")),
+  }).toEqual({ movedNamedByCurrentNumber: true, rawLDrawMarks: [] });
   expect({
     asSets: shoppedParts(bom.shopping?.asSets),
     asParts: shoppedParts(bom.shopping?.asParts),
@@ -7218,12 +7223,50 @@ it("lists each different file a builder imports under one name as that name with
     notices: notices.notices().map((notice) => notice.text),
   }).toEqual({
     distinct: 3,
-    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`, `${MY_TRACK_MODULE} (3)`],
+    labels: [
+      MY_TRACK_MODULE,
+      `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`,
+      `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`,
+    ],
     notices: [
-      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3); the library already has a different ${MY_TRACK_MODULE}`,
+      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}; the library already has a different ${MY_TRACK_MODULE}`,
     ],
   });
 }, 120_000);
+
+function clubModule(author: string | null, color: number): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      "0 module.mpd",
+      "0 Name: module.mpd",
+      ...(author === null ? [] : [`0 Author: ${author}`]),
+      `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${color} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      "",
+    ].join("\n"),
+  );
+}
+
+it("lists a file whose name the library already has with its author beside its number, in the library, the selection and the parts list, and with its number alone when it names no author", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const alice = await importUserFile(editor, "module.mpd", clubModule("Alice Example", 2));
+  const bob = await importUserFile(editor, "module.mpd", clubModule("Bob Example", 4));
+  const unsigned = await importUserFile(editor, "module.mpd", clubModule(null, 1));
+  await placer(editor, backend)(bob, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection?.members.map((member) => member.label);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    library: [alice, bob, unsigned].map((item) => listedLabel(editor, item)),
+    selected,
+    partsList: shoppingLines(bom.shopping?.asSets),
+  }).toEqual({
+    library: ["module.mpd", "module.mpd (2) · Bob Example", "module.mpd (3)"],
+    selected: ["module.mpd (2) · Bob Example"],
+    partsList: [["models", [["module.mpd (2) · Bob Example", 1, 2]]]],
+  });
+}, 240_000);
 
 it("keeps the number each file was listed with when it joined the library, after a reload that opens a world placing only the second file and a re-import of the first", async () => {
   const repository = new MemoryRepository();
@@ -7246,8 +7289,8 @@ it("keeps the number each file was listed with when it joined the library, after
     reloaded,
     reimported: [firstAgain, listedLabel(reopened.editor, firstAgain)],
   }).toEqual({
-    imported: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2)`],
-    reloaded: `${MY_TRACK_MODULE} (2)`,
+    imported: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`],
+    reloaded: `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`,
     reimported: [first, MY_TRACK_MODULE],
   });
 }, 240_000);
@@ -7716,9 +7759,11 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   });
 }, 120_000);
 
+const TEST_AUTHOR = "lug-layout tests";
+
 function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode(
-    [`0 ${name}`, `0 Name: ${name}`, "0 Author: lug-layout tests", ...lines, ""].join("\n"),
+    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${TEST_AUTHOR}`, ...lines, ""].join("\n"),
   );
 }
 
@@ -15441,6 +15486,77 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     saved: kept,
     exported: kept,
     placedAfterEdit: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 0,640 y0`],
+  });
+}, 120_000);
+
+it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 640, 0);
+  await place(BASEPLATE, 1280, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === 640
+        ? { ...placement, ref: "ldraw:3811m", color: 2 }
+        : placement.x === 1280
+          ? { ...placement, ref: "ldraw:3811", color: 14 }
+          : placement,
+    ),
+  }));
+  await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -320, minZ: -320, maxX: 1600, maxZ: 320 });
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+
+  expect({
+    rows: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unloaded")
+      .map((issue) => [issue.severity, issue.message])
+      .toSorted(),
+    notLoaded: plans.unloadedCount(planId),
+    parts: bom.parts,
+    unloaded: bom.unloaded.map((line) => [line.label, line.quantity]),
+    spreadsheet: bom.files.plainCsv
+      .split("\r\n")
+      .filter((row) => row.startsWith("ldraw:3811m,") || row.startsWith("ldraw:3811,14,"))
+      .map((row) => row.split(",").slice(0, 3).join(",")),
+    rebrickableFile: bom.files.rebrickableCsv.includes("3811m"),
+  }).toEqual({
+    rows: [
+      [
+        "error",
+        "3811 in Yellow at stud 64, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+      [
+        "error",
+        "3811m in Green at stud 32, 0 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+    ],
+    notLoaded: 2,
+    parts: 1,
+    unloaded: [
+      ["3811 in Yellow", 1],
+      ["3811m in Green", 1],
+    ],
+    spreadsheet: ["ldraw:3811,14,1", "ldraw:3811m,2,1"],
+    rebrickableFile: false,
   });
 }, 120_000);
 
