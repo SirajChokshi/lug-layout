@@ -12,6 +12,7 @@ import {
 import {
   blockingObstacles,
   crewAisleRects,
+  publicAisleRects,
   floorRects,
   isMarker,
   mmRectInWorld,
@@ -44,11 +45,20 @@ import {
   SEAM_FLOATS,
   SEAM_PAIR,
   freeTableEdges,
+  type OpenFloor,
   tableSeams,
   type SeamSides,
   type TableSeams,
 } from "./plan-table-edges.ts";
 import { PIECES_PER_CUT, RECT_STRIDE, growTo, subtractCut } from "./rect-cut.ts";
+import {
+  NO_MEETINGS,
+  SEAMS_BUTTED,
+  SEAMS_JOINED,
+  SEAM_TALLY_INTS,
+  tallySeamMeetings,
+  type SeamTally,
+} from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 export type PlanRuleId =
@@ -102,6 +112,7 @@ export interface PlanPlacement {
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
   readonly facts?: PlacementFacts;
+  readonly meetings?: Float64Array;
 }
 
 export interface CarriedTrack {
@@ -113,11 +124,18 @@ export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
+export interface IssueGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly order: number;
+}
+
 export interface PlanIssue {
   readonly rule: PlanRuleId;
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly group?: IssueGroup;
   readonly overhangMm: number;
   readonly nearestTableMm: number;
   readonly entirelyOffTables: boolean;
@@ -141,7 +159,10 @@ export interface PlanCheck {
   readonly obstacles: ReadonlyArray<LduRect>;
   readonly inside: ReadonlyArray<PlacementKey>;
   readonly issues: ReadonlyArray<PlanIssue>;
+  readonly seams: SeamTally;
 }
+
+const NO_SEAM_TALLY: SeamTally = { joined: 0, butted: 0 };
 
 interface OffTable {
   readonly overhangMm: number;
@@ -375,6 +396,7 @@ interface StandingObstacle {
 
 interface ReachStanding {
   readonly standing: ReadonlyArray<LduRect>;
+  readonly open: OpenFloor | null;
   readonly obstacles: ReadonlyArray<StandingObstacle>;
   readonly limitLdu: number;
 }
@@ -426,11 +448,12 @@ function sameEdges(a: Float64Array, b: Float64Array): boolean {
 
 function obstaclesCuttingStanding(
   standing: ReadonlyArray<LduRect>,
+  open: OpenFloor | null,
   obstacles: ReadonlyArray<StandingObstacle>,
 ): ReadonlyArray<StandingObstacle> {
-  const open = freeTableEdges(standing, []);
+  const unblocked = freeTableEdges(standing, [], open);
   return obstacles.filter(
-    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect]), open),
+    (obstacle) => !sameEdges(freeTableEdges(standing, [obstacle.rect], open), unblocked),
   );
 }
 
@@ -448,6 +471,8 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
+  const walls = region.footprint.rooms.length > 0 ? floorRects(region) : null;
+  const open = crewAisles.length > 0 ? null : { walls, closed: publicAisleRects(region) };
   const limitLdu = lduFromMm(region.maxReachMm);
   const reachable = measurable && reachLimitValid(region);
   return {
@@ -459,9 +484,9 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite ? tableSeams(tables) : NO_SEAMS,
-    reach: reachable ? reachContext(freeTableEdges(standing, blocking), limitLdu) : null,
+    reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
-      ? { standing, obstacles: obstaclesCuttingStanding(standing, blockers), limitLdu }
+      ? { standing, open, obstacles: obstaclesCuttingStanding(standing, open, blockers), limitLdu }
       : null,
   };
 }
@@ -841,6 +866,7 @@ function obstaclesInTheWay(
         freeTableEdges(
           standing.standing,
           present.map((obstacle) => obstacle.rect),
+          standing.open,
         ),
         standing.limitLdu,
       ),
@@ -1373,10 +1399,41 @@ function placedShapeRects(
   return placedRects(rects, Float64Array.of(anchor.x), Float64Array.of(anchor.z), 0, into);
 }
 
+function overlapArea(a: LduRect, b: LduRect): number {
+  const width = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+  const depth = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+  return width > 0 && depth > 0 ? width * depth : 0;
+}
+
+function standingTable(tables: ReadonlyArray<TableTop>, box: LduRect): IssueGroup | null {
+  let best: TableTop | null = null;
+  let bestArea = 0;
+  for (const table of tables) {
+    const area = overlapArea(table.surface, box);
+    if (area > bestArea) {
+      best = table;
+      bestArea = area;
+    }
+  }
+  return best === null ? null : { id: best.id, label: best.name, order: best.number };
+}
+
 function reachSource(region: PlanRegion): string {
   return region.footprint.aisles.some((aisle) => aisle.side === "crew")
     ? "every crew aisle"
     : "every table edge you can stand at";
+}
+
+export function laidTrackSeamIssue(
+  ctx: PlanRegionContext,
+  placement: PlanPlacement,
+  outline: TrackOutline,
+): PlanIssue | null {
+  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
+    outlines: placement.run ?? [outline],
+    footing: null,
+    keepsConnections: null,
+  });
 }
 
 export function placementIssues(
@@ -1457,11 +1514,7 @@ export function placementIssues(
   const anchor = placement.anchor ?? NO_ANCHOR;
   const scratch = listScratch;
   if (outline !== null) {
-    const crossing = outlineSeamIssue(ctx, key, label, [outline], {
-      outlines: placement.run ?? [outline],
-      footing: null,
-      keepsConnections: null,
-    });
+    const crossing = laidTrackSeamIssue(ctx, placement, outline);
     if (crossing) out.push(crossing);
   } else {
     if (shape !== null && ctx.seams.edges.length > 0) {
@@ -1500,9 +1553,13 @@ export function placementIssues(
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
     if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) {
       const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects, scratch);
-      out.push(
-        issue("reach", [key], `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`),
+      const outOfReach = issue(
+        "reach",
+        [key],
+        `${label} is out of reach: ${outOfReachText(region, inTheWay)}.`,
       );
+      const table = standingTable(ctx.tables, placement.box);
+      out.push(table === null ? outOfReach : { ...outOfReach, group: table });
     }
   }
   const facts = placement.facts;
@@ -1554,6 +1611,10 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
   }
   bomMappingIssues(rebrickable, brickLink, issues);
   for (const placement of inside) placementIssues(ctx, placement, issues);
+  const seams = new Int32Array(SEAM_TALLY_INTS);
+  for (const placement of inside) {
+    tallySeamMeetings(ctx.seams.edges, placement.meetings ?? NO_MEETINGS, 1, seams);
+  }
   return {
     regionId: region.id,
     room: ctx.room,
@@ -1561,6 +1622,7 @@ export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlac
     obstacles: ctx.obstacles,
     inside: inside.map((placement) => placement.key),
     issues,
+    seams: { joined: seams[SEAMS_JOINED] ?? 0, butted: seams[SEAMS_BUTTED] ?? 0 },
   };
 }
 
@@ -1579,6 +1641,7 @@ export function uncheckedPlan(
     obstacles: region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect)),
     inside,
     issues: [issue("unchecked", inside, `Plan "${region.name}" could not be checked: ${reason}`)],
+    seams: NO_SEAM_TALLY,
   };
 }
 

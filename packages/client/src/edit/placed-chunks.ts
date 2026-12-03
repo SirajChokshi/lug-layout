@@ -4,6 +4,7 @@ import {
   BOX_MIN_X,
   BOX_STRIDE,
   FACT_STRIDE,
+  NO_MEETINGS,
   cellChunkKey,
   clearFacts,
   type AppliedEdit,
@@ -67,6 +68,7 @@ export interface PlacedModel {
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
+  meetings: Float64Array;
   rayHit(ray: Float64Array): number;
   aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
   worldPartBoxes(): Float64Array;
@@ -527,6 +529,7 @@ class PlacedEntry implements PlacedModel {
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
+  meetings = NO_MEETINGS;
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
