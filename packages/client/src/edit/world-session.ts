@@ -28,6 +28,7 @@ import {
   IMPORT_REF_PREFIX,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
+  canonicalJson,
   migrateShardV1,
   noteShardEntry,
   noteShards,
@@ -108,6 +109,12 @@ const PLAN_ARCHIVE_EXTENSION = "brrplan.zip";
 
 function restoredWorldText(name: string): string {
   return `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+}
+
+const OPEN_IN_ANOTHER_TAB = "this world is open in another tab";
+
+function keptFirstWorldText(opened: string, reason: string): string {
+  return `"${opened}" opened as a world of its own. "${FIRST_WORLD_NAME}" ${reason}, so it's still in the world list.`;
 }
 
 function modelImportFailure(file: string, error: unknown): string {
@@ -337,6 +344,10 @@ function documentTables({ event: _event, ...tables }: WorldDocument): WorldDocum
   return tables;
 }
 
+function persistedApartFromCamera({ view: _view, ...persisted }: WorldManifestV2): string {
+  return canonicalJson(persisted);
+}
+
 function openable(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
@@ -485,6 +496,10 @@ export class WorldSession implements IWorldSession {
       disclaimer: this.disclaimer,
       ...DEFAULT_WORLD_DOCUMENT,
     };
+  }
+
+  private newWorldHeader(name: string): WorldHeader {
+    return { ...this.freshHeader(name), layers: [...LayerTable.defaults.layers] };
   }
 
   private header(current: OpenWorld): WorldHeader {
@@ -829,8 +844,7 @@ export class WorldSession implements IWorldSession {
 
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
-    const header = { ...this.freshHeader(name), layers: [...LayerTable.defaults.layers] };
-    const summary = await this.repository.create(header, [], []);
+    const summary = await this.repository.create(this.newWorldHeader(name), [], []);
     await this.takeLease(summary.id);
     const current: OpenWorld = {
       id: summary.id,
@@ -1032,23 +1046,31 @@ export class WorldSession implements IWorldSession {
       "delete",
       async () => {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
-        const current = this.current?.id === id;
-        if (current && this.state.readOnly) throw new Error("this world is open in another tab");
-        const lease = current ? this.lease : await this.locks.hold(id);
-        if (!lease?.exclusive) {
-          lease?.release();
-          throw new Error("this world is open in another tab");
-        }
-        await this.repository.remove(id);
-        lease.release();
-        if (current) {
+        if (this.current?.id === id) {
+          const lease = this.lease;
+          if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+          await this.repository.remove(id);
+          lease.release();
           this.lease = null;
           await this.openLatestOrNew();
+        } else if (!(await this.removeUnopened(id))) {
+          throw new Error(OPEN_IN_ANOTHER_TAB);
         }
         await this.refreshWorlds();
       },
       true,
     );
+  }
+
+  private async removeUnopened(id: string): Promise<boolean> {
+    const lease = await this.locks.hold(id);
+    try {
+      if (!lease.exclusive) return false;
+      await this.repository.remove(id);
+      return true;
+    } finally {
+      lease.release();
+    }
   }
 
   exportWorld(): Promise<ExportedWorld> {
@@ -1061,17 +1083,7 @@ export class WorldSession implements IWorldSession {
       const credits = this.credits.exportText(
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
-      const contents = edited.contents();
-      const shards = worldShards(
-        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
-        contents.track,
-      );
-      const notes = noteShards(contents.notes);
-      const manifest = worldManifest(
-        this.header(current),
-        shards.map(shardEntry),
-        notes.map(noteShardEntry),
-      );
+      const { contents, shards, notes, manifest } = this.persisted(current);
       return {
         fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
         bytes: this.repository.packArchive({
@@ -1083,6 +1095,21 @@ export class WorldSession implements IWorldSession {
         }),
       };
     });
+  }
+
+  private persisted(current: OpenWorld) {
+    const contents = this.editedWorld().contents();
+    const shards = worldShards(
+      [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+      contents.track,
+    );
+    const notes = noteShards(contents.notes);
+    const manifest = worldManifest(
+      this.header(current),
+      shards.map(shardEntry),
+      notes.map(noteShardEntry),
+    );
+    return { contents, shards, notes, manifest };
   }
 
   private loadedImports(
@@ -1423,26 +1450,48 @@ export class WorldSession implements IWorldSession {
         notes,
       );
       await this.openStored(summary.id);
-      if (replaced !== null) await this.repository.remove(replaced);
+      if (replaced !== null) await this.replaceFirstWorld(replaced);
       await this.refreshWorlds();
     });
   }
 
   private async untouchedFirstWorld(): Promise<string | null> {
     const current = this.current;
-    if (!current?.id || current.name !== FIRST_WORLD_NAME || this.state.readOnly) return null;
+    if (!current?.id || this.state.readOnly) return null;
     const stored = await this.repository.list();
     if (stored.length !== 1 || stored[0]?.id !== current.id) return null;
-    const { world, track, consists, notes, groups } = this.editedWorld().contents();
-    const holdsNothing =
-      world.size === 0 &&
-      track.length === 0 &&
-      consists.length === 0 &&
-      notes.length === 0 &&
-      groups.groups.length === 0 &&
-      this.plans.regions.length === 0 &&
-      this.events.event() === null;
-    return holdsNothing ? current.id : null;
+    const fresh = worldManifest(this.newWorldHeader(FIRST_WORLD_NAME), []);
+    const untouched =
+      persistedApartFromCamera(this.persisted(current).manifest) ===
+      persistedApartFromCamera(fresh);
+    return untouched ? current.id : null;
+  }
+
+  private async replaceFirstWorld(id: string): Promise<void> {
+    const kept = await this.whyFirstWorldStays(id);
+    if (kept === null) return;
+    await this.nameApartFromFirstWorld();
+    this.update({ fileError: keptFirstWorldText(this.current?.name ?? "", kept) });
+  }
+
+  private async whyFirstWorldStays(id: string): Promise<string | null> {
+    try {
+      return (await this.removeUnopened(id)) ? null : "is open in another tab";
+    } catch (error) {
+      return `couldn't be removed (${errorText(error)})`;
+    }
+  }
+
+  private async nameApartFromFirstWorld(): Promise<void> {
+    const current = this.current;
+    if (current?.name !== FIRST_WORLD_NAME) return;
+    this.current = {
+      ...current,
+      name: unusedWorldName(FIRST_WORLD_NAME, [{ name: FIRST_WORLD_NAME }]),
+    };
+    this.setWorldView(this.current, {});
+    this.documentDirty = true;
+    await this.saveNow();
   }
 
   async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {

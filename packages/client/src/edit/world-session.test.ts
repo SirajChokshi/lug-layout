@@ -54,6 +54,7 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
+import { NO_PLANS } from "../plan/plan-document.ts";
 import { EDITOR, EDITOR_CAMERA, EVENT_DETAILS, LAYER_SERVICE, WORLD_SESSION } from "../tokens.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
@@ -73,6 +74,7 @@ import type {
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import { OriginLocks } from "./origin-locks.test-support.ts";
 
 const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
@@ -132,6 +134,7 @@ class BaseplateWorld implements IEditedWorld {
   private history = new EditHistory(this.world);
   private placed: PlacementRef[] = [];
   groups = GroupTable.empty;
+  allowThirdParty = false;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
 
   get placements(): number {
@@ -172,7 +175,7 @@ class BaseplateWorld implements IEditedWorld {
 
   contents(): WorldContents {
     return {
-      allowThirdParty: false,
+      allowThirdParty: this.allowThirdParty,
       world: this.world,
       refs: [BASEPLATE],
       track: [],
@@ -523,14 +526,23 @@ describe("camera saving", () => {
   });
 });
 
-async function sessionOnIndexedDb() {
+interface IndexedDbTab {
+  readonly origin?: IDBFactory;
+  readonly storage?: (stored: IWorldRepository) => IWorldRepository;
+}
+
+async function sessionOnIndexedDb({ origin = new IDBFactory(), storage }: IndexedDbTab = {}) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
-  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  container.rebind(INDEXED_DB).toConstantValue(origin);
   container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  if (storage) {
+    const faulty = storage(container.get(WORLD_REPOSITORY));
+    container.rebind(WORLD_REPOSITORY).toConstantValue(faulty);
+  }
   const session = container.get(WORLD_SESSION);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
@@ -936,6 +948,131 @@ describe("imported world names", () => {
         .worlds.map((world) => world.name)
         .toSorted(),
     ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
+  });
+});
+
+type FirstWorldTab = Awaited<ReturnType<typeof sessionOnIndexedDb>>;
+
+const CLUB_TABLE = {
+  id: 1,
+  name: "Club table",
+  widthMm: 1200,
+  depthMm: 600,
+  heightMm: 750,
+  color: "#8c564b",
+  owned: 4,
+};
+
+function worldOneArchive(repository: IWorldRepository): Uint8Array {
+  return showArchive(repository, [PLATE], { ...SHOW, name: "World 1" });
+}
+
+function removalFails(stored: IWorldRepository): IWorldRepository {
+  return new Proxy(stored, {
+    get: (target, key, receiver) =>
+      key === "remove"
+        ? async () => {
+            throw new Error("UnknownError: the database couldn't be deleted");
+          }
+        : Reflect.get(target, key, receiver),
+  });
+}
+
+describe("opening an archive in place of the untouched World 1", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each<[string, (tab: FirstWorldTab) => void, ReadonlyArray<string>]>([
+    ["a renamed layer", ({ layers }) => layers.rename(BASE_LAYER_ID, "Plates"), ["World 1 (2)"]],
+    ["a locked layer", ({ layers }) => layers.setLocked(BASE_LAYER_ID, true), ["World 1 (2)"]],
+    ["a hidden layer", ({ layers }) => layers.setVisible(BASE_LAYER_ID, false), ["World 1 (2)"]],
+    ["an added layer", ({ layers }) => layers.create("Scenery", "parts"), ["World 1 (2)"]],
+    [
+      "third-party track allowed",
+      ({ edited }) => {
+        edited.allowThirdParty = true;
+      },
+      ["World 1 (2)"],
+    ],
+    [
+      "a table type and no plan",
+      ({ session }) => session.plansEdited({ ...NO_PLANS, tableTypes: [CLUB_TABLE] }),
+      ["World 1 (2)"],
+    ],
+    ["only a moved camera", ({ container }) => container.get(EDITOR_CAMERA).orbit(5, 0), []],
+  ])(
+    "keeps a World 1 with %s, where a fresh world differs, and replaces it otherwise",
+    async (_setting, configure, keptBeside) => {
+      const tab = await sessionOnIndexedDb();
+      configure(tab);
+      tab.session.documentEdited();
+      tab.session.pollCamera();
+
+      expect(await tab.session.importWorld(worldOneArchive(tab.repository))).toBe(true);
+
+      expect(worldNames(tab.session).toSorted()).toEqual(["World 1", ...keptBeside]);
+      expect(tab.session.view().world?.name).toBe(keptBeside[0] ?? "World 1");
+    },
+  );
+
+  it("keeps World 1 when another tab has it open read-only as this tab opens an archive of that name, opening the archive under a name of its own, and lets the other tab go on editing World 1", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const opener = await sessionOnIndexedDb({ origin });
+    const reader = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = reader.session.view().readOnly;
+
+    expect(await opener.session.importWorld(worldOneArchive(opener.repository))).toBe(true);
+    await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
+    reader.session.placementsEdited(reader.edited.place(1));
+    await vi.waitFor(() => expect(reader.session.view().world?.placements).toBe(1));
+
+    expect({
+      readOnlyBefore,
+      opener: {
+        open: opener.session.view().world?.name,
+        worlds: worldNames(opener.session).toSorted(),
+        notice: opener.session.view().fileError,
+      },
+      reader: {
+        open: reader.session.view().world?.name,
+        saved: reader.session.view().world?.save,
+        notice: reader.session.view().fileError,
+      },
+      stored: (await opener.repository.list())
+        .map(({ name, placements }) => `${name}: ${placements}`)
+        .toSorted(),
+    }).toEqual({
+      readOnlyBefore: true,
+      opener: {
+        open: "World 1 (2)",
+        worlds: ["World 1", "World 1 (2)"],
+        notice:
+          '"World 1 (2)" opened as a world of its own. "World 1" is open in another tab, so it\'s still in the world list.',
+      },
+      reader: { open: "World 1", saved: "saved", notice: null },
+      stored: ["World 1 (2): 1", "World 1: 1"],
+    });
+  });
+
+  it("reports the archive as opened when removing the empty World 1 afterwards fails, and lists both worlds", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ storage: removalFails });
+
+    expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
+
+    expect({
+      open: session.view().world?.name,
+      worlds: worldNames(session).toSorted(),
+      listed: (await repository.list()).map(({ name }) => name).toSorted(),
+      notice: session.view().fileError,
+    }).toEqual({
+      open: "Show",
+      worlds: ["Show", "World 1"],
+      listed: ["Show", "World 1"],
+      notice:
+        '"Show" opened as a world of its own. "World 1" couldn\'t be removed (UnknownError: the database couldn\'t be deleted), so it\'s still in the world list.',
+    });
   });
 });
 
