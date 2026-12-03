@@ -500,6 +500,35 @@ export const ErratumEvidence = v.variant("kind", [
     course: v.pipe(v.array(OmrLine), v.minLength(2)),
     summary: v.string(),
   }),
+  v.strictObject({
+    kind: v.literal("inventory-colour"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    part: v.string(),
+    fromColor: Integer,
+    toColor: Integer,
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
+  v.strictObject({
+    kind: v.literal("inventory-part"),
+    set: v.string(),
+    inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+    fromPart: v.string(),
+    toPart: v.string(),
+    color: Integer,
+    relation: v.picklist([
+      "revision",
+      "alternate",
+      "sibling-variant",
+      "same-components",
+      "same-category",
+    ]),
+    quantity: v.pipe(Integer, v.minValue(1)),
+    rows: v.pipe(v.array(v.string()), v.minLength(1)),
+    summary: v.string(),
+  }),
 ]);
 export type ErratumEvidence = v.InferOutput<typeof ErratumEvidence>;
 

@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
   EDITOR,
@@ -216,6 +217,16 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
   async read(id: string): Promise<Decoded<StoredWorld>> {
     const world = this.worlds.get(id);
     if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
@@ -390,6 +401,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));
@@ -404,5 +416,9 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const { layout } = editor.snapshot().engine;
+  if (layout.state !== "loaded") {
+    throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
+  }
   return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
 }
