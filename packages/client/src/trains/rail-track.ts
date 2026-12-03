@@ -143,6 +143,11 @@ export class RailTrack {
     this.network = new RailNetwork(track, this.switchStates);
   }
 
+  pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
+    out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
+    trackPoint(this.simTrack, edge, out, 0);
+  }
+
   legCount(switchIndex: number): number {
     const points = this.graph.switchEnd[switchIndex] ?? 0;
     return (this.graph.outStart[points + 1] ?? 0) - (this.graph.outStart[points] ?? 0);

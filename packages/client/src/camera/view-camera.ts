@@ -88,6 +88,7 @@ export class ViewCamera {
   private orthographic = false;
   private tweening = false;
   private tweenStartMs = Number.NaN;
+  private landingYaw = Number.NaN;
   private lastStepMs = Number.NaN;
   private glideLog = 0;
   private glideX = 0;
@@ -299,6 +300,7 @@ export class ViewCamera {
     if (view.mode === "orbit") this.orthographic = false;
     this.mode = view.mode;
     this.startTween();
+    this.landingYaw = pose.yaw;
   }
 
   restore(view: SavedViewV1 | null): void {
@@ -314,6 +316,55 @@ export class ViewCamera {
     this.pose.distance = from.distance;
     this.pose.yaw = from.yaw;
     this.pose.pitch = from.pitch;
+  }
+
+  place(view: SavedViewV1): void {
+    this.tweening = false;
+    this.tweenStartMs = Number.NaN;
+    this.glideLog = 0;
+    this.pose.targetX = view.targetX;
+    this.pose.targetY = view.targetY;
+    this.pose.targetZ = view.targetZ;
+    this.pose.distance = clamp(view.distance, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    this.pose.yaw = view.yaw;
+    this.pose.pitch = view.pitch;
+  }
+
+  ndcOf(x: number, y: number, z: number, out: Float64Array): boolean {
+    const { pose } = this;
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    const eyeDistance = this.eyeDistance();
+    const dx = x - (pose.targetX + cosPitch * cosYaw * eyeDistance);
+    const dy = y - (pose.targetY + sinPitch * eyeDistance);
+    const dz = z - (pose.targetZ + cosPitch * sinYaw * eyeDistance);
+    const ahead = -cosPitch * cosYaw * dx - sinPitch * dy - cosPitch * sinYaw * dz;
+    const across = sinYaw * dx - cosYaw * dz;
+    const along = -sinPitch * cosYaw * dx + cosPitch * dy - sinPitch * sinYaw * dz;
+    if (this.orthographic) {
+      out[0] = across / (this.halfHeight * this.aspect);
+      out[1] = along / this.halfHeight;
+      return true;
+    }
+    if (ahead <= 0) return false;
+    out[0] = across / ahead / (this.tanHalfFov * this.aspect);
+    out[1] = along / ahead / this.tanHalfFov;
+    return true;
+  }
+
+  keepInView(x: number, y: number, z: number, share: number): void {
+    if (this.tweening) return;
+    const left = -1 + (2 * this.safeLeftPx) / this.widthPx;
+    const right = 1 - (2 * this.safeRightPx) / this.widthPx;
+    const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx;
+    const top = 1 - (2 * this.safeTopPx) / this.heightPx;
+    const inView =
+      this.ndcOf(x, y, z, this.ndc) &&
+      Math.abs((this.ndc[0] ?? 0) - (left + right) / 2) <= ((right - left) / 2) * share &&
+      Math.abs((this.ndc[1] ?? 0) - (bottom + top) / 2) <= ((top - bottom) / 2) * share;
+    if (!inView) this.centreOn(x, z);
   }
 
   jumpTo(x: number, z: number): void {
@@ -422,6 +473,7 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.landingYaw = Number.NaN;
     this.glideLog = 0;
     this.from.copy(this.pose);
     this.to.yaw = this.from.yaw + shortestTurn(this.from.yaw, this.to.yaw);
@@ -432,6 +484,7 @@ export class ViewCamera {
   private settle(): void {
     if (!this.tweening) return;
     this.tweening = false;
+    this.landingYaw = Number.NaN;
     if (this.mode === "plan") {
       this.pose.yaw = this.to.yaw;
       this.pose.pitch = this.to.pitch;
@@ -462,6 +515,8 @@ export class ViewCamera {
     if (t < 1) return;
     this.tweening = false;
     pose.copy(to);
+    if (!Number.isNaN(this.landingYaw)) pose.yaw = this.landingYaw;
+    this.landingYaw = Number.NaN;
     if (this.mode === "plan") this.orthographic = true;
   }
 

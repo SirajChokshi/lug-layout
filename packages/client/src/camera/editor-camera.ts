@@ -63,6 +63,8 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
+  keepInView(x: number, y: number, z: number, share: number): void;
+  placeView(view: SavedViewV1): void;
 }
 
 const DOM_DELTA_LINE = 1;
@@ -292,5 +294,14 @@ export class EditorCamera implements IEditorCamera {
   resumeView(view: CapturedView): void {
     this.view.resume(view);
     if (this.state.mode !== view.mode) this.update({ mode: view.mode });
+  }
+
+  keepInView(x: number, y: number, z: number, share: number): void {
+    this.view.keepInView(x, y, z, share);
+  }
+
+  placeView(view: SavedViewV1): void {
+    if (this.state.mode !== "orbit") return;
+    this.view.place(view);
   }
 }
