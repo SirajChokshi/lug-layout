@@ -15633,25 +15633,29 @@ function arcPoints(
   });
 }
 
+function strokeLine(fromX: number, toX: number, z: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => [
+    Math.round(fromX + ((toX - fromX) * k) / ARC_POINTS),
+    z,
+  ]);
+}
+
+function strokeHalfTurn(centreX: number, from: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = from + (Math.PI * k) / ARC_POINTS;
+    return [
+      Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
+      Math.round(LOOP_RADIUS_LDU * Math.sin(angle)),
+    ];
+  });
+}
+
 function ovalStrokeAround(halfStraightLdu: number): ReadonlyArray<readonly [number, number]> {
-  const line = (fromX: number, toX: number, z: number) =>
-    Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => [
-      Math.round(fromX + ((toX - fromX) * k) / ARC_POINTS),
-      z,
-    ]);
-  const half = (centreX: number, from: number) =>
-    Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
-      const angle = from + (Math.PI * k) / ARC_POINTS;
-      return [
-        Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
-        Math.round(LOOP_RADIUS_LDU * Math.sin(angle)),
-      ];
-    });
   return [
-    ...line(-halfStraightLdu, halfStraightLdu, -LOOP_RADIUS_LDU),
-    ...half(halfStraightLdu, -Math.PI / 2).slice(1),
-    ...line(halfStraightLdu, -halfStraightLdu, LOOP_RADIUS_LDU).slice(1),
-    ...half(-halfStraightLdu, Math.PI / 2).slice(1),
+    ...strokeLine(-halfStraightLdu, halfStraightLdu, -LOOP_RADIUS_LDU),
+    ...strokeHalfTurn(halfStraightLdu, -Math.PI / 2).slice(1),
+    ...strokeLine(halfStraightLdu, -halfStraightLdu, LOOP_RADIUS_LDU).slice(1),
+    ...strokeHalfTurn(-halfStraightLdu, Math.PI / 2).slice(1),
   ];
 }
 
