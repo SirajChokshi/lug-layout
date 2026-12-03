@@ -13217,6 +13217,71 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(crossing.lastBlock).toEqual({ kind: "track" });
 }, 120_000);
 
+it("snaps a held model's own track onto the open end of laid track, shows that end as its target and joins it exactly when placed, for a user's own file of 9V straights beside a brick hut, and offers no join once turned off the end's heading", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const joined = groupOutcome(editor);
+  const placedAt = editor.dump().placements;
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  editor.deleteSelection(0);
+  const apart = groupOutcome(editor);
+  const freed = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      targets: backend.trackEnds
+        .filter((marker) => marker.kind === "target")
+        .map((marker) => [marker.xLdu, marker.zLdu]),
+    };
+  };
+
+  const nearby = [await offered(2 * STUD, STUD), await offered(-STUD, -2 * STUD)];
+  editor.click(0, 0, 0);
+  const placed = groupOutcome(editor);
+  editor.undo(0);
+  editor.rotate(0);
+  const turned = await offered(2 * STUD, STUD);
+
+  expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
+  const snapped = {
+    pose: {
+      x: placedAt.x[0],
+      z: placedAt.z[0],
+      yPlates: placedAt.yPlates[0],
+      rot: placedAt.rot[0],
+    },
+    accepted: true,
+    joints: 1,
+    targets: [[freed?.xLdu, freed?.zLdu]],
+  };
+  expect(nearby).toEqual([snapped, snapped]);
+  expect({ ...placed, undo: null, undoDepth: 0 }).toEqual({ ...joined, undo: null, undoDepth: 0 });
+  expect(placed.undo).toBe("place");
+  expect(turned).toMatchObject({
+    pose: { x: 2 * STUD, z: STUD },
+    joints: 0,
+    targets: [],
+  });
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
