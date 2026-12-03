@@ -1,4 +1,10 @@
-import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
+import {
+  NO_SEAT_OFFSET,
+  type ModelCells,
+  type ModelStudCover,
+  type PartModelLattice,
+  type PartVehicle,
+} from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
@@ -125,6 +131,7 @@ export interface BakeInputs {
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
   readonly glyph?: boolean;
+  readonly seatOffset?: readonly [number, number];
 }
 
 export interface VisibilityBakeRequest extends BakeInputs {
@@ -282,6 +289,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             aabbMin: lattice.aabb.min,
             aabbMax: lattice.aabb.max,
             framed: lattice.framed === true,
+            seatOffset: lattice.seatOffset ?? NO_SEAT_OFFSET,
           },
     latticeIssue: header.latticeIssue ?? null,
     seatRefusals: header.seatRefusals ?? [],
