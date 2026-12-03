@@ -783,23 +783,29 @@ it("gives each placement of a sub-file its own sub-model instance and each drawn
   expect(translation(partTransforms, 2)).toEqual([-100, 24, 20]);
 });
 
-const PLATFORM_AND_FIGURES = [
-  "0 FILE platform-and-figures.mpd",
-  "0 !LDRAW_ORG Model",
-  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 platform.ldr",
-  "1 4 -30 -24 10 1 0 0 0 1 0 0 0 1 figure.ldr",
-  "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 figure.ldr",
-  "0 FILE platform.ldr",
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
-  "0 FILE figure.ldr",
-  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
-  "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
-].join("\n");
+const MICRO_LDU = 1e6;
+
+function platformAndFigures(platformX: number, brickX: number): string {
+  return [
+    "0 FILE platform-and-figures.mpd",
+    "0 !LDRAW_ORG Model",
+    `1 7 ${platformX} 0 0 1 0 0 0 1 0 0 0 1 platform.ldr`,
+    `1 4 ${platformX - 30} -24 10 1 0 0 0 1 0 0 0 1 figure.ldr`,
+    `1 1 ${platformX + 30} -24 10 1 0 0 0 1 0 0 0 1 figure.ldr`,
+    `1 2 ${brickX} -16 0 1 0 0 0 1 0 0 0 1 3005.dat`,
+    "0 FILE platform.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+    "0 FILE figure.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+  ].join("\n");
+}
 
 function frameOf(result: ImportResult) {
   const { bake } = result;
   return {
     phase: [bake?.lattice?.phaseX, bake?.lattice?.phaseZ],
+    seatOffset: bake?.lattice?.seatOffset,
     framed: bake?.lattice?.framed,
     restY: bake?.cells?.restY,
   };
@@ -811,44 +817,55 @@ function rows(transforms: Float64Array, instances: ReadonlyArray<number>): numbe
   ]);
 }
 
-it("bakes a piece of a user's model in the whole model's frame: the same lattice and rest plane, only its own parts where the file puts them, and the studs the rest of the model covered shown again", async () => {
-  const name = "platform-and-figures.mpd";
-  const whole = await importWith(pinnedMirror, name, PLATFORM_AND_FIGURES);
-  const platform = await importWith(pinnedMirror, name, PLATFORM_AND_FIGURES, {
-    piece: { instances: [0], drawn: 5 },
-  });
-  const figure = await importWith(pinnedMirror, name, PLATFORM_AND_FIGURES, {
-    piece: { instances: [3, 4], drawn: 5 },
-  });
-  const refused = importWith(pinnedMirror, name, PLATFORM_AND_FIGURES, {
-    piece: { instances: [0], drawn: 4 },
-  });
+describe.each([
+  { file: "on its studs", platformX: 0, brickX: 70, seatOffset: [0, 0] },
+  {
+    file: "0.3 LDU off its studs, with a loose brick 0.4 LDU off",
+    platformX: 0.3,
+    brickX: 70.4,
+    seatOffset: [-0.3, 0],
+  },
+])("a piece of a user's model $file", ({ platformX, brickX, seatOffset }) => {
+  it("bakes in the whole model's frame: the same lattice, seat and rest plane, only its own parts where the seated model puts them, and the studs the rest of the model covered shown again", async () => {
+    const name = "platform-and-figures.mpd";
+    const text = platformAndFigures(platformX, brickX);
+    const pieceOf = (instances: ReadonlyArray<number>) =>
+      importWith(pinnedMirror, name, text, { piece: { instances, drawn: 6 } });
+    const whole = await importWith(pinnedMirror, name, text);
+    const platform = await pieceOf([0]);
+    const figure = await pieceOf([3, 4]);
+    const brick = await pieceOf([5]);
+    const refused = importWith(pinnedMirror, name, text, { piece: { instances: [0], drawn: 5 } });
 
-  expect({
-    platformFrame: frameOf(platform),
-    figureFrame: frameOf(figure),
-    counts: [platform.instanceCount, figure.instanceCount],
-    platformRows: Array.from(platform.partTransforms),
-    figureRows: Array.from(figure.partTransforms),
-    figureNames: figure.submodels.names,
-    figureHolders: Array.from(figure.submodels.ofPart),
-    figureWidth: (figure.bake?.lattice?.aabbMax[0] ?? 0) - (figure.bake?.lattice?.aabbMin[0] ?? 0),
-    covered: [whole, platform].map((result) => result.bake?.studCover.covered),
-    platformStuds: platform.bake?.studCover.studs,
-  }).toEqual({
-    platformFrame: frameOf(whole),
-    figureFrame: frameOf(whole),
-    counts: [1, 2],
-    platformRows: rows(whole.partTransforms, [0]),
-    figureRows: rows(whole.partTransforms, [3, 4]),
-    figureNames: whole.submodels.names,
-    figureHolders: [2, 2],
-    figureWidth: 20,
-    covered: [2, 0],
-    platformStuds: 36,
-  });
-  await expect(refused).rejects.toThrow("the piece names 4 drawn instances, but the file draws 5");
-}, 240_000);
+    expect({
+      wholeSeat: whole.bake?.lattice?.seatOffset.map((ldu) => Math.round(ldu * MICRO_LDU) + 0),
+      frames: [platform, figure, brick].map(frameOf),
+      counts: [platform, figure, brick].map((piece) => piece.instanceCount),
+      rows: [platform, figure, brick].map((piece) => Array.from(piece.partTransforms)),
+      figureNames: figure.submodels.names,
+      figureHolders: Array.from(figure.submodels.ofPart),
+      figureWidth: Math.round(
+        ((figure.bake?.lattice?.aabbMax[0] ?? 0) - (figure.bake?.lattice?.aabbMin[0] ?? 0)) *
+          MICRO_LDU,
+      ),
+      covered: [whole, platform].map((result) => result.bake?.studCover.covered),
+      platformStuds: platform.bake?.studCover.studs,
+    }).toEqual({
+      wholeSeat: seatOffset.map((ldu) => ldu * MICRO_LDU),
+      frames: [frameOf(whole), frameOf(whole), frameOf(whole)],
+      counts: [1, 2, 1],
+      rows: [[0], [3, 4], [5]].map((instances) => rows(whole.partTransforms, instances)),
+      figureNames: whole.submodels.names,
+      figureHolders: [2, 2],
+      figureWidth: 20 * MICRO_LDU,
+      covered: [2, 0],
+      platformStuds: 36,
+    });
+    await expect(refused).rejects.toThrow(
+      "the piece names 5 drawn instances, but the file draws 6",
+    );
+  }, 240_000);
+});
 
 it("keeps a user model's authored positions, because the import never applies the OMR authoring identification", async () => {
   const text = [
