@@ -102,6 +102,17 @@ function square(x: number, z: number, side: number): SheetPlacement["rings"] {
   ];
 }
 
+function rectangle(x: number, z: number, width: number, depth: number): SheetPlacement["rings"] {
+  return [
+    [
+      [x, z],
+      [x + width, z],
+      [x + width, z + depth],
+      [x, z + depth],
+    ],
+  ];
+}
+
 function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
   return {
     name: REGION.name,
@@ -560,6 +571,143 @@ describe("a table's notes on the plan", () => {
       coveredWhenNumbered: false,
       lifted: true,
       onTheTable: true,
+    });
+  });
+});
+
+describe("placement markers on the plan", () => {
+  const drawings = container.get(PLAN_DRAWING);
+  const placements: ReadonlyArray<SheetPlacement> = [
+    {
+      number: 1,
+      label: "module.mpd",
+      parts: 120,
+      segment: "model",
+      rings: square(1000, 800, 640),
+      flagged: false,
+    },
+    {
+      number: 2,
+      label: "module.mpd (2)",
+      parts: 96,
+      segment: "model",
+      rings: square(1000, 1440, 640),
+      flagged: true,
+    },
+    {
+      number: 3,
+      label: "2150-1 Train Station",
+      parts: 400,
+      segment: "model",
+      rings: rectangle(2200, 700, 1280, 960),
+      flagged: false,
+    },
+    {
+      number: 4,
+      label: "Train Track 9V Straight",
+      parts: 1,
+      segment: "track",
+      rings: rectangle(1700, 900, 320, 160),
+      flagged: false,
+    },
+  ];
+
+  function measured(denominator: number) {
+    const sheet = sheetWith(placements);
+    const items = walk(
+      drawings
+        .draw(sheet, denominator, new Set(drawings.layersOf(sheet)))
+        .layers.flatMap((layer) => layer.items),
+    );
+    const markers = items.flatMap(({ item, transform }): Box[] => {
+      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
+      const [x, y] = onPage(item.center, transform);
+      const radius = item.radius * transform.scale;
+      return [{ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius }];
+    });
+    const diameter = markers[0]?.width ?? 0;
+    const footprints = items.flatMap(({ item, transform }): Box[] => {
+      if (item.kind !== "path" || !/^(model|track)/u.test(item.role)) return [];
+      const points = item.rings.flat().map((point) => onPage(point, transform));
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return [{ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }];
+    });
+    const small = footprints.filter((box) => box.width < diameter || box.height < diameter);
+    return {
+      numbers: items
+        .flatMap(({ item }) => (item.kind === "text" && item.role === "number" ? [item.text] : []))
+        .toSorted(),
+      markersOverlapping: markers.flatMap((a, i) =>
+        markers
+          .slice(i + 1)
+          .filter((b) => boxesOverlap(a, b))
+          .map(() => i),
+      ).length,
+      markersOnSmallFootprints: markers.filter((marker) =>
+        small.some((footprint) => boxesOverlap(marker, footprint)),
+      ).length,
+      smallFootprints: small.length,
+    };
+  }
+
+  it("puts a marker with no free spot back at its own footprint's centre, with no leader, on a table tiled with footprints smaller than it", () => {
+    const side = 640;
+    const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
+      number: i + 1,
+      label: `plate ${i + 1}`,
+      parts: 1,
+      segment: "model",
+      rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
+      flagged: false,
+    }));
+    const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
+    const sheet: PlanSheet = {
+      ...sheetWith(tiles),
+      room,
+      tables: [{ ...tableTops(REGION)[0], surface: room } as TableTop],
+    };
+    const layers = new Set(drawings.layersOf(sheet).filter((layer) => layer !== "dimensions"));
+    const items = walk(drawings.draw(sheet, 100, layers).layers.flatMap((layer) => layer.items));
+    const centres = new Set<string>(
+      items.flatMap(({ item, transform }) => {
+        if (item.kind !== "path" || !item.role.startsWith("model")) return [];
+        const points = item.rings.flat().map((point) => onPage(point, transform));
+        const xs = points.map(([x]) => x);
+        const ys = points.map(([, y]) => y);
+        return [
+          `${(Math.min(...xs) + Math.max(...xs)) / 2},${(Math.min(...ys) + Math.max(...ys)) / 2}`,
+        ];
+      }),
+    );
+    const markers = items.flatMap(({ item, transform }) => {
+      if (item.kind !== "circle" || !item.role.startsWith("number")) return [];
+      const [x, y] = onPage(item.center, transform);
+      return [`${x},${y}`];
+    });
+    expect({
+      markers: markers.length,
+      offTheirCentres: markers.filter((centre) => !centres.has(centre)),
+      leaders: items.filter(({ item }) => item.kind === "line" && item.role === "leader").length,
+    }).toEqual({ markers: 16, offTheirCentres: [], leaders: 0 });
+  });
+
+  it("draws a marker beside a footprint smaller than it, so no marker covers a small footprint or another marker, and never drops one, at 1:50 and 1:100", () => {
+    expect({ at50: measured(50), at100: measured(100) }).toEqual({
+      at50: {
+        numbers: ["1", "2", "3", "4"],
+        markersOverlapping: 0,
+        markersOnSmallFootprints: 0,
+        smallFootprints: 3,
+      },
+      at100: {
+        numbers: ["1", "2", "3", "4"],
+        markersOverlapping: 0,
+        markersOnSmallFootprints: 0,
+        smallFootprints: 4,
+      },
     });
   });
 });
