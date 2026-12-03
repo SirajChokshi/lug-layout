@@ -62,11 +62,14 @@ import {
 import {
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
+  IMPORT_COMPACTOR,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WorldNotStored,
   contentSha256,
   type IPersistenceRequests,
+  type IImportCompactor,
+  type ImportCompaction,
   type IWorldLocks,
   type PersistentStorage,
   type IWorldRepository,
@@ -102,6 +105,7 @@ import {
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
+import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
@@ -144,6 +148,10 @@ export interface ExportedWorld {
 }
 
 export type StorageKept = "persisted" | "best-effort" | "unknown";
+export type ImportCompactionView =
+  | { readonly status: "waiting" | "running" }
+  | ({ readonly status: "done"; readonly ms: number; readonly workMs: number } & ImportCompaction)
+  | { readonly status: "failed"; readonly reason: string };
 
 export interface WorldSessionView {
   readonly world: WorldFileView | null;
@@ -154,6 +162,7 @@ export interface WorldSessionView {
   readonly readOnly: boolean;
   readonly unsavedEdits: boolean;
   readonly storageKept: StorageKept;
+  readonly importCompaction: ImportCompactionView;
 }
 
 export interface WorldContents {
@@ -358,11 +367,11 @@ function owned(record: { readonly owner?: number }): boolean {
   return record.owner !== undefined;
 }
 
-function layerTable(document: WorldDocument): LayerTable {
+function openedLayers(document: WorldDocument): LayerTable {
   const table = LayerTable.of(document.layers, "layers");
   if (!table.ok)
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
-  return table.value;
+  return table.value.withDefaultLayers();
 }
 
 function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
@@ -421,6 +430,7 @@ export class WorldSession implements IWorldSession {
     readOnly: false,
     unsavedEdits: false,
     storageKept: "unknown",
+    importCompaction: { status: "waiting" },
   };
   private edited: IEditedWorld | null = null;
   private bundleVersion = "";
@@ -458,6 +468,7 @@ export class WorldSession implements IWorldSession {
     @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
     @inject(PERSISTENCE_REQUESTS)
     private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
+    @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
   ) {}
 
@@ -481,6 +492,7 @@ export class WorldSession implements IWorldSession {
     await this.openFirstWorld();
     this.persistence.onSettled(() => void this.checkStorageKept());
     void this.checkStorageKept();
+    void this.compactStoredImports();
   }
 
   private async checkStorageKept(): Promise<void> {
@@ -489,6 +501,29 @@ export class WorldSession implements IWorldSession {
     const storageKept: StorageKept =
       persisted === null ? "unknown" : persisted ? "persisted" : "best-effort";
     if (storageKept !== this.state.storageKept) this.update({ storageKept });
+  }
+
+  private async compactStoredImports(): Promise<void> {
+    if (this.state.storageError !== null) return;
+    await idleTime();
+    const started = performance.now();
+    const slices = idleSlices();
+    let pausedMs = 0;
+    const pause = async (): Promise<void> => {
+      const paused = performance.now();
+      await slices();
+      pausedMs += performance.now() - paused;
+    };
+    this.update({ importCompaction: { status: "running" } });
+    try {
+      const outcome = await this.compactor.compact(pause);
+      const ms = performance.now() - started;
+      this.update({
+        importCompaction: { status: "done", ms, workMs: ms - pausedMs, ...outcome },
+      });
+    } catch (error) {
+      this.update({ importCompaction: { status: "failed", reason: errorText(error) } });
+    }
   }
 
   private editedWorld(): IEditedWorld {
@@ -849,7 +884,8 @@ export class WorldSession implements IWorldSession {
 
   private async createWorld(name: string): Promise<void> {
     const started = performance.now();
-    const summary = await this.repository.create(this.freshHeader(name), [], []);
+    const header = { ...this.freshHeader(name), layers: [...LayerTable.defaults.layers] };
+    const summary = await this.repository.create(header, [], []);
     await this.takeLease(summary.id);
     const current: OpenWorld = {
       id: summary.id,
@@ -870,7 +906,7 @@ export class WorldSession implements IWorldSession {
     if (issues.length > 0) {
       throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
     }
-    this.layers.reset(layerTable(stored.document));
+    this.layers.reset(openedLayers(stored.document));
   }
 
   private async loadShards(
