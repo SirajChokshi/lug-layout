@@ -1599,6 +1599,9 @@ const WARM_UP_VIEWS = 300_000;
 const MEASURED_VIEWS = 100_000;
 const ALLOCATION_SAMPLING_BYTES = 1_024;
 const MOST_BYTES_PER_VIEW = 256;
+const WARM_UP_FRAMES = 100_000;
+const MEASURED_FRAMES = 40_000;
+const MOST_BYTES_PER_FRAME = 32;
 
 interface AllocationNode {
   readonly selfSize: number;
@@ -1607,6 +1610,21 @@ interface AllocationNode {
 
 function bytesIn(node: AllocationNode): number {
   return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
+}
+
+async function sampledBytes(run: () => void): Promise<number> {
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+  run();
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+  return bytesIn(profile.head);
 }
 
 function orbit(backend: ThreeSceneBackend, views: number): void {
@@ -1629,18 +1647,23 @@ it("moves the camera over placed chunks allocating under 256 bytes a view once w
   backend.setPalette(palette(PARTS));
   for (const key of ORBITED_CHUNK_KEYS) backend.setChunk(key, MIXED);
   orbit(backend, WARM_UP_VIEWS);
-  const session = new Session();
-  session.connect();
-  await session.post("HeapProfiler.enable");
-  await session.post("HeapProfiler.startSampling", {
-    samplingInterval: ALLOCATION_SAMPLING_BYTES,
-    includeObjectsCollectedByMajorGC: true,
-    includeObjectsCollectedByMinorGC: true,
-  });
 
-  orbit(backend, MEASURED_VIEWS);
-  const { profile } = await session.post("HeapProfiler.stopSampling");
-  session.disconnect();
+  const bytes = await sampledBytes(() => orbit(backend, MEASURED_VIEWS));
 
-  expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+  expect(bytes / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+});
+
+function drawFrames(backend: ThreeSceneBackend, stats: FrameStats, frames: number): void {
+  for (let frame = 0; frame < frames; frame++) backend.renderFrame(stats);
+}
+
+it("draws frames of a held view with shadows on allocating under 32 bytes a frame once warm, sampled by V8's heap profiler", async () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  const stats = frameStats();
+  backend.setView(...TOWN_VIEW);
+  drawFrames(backend, stats, WARM_UP_FRAMES);
+
+  const bytes = await sampledBytes(() => drawFrames(backend, stats, MEASURED_FRAMES));
+
+  expect(bytes / MEASURED_FRAMES).toBeLessThan(MOST_BYTES_PER_FRAME);
 });

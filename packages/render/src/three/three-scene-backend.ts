@@ -1012,9 +1012,12 @@ export class ThreeSceneBackend implements ISceneBackend, IThumbnailRenderer {
     if (!this.sun.castShadow || this.chunkList.length === 0) return;
     const bounds = this.sceneBounds;
     bounds.refresh(this.chunkList);
+    const eyeOffsetX = this.eyeX - this.atX;
+    const eyeOffsetY = this.eyeY - this.atY;
+    const eyeOffsetZ = this.eyeZ - this.atZ;
     const reach =
       SHADOW_VIEW_REACH *
-      Math.hypot(this.eyeX - this.atX, this.eyeY - this.atY, this.eyeZ - this.atZ);
+      Math.sqrt(eyeOffsetX * eyeOffsetX + eyeOffsetY * eyeOffsetY + eyeOffsetZ * eyeOffsetZ);
     const fit = this.shadowFit;
     if (fit.fit(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ, this.atX, this.atZ, reach)) {
       this.aimSun();
