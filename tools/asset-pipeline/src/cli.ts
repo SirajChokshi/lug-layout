@@ -202,6 +202,7 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
+  join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
 ];
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
