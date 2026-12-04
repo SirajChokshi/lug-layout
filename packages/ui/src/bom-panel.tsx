@@ -172,7 +172,8 @@ function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readon
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`}>
-            {line.quantity}× {line.part} colour {line.ldrawColor} (no {line.missing} id)
+            {line.quantity}× {line.part} colour {line.ldrawColor}{" "}
+            {line.notSoldAlone ? "(not sold alone)" : `(no ${line.missing} id)`}
           </li>
         ))}
       </ul>

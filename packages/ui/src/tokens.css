@@ -102,6 +102,7 @@
   --cue-open: var(--ref-cue-amber-400);
   --cue-mismatch: var(--ref-cue-red-500);
   --cue-flush: var(--ref-cue-blue-400);
+  --cue-ramp: var(--ref-violet-600);
   --cue-end-open: var(--cue-open);
   --cue-end-target: var(--cue-joined);
   --cue-end-gap: var(--cue-mismatch);
