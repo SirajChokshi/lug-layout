@@ -17,7 +17,6 @@ import {
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
-  type PlacementListener,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
@@ -169,19 +168,8 @@ export class InThreadModelImporter implements IModelImporter {
     });
   }
 
-  importText(
-    fileName: string,
-    text: string,
-    lod: BundleLod = "standard",
-    _onPlaced?: PlacementListener,
-    recorded?: RecordedIdentification,
-  ): Promise<ImportResult> {
-    return this.imported(
-      fileName,
-      text,
-      lod,
-      recorded === undefined ? {} : { recordedIdentification: recorded },
-    );
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return this.imported(fileName, text, lod, {});
   }
 
   private async imported(

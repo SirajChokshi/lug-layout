@@ -32,7 +32,6 @@ export interface IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
-    recorded?: RecordedIdentification,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -81,9 +80,8 @@ export class WorkerModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
-    recorded?: RecordedIdentification,
   ): Promise<ImportResult> {
-    const job = { ...(await this.job(fileName, lod)), text, ...recordedJob(recorded) };
+    const job = { ...(await this.job(fileName, lod)), text };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
   }
 

@@ -49,6 +49,7 @@ import {
   importedSha256,
   pieceOfRef,
   pieceRef,
+  setCopyRef,
   WHOLE_FILE_PIECE,
   type ImportedFile,
   type PieceOfFile,
@@ -185,10 +186,11 @@ function pinnedSource(entry: BundleModelEntry): ModelSource | null {
   const url = new URL(entry.source);
   if (!DOWNLOADABLE_PROTOCOLS.has(url.protocol)) return null;
   const file = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
-  return file === "" ? null : { file, url: entry.source, sha256: entry.sha256 };
+  return file === "" ? null : { model: entry.name, file, url: entry.source, sha256: entry.sha256 };
 }
 
 export interface ModelSource {
+  readonly model: string;
   readonly file: string;
   readonly url: string;
   readonly sha256: string;
@@ -234,6 +236,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
   assembly(placeable: Placeable): ModelAssembly;
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
+  wholeFile(ref: string, color: number): Promise<Placeable | string>;
   modelSource(placeable: Placeable): ModelSource | null;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
@@ -263,6 +266,26 @@ type BakedStructure = Pick<
   PartModel,
   "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles"
 >;
+
+interface FileOfWhole {
+  readonly sha256: string;
+  readonly copyOf: string | null;
+}
+
+interface PieceCut {
+  readonly copyOf: string | null;
+  readonly frame: Vec3 | null;
+}
+
+const WHOLE_FILE: PieceSpec = { keep: WHOLE_FILE_PIECE, without: [] };
+
+function fileOfWhole(id: string): FileOfWhole | null {
+  const sha256 = importedSha256(id);
+  if (sha256 === null) return null;
+  if (id === importRef(sha256)) return { sha256, copyOf: null };
+  const copyOf = pieceOfRef(id)?.copyOf ?? null;
+  return copyOf !== null && id === setCopyRef(sha256, copyOf) ? { sha256, copyOf } : null;
+}
 
 function pieceInstances(assembly: ModelAssembly, spec: PieceSpec): number[] | null {
   const keep = spec.keep === WHOLE_FILE_PIECE ? ASSEMBLY_ROOT : assembly.nodeWithToken(spec.keep);
@@ -480,7 +503,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importSources = new Map<string, LibraryImport>();
   private readonly modelSources = new Map<string, ModelSource>();
   private readonly pieces = new Map<string, Promise<PieceOutcome>>();
-  private readonly corrections = new Map<string, Promise<RecordedCorrections | null>>();
+  private readonly corrections = new Map<string, Promise<RecordedCorrections>>();
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
@@ -776,32 +799,27 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
     }
-    const { text, recorded } = await this.correctedText(file.sha256, file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, recorded?.identification);
+    const text = new TextDecoder().decode(file.bytes);
+    return this.importer.importText(file.name, text, this.lod, onPlaced);
   }
 
-  private async correctedText(
-    sha256: string,
-    bytes: Uint8Array,
-  ): Promise<{ readonly text: string; readonly recorded: RecordedCorrections | null }> {
-    const text = new TextDecoder().decode(bytes);
-    const recorded = await this.recordedCorrections(sha256);
-    return { text: recorded === null ? text : withRecordedErrata(text, recorded), recorded };
-  }
-
-  private recordedCorrections(sha256: string): Promise<RecordedCorrections | null> {
-    const known = this.corrections.get(sha256);
+  private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
+    const key = `${copyOf} ${sha256}`;
+    const known = this.corrections.get(key);
     if (known) return known;
-    const loading = this.loadCorrections(sha256);
-    this.corrections.set(sha256, loading);
-    loading.catch(() => this.corrections.delete(sha256));
+    const loading = this.loadCorrections(copyOf, sha256);
+    this.corrections.set(key, loading);
+    loading.catch(() => this.corrections.delete(key));
     return loading;
   }
 
-  private async loadCorrections(sha256: string): Promise<RecordedCorrections | null> {
+  private async loadCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
     const manifest = await this.loader.loadManifest(this.lod);
-    const entry = manifest.models.find((model) => model.sha256 === sha256);
-    if (!entry) return null;
+    const entry = manifest.models.find((model) => model.name === copyOf);
+    if (!entry) throw new Error(`this bundle has no ${copyOf} to copy its corrections from`);
+    if (entry.sha256 !== sha256) {
+      throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
+    }
     const record = await this.loader.loadModelRecord(this.lod, entry.name);
     return {
       model: entry.name,
@@ -1159,6 +1177,39 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome> {
     const ref = this.pieceRefOf(whole, spec);
     if (typeof ref !== "string") return Promise.resolve(ref);
+    const copyOf = fileOfWhole(whole.id)?.copyOf ?? null;
+    return this.cutOnce(whole, spec, ref, { copyOf, frame: whole.frameShift });
+  }
+
+  async wholeFile(ref: string, color: number): Promise<Placeable | string> {
+    const sha256 = importedSha256(ref);
+    const target = sha256 === null ? null : this.resolveRef(importRef(sha256), color);
+    if (sha256 === null || !target) return `${ref}'s file isn't open in this world`;
+    const file = await this.load(target.refId);
+    const copyOf = pieceOfRef(ref)?.copyOf ?? null;
+    if (copyOf === null) return file;
+    const cut = { copyOf, frame: null };
+    const copy = await this.cutOnce(file, WHOLE_FILE, setCopyRef(sha256, copyOf), cut);
+    switch (copy.kind) {
+      case "piece":
+        return copy.placeable;
+      case "refused":
+        return copy.reason;
+      case "empty":
+        return `${file.label} draws nothing`;
+      default: {
+        const unhandled: never = copy;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private cutOnce(
+    whole: Placeable,
+    spec: PieceSpec,
+    ref: string,
+    cut: PieceCut,
+  ): Promise<PieceOutcome> {
     const known = this.resolveRef(ref, whole.worldColor);
     const placed = known && this.placeablesByRefId[known.refId];
     if (known && placed) {
@@ -1166,7 +1217,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const pending = this.pieces.get(ref);
     if (pending) return pending;
-    const loading = this.loadPiece(whole, spec, ref).catch((error: unknown): PieceOutcome => ({
+    const loading = this.loadPiece(whole, spec, ref, cut).catch((error: unknown): PieceOutcome => ({
       kind: "refused",
       reason: errorText(error),
     }));
@@ -1180,16 +1231,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async ensurePieces(
     placed: Iterable<{ readonly ref: string; readonly color: number }>,
   ): Promise<void> {
-    const wanted = new Map<string, { readonly piece: PieceOfFile; readonly color: number }>();
+    const wanted = new Map<
+      string,
+      { readonly ref: string; readonly piece: PieceOfFile; readonly color: number }
+    >();
     for (const { ref, color } of placed) {
       const piece = pieceOfRef(ref);
-      if (piece !== null) wanted.set(`${ref} ${color}`, { piece, color });
+      if (piece !== null) wanted.set(`${ref} ${color}`, { ref, piece, color });
     }
     await Promise.all(
-      [...wanted.values()].map(async ({ piece, color }) => {
-        const target = this.resolveRef(importRef(piece.sha256), color);
-        if (!target) return;
-        await this.piece(await this.load(target.refId), piece);
+      [...wanted.values()].map(async ({ ref, piece, color }) => {
+        const whole = await this.wholeFile(ref, color);
+        if (typeof whole === "string") return;
+        await this.piece(whole, piece);
       }),
     );
   }
@@ -1199,16 +1253,21 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private pieceRefOf(whole: Placeable, spec: PieceSpec): string | PieceOutcome {
-    const sha256 = importedSha256(whole.id);
-    if (sha256 === null || whole.id !== importRef(sha256)) {
+    const file = fileOfWhole(whole.id);
+    if (file === null) {
       return { kind: "refused", reason: `${whole.label} isn't a file imported into this world` };
     }
     const instances = pieceInstances(this.assembly(whole), spec);
     if (instances === null) return { kind: "refused", reason: `${whole.label} has no such piece` };
-    return instances.length === 0 ? { kind: "empty" } : pieceRef(sha256, spec);
+    return instances.length === 0 ? { kind: "empty" } : pieceRef(file.sha256, spec, file.copyOf);
   }
 
-  private async loadPiece(whole: Placeable, spec: PieceSpec, ref: string): Promise<PieceOutcome> {
+  private async loadPiece(
+    whole: Placeable,
+    spec: PieceSpec,
+    ref: string,
+    cut: PieceCut,
+  ): Promise<PieceOutcome> {
     const sha256 = importedSha256(whole.id) ?? "";
     const source = this.importSources.get(sha256);
     if (!source) {
@@ -1216,18 +1275,20 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const assembly = this.assembly(whole);
     const instances = pieceInstances(assembly, spec) ?? [];
-    const corrected = STUDIO_FILE.test(source.name)
-      ? { bytes: source.bytes.slice(), recorded: null }
-      : await this.correctedText(sha256, source.bytes).then(({ text, recorded }) => ({
-          bytes: new TextEncoder().encode(text),
-          recorded,
-        }));
+    const recorded =
+      cut.copyOf === null ? null : await this.recordedCorrections(cut.copyOf, sha256);
+    const bytes =
+      recorded === null
+        ? source.bytes.slice()
+        : new TextEncoder().encode(
+            withRecordedErrata(new TextDecoder().decode(source.bytes), recorded),
+          );
     const result = await this.importer.importPiece(
       source.name,
-      corrected.bytes,
+      bytes,
       { instances, drawn: whole.parts.count },
       this.lod,
-      corrected.recorded?.identification,
+      recorded?.identification,
     );
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
@@ -1262,7 +1323,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       palette.parts,
       this.colors(),
       null,
-      whole.frameShift,
+      cut.frame,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };

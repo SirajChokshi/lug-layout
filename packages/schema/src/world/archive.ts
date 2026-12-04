@@ -44,6 +44,9 @@ export type WorldArchive = WorldFiles & {
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const PIECE_TOKEN = /^[a-z][a-z0-9]*$/u;
 const PIECE_SPEC_SEPARATOR = "-";
+const PIECE_SEGMENT_SEPARATOR = ".";
+const COPY_OF = "of";
+const COPIED_SET_NAME = /^[A-Za-z0-9_-]+$/u;
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
 const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
@@ -61,6 +64,7 @@ export interface PieceSpec {
 
 export interface PieceOfFile extends PieceSpec {
   readonly sha256: string;
+  readonly copyOf: string | null;
 }
 
 function pieceSpecText({ keep, without }: PieceSpec): string {
@@ -73,20 +77,38 @@ function pieceSpecText({ keep, without }: PieceSpec): string {
   return tokens.join(PIECE_SPEC_SEPARATOR);
 }
 
-export function pieceRef(sha256: string, spec: PieceSpec): string {
+export function pieceRef(sha256: string, spec: PieceSpec, copyOf: string | null = null): string {
   if (!SHA256_HEX.test(sha256)) throw new RangeError(`${sha256} is not a SHA-256`);
-  return `${PIECE_REF_PREFIX}${pieceSpecText(spec)}.${sha256}`;
+  if (copyOf !== null && !COPIED_SET_NAME.test(copyOf)) {
+    throw new RangeError(`${copyOf} can't name the set a piece is copied from`);
+  }
+  const copy = copyOf === null ? [] : [COPY_OF, copyOf];
+  const segments = [pieceSpecText(spec), ...copy, sha256];
+  return `${PIECE_REF_PREFIX}${segments.join(PIECE_SEGMENT_SEPARATOR)}`;
+}
+
+export function setCopyRef(sha256: string, copyOf: string): string {
+  return pieceRef(sha256, { keep: WHOLE_FILE_PIECE, without: [] }, copyOf);
+}
+
+function copiedSet(markers: ReadonlyArray<string>): { readonly copyOf: string | null } | null {
+  if (markers.length === 0) return { copyOf: null };
+  const [marker, set, ...more] = markers;
+  const named = marker === COPY_OF && set !== undefined && COPIED_SET_NAME.test(set);
+  return named && more.length === 0 ? { copyOf: set } : null;
 }
 
 export function pieceOfRef(ref: string): PieceOfFile | null {
   if (!ref.startsWith(PIECE_REF_PREFIX)) return null;
-  const [spec = "", sha256 = "", ...rest] = ref.slice(PIECE_REF_PREFIX.length).split(".");
+  const [spec = "", ...rest] = ref.slice(PIECE_REF_PREFIX.length).split(PIECE_SEGMENT_SEPARATOR);
+  const sha256 = rest.at(-1) ?? "";
+  const copy = copiedSet(rest.slice(0, -1));
   const [keep = "", ...without] = spec.split(PIECE_SPEC_SEPARATOR);
   const valid =
-    rest.length === 0 &&
+    copy !== null &&
     SHA256_HEX.test(sha256) &&
     [keep, ...without].every((token) => PIECE_TOKEN.test(token));
-  return valid ? { sha256, keep, without } : null;
+  return valid ? { sha256, keep, without, copyOf: copy.copyOf } : null;
 }
 
 export function importedSha256(ref: string): string | null {

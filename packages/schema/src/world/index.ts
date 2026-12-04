@@ -170,6 +170,7 @@ export {
   pieceOfRef,
   pieceRef,
   PIECE_REF_PREFIX,
+  setCopyRef,
   WHOLE_FILE_PIECE,
   type PieceOfFile,
   type PieceSpec,
