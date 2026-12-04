@@ -11,7 +11,7 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
+import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -25,9 +25,8 @@ const NO_LOOK: LookSettings = {
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_FRAMES = 10_000;
-const READOUT_WINDOWS = 5;
 const READOUT_WINDOW_MOVES = 4000;
-const READOUT_WARM_MOVES = 20_000;
+const READOUT_MAX_WINDOWS = 200;
 
 class BundleDirectory implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -164,22 +163,15 @@ it("holds a user's own road model over pointer moves that leave its road readout
   backend.aim(320, 320);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  const unchangedMoves = () => {
-    for (let m = 0; m < READOUT_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
-  };
   const heldAway = async (item: string) => {
     await chosen(editor, item);
     const away = await settledAt(editor, backend, frame, 4160, 4160);
-    for (let m = 0; m < READOUT_WARM_MOVES; m++) editor.pointerMove(0, 0);
     const shown = editor.snapshot();
-    const windows: number[] = [];
-    for (let w = 0; w < READOUT_WINDOWS; w++) windows.push(youngAllocatedBy(unchangedMoves).bytes);
-    const median = windows.toSorted((x, y) => x - y)[Math.floor(READOUT_WINDOWS / 2)] ?? 0;
-    return {
-      away,
-      bytesPerMove: Math.round(median / READOUT_WINDOW_MOVES),
-      sameSnapshot: editor.snapshot() === shown,
-    };
+    const bytesPerMove = measureSteady(() => editor.pointerMove(0, 0), {
+      windowCalls: READOUT_WINDOW_MOVES,
+      maxWindows: READOUT_MAX_WINDOWS,
+    });
+    return { away, bytesPerMove, sameSnapshot: editor.snapshot() === shown };
   };
   const plainHeld = await heldAway(plain);
   const streetHeld = await heldAway(street);
@@ -189,7 +181,7 @@ it("holds a user's own road model over pointer moves that leave its road readout
     placed: editor.snapshot().placements,
     plain: plainHeld.away,
     street: streetHeld.away,
-    bytesPerMoveOverPlain: streetHeld.bytesPerMove - plainHeld.bytesPerMove,
+    bytesPerMoveOverPlain: Math.round(streetHeld.bytesPerMove - plainHeld.bytesPerMove),
     sameSnapshot: streetHeld.sameSnapshot,
     beside,
   }).toEqual({
