@@ -417,9 +417,9 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function studioArchive(name: string, body: string, encrypted: boolean): Uint8Array {
+function studioArchive(name: string, contents: string, encrypted: boolean): Uint8Array {
   const nameBytes = encode(name);
-  const data = encode(body);
+  const data = encode(contents);
   const flags = encrypted ? ZIP_ENCRYPTED_FLAG : 0;
   const crc = crc32(data);
   const local = new DataView(new ArrayBuffer(30));
