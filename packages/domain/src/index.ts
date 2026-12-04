@@ -557,6 +557,7 @@ export { SnapMating, type MateFreedom } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,

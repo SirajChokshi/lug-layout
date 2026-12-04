@@ -1,4 +1,4 @@
-use crate::trig::{atan2, planar_length, sincos};
+use brick_math::trig::{atan2, planar_length, sincos};
 use std::collections::HashMap;
 
 pub type Point = [f64; 2];
