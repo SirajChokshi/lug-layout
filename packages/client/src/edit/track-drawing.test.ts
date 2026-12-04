@@ -426,6 +426,36 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
 
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, which still shows its first colour", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const brushes = bundle.trackBrushes ?? [];
+  const nineVolt = brushes.find((brush) => brush.systems.includes("ldraw:74746"));
+  const [first, second] = nineVolt?.colors ?? [];
+  if (!nineVolt || !first || !second) throw new Error("the 9V brush has fewer than two colours");
+  const drawn = ["ldraw:74746", "ldraw:74747"];
+  const split = {
+    ...nineVolt,
+    colors: [{ ...first, pieces: first.pieces.filter((piece) => drawn.includes(piece)) }, second],
+  };
+  const layout = new TrackDrawing(
+    { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
+    bundle.parts,
+    new ColorTable(bundle),
+  );
+  const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
+  const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
+  const brush = layout.brushOf(index);
+
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
+    brush: nineVolt.id,
+    color: first.ldraw,
+    system: "ldraw:74746",
+  });
+});
+
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
   const halfStraight = Number(drawing.kit.straightStuds) / 2;
   expect(ovalStrokes.map((stroke) => stroke.commit.blocked)).toEqual([null, null]);
