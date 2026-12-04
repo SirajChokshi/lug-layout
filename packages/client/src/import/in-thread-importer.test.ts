@@ -11,10 +11,10 @@ import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
   declareOutsideParts,
-  extractLibraryArchive,
   InThreadModelImporter,
   servedConnectors,
 } from "./in-thread-importer.test-support.ts";
+import { extractLibraryArchive } from "./ldraw-library-archive.test-support.ts";
 
 const STALE_RECORD = "computed from another LDraw library";
 const runFile = promisify(execFile);
@@ -116,7 +116,7 @@ it("imports a user's file of parts the bundle lists with their connectors, parts
   ]);
   expect(declared.every(({ connectors }) => (connectors[0]?.count ?? 0) > 0)).toBe(true);
   expect(missingCustom.report.parts.map((part) => part.kind)).toEqual(["notInLibrary"]);
-}, 120_000);
+});
 
 it("keeps a declaration in the test that made it: the declarations of 3673 the test before made don't reach this one", async () => {
   const failures: string[] = [];
@@ -172,7 +172,6 @@ it.each([
     ).rejects.toThrow(refused.named);
     expect(failures).toEqual([refused.named]);
   },
-  120_000,
 );
 
 it("fails the running test when it declares an outside part its file never uses, naming the file and the part", async () => {
