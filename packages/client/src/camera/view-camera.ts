@@ -44,6 +44,14 @@ export const ZOOM_REQUEST_NDC_X = 0;
 export const ZOOM_REQUEST_NDC_Y = 1;
 export const ZOOM_REQUEST_LOG_SCALE = 2;
 export const ZOOM_REQUEST_FLOATS = 3;
+export const PAN_REQUEST_FROM_NDC_X = 0;
+export const PAN_REQUEST_FROM_NDC_Y = 1;
+export const PAN_REQUEST_TO_NDC_X = 2;
+export const PAN_REQUEST_TO_NDC_Y = 3;
+export const PAN_REQUEST_FLOATS = 4;
+export const ORBIT_REQUEST_DX_PX = 0;
+export const ORBIT_REQUEST_DY_PX = 1;
+export const ORBIT_REQUEST_FLOATS = 2;
 const ZOOM_ANCHOR_X = 0;
 const ZOOM_ANCHOR_Y = 1;
 const ZOOM_ANCHOR_Z = 2;
@@ -191,6 +199,19 @@ export class ViewCamera {
     );
   }
 
+  orbitRequest(request: Float64Array): void {
+    if (this.mode === "plan") return;
+    this.settle();
+    this.pose.yaw += (request[ORBIT_REQUEST_DX_PX] ?? 0) * ORBIT_RADIANS_PER_PX;
+    this.pose.pitch = Math.min(
+      Math.max(
+        this.pose.pitch + (request[ORBIT_REQUEST_DY_PX] ?? 0) * ORBIT_RADIANS_PER_PX,
+        MIN_PITCH,
+      ),
+      MAX_ORBIT_PITCH,
+    );
+  }
+
   grabPan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
     this.settle();
     if (
@@ -204,6 +225,26 @@ export class ViewCamera {
     this.scrollPan(
       ((fromNdcX - toNdcX) * this.widthPx) / 2,
       ((toNdcY - fromNdcY) * this.heightPx) / 2,
+    );
+  }
+
+  grabPanRequest(request: Float64Array): void {
+    this.settle();
+    if (
+      this.castGround(request, PAN_REQUEST_FROM_NDC_X, this.grabbed) &&
+      this.castGround(request, PAN_REQUEST_TO_NDC_X, this.hit)
+    ) {
+      this.pose.targetX += (this.grabbed[0] ?? 0) - (this.hit[0] ?? 0);
+      this.pose.targetZ += (this.grabbed[1] ?? 0) - (this.hit[1] ?? 0);
+      return;
+    }
+    this.scrollPan(
+      (((request[PAN_REQUEST_FROM_NDC_X] ?? 0) - (request[PAN_REQUEST_TO_NDC_X] ?? 0)) *
+        this.widthPx) /
+        2,
+      (((request[PAN_REQUEST_TO_NDC_Y] ?? 0) - (request[PAN_REQUEST_FROM_NDC_Y] ?? 0)) *
+        this.heightPx) /
+        2,
     );
   }
 
