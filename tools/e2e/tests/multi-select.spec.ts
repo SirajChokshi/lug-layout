@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import {
   EditorPage,
@@ -246,4 +246,104 @@ test("an imported model and laid track box-selected together nudge, turn and del
       step === states.length - 1 ? 0 : 4,
     );
   }
+});
+
+const COTTAGE_A: LatticePoint = { x: 0, z: 0 };
+const COTTAGE_B: LatticePoint = { x: 320, z: 0 };
+const COTTAGE_C: LatticePoint = { x: 0, z: 320 };
+const COTTAGE_NAME = "custom-cottage.ldr";
+const BASEPLATE_NAME = "3811 Baseplate 32 x 32, Green";
+const GROUP_TURN_REFUSED = "Can't turn the group.";
+
+async function threeCottages(page: Page): Promise<{ editor: EditorPage; cottage: string }> {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(COTTAGE_NAME);
+  await writeFile(file, customCottage());
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.zoom(400);
+  for (const at of [COTTAGE_A, COTTAGE_B, COTTAGE_C]) await editor.placeAt(imported.item, at);
+  await editor.escape();
+  await editor.escape();
+  return { editor, cottage: imported.item };
+}
+
+async function selectFirstTwo(editor: EditorPage): Promise<void> {
+  await editor.clickAt(COTTAGE_A);
+  await editor.shiftClickAt(COTTAGE_B);
+  expect(await editor.selectionCount()).toBe(2);
+}
+
+test("Ctrl+D with two copies of one model selected holds another like them, and with a mix of models refuses and says why", async ({
+  page,
+}) => {
+  const { editor } = await threeCottages(page);
+  await editor.placeAt(BASEPLATE, { x: 0, z: -800 });
+  await editor.escape();
+  await editor.escape();
+  await selectFirstTwo(editor);
+  const offered = await editor.toolHint();
+  await editor.press("Control+d");
+  await expect(editor.root).toHaveAttribute("data-mode", "place");
+  const held = await editor.toolHint();
+  await editor.escape();
+  await editor.escape();
+  await editor.clickAt(COTTAGE_A);
+  await editor.shiftClickAt({ x: 0, z: -800 });
+  await editor.press("Control+d");
+
+  expect({ offered: offered.includes("place more"), held: held.includes(COTTAGE_NAME) }).toEqual({
+    offered: true,
+    held: true,
+  });
+  await expect(editor.root).toHaveAttribute("data-mode", "select");
+  await expect(page.locator(".tool-hud")).toContainText("Mixed selection · copy and paste instead");
+});
+
+test("a refusal leaves the HUD at the next command", async ({ page }) => {
+  const { editor } = await threeCottages(page);
+  await selectFirstTwo(editor);
+  await editor.press("r");
+  await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
+  await editor.press("f");
+  await expect(page.locator(".tool-hud")).not.toContainText(GROUP_TURN_REFUSED);
+  expect(await editor.selectionCount()).toBe(2);
+});
+
+test("a refusal says which copy of a model it hit by where that copy stands", async ({ page }) => {
+  const { editor } = await threeCottages(page);
+  await selectFirstTwo(editor);
+  await editor.press("r");
+  await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
+  await expect(page.locator(".tool-hud")).toContainText(
+    `in ${COTTAGE_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
+  );
+});
+
+test("a refusal names a one-part model once, and by where it stands once there are copies", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(400);
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await editor.aim(BASEPLATE, { x: STUD, z: 0 });
+  await expect(page.locator(".tool-hud")).toContainText(
+    `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME}`,
+  );
+  const alone = await editor.toolHint();
+  await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
+  await editor.aim(BASEPLATE, { x: STUD, z: 0 });
+  await expect(page.locator(".tool-hud")).toContainText(
+    `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME} at stud 0, 0`,
+  );
+
+  expect(alone).not.toContain(`${BASEPLATE_NAME} at stud`);
+});
+
+test("Copy says in the HUD how many it copied", async ({ page }) => {
+  const { editor } = await threeCottages(page);
+  await selectFirstTwo(editor);
+  await editor.press("Control+c");
+  await expect(page.locator(".tool-hud")).toContainText("Copied 2");
 });

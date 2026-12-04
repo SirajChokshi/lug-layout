@@ -1,5 +1,6 @@
 import {
   GENDER_MALE,
+  LABEL_AT,
   NO_PARTNER,
   NO_SHAPE,
   SECTION_AXLE,
@@ -10,6 +11,7 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
+  placementLabel,
   type MateReport,
   type SnapShapes,
 } from "@brr/domain";
@@ -331,13 +333,18 @@ export function refusalText(
   liftWithheld: string | null = null,
 ): string {
   if (!hit) return `${heldLabel}: nothing to rest on`;
-  const part = hit.partLabel || hit.part;
-  const model = hit.placed.label || hit.placed.item;
-  return withLiftWithheld(`${heldLabel} overlaps ${part} in ${model}`, liftWithheld);
+  const model = overlappedModelName(hit);
+  const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
+  return withLiftWithheld(`${heldLabel} overlaps ${overlapped}`, liftWithheld);
 }
 
 export function withLiftWithheld(refusal: string, liftWithheld: string | null): string {
   return liftWithheld === null ? refusal : `${refusal} · ${liftWithheld}`;
+}
+
+function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
+  const label = placed.label || placed.item;
+  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
 }
 
 export function liftWithheldText(piece: string): string {
