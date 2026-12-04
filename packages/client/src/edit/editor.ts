@@ -3098,7 +3098,7 @@ export class Editor implements IEditor, IEditedWorld {
       else pieces.push(piece);
     }
     const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const [anchor] = pieces;
+    const anchor = layoutAnchor(pieces);
     const omitted = [...unplaced.map((piece) => unplacedText(piece, anchor)), ...leftOut].join(
       "; ",
     );

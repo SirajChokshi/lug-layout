@@ -3510,14 +3510,14 @@ it.each([
   {
     file: "my-mixed-yard.mpd",
     reason:
-      "Kept as authored, off the stud grid: shed.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 10 LDU in x and 3 LDU in z. Left out: post.ldr: sits 0.5 LDU in x between whole LDU, at x = 100.5, z = -200.",
+      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z. Left out: post.ldr (2) · Screening worker 2: it sits 0.5 LDU in x between whole LDU from shed.ldr, so no whole-LDU pose keeps it where the file puts it.",
   },
   {
     file: "my-turned-yard.mpd",
     reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
   },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU or off a quarter turn, with that piece's pose",
+  "says why $file leaves out a piece its file puts between whole LDU from the anchor or off a quarter turn",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
@@ -3531,6 +3531,40 @@ it.each([
   },
   240_000,
 );
+
+const MY_LAMP_FIRST_YARD = [
+  "0 FILE my-lamp-first-yard.mpd",
+  "0 A user's yard whose first line is a one-brick lamp turned a quarter, before the base",
+  "0 Author: lug-layout test",
+  "1 16 -110 0 10 0 0 1 0 1 0 -1 0 0 lamp.ldr",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
+  "1 16 60 0 300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 shed.ldr",
+  "0 FILE lamp.ldr",
+  "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "0 FILE base.ldr",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE shed.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+  "1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("words a left-out piece's turn from the layout's anchor, the piece with the most parts, not from the file's first piece", async () => {
+  const { editor } = await startImportingEditor();
+
+  const held = await editor.importLayoutFile({
+    name: "my-lamp-first-yard.mpd",
+    bytes: new TextEncoder().encode(MY_LAMP_FIRST_YARD),
+  });
+
+  expect(held).toBe(true);
+  expect(editor.snapshot().modelImport).toMatchObject({
+    status: "held",
+    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+  });
+}, 240_000);
 
 function shownNotice(editor: IEditor): string | null {
   const notice = editor.snapshot().modelImport;
