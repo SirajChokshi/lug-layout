@@ -26,6 +26,17 @@ pub struct Held {
     pub pose: LatticePose,
 }
 
+impl Held {
+    fn view(self, faces: &[Face]) -> HeldView<'_> {
+        HeldView {
+            placement: self.placement,
+            part: self.part,
+            faces,
+            pose: self.pose,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeldPart {
     pub placement: PlacementId,
@@ -143,13 +154,7 @@ impl World {
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
-        let view = HeldView {
-            placement: held.placement,
-            part: held.part,
-            faces,
-            pose: held.pose,
-        };
-        self.run_bridges(plugins, Some(view), near, out, probes);
+        self.run_bridges(plugins, Some(held.view(faces)), near, out, probes);
         Ok(())
     }
 
@@ -158,12 +163,14 @@ impl World {
         plugins: &LayoutPlugins,
         held: Held,
         near: Region,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<u32, WorldError> {
         let faces = self.held_faces(held.part)?;
-        Ok(self.count_bridges(plugins, held, faces, near, probes))
+        Ok(self.count_bridges(plugins, held.view(faces), near, scratch, probes))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn count_held_poses(
         &self,
         plugins: &LayoutPlugins,
@@ -171,15 +178,14 @@ impl World {
         poses: &[LatticePose],
         near: Region,
         counts: &mut Vec<u32>,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
         counts.clear();
-        counts.extend(
-            poses
-                .iter()
-                .map(|&pose| self.count_bridges(plugins, held.at(pose), faces, near, probes)),
-        );
+        counts.extend(poses.iter().map(|&pose| {
+            self.count_bridges(plugins, held.at(pose).view(faces), near, scratch, probes)
+        }));
         Ok(())
     }
 
@@ -193,28 +199,28 @@ impl World {
     fn count_bridges(
         &self,
         plugins: &LayoutPlugins,
-        held: Held,
-        faces: &[Face],
+        held: HeldView<'_>,
         near: Region,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> u32 {
         let view = WorldView {
             connectors: &self.placed,
             shapes: &self.shapes,
-            held: Some(HeldView {
-                placement: held.placement,
-                part: held.part,
-                faces,
-                pose: held.pose,
-            }),
+            held: Some(held),
             collide: &Unchecked,
             support: &Unchecked,
         };
-        plugins
-            .iter()
-            .filter_map(|plugin| plugin.bridge())
-            .map(|bridge| bridge.count(&view, near, probes))
-            .fold(0, u32::saturating_add)
+        scratch.clear();
+        let mut counted = 0u32;
+        for bridge in plugins.iter().filter_map(|plugin| plugin.bridge()) {
+            match bridge.count(&view, near, probes) {
+                Some(count) => counted = counted.saturating_add(count),
+                None => bridge.propose(&view, near, scratch, probes),
+            }
+        }
+        scratch.settle();
+        counted.saturating_add(u32::try_from(scratch.completions.len()).unwrap_or(u32::MAX))
     }
 
     fn run_bridges(
@@ -361,11 +367,11 @@ mod tests {
         }
     }
 
-    struct HeldPins;
+    struct HeldPins(&'static str);
 
     impl Described for HeldPins {
         fn descriptor(&self) -> Descriptor {
-            Descriptor::new(PluginId::new("held-pins"), 1)
+            Descriptor::new(PluginId::new(self.0), 1)
         }
     }
 
@@ -431,7 +437,7 @@ mod tests {
 
     fn held_pins() -> LayoutPlugins {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(HeldPins)).unwrap();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
         LayoutPlugins::new(registry.seal().unwrap())
     }
 
@@ -543,8 +549,13 @@ mod tests {
         ) {
         }
 
-        fn count(&self, _world: &WorldView<'_>, _near: Region, _probes: &mut Probes) -> u32 {
-            7
+        fn count(
+            &self,
+            _world: &WorldView<'_>,
+            _near: Region,
+            _probes: &mut Probes,
+        ) -> Option<u32> {
+            Some(7)
         }
     }
 
@@ -590,26 +601,44 @@ mod tests {
         let plugins = held_pins();
         let mut probes = Probes::default();
         let mut proposals = Proposals::default();
-        let proposed: Vec<u32> = poses
-            .iter()
-            .map(|&pose| {
-                world
-                    .propose_held(&plugins, held.at(pose), near, &mut proposals, &mut probes)
-                    .unwrap();
-                proposals.completions.len() as u32
-            })
-            .collect();
+        let mut scratch = Proposals::default();
+        let propose_each = |plugins: &LayoutPlugins, proposals: &mut Proposals| -> Vec<u32> {
+            poses
+                .iter()
+                .map(|&pose| {
+                    world
+                        .propose_held(
+                            plugins,
+                            held.at(pose),
+                            near,
+                            proposals,
+                            &mut Probes::default(),
+                        )
+                        .unwrap();
+                    proposals.completions.len() as u32
+                })
+                .collect()
+        };
+        let proposed = propose_each(&plugins, &mut proposals);
         let counted: Vec<u32> = poses
             .iter()
             .map(|&pose| {
                 world
-                    .count_held(&plugins, held.at(pose), near, &mut probes)
+                    .count_held(&plugins, held.at(pose), near, &mut scratch, &mut probes)
                     .unwrap()
             })
             .collect();
         let mut batched = Vec::new();
         world
-            .count_held_poses(&plugins, held, &poses, near, &mut batched, &mut probes)
+            .count_held_poses(
+                &plugins,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
             .unwrap();
         assert_eq!(counted, proposed);
         assert_eq!(batched, proposed);
@@ -618,11 +647,46 @@ mod tests {
         assert_eq!(world.connectors().len(), 6);
 
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(HeldPins)).unwrap();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
+        registry.add(Box::new(HeldPins("same-pins"))).unwrap();
+        let twins = LayoutPlugins::new(registry.seal().unwrap());
+        assert_eq!(propose_each(&twins, &mut proposals), proposed);
+        let counted_by_twins: Vec<u32> = poses
+            .iter()
+            .map(|&pose| {
+                world
+                    .count_held(&twins, held.at(pose), near, &mut scratch, &mut probes)
+                    .unwrap()
+            })
+            .collect();
+        world
+            .count_held_poses(
+                &twins,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
+            .unwrap();
+        assert_eq!(counted_by_twins, proposed);
+        assert_eq!(batched, proposed);
+
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
         registry.add(Box::new(CountsSeven)).unwrap();
         let both = LayoutPlugins::new(registry.seal().unwrap());
         world
-            .count_held_poses(&both, held, &poses, near, &mut batched, &mut probes)
+            .count_held_poses(
+                &both,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
             .unwrap();
         assert_eq!(
             batched,
@@ -638,6 +702,7 @@ mod tests {
                 &poses,
                 near,
                 &mut batched,
+                &mut scratch,
                 &mut probes
             ),
             Err(WorldError::UnknownPart(PartKey(3)))

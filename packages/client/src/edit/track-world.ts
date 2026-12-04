@@ -1,5 +1,6 @@
 import {
   KernelClearClosure,
+  LayerTable,
   TrackClearance,
   WORLD_TRACK_FRAME,
   SYNCHRONOUS_CLEAR_CLOSURE,
@@ -53,6 +54,7 @@ import type { Placeable } from "./placeable.ts";
 import type { PlanReach } from "./plan-reach.ts";
 import type {
   CarriedTrackParts,
+  LayerVisibility,
   PlacedModels,
   PlacedModel,
   RebuildReport,
@@ -142,6 +144,7 @@ export interface ITrackWorld extends PlanTrackSource {
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
@@ -211,6 +214,7 @@ export class TrackWorld implements ITrackWorld {
   private countedVersion = -1;
   private counts: ModelTrackCounts | null = null;
   private readonly modelBands = new ModelBands((model) => this.carriedParts(model.placeable));
+  private visibility: LayerVisibility = LayerTable.base;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -322,12 +326,30 @@ export class TrackWorld implements ITrackWorld {
   apply(change: TrackChange): RebuildReport {
     const track = this.track;
     if (!track || change.lift.length + change.lay.length === 0) return NOTHING_REBUILT;
-    let instances = 0;
-    let studs = 0;
     const chunks = track.applyTrack(change);
     this.syncLaidTrack();
-    for (const key of chunks) {
-      const chunk = track.chunkInstances(key);
+    return this.redraw(track, chunks);
+  }
+
+  showLayers(visibility: LayerVisibility): RebuildReport {
+    const track = this.track;
+    const before = this.visibility;
+    this.visibility = visibility;
+    if (!track) return NOTHING_REBUILT;
+    for (let piece = 0; piece < track.pieceCount; piece++) {
+      const layer = track.pieceLayer(piece);
+      if (before.isHidden(layer) !== visibility.isHidden(layer)) {
+        return this.redraw(track, track.chunkKeys());
+      }
+    }
+    return NOTHING_REBUILT;
+  }
+
+  private redraw(track: TrackDrawing, keys: ReadonlyArray<number>): RebuildReport {
+    let instances = 0;
+    let studs = 0;
+    for (const key of keys) {
+      const chunk = track.chunkInstances(key, this.visibility);
       if (!chunk) {
         this.backend.deleteChunk(key);
         continue;
@@ -336,7 +358,7 @@ export class TrackWorld implements ITrackWorld {
       instances += chunk.count;
       studs += chunk.studs.count;
     }
-    return { chunks: chunks.length, instances, studs };
+    return { chunks: keys.length, instances, studs };
   }
 
   private syncLaidTrack(): void {
@@ -695,7 +717,7 @@ export class TrackWorld implements ITrackWorld {
     this.syncLaidTrack();
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
     for (const key of track?.chunkKeys() ?? []) {
-      const chunk = track?.chunkInstances(key);
+      const chunk = track?.chunkInstances(key, this.visibility);
       if (chunk) this.backend.setChunk(key, chunk);
     }
     this.heldTrackModels = [];

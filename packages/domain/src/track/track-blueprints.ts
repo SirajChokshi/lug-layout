@@ -34,8 +34,38 @@ export interface Turnout {
   readonly branch: number;
 }
 
+export type RouteEnds = readonly [number, number];
+
+export interface Crossing {
+  readonly piece: TrackPieceDef;
+  readonly routes: readonly [RouteEnds, RouteEnds];
+}
+
 const MAX_MAIN_STRAIGHTS = 16;
 const MAX_CROSSOVER_MOVES = 4;
+
+export function crossingOf(
+  piece: TrackPieceDef,
+  routes: ReadonlyArray<TrackRoute>,
+): Crossing | null {
+  for (let a = 0; a < routes.length; a++) {
+    for (let b = a + 1; b < routes.length; b++) {
+      const first = routes[a];
+      const second = routes[b];
+      if (!first || !second) continue;
+      const shared = [second.from, second.to].some((end) => end === first.from || end === first.to);
+      if (shared) continue;
+      return {
+        piece,
+        routes: [
+          [first.from, first.to],
+          [second.from, second.to],
+        ],
+      };
+    }
+  }
+  return null;
+}
 
 export function turnoutOf(piece: TrackPieceDef, routes: ReadonlyArray<TrackRoute>): Turnout | null {
   for (const { from } of routes) {

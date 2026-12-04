@@ -178,7 +178,10 @@ impl State {
             part,
             pose,
         };
-        match self.world.count_held(plugins, held, near, &mut self.probes) {
+        match self
+            .world
+            .count_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
             Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
             Err(error) => self.world_refusal(error),
         }
@@ -217,6 +220,7 @@ impl State {
             &self.poses,
             near,
             &mut self.counts,
+            &mut self.proposals,
             &mut self.probes,
         ) {
             Ok(()) => {
@@ -403,13 +407,66 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::connector_words::encode;
+    use crate::track::{Begin, BAD_TRACK_STAGING, ENDS_FLOATS, KIT_HEADER_FLOATS, NO_RUN};
+    use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
         Section, Shape, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use brick_track::HEADINGS;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn record_allocation(bytes: usize) {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes));
+            }
+        });
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc(layout)
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc_zeroed(layout)
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            record_allocation(new_size);
+            System.realloc(ptr, layout, new_size)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATED.with(|allocated| allocated.set(0));
+        COUNTING.with(|counting| counting.set(true));
+        let result = run();
+        COUNTING.with(|counting| counting.set(false));
+        (result, ALLOCATED.with(Cell::get))
+    }
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
 
@@ -728,5 +785,170 @@ mod tests {
     #[test]
     fn seals_the_lug_layout_profile_for_the_layout_module() {
         assert!(lug_engine::layout_plugins().is_ok());
+    }
+
+    #[test]
+    fn refuses_a_header_counting_more_groups_than_its_words_hold_without_reserving_and_keeps_loading(
+    ) {
+        let mut state = keeping();
+        for groups in [0x1000_0000, u32::MAX] {
+            let hostile = [CONNECTOR_WORDS_FORMAT, 0, 0, groups];
+            stage(&mut state, "keeps", &hostile);
+            let (status, bytes) = bytes_allocated_by(|| state.part_load(4, 0, hostile.len()));
+            assert_eq!(
+                (status, state.detail(), bytes),
+                (WORDS_REFUSED, WordsError::Truncated.code(), 0),
+                "{groups} groups"
+            );
+        }
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 0)),
+            LOADED
+        );
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+    }
+
+    const REPEATED_JOINS: u32 = 40;
+
+    struct Repeats(&'static str);
+
+    impl Described for Repeats {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new(self.0), 1)
+        }
+    }
+
+    impl LayoutPlugin for Repeats {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for Repeats {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            for face in held.posed() {
+                for other in 0..REPEATED_JOINS {
+                    out.completions.push(Completion::at(
+                        held.part,
+                        face.origin,
+                        Orientation::from(held.pose.turn),
+                        [
+                            (face.placement, face.connector),
+                            (PlacementId(0), ConnectorId(other)),
+                        ],
+                        [0; 4],
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call_or_per_pose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Repeats("repeats"))).unwrap();
+        registry.add(Box::new(Repeats("repeats-too"))).unwrap();
+        let mut state = State::new(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        stage(&mut state, "repeats", &three);
+        let part = part_key(6, 0);
+        assert_eq!(state.part_load(6, 0, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        let pose = lattice_pose(40, -20, 3, 1);
+        let proposed = state.propose_held(9, part, pose, near);
+        assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        stage(&mut state, "repeats", &poses);
+        let batch = poses.len() / POSE_WORDS;
+        assert_eq!(state.count_held(9, part, pose, near), proposed);
+        assert_eq!(state.count_held_poses(9, part, batch, near), batch as i32);
+
+        let (answers, bytes) = bytes_allocated_by(|| {
+            let mut answers = [i32::MAX, i32::MIN];
+            for _ in 0..50 {
+                let one = state.count_held(9, part, pose, near);
+                let many = state.count_held_poses(9, part, batch, near);
+                answers = [answers[0].min(one.min(many)), answers[1].max(one.max(many))];
+            }
+            answers
+        });
+        assert_eq!((answers, bytes), ([batch as i32, proposed], 0));
+        assert!(state.out[..batch]
+            .iter()
+            .all(|&count| count == proposed as u32));
+    }
+
+    const STAGED_FRAMES: usize = 4096;
+
+    fn begin_on(kit: i32, clearance: i32, studless_tops: i32, words: usize) -> Begin {
+        Begin {
+            kit: kit as u32,
+            clearance: clearance as u32,
+            studless_tops: studless_tops as u32,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: -1,
+            goal_owner: -1,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_track_staging_counting_more_frames_or_runs_than_it_holds_without_reserving_and_keeps_beginning(
+    ) {
+        let mut state = State::new(None);
+        let lengths = STAGED_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.floats(KIT_HEADER_FLOATS.max(ENDS_FLOATS));
+        let (status, bytes) =
+            bytes_allocated_by(|| state.track_kit_new(STAGED_FRAMES, KIT_HEADER_FLOATS));
+        assert_eq!(
+            (status, bytes),
+            (BAD_TRACK_STAGING, 0),
+            "frames past the floats"
+        );
+        let kit = state.track_kit_new(0, KIT_HEADER_FLOATS);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        for runs in [0x1000_0000, u32::MAX] {
+            let staged = [NO_RUN, runs];
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let (status, bytes) = bytes_allocated_by(|| {
+                state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()))
+            });
+            assert_eq!((status, bytes), (BAD_TRACK_STAGING, 0), "{runs} runs");
+        }
+        let no_runs = [NO_RUN, 0];
+        state.words[..no_runs.len()].copy_from_slice(&no_runs);
+        assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
     }
 }
