@@ -118,7 +118,10 @@ export interface PartModelLattice {
   readonly aabbMin: Vec3;
   readonly aabbMax: Vec3;
   readonly framed: boolean;
+  readonly seatOffset: readonly [number, number];
 }
+
+export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
 
 export { EMPTY_COLUMN } from "@brr/schema/bundle";
 
@@ -154,6 +157,7 @@ export interface PartModelSubmodels {
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface PartModel {

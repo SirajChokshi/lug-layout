@@ -16,7 +16,13 @@ import {
   type RoadSurface,
   type SubmodelInstances,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+} from "@brr/math";
 import type { Vec3 } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS, type StudInstances } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
@@ -73,6 +79,7 @@ export interface Placeable {
   readonly partBoxes: Float32Array;
   readonly seatedTops: Uint8Array;
   readonly frameShift: Vec3;
+  readonly seatOffset: Vec3;
   readonly farModel: number | null;
   readonly credit: ModelCredit | null;
   readonly road: RoadSurface | null;
@@ -82,6 +89,7 @@ export interface Placeable {
 }
 
 const HALF_STUD_LDU = STUD_LDU / 2;
+const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
 };
@@ -118,8 +126,18 @@ function instanceBoxes(
   return boxes;
 }
 
+const MODEL_FRAME_RESIDUAL_LDU =
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU;
+
+function identifiedLdu(value: number): number | null {
+  const sixteenth = Math.round(value * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU + 0;
+  return Math.abs(value - sixteenth) <= MODEL_FRAME_RESIDUAL_LDU ? sixteenth : null;
+}
+
 function latticeCell(centre: number): number | null {
-  const cell = (centre - HALF_STUD_LDU) / STUD_LDU;
+  const identified = identifiedLdu(centre);
+  if (identified === null) return null;
+  const cell = (identified - HALF_STUD_LDU) / STUD_LDU;
   return Number.isInteger(cell) ? cell : null;
 }
 
@@ -174,8 +192,10 @@ function studLattice(
         composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
       const x = latticeCell(composed(m, o, local, n, ROW_X, COLUMN_TRANSLATION));
       const z = latticeCell(composed(m, o, local, n, ROW_Z, COLUMN_TRANSLATION));
-      const base = composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION);
-      if (!upright || x === null || z === null || !Number.isInteger(base)) continue;
+      const base = identifiedLdu(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
+      if (!upright || x === null || z === null || base === null || !Number.isInteger(base)) {
+        continue;
+      }
       onLattice[at] = 1;
       cellX[at] = x;
       cellZ[at] = z;
@@ -424,12 +444,13 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  frame: Vec3 | null = null,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
     throw new Error(`model ${name} has no stud lattice from the bake, so it cannot be placed`);
   }
-  const shift = modelFrameShift(lattice, cells, cells.restY);
+  const shift = frame ?? modelFrameShift(lattice, cells, cells.restY);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);
@@ -476,6 +497,7 @@ export function modelPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: [lattice.seatOffset[0], 0, lattice.seatOffset[1]],
     farModel,
     credit,
     road,
@@ -569,6 +591,7 @@ export function partPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: NO_SEAT_OFFSET_3D,
     farModel: null,
     credit: null,
     road,

@@ -892,6 +892,11 @@ const PLATES_HALF_A_STUD_APART: &str = "0 Custom pair of 1 x 1 plates half a stu
 1 4 30 0 0 1 0 0 0 1 0 0 0 1 3024.dat
 ";
 
+const A_BRICK_A_QUARTER_LDU_OFF_ITS_ORIGIN: &str =
+    "0 Custom 2 x 4 brick a quarter LDU off its file's origin
+1 4 0.25 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
 const A_PART_TOO_WIDE_FOR_A_GLYPH: &str = "0 Custom part wider than a plan glyph holds
 1 4 0 0 0 1 0 0 0 1 0 0 0 1 corpus-wide.dat
 ";
@@ -946,6 +951,13 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
         inputs,
         "bake-glyph-issue",
         A_PART_TOO_WIDE_FOR_A_GLYPH,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-seat-offset",
+        A_BRICK_A_QUARTER_LDU_OFF_ITS_ORIGIN,
         false,
     );
 }

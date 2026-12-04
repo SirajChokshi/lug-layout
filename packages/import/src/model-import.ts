@@ -50,6 +50,7 @@ import {
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
+import type { PieceSeat } from "@brr/schema/world";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
@@ -87,6 +88,13 @@ export interface ImportJob {
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
+  readonly piece?: ModelPiece;
+}
+
+export interface ModelPiece {
+  readonly instances: ReadonlyArray<number>;
+  readonly drawn: number;
+  readonly seat?: PieceSeat;
 }
 
 interface Counted {
@@ -220,6 +228,7 @@ export interface RecordReport {
 export interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export type CompiledSource = "library-bake" | "import";
@@ -304,6 +313,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const MATRIX_TRANSLATION_X = 3;
+const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
 
 function bitCount(word: number): number {
@@ -413,7 +424,92 @@ interface Assembled {
 
 interface DrawnInstances {
   readonly mask: Uint8Array;
+  readonly piece: Uint8Array | null;
   readonly faces: Promise<BakeFaces>;
+}
+
+function pieceMask(job: ImportJob, drawn: number): Uint8Array | null {
+  const { piece } = job;
+  if (piece === undefined) return null;
+  if (piece.drawn !== drawn) {
+    throw new Error(
+      `${job.fileName}: the piece names ${piece.drawn} drawn instances, but the file draws ${drawn}`,
+    );
+  }
+  const mask = new Uint8Array(drawn);
+  for (const instance of piece.instances) {
+    if (!Number.isInteger(instance) || instance < 0 || instance >= drawn) {
+      throw new RangeError(
+        `${job.fileName}: piece instance ${instance} isn't one of the ${drawn} drawn`,
+      );
+    }
+    mask[instance] = 1;
+  }
+  if (!mask.includes(1)) throw new Error(`${job.fileName}: the piece holds no instance`);
+  return mask;
+}
+
+interface PieceBake {
+  readonly mask: Uint8Array;
+  readonly piece: Uint8Array | null;
+  readonly instanceParts: Uint32Array;
+}
+
+function pieceBake(
+  job: ImportJob,
+  drawnMask: Uint8Array,
+  instanceParts: Uint32Array,
+  piece: Uint8Array | null,
+): PieceBake {
+  if (piece === null || job.piece?.seat !== "own") {
+    return { mask: drawnMask, piece, instanceParts };
+  }
+  const mask = new Uint8Array(drawnMask.length);
+  let drawn = 0;
+  drawnMask.forEach((isDrawn, instance) => {
+    if (isDrawn === 0) return;
+    if (piece[drawn] === 1) mask[instance] = 1;
+    drawn++;
+  });
+  return {
+    mask,
+    piece: null,
+    instanceParts: instanceParts.filter((_, instance) => piece[instance] === 1),
+  };
+}
+
+type InstanceArrays = Pick<
+  ImportResult,
+  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+>;
+
+function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
+  if (piece === null) return result;
+  const kept: number[] = [];
+  piece.forEach((inPiece, instance) => {
+    if (inPiece !== 0) kept.push(instance);
+  });
+  const rows = <A extends Float32Array | Float64Array>(from: A, to: A): A => {
+    kept.forEach((instance, at) =>
+      to.set(
+        from.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
+        at * MATRIX_FLOATS,
+      ),
+    );
+    return to;
+  };
+  return {
+    ...result,
+    instanceCount: kept.length,
+    partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
+    matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
+    partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
+    submodels: {
+      ...result.submodels,
+      ofPart: Int32Array.from(kept, (instance) => result.submodels.ofPart[instance] ?? MODEL_ROOT),
+    },
+  };
 }
 
 interface BakeRounds {
@@ -618,14 +714,14 @@ export class ModelImportEngine {
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
+    const piece = pieceMask(job, assembled.result.instanceCount);
+    const baking = pieceBake(job, assembled.drawn, assembled.result.partIndex, piece);
     const loading = Promise.all(
       assembled.result.partIds.map(
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
       ),
     );
-    const faces = loading.then((loads) =>
-      bakeFaces(assembled.result.partIndex, loadedConnectors(loads)),
-    );
+    const faces = loading.then((loads) => bakeFaces(baking.instanceParts, loadedConnectors(loads)));
     faces.catch(() => undefined);
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
@@ -633,9 +729,9 @@ export class ModelImportEngine {
     const announce = async (placement: BakedModel): Promise<void> => {
       const loads = await loading.catch(() => null);
       if (loads === null) return;
-      const { report, ...shape } = assembled.result;
+      const { report, ...shape } = narrowed(assembled.result, piece);
       onPlaced({
-        ...shape,
+        ...seatedShape(shape, placement),
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
@@ -646,7 +742,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, faces },
+      { mask: baking.mask, piece: baking.piece, faces },
       recordFiles,
       custom,
       spent,
@@ -658,7 +754,7 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...assembled.result,
+      ...narrowed(seatedShape(assembled.result, baked.bake), piece),
       connectors,
       bake: baked.bake,
       track,
@@ -1020,6 +1116,7 @@ export class ModelImportEngine {
     const inputs: BakeInputs = {
       source: bakeSource,
       drawn: drawn.mask,
+      ...(drawn.piece === null ? {} : { piece: drawn.piece }),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
       translucentColors: job.translucentColors,
@@ -1061,7 +1158,11 @@ export class ModelImportEngine {
       const placedAt = this.now();
       const primaryCover =
         placement.status === "baked"
-          ? this.compiler.bake(primaryCoverRequest, library, records)
+          ? this.compiler.bake(
+              { ...primaryCoverRequest, ...seatOffsetOf(placement) },
+              library,
+              records,
+            )
           : null;
       const deadlineMs =
         HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
@@ -1465,6 +1566,7 @@ function assemble(
     parent: read.submodelParent,
     matrices: read.submodelMatrix,
     ofPart: ofPart.slice(0, drawn),
+    names: read.submodelNames,
   };
   if (!submodelTreeFits(submodels, drawn)) {
     throw new Error(`${job.fileName}: the bake returned an inconsistent sub-model tree`);
@@ -1517,6 +1619,37 @@ function assemble(
       compiled,
     },
   };
+}
+
+function translatedRows<Rows extends Float32Array | Float64Array>(
+  rows: Rows,
+  [x, z]: readonly [number, number],
+): Rows {
+  const moved = rows.slice() as Rows;
+  for (let o = 0; o < moved.length; o += MATRIX_FLOATS) {
+    moved[o + MATRIX_TRANSLATION_X] = (moved[o + MATRIX_TRANSLATION_X] ?? 0) + x;
+    moved[o + MATRIX_TRANSLATION_Z] = (moved[o + MATRIX_TRANSLATION_Z] ?? 0) + z;
+  }
+  return moved;
+}
+
+function seatedShape<Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">>(
+  shape: Shape,
+  bake: { readonly lattice: { readonly seatOffset: readonly [number, number] } | null } | null,
+): Shape {
+  const offset = bake?.lattice?.seatOffset;
+  if (offset === undefined || (offset[0] === 0 && offset[1] === 0)) return shape;
+  return {
+    ...shape,
+    matrices: translatedRows(shape.matrices, offset),
+    partTransforms: translatedRows(shape.partTransforms, offset),
+    submodels: { ...shape.submodels, matrices: translatedRows(shape.submodels.matrices, offset) },
+  };
+}
+
+function seatOffsetOf(baked: BakedModel): Pick<BakeInputs, "seatOffset"> {
+  const offset = baked.lattice?.seatOffset;
+  return offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset };
 }
 
 function compiledGlb(

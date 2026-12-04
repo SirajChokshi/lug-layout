@@ -4,6 +4,7 @@ import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
 import { listedInFind, listedOnItsOwn } from "./catalog-listing.ts";
 import { PaletteIndex } from "./palette-index.ts";
+import { AssemblyIndex, assembliesOf } from "./set-assemblies.ts";
 
 export interface PaletteCatalogSnapshot {
   readonly catalog: EditorSnapshot["catalog"];
@@ -13,6 +14,7 @@ export interface PaletteCatalogSnapshot {
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
   readonly itemIds: ReadonlySet<string>;
+  readonly assemblies: AssemblyIndex;
 }
 
 export interface IPaletteCatalog {
@@ -65,6 +67,10 @@ function indexCatalog(
     offeredParts: previous?.catalog === catalog ? previous.offeredParts : offeredParts(catalog),
     itemIds:
       previous?.catalog === catalog ? previous.itemIds : new Set(catalog.map((item) => item.id)),
+    assemblies:
+      previous?.catalog === catalog
+        ? previous.assemblies
+        : new AssemblyIndex(assembliesOf(catalog)),
   };
 }
 

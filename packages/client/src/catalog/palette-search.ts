@@ -327,7 +327,7 @@ export class PaletteSearch implements IPaletteSearch {
     const { tab, scope } = filters;
     const { query, color } = filters.current();
     const parsed = LibraryQuery.parse(query);
-    const { index, skipped, unplaceable } = this.catalog.snapshot();
+    const { index, skipped, unplaceable, assemblies } = this.catalog.snapshot();
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
     const filter = paletteFilter(tab);
@@ -345,12 +345,15 @@ export class PaletteSearch implements IPaletteSearch {
     const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
     const libraryView = this.library.view();
+    const assemblyHits = searching ? assemblies.search(parsed) : [];
     const shownCounts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
           [
             option,
-            searching && listsOnDemandSets(option) ? count + onDemandSets.total : count,
+            searching && listsOnDemandSets(option)
+              ? count + onDemandSets.total + assemblyHits.length
+              : count,
           ] as const,
       ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
@@ -384,6 +387,7 @@ export class PaletteSearch implements IPaletteSearch {
         ? browsedUnplaceable.filter(({ model }) => this.themed(model.item))
         : browsedUnplaceable,
       parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
+      assemblies: listsOnDemandSets(tab) && !themedSets ? assemblyHits : [],
       sets: (searching || browsingSets) && listsOnDemandSets(tab) ? onDemandSets.hits : [],
     });
     if (themedSets) {

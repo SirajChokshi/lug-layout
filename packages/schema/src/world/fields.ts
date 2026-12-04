@@ -4,6 +4,7 @@ import {
   chunkOf,
   isLatticePose,
   isRot90,
+  isStudLatticeLdu,
   zeta16,
   zeta16FloorStuds,
   type Zeta16,
@@ -78,7 +79,7 @@ export const LatticeLdu = v.config(
     v.number(),
     v.safeInteger("must be an integer"),
     v.check((ldu) => isLatticePose(ldu, 0, 0), "is outside the int32 LDU range"),
-    v.check((ldu) => ldu % STUD_LDU === 0, `must be a multiple of ${STUD_LDU} LDU`),
+    v.check(isStudLatticeLdu, `must be a multiple of ${STUD_LDU} LDU`),
   ),
   { abortPipeEarly: true },
 );

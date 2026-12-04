@@ -69,6 +69,10 @@ export type {
   EditorMode,
   EditorOptions,
   EditorSnapshot,
+  AssemblyChildView,
+  AssemblyStepView,
+  AssemblyView,
+  ChildSelectionView,
   EditorStatus,
   FillResult,
   GestureView,
@@ -621,6 +625,8 @@ export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
 export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
+export type { AssemblyPlacementView, IAssemblyPlacer } from "./catalog/assembly-placer.ts";
+export type { SetAssemblyHit, SetAssemblyView } from "./catalog/set-assemblies.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";

@@ -1022,6 +1022,86 @@ button.plan-issue:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.assembly-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-small);
+}
+
+.assembly-path li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.assembly-path li + li::before {
+  content: "›";
+  color: var(--text-muted);
+}
+
+.assembly-path button {
+  padding: 0 var(--space-1);
+  border-color: transparent;
+  background: none;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.assembly-path [aria-current] {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.assembly-children h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-small);
+  font-weight: var(--weight-strong);
+}
+
+.assembly-children ul {
+  display: flex;
+  flex-direction: column;
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.assembly-children button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.assembly-children button:hover {
+  background: var(--surface-hover);
+}
+
+.assembly-child-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assembly-child-meta {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
 .selection-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2162,6 +2242,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.world-discard {
+  margin-left: var(--space-3);
+}
+
 .minimap {
   flex-shrink: 0;
 }
@@ -2542,6 +2626,10 @@ footer a {
 .welcome .error {
   margin: 0 0 var(--space-6);
   color: var(--status-danger);
+}
+
+.welcome-discard {
+  margin: 0 0 var(--space-6);
 }
 
 .print-sheets {

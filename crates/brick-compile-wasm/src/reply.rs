@@ -111,6 +111,7 @@ pub enum Reply {
     #[serde(rename = "read")]
     ModelRead {
         sections: Vec<Section>,
+        submodel_names: Vec<String>,
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
@@ -436,6 +437,12 @@ pub struct Lattice {
     aabb: Aabb,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     framed: bool,
+    #[serde(skip_serializing_if = "unmoved")]
+    seat_offset: [f64; 2],
+}
+
+fn unmoved(offset: &[f64; 2]) -> bool {
+    *offset == [0.0, 0.0]
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -450,6 +457,7 @@ impl From<&ModelLattice> for Lattice {
                 max: lattice.aabb_max,
             },
             framed: lattice.framed,
+            seat_offset: lattice.seat_offset,
         }
     }
 }

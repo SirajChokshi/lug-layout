@@ -400,6 +400,12 @@ function modelLatticeEntries<TBounds extends v.GenericSchema>(aabb: TBounds) {
     phaseLayerAgreeing: Count,
     aabb,
     framed: v.exactOptional(v.literal(true)),
+    seatOffset: v.pipe(
+      v.exactOptional(v.tuple([Finite, Finite])),
+      v.description(
+        "the rigid x and z move, in LDU, that puts the model's own seating connectors on the stud lattice when its file's origin doesn't: its anti-studs at its underside, else its lowest upright studs, voted within the 0.0005 LDU identification residual. Every instance, cell and glyph of the model is in that moved frame; left out when the model needs no move",
+      ),
+    ),
   };
 }
 export const ModelLattice = v.object(modelLatticeEntries(Bounds));
@@ -643,6 +649,12 @@ export type BundleFarMesh = v.InferOutput<typeof BundleFarMesh>;
 
 const FileRef = v.object({ file: v.string() });
 
+export const BundleModelAssembly = v.strictObject({
+  name: v.pipe(v.string(), v.minLength(1)),
+  parts: v.pipe(Count, v.minValue(1)),
+});
+export type BundleModelAssembly = v.InferOutput<typeof BundleModelAssembly>;
+
 export const BundleModelEntry = v.object({
   name: v.string(),
   file: v.string(),
@@ -663,6 +675,7 @@ export const BundleModelEntry = v.object({
   errata: v.optional(v.array(ModelErratum)),
   farMesh: v.optional(v.nullable(BundleFarMesh)),
   glyph: v.optional(FileRef),
+  assemblies: v.optional(v.array(BundleModelAssembly)),
 });
 export type BundleModelEntry = v.InferOutput<typeof BundleModelEntry>;
 
@@ -1890,6 +1903,12 @@ export const CompilerRequest = v.variant("op", [
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     glyph: v.exactOptional(v.boolean()),
+    seatOffset: v.pipe(
+      v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),
+      v.description(
+        "for a visibility-only shard: the seat offset the placement shard found, so this shard moves the model into the same frame before it draws the glyph",
+      ),
+    ),
   }),
 ]);
 export type CompilerRequest = v.InferOutput<typeof CompilerRequest>;
@@ -1924,6 +1943,7 @@ export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 export const CompilerModelRead = v.strictObject({
   status: v.literal("read"),
   sections: v.array(CompilerSection),
+  submodelNames: v.array(v.string()),
   parts: v.array(v.string()),
   inlineParts: v.array(v.strictObject({ inline: v.string(), official: v.string() })),
   looseGeometry: v.array(
@@ -2184,6 +2204,7 @@ export interface SubmodelTreeArrays {
   readonly parent: ArrayLike<number>;
   readonly matrices: ArrayLike<number>;
   readonly ofPart: ArrayLike<number>;
+  readonly names: ReadonlyArray<string>;
 }
 
 function isInstanceIndex(value: number | undefined, below: number): boolean {
@@ -2192,7 +2213,11 @@ function isInstanceIndex(value: number | undefined, below: number): boolean {
 
 export function submodelTreeFits(tree: SubmodelTreeArrays, instanceCount: number): boolean {
   const count = tree.parent.length;
-  if (tree.matrices.length !== count * MATRIX_FLOATS || tree.ofPart.length !== instanceCount) {
+  if (
+    tree.matrices.length !== count * MATRIX_FLOATS ||
+    tree.names.length !== count ||
+    tree.ofPart.length !== instanceCount
+  ) {
     return false;
   }
   for (let n = 0; n < count; n++) {
@@ -2208,6 +2233,7 @@ export const SubmodelTree = v.object({
   parent: v.array(Integer),
   matrices: v.array(Finite),
   ofPart: v.array(Integer),
+  names: v.array(v.string()),
 });
 
 export const ModelFile = v.pipe(

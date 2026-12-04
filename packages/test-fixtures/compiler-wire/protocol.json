@@ -51,6 +51,8 @@
     "bake baked reply.lattice.phaseLayerStuds: number",
     "bake baked reply.lattice.phaseLayerY: number",
     "bake baked reply.lattice.phase[]: number",
+    "bake baked reply.lattice.seatOffset: array",
+    "bake baked reply.lattice.seatOffset[]: number",
     "bake baked reply.lattice: null",
     "bake baked reply.lattice: object",
     "bake baked reply.latticeIssue: string",
@@ -691,6 +693,8 @@
     "readModel read reply.sections[].title: string",
     "readModel read reply.sections[]: object",
     "readModel read reply.status: string",
+    "readModel read reply.submodelNames: array",
+    "readModel read reply.submodelNames[]: string",
     "readModel read reply: object",
     "readModel request.library.absent: array",
     "readModel request.library.files: array",
@@ -848,5 +852,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 1
+  "protocol": 2
 }

@@ -226,7 +226,7 @@ impl PartSolid {
             .collect()
     }
 
-    fn lowest_y(&self, matrix: &Affine) -> f64 {
+    pub fn lowest_y(&self, matrix: &Affine) -> f64 {
         self.triangles
             .iter()
             .flatten()
@@ -950,6 +950,14 @@ pub fn model_cover(
     )
 }
 
+pub fn model_underside(model: &CoverModel) -> f64 {
+    model
+        .instances
+        .iter()
+        .map(|instance| model.solids[instance.part].lowest_y(instance.matrix))
+        .fold(f64::INFINITY, f64::min)
+}
+
 pub fn model_cover_with(
     model: &CoverModel,
     lattice: Option<CellLattice>,
@@ -957,6 +965,18 @@ pub fn model_cover_with(
     table_depth: f64,
     probes: &mut ProbeCache,
 ) -> Result<ModelCover, ModelTooLarge> {
+    model_cover_resting_on(model, lattice, None, shard, table_depth, probes)
+}
+
+pub fn model_cover_resting_on(
+    model: &CoverModel,
+    lattice: Option<CellLattice>,
+    underside: Option<f64>,
+    shard: CoverShard,
+    table_depth: f64,
+    probes: &mut ProbeCache,
+) -> Result<ModelCover, ModelTooLarge> {
+    let underside_y = underside.unwrap_or_else(|| model_underside(model));
     let CoverModel {
         instances,
         solids,
@@ -996,10 +1016,6 @@ pub fn model_cover_with(
             open_below += 1;
         }
     }
-    let underside_y = instances
-        .iter()
-        .map(|instance| solids[instance.part].lowest_y(instance.matrix))
-        .fold(f64::INFINITY, f64::min);
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);

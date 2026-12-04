@@ -255,6 +255,7 @@ export interface IWorldFiles {
   openWorld(id: string): Promise<boolean>;
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
+  discardUnsavedEdits(): Promise<boolean>;
   exportWorld(): Promise<ExportedWorld>;
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
@@ -311,6 +312,15 @@ const NOTHING_STORED: StoredContents = {
   groups: GroupTable.empty,
 };
 const UNKEPT_TAGS = "is owned by a contributor, which this editor can't keep yet";
+const STARTER_ACTION = "opening the starter";
+const UNSAVED_REFUSED_ACTIONS: ReadonlyMap<string, string> = new Map([
+  ["new world", "start a new world"],
+  ["open", "open another world"],
+  ["delete", "delete a world"],
+  ["import", "import a world"],
+  [STARTER_ACTION, "open a starter world"],
+  ["reopen", "reopen this world"],
+]);
 
 function unusedWorldName(
   name: string,
@@ -781,6 +791,22 @@ export class WorldSession implements IWorldSession {
     return this.inFileQueue(() => this.saveNow());
   }
 
+  discardUnsavedEdits(): Promise<boolean> {
+    return this.fileAction(
+      "discarding the unsaved edits",
+      async () => {
+        const id = this.current?.id ?? null;
+        if (id === null || this.state.storageError !== null) {
+          throw new Error("this world isn't stored on this device, so it has no saved copy");
+        }
+        await this.loadWorld(id);
+        await this.refreshWorlds();
+      },
+      true,
+      false,
+    );
+  }
+
   private unstoredContent(): boolean {
     if (this.state.storageError === null) return false;
     const { world, notes } = this.editedWorld().contents();
@@ -1076,8 +1102,9 @@ export class WorldSession implements IWorldSession {
     ) {
       return null;
     }
-    const reason = this.lastSaveError === null ? "" : ` (saving failed: ${this.lastSaveError})`;
-    return `${action} refused: "${this.current?.name ?? ""}" has unsaved edits${reason}. Retry the save, or export the world first.`;
+    const reason = this.lastSaveError === null ? "" : ` (${this.lastSaveError})`;
+    const attempted = UNSAVED_REFUSED_ACTIONS.get(action) ?? action;
+    return `Can't ${attempted} yet: "${this.current?.name ?? ""}" has edits that weren't saved${reason}. Retry the save, export the world, or discard the unsaved edits to go back to its last save.`;
   }
 
   private fileAction(
@@ -1248,7 +1275,11 @@ export class WorldSession implements IWorldSession {
   }
 
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<boolean> {
-    return this.importArchive(() => this.repository.readWorldFiles(files), KEEPS_OPEN_WORLD);
+    return this.importArchive(
+      () => this.repository.readWorldFiles(files),
+      KEEPS_OPEN_WORLD,
+      STARTER_ACTION,
+    );
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {
@@ -1518,8 +1549,9 @@ export class WorldSession implements IWorldSession {
   private importArchive(
     read: () => Promise<Decoded<WorldFiles>>,
     replacesUntouchedFirstWorld: boolean,
+    action = "import",
   ): Promise<boolean> {
-    return this.fileAction("import", async () => {
+    return this.fileAction(action, async () => {
       const started = performance.now();
       const archive = await read();
       if (!archive.ok) throw new Error(issueText(archive.issues));

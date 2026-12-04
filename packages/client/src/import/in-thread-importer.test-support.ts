@@ -10,10 +10,12 @@ import {
   NO_BYTE_CACHE,
   layoutParts,
   type FetchFunction,
+  type ImportJob,
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
   type LayoutPart,
+  type ModelPiece,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
@@ -194,10 +196,24 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  async importText(
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+  ): Promise<ImportResult> {
+    return this.imported(fileName, new TextDecoder().decode(bytes), lod, { piece });
+  }
+
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return this.imported(fileName, text, lod, {});
+  }
+
+  private async imported(
     fileName: string,
     text: string,
-    lod: BundleLod = "standard",
+    lod: BundleLod,
+    piece: Pick<ImportJob, "piece">,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     const engine = new ModelImportEngine(
@@ -225,6 +241,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      ...piece,
     });
   }
 

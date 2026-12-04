@@ -490,6 +490,24 @@ export class EditorPage {
     return this.map;
   }
 
+  async screenOfTopFace(box: Box): Promise<ScreenPoint> {
+    const view: CameraView = JSON.parse(
+      (await this.page.locator("#camera-state").textContent()) ?? "",
+    );
+    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
+    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
+    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
+    const toTable = eyeY / (eyeY - box.maxY);
+    const tableX = eyeX + ((box.minX + box.maxX) / 2 - eyeX) * toTable;
+    const tableZ = eyeZ + ((box.minZ + box.maxZ) / 2 - eyeZ) * toTable;
+    const x = Math.round(tableX / STUD) * STUD;
+    const nearZ = Math.floor(tableZ / STUD) * STUD;
+    const near = await this.screenOf({ x, z: nearZ });
+    const far = await this.screenOf({ x, z: nearZ + STUD });
+    const along = (tableZ - nearZ) / STUD;
+    return { sx: near.sx + (far.sx - near.sx) * along, sy: near.sy + (far.sy - near.sy) * along };
+  }
+
   async screenOf(target: LatticePoint): Promise<ScreenPoint> {
     for (let attempt = 0; attempt < SEEK_ATTEMPTS; attempt++) {
       const point = (await this.groundMap()).screenOf(target.x, target.z);
@@ -994,6 +1012,24 @@ export class EditorPage {
     this.bake.expectIndexServed();
     const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
     return { status: PLACEABLE, item: held ?? "", text: partInColor };
+  }
+
+  async pickAssembly(item: string): Promise<ModelImport> {
+    const row = this.page.locator(`.palette-ranked [data-assembly-item="${item}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-assembly-refused="${item}"]`);
+    await row.click();
+    await expect
+      .poll(
+        async () =>
+          (await refused.count()) > 0 || (await row.getAttribute("aria-pressed")) === "true",
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    if ((await refused.count()) > 0) {
+      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
+    }
+    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
+    return { status: PLACEABLE, item: held ?? "", text: (await row.textContent()) ?? "" };
   }
 
   async searchSets(query: string): Promise<Locator> {

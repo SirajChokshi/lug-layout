@@ -50,6 +50,7 @@ import {
   useLibraryPlacement,
 } from "./library-part-results.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
+import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
@@ -903,6 +904,7 @@ export const PalettePanel = memo(function PalettePanel({
   } = usePaletteSearchSnapshot(search);
   const partPlacement = useLibraryPlacement(libraryPlacer);
   const setPlacement = useOmrPlacement(palette.omrSetPlacer);
+  const assemblyPlacement = useAssemblyPlacement(palette.assemblyPlacer);
   const [shown, setShown] = useState(RANKED_ROWS_SHOWN);
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -947,6 +949,10 @@ export const PalettePanel = memo(function PalettePanel({
         void libraryPlacer.place(row.hit.part, chosenColor);
         return true;
       }
+      case "assembly":
+        if (snapshot.readOnly) return false;
+        void palette.assemblyPlacer.place(row.assembly);
+        return true;
       case "set": {
         const [main] = row.set.models;
         if (!main || snapshot.readOnly) return false;
@@ -1148,6 +1154,18 @@ export const PalettePanel = memo(function PalettePanel({
                             placement={partPlacement}
                             preferredColor={color}
                             held={held}
+                            readOnly={snapshot.readOnly}
+                            highlighted={highlighted}
+                          />
+                        );
+                      case "assembly":
+                        return (
+                          <AssemblyRow
+                            key={row.key}
+                            assembly={row.assembly}
+                            placer={palette.assemblyPlacer}
+                            placement={assemblyPlacement}
+                            held={held === row.assembly.item}
                             readOnly={snapshot.readOnly}
                             highlighted={highlighted}
                           />

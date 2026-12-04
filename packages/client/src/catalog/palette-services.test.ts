@@ -7,7 +7,7 @@ import {
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { importRef } from "@brr/schema/world";
+import { importRef, PIECE_REF_PREFIX } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
@@ -36,6 +36,9 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogRow } from "./catalog-results.ts";
+import { catalogItemOf } from "./catalog-listing.ts";
+import { YOUR_MODELS } from "./library-shelves.ts";
+import type { SetAssemblyView } from "./set-assemblies.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -48,6 +51,7 @@ import {
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
+  ASSEMBLY_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -66,7 +70,13 @@ import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type {
+  ImportResult,
+  LayoutPart,
+  ModelPiece,
+  RollingDiagnosticsRows,
+  StudioSource,
+} from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 
@@ -88,7 +98,8 @@ const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
-const UNPLACEABLE_SET = "omr:10016-1";
+const UNSEATED_SET_NAME = "10016-1";
+const UNPLACEABLE_SET = `omr:${UNSEATED_SET_NAME}`;
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -137,6 +148,22 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
 
   override async text(path: string): Promise<string> {
     return path === this.indexPath ? JSON.stringify(this.index) : super.text(path);
+  }
+}
+
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
   }
 }
 
@@ -330,6 +357,7 @@ function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
     case "set":
       return row.set.theme;
     case "part":
+    case "assembly":
       return undefined;
     default: {
       const unhandled: never = row;
@@ -364,6 +392,8 @@ function titleOf(row: CatalogRow | undefined): string {
       return row.row.entry.title;
     case "set":
       return row.set.name;
+    case "assembly":
+      return row.assembly.title;
     default:
       return "";
   }
@@ -385,6 +415,11 @@ class UnreachableWorkerImporter implements IModelImporter {
 
   async importStudio(name: string): Promise<ImportResult> {
     this.files.push({ name, text: "" });
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  async importPiece(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
     throw new Error(WORKER_UNREACHABLE);
   }
 
@@ -415,6 +450,11 @@ class CountingImporter implements IModelImporter {
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
     return this.importer.importStudio(name, bytes);
+  }
+
+  importPiece(name: string, bytes: Uint8Array, piece: ModelPiece): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
+    return this.importer.importPiece(name, bytes, piece);
   }
 
   studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
@@ -593,7 +633,9 @@ describe("palette search over the editor's catalog", () => {
   }, 120_000);
 
   it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
-    const { container } = await startEditor();
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new UnseatedSetFetcher(UNSEATED_SET_NAME));
+    });
     const search = container.get(PALETTE_SEARCH);
     const unplaceable = (): ReadonlyArray<string> =>
       search.snapshot().unplaceable.map(({ item }) => item.id);
@@ -665,9 +707,9 @@ describe("palette search over the editor's catalog", () => {
           "omr:10022-1_Dining-Car",
           "omr:10025-1_Baggage-Car",
           "omr:10205-1",
+          "omr:10013-1",
+          "omr:10016-1",
           "omr:10017-1",
-          "omr:10013-1 (not placeable)",
-          "omr:10016-1 (not placeable)",
         ],
       ],
     ]);
@@ -1082,7 +1124,11 @@ describe("parts library", () => {
         lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
-          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+          hits.length +
+            unplaceable.length +
+            (library?.total ?? 0) +
+            (omrSets?.total ?? 0) +
+            ranked.filter((row) => row.kind === "assembly").length,
       };
     };
     const results = [];
@@ -1090,7 +1136,8 @@ describe("parts library", () => {
       const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
       results.push({
         query,
-        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        placeableFirst:
+          first?.kind === "part" || first?.kind === "item" || first?.kind === "assembly",
         namesIt: titleOf(first)
           .toLowerCase()
           .split(/[^a-z0-9]+/u)
@@ -1336,6 +1383,65 @@ describe("parts library", () => {
         color: RED,
         reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
       },
+    });
+  }, 120_000);
+});
+
+describe("assemblies from a set", () => {
+  it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and holds one as a piece of the set's own pinned file, listed as that assembly, with the set's file listed as the set and nothing under Your models", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const [first] = found;
+    if (first === undefined) throw new Error("no assembly of 2150-1 matched");
+    const palette = decodedOrThrow(
+      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+      "palette",
+    );
+    const station = palette.models.find((model) => `omr:${model.name}` === first.set);
+    if (!station) throw new Error(`the palette pins no ${first.set}`);
+    const setFile = await readFile(new URL(station.file, PINNED_OMR));
+    vi.stubGlobal("fetch", async (url: string) =>
+      url === station.source ? new Response(setFile) : new Response(null, { status: 404 }),
+    );
+
+    const placed = await container.get(ASSEMBLY_PLACER).place(first);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === first.item);
+
+    expect({
+      titles: found.map((assembly) => assembly.title).toSorted(),
+      sets: [...new Set(found.map((assembly) => assembly.setLabel))],
+      placed,
+      held: heldItem(editor.snapshot())?.item === view?.id,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      shelf: view?.shelf,
+      label: view?.label,
+      parts: view?.parts,
+      yours: editor.snapshot().catalog.filter((item) => item.shelf?.id === YOUR_MODELS.id).length,
+      wholeFileListedAs: editor
+        .snapshot()
+        .catalog.filter((item) => item.listing?.kind === "copy")
+        .map(catalogItemOf),
+    }).toEqual({
+      titles: Array.from({ length: 8 }, (_, n) => `2150 - minifig ${n + 1}`),
+      sets: ["2150-1 Train Station (1996)"],
+      placed: true,
+      held: true,
+      piece: true,
+      shelf: null,
+      label: "2150 - minifig 1, from 2150-1 Train Station (1996)",
+      parts: first.parts,
+      yours: 0,
+      wholeFileListedAs: [first.set],
     });
   }, 120_000);
 });

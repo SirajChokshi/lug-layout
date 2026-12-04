@@ -142,6 +142,7 @@ import {
 } from "./publish.ts";
 import { attachRecords } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
+import { attachModelAssemblies } from "./catalog/model-assemblies.ts";
 import {
   extractShadowArchive,
   pinnedShadowArchive,
@@ -1142,6 +1143,7 @@ async function compileLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachModelAssemblies(out);
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {

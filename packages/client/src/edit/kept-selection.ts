@@ -2,8 +2,21 @@ import type { PlanState } from "@brr/domain";
 import type { ConsistRecordV1, TrackRecordV2 } from "@brr/schema/world";
 import type { PlacedModel } from "./placed-chunks.ts";
 
+const CHILD_KEY = /^child (\d+) (model .+)$/u;
+
 export function modelKey({ placeable, handle }: PlacedModel): string {
   return `model ${placeable.id} ${handle.colorId} ${handle.x} ${handle.z} ${handle.yPlates} ${handle.rot}`;
+}
+
+export function childKey(model: PlacedModel, node: number): string {
+  return `child ${node} ${modelKey(model)}`;
+}
+
+export function childOfKey(key: string): { readonly node: number; readonly model: string } | null {
+  const parts = CHILD_KEY.exec(key);
+  const node = parts?.[1];
+  const model = parts?.[2];
+  return node === undefined || model === undefined ? null : { node: Number(node), model };
 }
 
 export function pieceKey(record: TrackRecordV2): string {

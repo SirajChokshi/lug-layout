@@ -3,6 +3,7 @@ import type { OmrSetHit } from "./omr-set-index.ts";
 import type { PaletteEntry } from "./palette-index.ts";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
 import { qualityRank, type MatchQuality } from "./search-text.ts";
+import type { SetAssemblyHit, SetAssemblyView } from "./set-assemblies.ts";
 
 export interface RankedItem {
   readonly entry: PaletteEntry;
@@ -31,6 +32,12 @@ export type CatalogRow =
       readonly hit: LibraryPartHit;
     }
   | {
+      readonly kind: "assembly";
+      readonly key: string;
+      readonly quality: MatchQuality;
+      readonly assembly: SetAssemblyView;
+    }
+  | {
       readonly kind: "set";
       readonly key: string;
       readonly quality: MatchQuality;
@@ -44,6 +51,7 @@ export interface RankedSources {
     readonly quality: MatchQuality;
   }>;
   readonly parts: ReadonlyArray<LibraryPartHit>;
+  readonly assemblies?: ReadonlyArray<SetAssemblyHit>;
   readonly sets: ReadonlyArray<OmrSetHit>;
 }
 
@@ -53,14 +61,16 @@ const NO_MODEL = 2;
 
 const SOURCE_ORDER: Readonly<Record<CatalogRow["kind"], number>> = {
   item: 0,
-  part: 1,
-  set: 2,
-  unplaceable: 3,
+  assembly: 1,
+  part: 2,
+  set: 3,
+  unplaceable: 4,
 };
 
 function standing(row: CatalogRow): number {
   switch (row.kind) {
     case "item":
+    case "assembly":
     case "part":
       return PLACEABLE_NOW;
     case "set":
@@ -87,6 +97,12 @@ export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
       key: `part:${hit.part.id}`,
       quality: hit.quality,
       hit,
+    })),
+    ...(sources.assemblies ?? []).map(({ assembly, quality }): CatalogRow => ({
+      kind: "assembly",
+      key: `assembly:${assembly.item}`,
+      quality,
+      assembly,
     })),
     ...sources.sets.map((set): CatalogRow => ({
       kind: "set",

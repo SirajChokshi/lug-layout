@@ -76,6 +76,7 @@ export {
   type CompiledSource,
   type ImportResult,
   type ImportJob,
+  type ModelPiece,
   type ImportReport,
   type ImportTimings,
   type ModelBake,

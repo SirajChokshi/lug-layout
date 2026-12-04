@@ -82,6 +82,17 @@ export function WelcomeCard({
             {view.error}
           </p>
         )}
+        {view.blockedByUnsaved !== null && (
+          <button
+            type="button"
+            className="welcome-discard"
+            data-action="discard-unsaved-and-open"
+            disabled={view.opening !== null}
+            onClick={() => void starters.discardUnsavedAndOpen()}
+          >
+            Discard unsaved edits and open
+          </button>
+        )}
         <button
           type="button"
           className="overlay-close welcome-empty"

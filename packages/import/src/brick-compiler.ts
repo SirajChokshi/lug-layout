@@ -60,6 +60,7 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly submodelNames: ReadonlyArray<string>;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
@@ -117,6 +118,7 @@ export interface CompileOutput {
 export interface BakeInputs {
   readonly source: string;
   readonly drawn: Uint8Array;
+  readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly translucentColors: ReadonlyArray<number>;
@@ -125,6 +127,7 @@ export interface BakeInputs {
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
   readonly glyph?: boolean;
+  readonly seatOffset?: readonly [number, number];
 }
 
 export interface VisibilityBakeRequest extends BakeInputs {
@@ -204,6 +207,7 @@ function faceSegments(faces: BakeFaces): Segments {
   };
 }
 
+const UNMOVED: readonly [number, number] = [0, 0];
 const HEADER_LENGTH_BYTES = COMPILER_WIRE.frame.headerLengthBytes;
 const SEGMENT = COMPILER_WIRE.segment;
 const BLOB = COMPILER_WIRE.blob;
@@ -285,6 +289,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             aabbMin: lattice.aabb.min,
             aabbMax: lattice.aabb.max,
             framed: lattice.framed === true,
+            seatOffset: lattice.seatOffset ?? UNMOVED,
           },
     latticeIssue: header.latticeIssue ?? null,
     seatRefusals: header.seatRefusals ?? [],
@@ -448,6 +453,7 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      submodelNames: read.submodelNames,
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }
@@ -531,12 +537,13 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, faces, ...rest } = request;
+    const { drawn, source, faces, piece, ...rest } = request;
     const { header, body } = this.call(
       { op: "bake", ...rest },
       {
         [SEGMENT.source]: utf8.encode(source),
         [SEGMENT.drawn]: drawn,
+        ...(piece === undefined ? {} : { [SEGMENT.piece]: piece }),
         ...(faces === undefined ? {} : faceSegments(faces)),
       },
       library,

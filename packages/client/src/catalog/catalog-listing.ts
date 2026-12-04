@@ -6,6 +6,8 @@ import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 export type CatalogListing =
   | { readonly kind: "part"; readonly item: string }
   | { readonly kind: "variant"; readonly item: string }
+  | { readonly kind: "assembly"; readonly item: string }
+  | { readonly kind: "copy"; readonly item: string }
   | { readonly kind: "generated" };
 
 export type ImportListing =

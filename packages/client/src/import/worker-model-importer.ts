@@ -10,6 +10,7 @@ import type {
   ImportJob,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   LibraryFilesSource,
   PlacementListener,
   RollingDiagnosticsRows,
@@ -38,6 +39,12 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
   ): Promise<ImportResult>;
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult>;
   rollingDiagnostics(
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
@@ -46,6 +53,8 @@ export interface IModelImporter {
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   warmCompiler(): Promise<void>;
 }
+
+const STUDIO_FILE = /\.io$/iu;
 
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
@@ -67,6 +76,28 @@ export class WorkerModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const job = { ...(await this.job(fileName, lod)), text };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
+  }
+
+  async importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+  ): Promise<ImportResult> {
+    if (STUDIO_FILE.test(fileName)) {
+      const [job, bricklinkParts] = await Promise.all([
+        this.job(fileName, lod),
+        this.loader.loadBricklinkParts(lod),
+      ]);
+      const input = { kind: "studio", job: { ...job, piece }, bytes, bricklinkParts } as const;
+      return this.request(lod, input, [bytes.buffer], undefined);
+    }
+    const job = {
+      ...(await this.job(fileName, lod)),
+      text: new TextDecoder().decode(bytes),
+      piece,
+    };
+    return this.request(lod, { kind: "ldraw", job }, [], undefined);
   }
 
   async importStudio(

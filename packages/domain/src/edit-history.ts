@@ -1,4 +1,4 @@
-import { isLatticePose, isRot90, type Pose16 } from "@brr/math";
+import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
 import type { EventRecordV2 } from "@brr/schema/world";
 import type {
@@ -17,6 +17,7 @@ const QUARTER_TURNS = 4;
 
 export type EditKind =
   | "place"
+  | "take-out"
   | "fill"
   | "replace"
   | "rotate"
@@ -66,7 +67,17 @@ export interface EventChange {
 }
 
 export type EditSummary =
-  | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
+  | {
+      readonly kind:
+        | "place"
+        | "take-out"
+        | "rotate"
+        | "move"
+        | "remove"
+        | "plan"
+        | "note"
+        | "event";
+    }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
   | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -205,12 +216,11 @@ function checkTags({ layer, group }: PlacementTags): void {
 }
 
 function checkPose(pose: TaggedPose): void {
-  if (!isLatticePose(pose.x, pose.z, pose.yPlates)) {
+  if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
     throw new RangeError(
-      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) is not an integer pose within int32 x/z and int16 yPlates`,
+      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z on the stud lattice within int32, yPlates within int16, a quarter turn 0-3`,
     );
   }
-  if (!isRot90(pose.rot)) throw new Error(`rotation ${pose.rot} is not a quarter turn 0-3`);
   checkTags(pose);
 }
 
@@ -241,6 +251,7 @@ function checkTrackPieces(pieces: ReadonlyArray<TrackPieceAt>, role: keyof Track
 function summary(edit: Edit): EditSummary {
   switch (edit.kind) {
     case "place":
+    case "take-out":
     case "rotate":
     case "move":
     case "remove":

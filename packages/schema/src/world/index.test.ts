@@ -2,6 +2,7 @@ import { CHUNK_LDU, STUD_LDU, ZETA16_ORDER, zeta16 } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
 import {
+  CatalogRef,
   CREDITS_FILE,
   DEFAULT_WORLD_DOCUMENT,
   SUPER_CHUNK_CHUNKS,
@@ -11,6 +12,9 @@ import {
   canonicalJson,
   encodeTrackPosition,
   importRef,
+  importedSha256,
+  pieceOfRef,
+  pieceRef,
   readWorldArchive,
   readWorldFiles,
   referencedImports,
@@ -363,6 +367,48 @@ describe("world schema", () => {
       new Set([sha256, wagonSha256]),
     );
     expect(referencedImports(loaded.shards, [])).toEqual(new Set());
+  });
+
+  it("names a piece of an imported file in its set's frame or on its own seat with a ref the world saves, reads each ref back to the same piece of the same file, and refuses any other seat marker", () => {
+    const sha256 = "c".repeat(64);
+    const refs = [
+      pieceRef(sha256, { keep: "s2", without: [] }),
+      pieceRef(sha256, { keep: "w", without: ["s2", "s1"] }),
+      pieceRef(sha256, { keep: "s2", without: [], seat: "own" }),
+      pieceRef(sha256, { keep: "w", without: ["v0"], seat: "set" }),
+    ];
+    const refused = [
+      `piece:s2.mine.${sha256}`,
+      `piece:s2.own.own.${sha256}`,
+      `piece:.own.${sha256}`,
+      `piece:s2.own.${"z".repeat(64)}`,
+      `piece:s2+own.${sha256}`,
+      `piece:s2.own`,
+    ];
+
+    expect({
+      refs,
+      read: refs.map(pieceOfRef),
+      files: refs.map(importedSha256),
+      saved: refs.map((ref) => decode(CatalogRef, ref).ok),
+      refused: refused.map(pieceOfRef),
+    }).toEqual({
+      refs: [
+        `piece:s2.${sha256}`,
+        `piece:w-s1-s2.${sha256}`,
+        `piece:s2.own.${sha256}`,
+        `piece:w-v0.${sha256}`,
+      ],
+      read: [
+        { sha256, keep: "s2", without: [], seat: "set" },
+        { sha256, keep: "w", without: ["s1", "s2"], seat: "set" },
+        { sha256, keep: "s2", without: [], seat: "own" },
+        { sha256, keep: "w", without: ["v0"], seat: "set" },
+      ],
+      files: [sha256, sha256, sha256, sha256],
+      saved: [true, true, true, true],
+      refused: [null, null, null, null, null, null],
+    });
   });
 
   it("writes the same bytes whatever order the placements arrive in", () => {

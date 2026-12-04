@@ -73,6 +73,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
+  rayHitPart(ray: Float64Array): number;
   aimedTop(ray: Float64Array, groundX: number, groundZ: number, out: Float64Array): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
@@ -96,6 +97,7 @@ const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
 
 const HALF_STUD_LDU = STUD_LDU / 2;
+export const NO_PART_HIT = -1;
 const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
 
@@ -486,6 +488,7 @@ class PlacedEntry implements PlacedModel {
   readonly rot: number;
   readonly cos: number;
   readonly sin: number;
+  private hitDistance = Number.POSITIVE_INFINITY;
 
   constructor(
     readonly id: number,
@@ -797,16 +800,25 @@ class PlacedEntry implements PlacedModel {
   }
 
   rayHit(ray: Float64Array): number {
+    return this.nearestPartOnRay(ray) === NO_PART_HIT ? Number.POSITIVE_INFINITY : this.hitDistance;
+  }
+
+  rayHitPart(ray: Float64Array): number {
+    return this.nearestPartOnRay(ray);
+  }
+
+  private nearestPartOnRay(ray: Float64Array): number {
+    this.hitDistance = Number.POSITIVE_INFINITY;
     const box = this.box;
     if (
       rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
       Number.POSITIVE_INFINITY
     ) {
-      return Number.POSITIVE_INFINITY;
+      return NO_PART_HIT;
     }
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
-    let nearest = Number.POSITIVE_INFINITY;
+    let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
@@ -825,7 +837,10 @@ class PlacedEntry implements PlacedModel {
         this.yLdu + (boxes[b + 4] ?? 0),
         Math.max(az, bz),
       );
-      if (t < nearest) nearest = t;
+      if (t < this.hitDistance) {
+        this.hitDistance = t;
+        nearest = b / BOX_FLOATS;
+      }
     }
     return nearest;
   }

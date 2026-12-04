@@ -95,6 +95,16 @@ export {
   type LayerPatch,
 } from "./layers/layer-table.ts";
 export {
+  ASSEMBLY_ROOT,
+  ModelAssembly,
+  NO_NODE,
+  type AssemblyNodeKind,
+  type AssemblySource,
+  type AssemblySubmodels,
+  type AssemblyVehicle,
+} from "./assembly/model-assembly.ts";
+export { directAssemblies, type DirectAssembly } from "./assembly/direct-assemblies.ts";
+export {
   GroupTable,
   groupingChange,
   ungroupingChange,
