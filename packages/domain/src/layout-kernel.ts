@@ -1,4 +1,4 @@
-export const LAYOUT_PROTOCOL = 9;
+export const LAYOUT_PROTOCOL = 2;
 const LOADED = 0;
 const UNKNOWN_PLUGIN = -1;
 const FORMAT_MISMATCH = -2;
@@ -22,17 +22,16 @@ const CLOSURE_LIMIT = 2;
 const CLOSURE_NEEDS_SUPPORT = 3;
 const CLOSURE_PENDING = 4;
 const CELL_OUT_OF_RANGE = -44;
-const MEMBER_TWICE = -50;
-const UNKNOWN_MEMBER = -51;
-const BAD_NETWORK_STAGING = -52;
-const NOTHING_HELD = -53;
-const NETWORK_POSE_WORDS = 4;
-const NETWORK_MATE_WORDS = 4;
+const MEMBER_TWICE = -90;
+const UNKNOWN_MEMBER = -91;
+const BAD_NETWORK_STAGING = -92;
+const NOTHING_HELD = -93;
 const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const ZETA_COEFFICIENTS = 8;
 const SUPPORT_QUERY_WORDS = 2 + ZETA_COEFFICIENTS;
+const WORD_SHIFT = 2;
 const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 
 type Call = (...args: number[]) => number;
@@ -240,9 +239,12 @@ const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
-  private stagedMemory = new Uint32Array(0);
+  private words: Uint32Array;
+  private ints: Int32Array;
 
   constructor(private readonly exports: LayoutExports) {
+    this.words = new Uint32Array(exports.memory.buffer);
+    this.ints = new Int32Array(exports.memory.buffer);
     const protocol = exports.brr_layout_protocol();
     if (protocol !== LAYOUT_PROTOCOL) {
       throw new Error(
@@ -354,13 +356,18 @@ export class LayoutKernel {
     const { pose } = held;
     const count = this.exports.brr_layout_count_held(
       held.placement,
-      ...partHalves(held.part),
+      lowHalf(held.part),
+      highHalf(held.part),
       pose.x,
       pose.z,
       pose.yPlates,
       pose.rot,
-      ...near.min,
-      ...near.max,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
     );
     if (count === UNKNOWN_PART) return "unknown-part";
     if (count < 0) throw this.failure(count);
@@ -370,34 +377,59 @@ export class LayoutKernel {
   countHeldPoses(
     held: KernelHeldPart,
     poses: Int32Array,
+    count: number,
     near: KernelRegion,
+    out: Uint32Array,
   ): Uint32Array | "unknown-part" {
-    if (poses.length % POSE_WORDS !== 0) {
-      throw new RangeError(`${poses.length} words are not whole poses of ${POSE_WORDS} words`);
+    const words = count * POSE_WORDS;
+    if (!Number.isInteger(count) || count < 0 || words > poses.length || count > out.length) {
+      throw new RangeError(
+        `${count} poses don't fit ${poses.length} pose words and ${out.length} counts`,
+      );
     }
-    this.stageWords(new Uint32Array(poses.buffer, poses.byteOffset, poses.length));
-    const count = this.exports.brr_layout_count_held_poses(
+    const staged = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
+    const stage = this.memoryWords();
+    for (let w = 0; w < words; w++) stage[staged + w] = poses[w] ?? 0;
+    const counted = this.exports.brr_layout_count_held_poses(
       held.placement,
-      ...partHalves(held.part),
-      poses.length / POSE_WORDS,
-      ...near.min,
-      ...near.max,
+      lowHalf(held.part),
+      highHalf(held.part),
+      count,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
     );
-    if (count === UNKNOWN_PART) return "unknown-part";
-    if (count < 0) throw this.failure(count);
-    return new Uint32Array(this.exports.memory.buffer, this.exports.brr_layout_out() >>> 0, count);
+    if (counted === UNKNOWN_PART) return "unknown-part";
+    if (counted < 0) throw this.failure(counted);
+    if (counted !== count) {
+      throw new Error(`the layout module counted ${counted} of ${count} staged poses`);
+    }
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    for (let k = 0; k < count; k++) out[k] = memory[at + k] ?? 0;
+    return out;
+  }
+
+  private memoryWords(): Uint32Array {
+    const { buffer } = this.exports.memory;
+    if (this.words.buffer !== buffer) this.words = new Uint32Array(buffer);
+    return this.words;
+  }
+
+  private memoryInts(): Int32Array {
+    const { buffer } = this.exports.memory;
+    if (this.ints.buffer !== buffer) this.ints = new Int32Array(buffer);
+    return this.ints;
   }
 
   private proposals(completions: number): KernelProposals {
-    const at = this.exports.brr_layout_out() >>> 0;
-    const head = new Uint32Array(this.exports.memory.buffer, at, PROPOSAL_HEADER_WORDS);
-    const unmetCount = head[1] ?? 0;
-    const words = new Int32Array(
-      this.exports.memory.buffer,
-      at,
-      PROPOSAL_HEADER_WORDS + completions * COMPLETION_WORDS + unmetCount * UNMET_WORDS,
-    );
-    const word = (index: number): number => words[index] ?? 0;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const unmetCount = (words[at + 1] ?? 0) >>> 0;
+    const word = (index: number): number => words[at + index] ?? 0;
     const join = (index: number): KernelJoin => [word(index) >>> 0, word(index + 1) >>> 0];
     const found: KernelCompletion[] = [];
     for (let c = 0; c < completions; c++) {
@@ -615,7 +647,7 @@ export class LayoutKernel {
     cells: number,
     except: number,
     hasExcept: number,
-  ): Int32Array {
+  ): number {
     const count = this.exports.brr_layout_network_propose(
       pose.x,
       pose.z,
@@ -627,11 +659,15 @@ export class LayoutKernel {
       hasExcept,
     );
     if (count < 0) throw this.failure(count);
-    return new Int32Array(
-      this.exports.memory.buffer,
-      this.exports.brr_layout_out() >>> 0,
-      count * NETWORK_POSE_WORDS,
-    );
+    return count;
+  }
+
+  outSignedWords(): Int32Array {
+    return this.memoryInts();
+  }
+
+  outAt(): number {
+    return (this.exports.brr_layout_out() >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
   }
 
   networkCount(pose: KernelPose, except: number, hasExcept: number): number {
@@ -647,7 +683,7 @@ export class LayoutKernel {
     return count;
   }
 
-  networkMates(pose: KernelPose, except: number, hasExcept: number): Uint32Array {
+  networkMates(pose: KernelPose, except: number, hasExcept: number): number {
     const count = this.exports.brr_layout_network_mates(
       pose.x,
       pose.z,
@@ -657,11 +693,7 @@ export class LayoutKernel {
       hasExcept,
     );
     if (count < 0) throw this.failure(count);
-    return new Uint32Array(
-      this.exports.memory.buffer,
-      this.exports.brr_layout_out() >>> 0,
-      count * NETWORK_MATE_WORDS,
-    );
+    return count;
   }
 
   networkJoinsPart(
@@ -728,16 +760,10 @@ export class LayoutKernel {
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {
-    const first = (this.exports.brr_layout_words(length) >>> 0) / Uint32Array.BYTES_PER_ELEMENT;
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
     const memory = this.memoryWords();
-    if (length === words.length) memory.set(words, first);
-    else for (let k = 0; k < length; k++) memory[first + k] = words[k] ?? 0;
-  }
-
-  private memoryWords(): Uint32Array {
-    const { buffer } = this.exports.memory;
-    if (this.stagedMemory.buffer !== buffer) this.stagedMemory = new Uint32Array(buffer);
-    return this.stagedMemory;
+    if (length === words.length) memory.set(words, at);
+    else for (let k = 0; k < length; k++) memory[at + k] = words[k] ?? 0;
   }
 
   private listPlugins(): ReadonlyArray<LayoutPluginInfo> {
@@ -788,9 +814,21 @@ export class LayoutKernel {
   }
 }
 
-function partHalves(part: number): [number, number] {
+function partKey(part: number): number {
   if (!Number.isSafeInteger(part) || part < 0) {
     throw new RangeError(`part key ${part} is not a whole number from 0 to 2^53 - 1`);
   }
-  return [part % HIGH_WORD, Math.floor(part / HIGH_WORD)];
+  return part;
+}
+
+function lowHalf(part: number): number {
+  return partKey(part) % HIGH_WORD;
+}
+
+function highHalf(part: number): number {
+  return Math.floor(partKey(part) / HIGH_WORD);
+}
+
+function partHalves(part: number): [number, number] {
+  return [lowHalf(part), highHalf(part)];
 }

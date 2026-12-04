@@ -179,6 +179,10 @@ export class ConnectionSolver {
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.remove(model, pose, owner);
   }
 
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    for (let f = 0; f < this.finders.length; f++) this.finders[f]?.pinModels(models);
+  }
+
   clear(): void {
     this.withdrawal.take();
     this.withdrawal.releaseModels();
@@ -301,7 +305,7 @@ export class ConnectionSolver {
     this.mates(model, pose, out, false);
   }
 
-  partneredMates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
+  partMates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.reinsertWithdrawn();
     this.mates(model, pose, out, true);
   }
@@ -316,7 +320,7 @@ export class ConnectionSolver {
     this.reinsertWithdrawn();
     for (let f = 0; f < this.finders.length; f++) {
       const finder = this.finders[f];
-      if (!finder?.namesPartners) continue;
+      if (!finder?.namesPartnerParts) continue;
       if (finder.joinsPart(model, pose, instance, partner, partnerInstance)) return true;
     }
     return false;
@@ -326,12 +330,12 @@ export class ConnectionSolver {
     model: ModelConnectors,
     pose: LatticePose,
     out: MateReport,
-    partneredOnly: boolean,
+    partsNamedOnly: boolean,
   ): void {
     out.clear();
     for (let f = 0; f < this.finders.length; f++) {
       const finder = this.finders[f];
-      if (!finder || (partneredOnly && !finder.namesPartners)) continue;
+      if (!finder || (partsNamedOnly && !finder.namesPartnerParts)) continue;
       const from = out.count;
       finder.mates(model, pose, out);
       out.assignFamily(from, f);

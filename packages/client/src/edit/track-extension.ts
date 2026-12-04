@@ -6,7 +6,17 @@ import {
   type TrackPieceDef,
   type TrackRun,
 } from "@brr/domain";
-import { HALF_TURN_16, STUD_LDU, normalizeHeading16, pose16Equals, type Pose16 } from "@brr/math";
+import {
+  HALF_TURN_16,
+  STUD_LDU,
+  normalizeHeading16,
+  planeHypot,
+  pose16Equals,
+  rotateZeta16,
+  subtractZeta16,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
 import { joinTargets } from "./join-targets.ts";
 import type { TrackBlockView, TrackRefusal } from "./track-drag.ts";
 
@@ -48,6 +58,7 @@ export interface ExtensionSite {
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null;
   pieceFit(from: number, move: TrackMove): PieceFit;
   pieceLabel(piece: TrackPieceDef): string;
+  branchEnd(end: number): boolean;
 }
 
 export interface ExtensionRun {
@@ -73,10 +84,37 @@ export type TrackChoiceView =
   | (ChoiceCounts & { readonly kind: ExtensionTurn | "join" })
   | (ChoiceCounts & { readonly kind: "piece"; readonly piece: TrackChoicePiece });
 
+export interface InLineGap {
+  readonly studs: number;
+  readonly straights: number;
+  readonly leftoverStuds: number;
+  readonly straightStuds: number;
+}
+
 export interface UnjoinedEndView {
   readonly studs: number;
   readonly refusal: TrackRefusal;
   readonly blocked: TrackBlockView | null;
+  readonly inLine: InLineGap | null;
+}
+
+const ALONG = 0;
+
+export function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
+  if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
+  const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
+  const ahead = local[ALONG] ?? 0n;
+  if (ahead <= 0n || local.some((coefficient, power) => power !== ALONG && coefficient !== 0n)) {
+    return null;
+  }
+  const leftover = ahead % straightStuds;
+  if (leftover === 0n) return null;
+  return {
+    studs: Number(ahead),
+    straights: Number(ahead / straightStuds),
+    leftoverStuds: Number(leftover),
+    straightStuds: Number(straightStuds),
+  };
 }
 
 export interface TrackExtendView {
@@ -84,6 +122,7 @@ export interface TrackExtendView {
   readonly index: number;
   readonly continuing: boolean;
   readonly unjoined: UnjoinedEndView | null;
+  readonly fansOut: boolean;
 }
 
 interface EndOptions {
@@ -98,6 +137,7 @@ interface Focus {
 }
 
 const SUGGESTED_JOIN_PIECES = 4;
+const REARM_PIECES = 2;
 const TURN_ORDER: ReadonlyArray<ExtensionTurn> = ["straight", "left", "right"];
 const NO_ENDS: ReadonlyArray<number> = [];
 const LIBRARY_ENTRY = 0;
@@ -106,6 +146,10 @@ function turnSeenFromAbove(move: TrackMove): ExtensionTurn {
   const turn = normalizeHeading16(move.turn);
   if (turn === 0) return "straight";
   return turn < HALF_TURN_16 ? "right" : "left";
+}
+
+function isTurnChoice(choice: ExtensionChoice): boolean {
+  return choice.kind === "straight" || choice.kind === "left" || choice.kind === "right";
 }
 
 function choiceCounts(choice: ExtensionChoice): ChoiceCounts {
@@ -121,6 +165,7 @@ function choiceCounts(choice: ExtensionChoice): ChoiceCounts {
 export class TrackExtension {
   private anchor: Pose16 | null = null;
   private anchorEnd: number | null = null;
+  private continuing = false;
   private focus: Focus | null = null;
   private preferred: PreferredKind = "straight";
   private piece: TrackMove | null = null;
@@ -142,12 +187,79 @@ export class TrackExtension {
   endsChanged(): void {
     this.options.clear();
     this.focus = null;
-    this.anchorEnd = this.anchor === null ? null : this.endIndex(this.anchor);
-    if (this.anchorEnd === null) this.anchor = null;
+    const lost = this.anchor;
+    this.anchorEnd = lost === null ? null : this.endIndex(lost);
+    if (this.anchorEnd === null) {
+      this.anchor = null;
+      this.continuing = false;
+      if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+    }
     this.changes++;
   }
 
+  stopContinuing(): void {
+    this.continuing = false;
+  }
+
+  armNear(xLdu: number, zLdu: number): boolean {
+    if (this.anchorEnd !== null) return false;
+    const end = this.nearestEnd(xLdu, zLdu, Number.POSITIVE_INFINITY);
+    if (end === null) return false;
+    this.armAt(this.site.endPoses()[end] ?? null);
+    return true;
+  }
+
+  nextEnd(): boolean {
+    const ends = this.site.endPoses();
+    const order = ends
+      .map((pose, index) => ({ index, at: zeta16ToStuds(pose.position) }))
+      .toSorted((a, b) => a.at.x - b.at.x || a.at.z - b.at.z || a.index - b.index);
+    if (order.length === 0) return false;
+    const from = order.findIndex(({ index }) => index === this.anchorEnd);
+    const next = order[(from + 1) % order.length];
+    if (!next || next.index === this.anchorEnd) return false;
+    this.armAt(ends[next.index] ?? null);
+    return true;
+  }
+
+  private armNearest(lost: Pose16, reachLdu: number): void {
+    const at = zeta16ToStuds(lost.position);
+    const end = this.nearestEnd(at.x * STUD_LDU, at.z * STUD_LDU, reachLdu);
+    const pose = end === null ? undefined : this.site.endPoses()[end];
+    if (pose === undefined) return;
+    this.anchor = pose;
+    this.anchorEnd = end;
+    this.continuing = false;
+  }
+
+  private armAt(end: Pose16 | null): void {
+    this.anchorAt(end);
+    this.continuing = false;
+  }
+
+  private rearmReachLdu(): number {
+    return REARM_PIECES * Number(this.site.kit.straightStuds) * STUD_LDU;
+  }
+
+  private nearestEnd(xLdu: number, zLdu: number, reachLdu: number): number | null {
+    let best: number | null = null;
+    let bestDistance = reachLdu;
+    this.site.endPoses().forEach((pose, index) => {
+      const at = zeta16ToStuds(pose.position);
+      const distance = planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu);
+      if (distance > bestDistance) return;
+      bestDistance = distance;
+      best = index;
+    });
+    return best;
+  }
+
   continueFrom(end: Pose16 | null): void {
+    this.anchorAt(end);
+    this.continuing = this.anchor !== null;
+  }
+
+  private anchorAt(end: Pose16 | null): void {
     this.anchorEnd = end === null ? null : this.endIndex(end);
     this.anchor = this.anchorEnd === null ? null : end;
     this.focus = null;
@@ -163,6 +275,7 @@ export class TrackExtension {
     const anchored = this.anchor !== null;
     this.anchor = null;
     this.anchorEnd = null;
+    this.continuing = false;
     if (this.focus) this.changes++;
     this.focus = null;
     return anchored;
@@ -180,7 +293,7 @@ export class TrackExtension {
   }
 
   append(piece: TrackPieceDef): boolean {
-    const from = this.anchorEnd;
+    const from = this.continuing ? this.anchorEnd : null;
     const move =
       this.piece?.piece.id === piece.id ? this.piece : continuingMove(piece, LIBRARY_ENTRY);
     if (from === null || move === null) return false;
@@ -277,11 +390,16 @@ export class TrackExtension {
   private buildView(): TrackExtendView | null {
     const focus = this.focus;
     if (!focus) return null;
+    const turns = focus.options.choices.filter(isTurnChoice);
     return {
       choices: focus.options.choices.map((choice) => this.choiceView(choice)),
       index: focus.index,
       continuing: this.anchorEnd !== null && this.anchorEnd === focus.from,
       unjoined: focus.options.unjoined,
+      fansOut:
+        turns.length > 0 &&
+        turns.every((choice) => choice.blocked?.kind === "track") &&
+        this.site.branchEnd(focus.from),
     };
   }
 
@@ -346,10 +464,14 @@ export class TrackExtension {
       const result = this.site.closure(from, index);
       if (result.kind === "refused") {
         if (rank === 0) {
+          const ends = this.site.endPoses();
+          const start = ends[from];
+          const target = ends[index];
           unjoined = {
             studs: distanceLdu / STUD_LDU,
             refusal: result.refusal,
             blocked: result.blocked,
+            inLine: start && target ? inLineGap(start, target, kit.straightStuds) : null,
           };
         }
         return;
