@@ -523,6 +523,11 @@ function windowOf(cycles: number, scenario: Scenario, work: boolean): Span {
   return { bytes: heapBytes() - before, start, end };
 }
 
+function settledControl(scenario: Scenario): Span {
+  windowOf(CYCLES, scenario, false);
+  return windowOf(CYCLES, scenario, false);
+}
+
 async function counted(span: Span): Promise<Window> {
   await settle();
   return { bytes: span.bytes, ms: span.end - span.start, gcs: gcsBetween(span.start, span.end) };
@@ -556,7 +561,7 @@ async function shortProbe(
   warm(scenario, WARMUP_CYCLES);
   if (needsUndoState(scenario)) scenario.inverse();
   await quiet();
-  const control = windowOf(CYCLES, scenario, false);
+  const control = settledControl(scenario);
   await quiet();
   const measured = await counted(windowOf(CYCLES, scenario, true));
   if (needsUndoState(scenario)) scenario.edit();
@@ -596,7 +601,7 @@ async function probe(
   if (needsUndoState(scenario)) scenario.inverse();
   const mismatchesBefore = reads.mismatches;
   await quiet();
-  const control = windowOf(CYCLES, scenario, false);
+  const control = settledControl(scenario);
   await quiet();
   const measured = await counted(windowOf(CYCLES, scenario, true));
   const times = new Float64Array(CYCLES);
