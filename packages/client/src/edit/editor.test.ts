@@ -174,9 +174,11 @@ import {
   SMART_TRACK_STORE,
   SNAP_SHAPES,
   SPARSE_CONNECTOR_FINDER,
+  TABLE_GROUND,
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import {
@@ -215,6 +217,7 @@ import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
 import type { PlacementHover } from "./placement-hover.ts";
@@ -586,14 +589,12 @@ class HeadlessBackend implements ISceneBackend {
       return;
     }
     const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out.set([
-      this.aimX + ndcX * this.viewHalfWidthLdu,
-      RAY_HEIGHT_LDU,
-      this.aimZ - ndcY * NDC_SPAN_LDU + back,
-      0,
-      -1,
-      -this.aimSlope,
-    ]);
+    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = -this.aimSlope;
   }
   setView(): void {}
   resize(): void {}
@@ -3333,30 +3334,60 @@ async function checkedPlan(plans: IPlanService) {
   };
 }
 
-const EMPTY_WORLD_TABLE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
-const TABLE_BORDER_LDU = 8 * STUD;
+const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
+const STAGE_BORDER_LDU = 8 * STUD;
+const STILL_HOVER_WINDOWS = 5;
+const STILL_HOVER_WINDOW_MOVES = 4000;
+const STILL_HOVER_WARM_MOVES = 4000;
 
-function laidRoundOnWholeStuds(plans: IPlanService) {
-  const boxes = plans.materialize().placements.map((placement) => placement.box);
+interface FlatRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+function roundOnWholeStuds(rects: ReadonlyArray<FlatRect>) {
   return {
-    minX: Math.floor(Math.min(...boxes.map((box) => box.minX)) / STUD) * STUD - TABLE_BORDER_LDU,
-    minZ: Math.floor(Math.min(...boxes.map((box) => box.minZ)) / STUD) * STUD - TABLE_BORDER_LDU,
-    maxX: Math.ceil(Math.max(...boxes.map((box) => box.maxX)) / STUD) * STUD + TABLE_BORDER_LDU,
-    maxZ: Math.ceil(Math.max(...boxes.map((box) => box.maxZ)) / STUD) * STUD + TABLE_BORDER_LDU,
+    minX: Math.floor(Math.min(...rects.map((rect) => rect.minX)) / STUD) * STUD - STAGE_BORDER_LDU,
+    minZ: Math.floor(Math.min(...rects.map((rect) => rect.minZ)) / STUD) * STUD - STAGE_BORDER_LDU,
+    maxX: Math.ceil(Math.max(...rects.map((rect) => rect.maxX)) / STUD) * STUD + STAGE_BORDER_LDU,
+    maxZ: Math.ceil(Math.max(...rects.map((rect) => rect.maxZ)) / STUD) * STUD + STAGE_BORDER_LDU,
   };
 }
 
-function storingImportingEditor() {
+function laidRoundOnWholeStuds(plans: IPlanService) {
+  return roundOnWholeStuds(plans.materialize().placements.map((placement) => placement.box));
+}
+
+class StagelessGround implements ITableGround {
+  view(): GroundView {
+    return STAGELESS_VIEW;
+  }
+  subscribe(): () => void {
+    return () => {};
+  }
+  lay(): void {}
+  setShowGrid(): void {}
+  stage(): null {
+    return null;
+  }
+}
+
+const STAGELESS_VIEW: GroundView = { showGrid: true };
+
+function storingImportingEditor(stageless = false) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    if (stageless) bound.rebind(TABLE_GROUND).toConstantValue(new StagelessGround());
   });
 }
 
-async function editorWithUsersBaseplate() {
-  const started = await storingImportingEditor();
+async function editorWithUsersBaseplate(stageless = false) {
+  const started = await storingImportingEditor(stageless);
   const baseplate = await importUserFile(
     started.editor,
     "my-baseplate.ldr",
@@ -3365,67 +3396,173 @@ async function editorWithUsersBaseplate() {
   return { ...started, baseplate, plans: started.container.get(PLAN_SERVICE) };
 }
 
-describe("display table", () => {
-  it("stands every world on a table: two baseplates square round the origin while it's empty, grown with 8 studs to spare on whole studs to take a user's own baseplate and a run of track laid past its edge, back when they're undone, fitted round the layout alone when the world reopens, its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+async function editorHoldingUsersBrick(stageless: boolean) {
+  const started = await editorWithUsersBaseplate(stageless);
+  await placer(started.editor, started.backend)(started.baseplate, 0, 0);
+  const brick = await importUserFile(
+    started.editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await chosen(started.editor, brick);
+  return started;
+}
+
+async function reopenedHere(editor: IEditor): Promise<void> {
+  expect(await editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+}
+
+describe("display stage", () => {
+  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; two baseplates square round the origin while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
     const empty = backend.ground;
     const place = placer(editor, backend);
     await place(baseplate, 0, 0);
-    const onTheTable = backend.ground;
+    const one = backend.ground;
     await place(baseplate, 1280, 0);
-    const pastTheEdge = backend.ground;
     editor.chooseItem(TRACK_ITEM_ID);
     dragTrack(editor, backend, [-20 * STUD, -1400], [20 * STUD, -1400]);
     const laid = laidRoundOnWholeStuds(plans);
-    const withTrack = backend.ground;
+    const builtUp = backend.ground;
     editor.undo(0);
-    editor.undo(0);
-    const undone = backend.ground;
+    const withoutTrack = backend.ground;
     editor.redo(0);
-    editor.redo(0);
-    expect(await editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+    await reopenedHere(editor);
     const reopened = backend.ground;
+    selectAt(editor, backend, 1280, 0);
+    editor.deleteSelection(0);
+    const afterDelete = laidRoundOnWholeStuds(plans);
+    const deleted = backend.ground;
+    await reopenedHere(editor);
+    const deletedReopened = backend.ground;
     editor.setShowGrid(false);
 
-    expect({ empty, onTheTable, pastTheEdge, withTrack, undone, reopened }).toEqual({
-      empty: { ...ground, table: EMPTY_WORLD_TABLE },
-      onTheTable: { ...ground, table: EMPTY_WORLD_TABLE },
-      pastTheEdge: { ...ground, table: { ...EMPTY_WORLD_TABLE, maxX: 1600 + TABLE_BORDER_LDU } },
-      withTrack: {
-        ...ground,
-        table: { minX: -CHUNK_LDU, minZ: laid.minZ, maxX: laid.maxX, maxZ: CHUNK_LDU },
-      },
-      undone: { ...ground, table: EMPTY_WORLD_TABLE },
+    expect({ empty, one, builtUp, withoutTrack, reopened, deleted, deletedReopened }).toEqual({
+      empty: { ...ground, table: EMPTY_WORLD_STAGE },
+      one: { ...ground, table: { minX: -480, minZ: -480, maxX: 480, maxZ: 480 } },
+      builtUp: { ...ground, table: laid },
+      withoutTrack: { ...ground, table: { minX: -480, minZ: -480, maxX: 1760, maxZ: 480 } },
       reopened: { ...ground, table: laid },
+      deleted: { ...ground, table: afterDelete },
+      deletedReopened: { ...ground, table: afterDelete },
     });
-    expect(laid.minZ).toBeLessThan(-CHUNK_LDU);
-    expect(laid.maxZ).toBeLessThan(CHUNK_LDU);
-    expect(backend.ground).toEqual({ ...ground, grid: false, table: laid });
+    expect(laid.minZ).toBeLessThan(-480);
+    expect({ ...afterDelete, maxX: laid.maxX }).toEqual(laid);
+    expect(afterDelete.maxX).toBeLessThan(laid.maxX);
+    expect(backend.ground).toEqual({ ...ground, grid: false, table: afterDelete });
   }, 240_000);
 
-  it("gives way to a plan's own tables: no table of its own while a plan has one, the floor at that table's height, and back round the layout when it's gone", async () => {
+  it("keeps the stage under a plan's tables as well as the layout, the tables inside it with 8 studs to spare and the floor at their height, and fits it round the layout alone once they're gone", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     await placer(editor, backend)(baseplate, 0, 0);
     const laidAlone = backend.ground;
-    drawTable(editor, backend, [-800, -800], [800, 800]);
+    drawTable(editor, backend, [-1600, -800], [800, 1600]);
     const planId = plans.activePlanId() ?? "";
     const [drawn] = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
-    if (!drawn) throw new Error("no table was drawn");
+    const [top] = plans.regionView(planId).tables;
+    if (!drawn || !top) throw new Error("no table was drawn");
     plans.updateTable(planId, drawn.id, { heightMm: 900 });
-    const underThePlan = backend.ground;
+    const withPlanTable = backend.ground;
     plans.removeTable(planId, drawn.id);
 
-    expect({ underThePlan, afterwards: backend.ground }).toEqual({
-      underThePlan: {
+    expect({ withPlanTable, afterwards: backend.ground }).toEqual({
+      withPlanTable: {
         topYLdu,
         floorYLdu: topYLdu - lduFromMm(900),
         grid: true,
-        table: null,
+        table: roundOnWholeStuds([top.surface, { minX: -320, minZ: -320, maxX: 320, maxZ: 320 }]),
       },
       afterwards: laidAlone,
+    });
+    expect(top.surface.minX).toBeLessThan(-480);
+    expect(top.surface.maxZ).toBeGreaterThan(480);
+  }, 240_000);
+
+  it("adds no bytes to pointer moves that leave a held model's hover unchanged by reading the stage, on it or past its edge: a user's own brick held where the stage is, against the same hover with no stage to read", async () => {
+    const staged = await editorHoldingUsersBrick(false);
+    const stageless = await editorHoldingUsersBrick(true);
+    const heldStillAt = async (x: number, z: number) => {
+      const windowBytes = new Map([
+        [staged, [] as number[]],
+        [stageless, [] as number[]],
+      ]);
+      for (let w = 0; w < STILL_HOVER_WINDOWS; w++) {
+        for (const { editor, backend, frame } of [stageless, staged]) {
+          await settledAt(editor, backend, frame, x, z);
+          for (let m = 0; m < STILL_HOVER_WARM_MOVES; m++) editor.pointerMove(0, 0);
+          windowBytes.get(editor === staged.editor ? staged : stageless)?.push(
+            youngAllocatedBy(() => {
+              for (let m = 0; m < STILL_HOVER_WINDOW_MOVES; m++) editor.pointerMove(0, 0);
+            }).bytes,
+          );
+        }
+      }
+      const median = (held: typeof staged) =>
+        (windowBytes.get(held) ?? []).toSorted((a, b) => a - b)[
+          Math.floor(STILL_HOVER_WINDOWS / 2)
+        ] ?? 0;
+      return {
+        pastStage: staged.editor.snapshot().hover?.pastStage,
+        bytesPerMoveApart: Math.abs(
+          Math.round((median(staged) - median(stageless)) / STILL_HOVER_WINDOW_MOVES),
+        ),
+      };
+    };
+
+    expect({ onStage: await heldStillAt(400, 0), pastEdge: await heldStillAt(1400, 0) }).toEqual({
+      onStage: { pastStage: false, bytesPerMoveApart: 0 },
+      pastEdge: { pastStage: true, bytesPerMoveApart: 0 },
+    });
+  }, 240_000);
+
+  it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {
+    const { editor, backend, frame, baseplate } = await editorWithUsersBaseplate();
+    await placer(editor, backend)(baseplate, 0, 0);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await chosen(editor, brick);
+    const heldAt = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      const feedback = placementFeedback(editor.snapshot());
+      const hud = toolHints(editor.snapshot());
+      return {
+        tone: feedback?.tone,
+        pastStage: editor.snapshot().hover?.pastStage,
+        said: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+        hudDetail: hud.detail,
+        spoken: hud.speech?.verdict,
+      };
+    };
+    const onStage = await heldAt(400, 0);
+    const pastEdge = await heldAt(1400, 0);
+    editor.click(0, 0, 0);
+    await chosen(editor, null);
+
+    const pastStageLine = "Past the table's edge: the table grows to take it";
+    expect({ onStage, pastEdge, stage: backend.ground?.table }).toEqual({
+      onStage: {
+        tone: "fits",
+        pastStage: false,
+        said: [],
+        hudDetail: "Magnetic · 0°",
+        spoken: "Magnetic, 0°. Fits here",
+      },
+      pastEdge: {
+        tone: "fits",
+        pastStage: true,
+        said: [pastStageLine],
+        hudDetail: "Magnetic · 0°",
+        spoken: `Magnetic, 0°. ${pastStageLine}`,
+      },
+      stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
     });
   }, 240_000);
 });
