@@ -146,14 +146,14 @@ describe("library part index", () => {
     expect(derived.file.categories).toEqual(["Brick", "Fence", "Plant"]);
   });
 
-  it("orders produced colours by how many inventories list them, and drops colours that map to no single LDConfig colour", () => {
-    expect(listedPart("3001").colors).toEqual([4, 15, 1]);
+  it("orders produced colours by how many inventories list them, takes the lowest LDraw colour code, numerically, of a colour several codes claim, and drops colours no known code claims", () => {
+    expect(listedPart("3001").colors).toEqual([4, 15, 1, 71]);
   });
 
   it("counts each part's inventory lines over the same produced colours that order them", () => {
     const { parts } = derived.file;
     expect(parts.id.map((id, index) => [id, parts.inventoryCount[index]])).toEqual([
-      ["3001", 5],
+      ["3001", 6],
       ["3010", 1],
       ["3471", 1],
       ["3633", 1],
