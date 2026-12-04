@@ -29,6 +29,8 @@ import {
   type IPalettePrefetch,
   type IPaletteSearch,
   type LibraryFilterScope,
+  type OmrSetFilter,
+  type OmrSetSearchView,
   type PaletteColorChoice,
   type PaletteColors,
   type PaletteEntry,
@@ -731,6 +733,73 @@ function AlsoOn(props: ElsewhereProps) {
   );
 }
 
+function themeName(theme: ReadonlyArray<string>): string {
+  return theme.at(-1) ?? "";
+}
+
+function SetFilters({
+  sets,
+  filter,
+  onChange,
+}: {
+  readonly sets: OmrSetSearchView;
+  readonly filter: OmrSetFilter;
+  readonly onChange: (filter: OmrSetFilter) => void;
+}) {
+  const [root, sub] = filter.theme;
+  const count = (choice: { readonly sets: number; readonly modelled: number }): string =>
+    integer.format(filter.modelledOnly ? choice.modelled : choice.sets);
+  return (
+    <div className="palette-set-filters" role="group" aria-label="Set filters">
+      <label className="palette-toggle">
+        <input
+          type="checkbox"
+          data-set-filter="modelled"
+          checked={filter.modelledOnly}
+          onChange={(event) => onChange({ ...filter, modelledOnly: event.currentTarget.checked })}
+        />
+        Has an LDraw model
+      </label>
+      <select
+        data-set-filter="theme"
+        aria-label="Theme"
+        value={root ?? ""}
+        onChange={(event) => {
+          const chosen = event.currentTarget.value;
+          onChange({ ...filter, theme: chosen === "" ? [] : [chosen] });
+        }}
+      >
+        <option value="">
+          All themes ({integer.format(filter.modelledOnly ? sets.modelled : sets.sets)})
+        </option>
+        {sets.themes.map((choice) => (
+          <option key={themeName(choice.theme)} value={themeName(choice.theme)}>
+            {themeName(choice.theme)} ({count(choice)})
+          </option>
+        ))}
+      </select>
+      {root !== undefined && sets.subthemes.length > 0 && (
+        <select
+          data-set-filter="subtheme"
+          aria-label={`Part of ${root}`}
+          value={sub ?? ""}
+          onChange={(event) => {
+            const chosen = event.currentTarget.value;
+            onChange({ ...filter, theme: chosen === "" ? [root] : [root, chosen] });
+          }}
+        >
+          <option value="">All of {root}</option>
+          {sets.subthemes.map((choice) => (
+            <option key={themeName(choice.theme)} value={themeName(choice.theme)}>
+              {themeName(choice.theme)} ({count(choice)})
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
 function ScopeToggle({
   search,
   scope,
@@ -829,6 +898,8 @@ export const PalettePanel = memo(function PalettePanel({
     library,
     omrSets,
     ranked,
+    setFilter,
+    browsingSets,
   } = usePaletteSearchSnapshot(search);
   const partPlacement = useLibraryPlacement(libraryPlacer);
   const setPlacement = useOmrPlacement(palette.omrSetPlacer);
@@ -849,11 +920,12 @@ export const PalettePanel = memo(function PalettePanel({
       ? undefined
       : snapshot.catalog.find((item) => item.id === snapshot.activeItem);
   const held = heldView === undefined ? null : catalogItemOf(heldView);
-  const listedRows = searching ? ranked.slice(0, shown) : [];
+  const ranking = searching || browsingSets;
+  const listedRows = ranking ? ranked.slice(0, shown) : [];
   const stillSearching =
-    searching && (library?.status === "loading" || omrSets?.status === "loading");
-  const nothingFound = searching && ranked.length === 0 && !stillSearching;
-  const highlightable = searching ? listedRows.length : hits.length;
+    ranking && (library?.status === "loading" || omrSets?.status === "loading");
+  const nothingFound = ranking && ranked.length === 0 && !stillSearching;
+  const highlightable = ranking ? listedRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
   const offersParts = ranked.some((row) => row.kind === "part");
   useEffect(() => {
@@ -913,7 +985,7 @@ export const PalettePanel = memo(function PalettePanel({
         setHighlight(Math.max(shownHighlight - 1, 0));
         break;
       case "Enter": {
-        const ran = searching
+        const ran = ranking
           ? runRow(listedRows[shownHighlight])
           : runRow(rowOfHit(hits[shownHighlight]));
         if (!ran) return;
@@ -989,6 +1061,16 @@ export const PalettePanel = memo(function PalettePanel({
                 </button>
               ))}
             </div>
+            {tab === "sets" && omrSets !== null && omrSets.status !== "off" && (
+              <SetFilters
+                sets={omrSets}
+                filter={setFilter}
+                onChange={(next) => {
+                  search.setSetFilter(next);
+                  showFromTop();
+                }}
+              />
+            )}
             <RecentStrip
               {...props}
               recents={remembered.recents}
@@ -997,7 +1079,13 @@ export const PalettePanel = memo(function PalettePanel({
             />
           </div>
           <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
-            {searching ? (
+            {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
+              <p className="palette-hint" data-browse-sets>
+                Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
+                {integer.format(omrSets?.modelled ?? 0)} of them with an LDraw model.
+              </p>
+            )}
+            {ranking ? (
               <section
                 className="palette-ranked"
                 aria-label="Search results"
@@ -1017,6 +1105,18 @@ export const PalettePanel = memo(function PalettePanel({
                 )}
                 {!nothingFound && elsewhere.length > 0 && (
                   <AlsoOn elsewhere={elsewhere} counts={counts} onShow={showTab} />
+                )}
+                {(omrSets?.withoutModel ?? 0) > 0 && (
+                  <p className="palette-hint" data-sets-without-model={omrSets?.withoutModel}>
+                    {integer.format(omrSets?.withoutModel ?? 0)} more sets match but have no LDraw
+                    model yet.{" "}
+                    <button
+                      type="button"
+                      onClick={() => search.setSetFilter({ ...setFilter, modelledOnly: false })}
+                    >
+                      Show them
+                    </button>
+                  </p>
                 )}
                 <ul
                   className="palette-results"

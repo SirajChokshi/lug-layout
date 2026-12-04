@@ -412,6 +412,24 @@
   font-weight: var(--weight-strong);
 }
 
+.palette-set-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+  font-size: var(--text-small);
+}
+
+.palette-set-filters select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.palette-result[data-modelled="false"] .palette-result-title {
+  color: var(--text-secondary);
+}
+
 .palette-empty {
   margin: var(--space-6) 0;
   padding: var(--space-6) var(--space-5);

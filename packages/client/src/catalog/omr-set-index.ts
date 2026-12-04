@@ -38,6 +38,32 @@ export interface OmrSetHit extends OmrSetView {
 export interface OmrSetMatches {
   readonly hits: ReadonlyArray<OmrSetHit>;
   readonly total: number;
+  readonly withoutModel: number;
+}
+
+export interface OmrSetFilter {
+  readonly modelledOnly: boolean;
+  readonly theme: ReadonlyArray<string>;
+}
+
+export interface OmrThemeChoice {
+  readonly theme: ReadonlyArray<string>;
+  readonly sets: number;
+  readonly modelled: number;
+}
+
+export const ANY_OMR_SET: OmrSetFilter = { modelledOnly: false, theme: [] };
+
+function inTheme(set: Pick<OmrSetView, "theme">, theme: ReadonlyArray<string>): boolean {
+  return theme.every((name, depth) => set.theme[depth] === name);
+}
+
+function byNewestModelledFirst(a: OmrSetView, b: OmrSetView): number {
+  return (
+    Number(b.models.length > 0) - Number(a.models.length > 0) ||
+    b.year - a.year ||
+    a.name.localeCompare(b.name, THEME_LOCALE)
+  );
 }
 
 export interface PinnedOmrModel {
@@ -58,6 +84,7 @@ interface Scored {
 }
 
 export const OMR_SETS_LOD: BundleLod = "standard";
+const THEME_LOCALE = "en";
 
 const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
@@ -156,15 +183,69 @@ export class OmrSetIndex {
     return this.sets.length;
   }
 
-  search(query: LibraryQuery, limit: number, inCatalog: ReadonlySet<string>): OmrSetMatches {
-    if (!query.includesAnything) return { hits: [], total: 0 };
+  themes(within: ReadonlyArray<string>): ReadonlyArray<OmrThemeChoice> {
+    const depth = within.length;
+    const choices = new Map<string, { sets: number; modelled: number }>();
+    for (const set of this.sets) {
+      const name = set.theme[depth];
+      if (name === undefined || !inTheme(set, within)) continue;
+      const choice = choices.get(name) ?? { sets: 0, modelled: 0 };
+      choice.sets++;
+      if (set.models.length > 0) choice.modelled++;
+      choices.set(name, choice);
+    }
+    return [...choices]
+      .map(([name, counts]) => ({ theme: [...within, name], ...counts }))
+      .toSorted((a, b) => (a.theme.at(-1) ?? "").localeCompare(b.theme.at(-1) ?? "", THEME_LOCALE));
+  }
+
+  browse(filter: OmrSetFilter, limit: number, inCatalog: ReadonlySet<string>): OmrSetMatches {
+    const found: OmrSetHit[] = [];
+    let withoutModel = 0;
+    for (const set of this.sets) {
+      if (!inTheme(set, filter.theme)) continue;
+      const models = this.offered(set.models, inCatalog);
+      if (models === null) continue;
+      if (models.length === 0 && filter.modelledOnly) {
+        withoutModel++;
+        continue;
+      }
+      found.push({ ...set, models, quality: "exact" });
+    }
+    found.sort(byNewestModelledFirst);
+    return { hits: found.slice(0, limit), total: found.length, withoutModel };
+  }
+
+  private offered(
+    own: ReadonlyArray<OmrModelView>,
+    inCatalog: ReadonlySet<string>,
+  ): ReadonlyArray<OmrModelView> | null {
+    if (own.length === 0) return own;
+    const models = own.filter((model) => !inCatalog.has(model.item));
+    return models.length === 0 ? null : models;
+  }
+
+  search(
+    query: LibraryQuery,
+    limit: number,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter = ANY_OMR_SET,
+  ): OmrSetMatches {
+    if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     const ranked: Ranked[] = [];
+    let withoutModel = 0;
     for (let i = 0; i < this.sets.length; i++) {
-      const own = this.sets[i]?.models ?? [];
-      const models = own.length === 0 ? own : own.filter((model) => !inCatalog.has(model.item));
-      if (own.length > 0 && models.length === 0) continue;
+      const set = this.sets[i];
+      if (set === undefined || !inTheme(set, filter.theme)) continue;
+      const models = this.offered(set.models, inCatalog);
+      if (models === null) continue;
       const scored = this.score(i, query.terms);
-      if (scored !== null) ranked.push({ set: i, ...scored, models });
+      if (scored === null) continue;
+      if (models.length === 0 && filter.modelledOnly) {
+        withoutModel++;
+        continue;
+      }
+      ranked.push({ set: i, ...scored, models });
     }
     ranked.sort(
       (a, b) =>
@@ -179,6 +260,7 @@ export class OmrSetIndex {
         return view ? [{ ...view, models, quality }] : [];
       }),
       total: ranked.length,
+      withoutModel,
     };
   }
 
