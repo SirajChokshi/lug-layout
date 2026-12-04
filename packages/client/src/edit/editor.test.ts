@@ -1443,7 +1443,7 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    Authors: TotalyWicked [TotalyWicked]",
       "    License: Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    Custom parts, compiled from this file and drawn only on the device that opens it:",
-      "      4557 - ls60.dat: !LEOCAD MODEL BACKGROUND GRADIENT 0 0 0.74902 1 1 1, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
+      "      4557 - ls60.dat: 4557 - LS60.dat, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
