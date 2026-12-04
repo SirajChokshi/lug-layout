@@ -118,19 +118,23 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
   return view;
 }
 
-async function trainLoopInPlay(page: Page): Promise<{ cab: Locator; follow: Locator }> {
+async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator }> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
   await page.locator('.welcome [data-starter="train-loop"]').click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
-  await chooseShellMode(page, "play");
   const cab = page.locator("section.play-panel");
   return { cab, follow: cab.locator(".play-follow input") };
 }
 
+async function trainLoopInPlay(page: Page): Promise<{ cab: Locator; follow: Locator }> {
+  const opened = await trainLoop(page);
+  await chooseShellMode(page, "play");
+  return opened;
+}
+
 async function run(cab: Locator, page: Page): Promise<void> {
-  await cab.locator('[data-action="play"]').click();
   await expect(cab).toHaveAttribute("data-play-status", "running");
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
@@ -175,11 +179,11 @@ test("Fit all before Run leaves Follow on, so Run follows the train away from th
   await expect(follow).toBeChecked();
 });
 
-test("a minimap drag in Play stops following when it's pressed, then pans the view with every move without re-rendering the editor", async ({
+test("a minimap drag stops following when it's pressed, then pans the view with every move without re-rendering the editor, and Play opened after it doesn't follow", async ({
   page,
 }) => {
   await countCommits(page);
-  const { cab, follow } = await trainLoopInPlay(page);
+  const { cab, follow } = await trainLoop(page);
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
   const minimap = page.locator(".minimap canvas");
@@ -201,6 +205,7 @@ test("a minimap drag in Play stops following when it's pressed, then pans the vi
   await settled(page);
   const dragged = { view: await camera.textContent(), commits: await commitCounts(page) };
   await page.mouse.up();
+  await chooseShellMode(page, "play");
   await run(cab, page);
 
   expect(pressed.commits.counted).toBeGreaterThan(0);
