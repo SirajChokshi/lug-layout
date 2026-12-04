@@ -58,6 +58,7 @@ function identifiedEdge(ldu: number): number {
 
 export interface PlacedModel {
   readonly id: number;
+  readonly order: number;
   readonly placement: PlacementRef;
   readonly handle: PlacementHandle;
   readonly placeable: Placeable;
@@ -488,6 +489,7 @@ class PlacedEntry implements PlacedModel {
 
   constructor(
     readonly id: number,
+    readonly order: number,
     readonly placement: PlacementRef,
     readonly handle: PlacementHandle,
     readonly placeable: Placeable,
@@ -1113,6 +1115,8 @@ export class PlacedChunks {
   private readonly planShapes = new PlanShapes();
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
+  private nextOrder = 0;
+  private readonly orders = new WeakMap<PlacementRef, number>();
   private touchEpoch = 0;
   private readonly farModels = new Map<Placeable, number>();
   private readonly hasAntiStudCovers = (key: number): boolean =>
@@ -1233,6 +1237,7 @@ export class PlacedChunks {
       entry.addRebuildKeys(touched, this.hasAntiStudCovers);
       const replaced = new PlacedEntry(
         entry.id,
+        entry.order,
         entry.placement,
         entry.handle,
         next,
@@ -1398,8 +1403,11 @@ export class PlacedChunks {
     handle: PlacementHandle,
     placeable: Placeable,
   ): PlacedEntry {
+    const order = this.orders.get(placement) ?? this.nextOrder++;
+    this.orders.set(placement, order);
     const entry = new PlacedEntry(
       this.nextId++,
+      order,
       placement,
       handle,
       placeable,
