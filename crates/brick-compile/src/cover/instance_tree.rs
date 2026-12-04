@@ -1,5 +1,5 @@
 use super::ray::{Bounds, Ray};
-use crate::affine::Vec3;
+use brick_math::affine::Vec3;
 
 const LEAF_INSTANCES: usize = 2;
 const STACK_DEPTH: usize = 64;
