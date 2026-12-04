@@ -1,12 +1,17 @@
 import { NO_END, type TrackGraph } from "./track-graph.ts";
 
-export function trackRuns(graph: TrackGraph): Int32Array {
-  const run = new Int32Array(graph.placementCount);
-  for (let placement = 0; placement < run.length; placement++) run[placement] = placement;
-  const root = (placement: number): number => {
-    let at = placement;
+const UNLISTED = -1;
+
+export function trackRuns(graph: TrackGraph, pieces: ReadonlyArray<number>): Int32Array {
+  const listedAt = new Int32Array(graph.placementCount).fill(UNLISTED);
+  pieces.forEach((piece, listed) => {
+    if (piece >= 0 && piece < listedAt.length) listedAt[piece] = listed;
+  });
+  const run = Int32Array.from(pieces, (_, listed) => listed);
+  const root = (listed: number): number => {
+    let at = listed;
     while ((run[at] ?? at) !== at) at = run[at] ?? at;
-    for (let step = placement; step !== at;) {
+    for (let step = listed; step !== at;) {
       const up = run[step] ?? at;
       run[step] = at;
       step = up;
@@ -16,10 +21,13 @@ export function trackRuns(graph: TrackGraph): Int32Array {
   for (let end = 0; end < graph.endCount; end++) {
     const partner = graph.endPartner[end] ?? NO_END;
     if (partner === NO_END) continue;
-    const a = root(graph.endPlacement[end] ?? 0);
-    const b = root(graph.endPlacement[partner] ?? 0);
-    if (a !== b) run[Math.max(a, b)] = Math.min(a, b);
+    const a = listedAt[graph.endPlacement[end] ?? UNLISTED] ?? UNLISTED;
+    const b = listedAt[graph.endPlacement[partner] ?? UNLISTED] ?? UNLISTED;
+    if (a === UNLISTED || b === UNLISTED) continue;
+    const ra = root(a);
+    const rb = root(b);
+    if (ra !== rb) run[Math.max(ra, rb)] = Math.min(ra, rb);
   }
-  for (let placement = 0; placement < run.length; placement++) run[placement] = root(placement);
+  for (let listed = 0; listed < run.length; listed++) run[listed] = root(listed);
   return run;
 }
