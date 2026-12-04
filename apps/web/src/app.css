@@ -2282,6 +2282,12 @@ footer a {
   padding-left: var(--space-7);
 }
 
+.bom-note {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
 .own-vs-buy h3,
 .bom-tables h3 {
   margin: 0 0 var(--space-2);
