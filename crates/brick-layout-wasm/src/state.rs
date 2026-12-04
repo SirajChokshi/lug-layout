@@ -170,7 +170,10 @@ impl State {
             part,
             pose,
         };
-        match self.world.count_held(plugins, held, near, &mut self.probes) {
+        match self
+            .world
+            .count_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
             Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
             Err(error) => self.world_refusal(error),
         }
@@ -209,6 +212,7 @@ impl State {
             &self.poses,
             near,
             &mut self.counts,
+            &mut self.proposals,
             &mut self.probes,
         ) {
             Ok(()) => {
@@ -794,5 +798,93 @@ mod tests {
             }),
             0
         );
+    }
+
+    const REPEATED_JOINS: u32 = 40;
+
+    struct Repeats(&'static str);
+
+    impl Described for Repeats {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new(self.0), 1)
+        }
+    }
+
+    impl LayoutPlugin for Repeats {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for Repeats {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            for face in held.posed() {
+                for other in 0..REPEATED_JOINS {
+                    out.completions.push(Completion::at(
+                        held.part,
+                        face.origin,
+                        Orientation::from(held.pose.turn),
+                        [
+                            (face.placement, face.connector),
+                            (PlacementId(0), ConnectorId(other)),
+                        ],
+                        [0; 4],
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call_or_per_pose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Repeats("repeats"))).unwrap();
+        registry.add(Box::new(Repeats("repeats-too"))).unwrap();
+        let mut state = State::new(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        stage(&mut state, "repeats", &three);
+        let part = part_key(6, 0);
+        assert_eq!(state.part_load(6, 0, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        let pose = lattice_pose(40, -20, 3, 1);
+        let proposed = state.propose_held(9, part, pose, near);
+        assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        stage(&mut state, "repeats", &poses);
+        let batch = poses.len() / POSE_WORDS;
+        assert_eq!(state.count_held(9, part, pose, near), proposed);
+        assert_eq!(state.count_held_poses(9, part, batch, near), batch as i32);
+
+        let (answers, bytes) = bytes_allocated_by(|| {
+            let mut answers = [i32::MAX, i32::MIN];
+            for _ in 0..50 {
+                let one = state.count_held(9, part, pose, near);
+                let many = state.count_held_poses(9, part, batch, near);
+                answers = [answers[0].min(one.min(many)), answers[1].max(one.max(many))];
+            }
+            answers
+        });
+        assert_eq!((answers, bytes), ([batch as i32, proposed], 0));
+        assert!(state.out[..batch]
+            .iter()
+            .all(|&count| count == proposed as u32));
     }
 }
