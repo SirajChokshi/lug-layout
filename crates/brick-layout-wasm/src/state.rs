@@ -388,13 +388,64 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::connector_words::encode;
+    use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
         Section, Shape, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn record_allocation(bytes: usize) {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes));
+            }
+        });
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc(layout)
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc_zeroed(layout)
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            record_allocation(new_size);
+            System.realloc(ptr, layout, new_size)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATED.with(|allocated| allocated.set(0));
+        COUNTING.with(|counting| counting.set(true));
+        let result = run();
+        COUNTING.with(|counting| counting.set(false));
+        (result, ALLOCATED.with(Cell::get))
+    }
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
 
@@ -713,5 +764,35 @@ mod tests {
     #[test]
     fn seals_the_lug_layout_profile_for_the_layout_module() {
         assert!(lug_engine::layout_plugins().is_ok());
+    }
+
+    #[test]
+    fn refuses_a_header_counting_more_groups_than_its_words_hold_without_reserving_and_keeps_loading(
+    ) {
+        let mut state = keeping();
+        for groups in [0x1000_0000, u32::MAX] {
+            let hostile = [CONNECTOR_WORDS_FORMAT, 0, 0, groups];
+            stage(&mut state, "keeps", &hostile);
+            let (status, bytes) = bytes_allocated_by(|| state.part_load(4, 0, hostile.len()));
+            assert_eq!(
+                (status, state.detail(), bytes),
+                (WORDS_REFUSED, WordsError::Truncated.code(), 0),
+                "{groups} groups"
+            );
+        }
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place(1, part_key(4, 0), lattice_pose(0, 0, 0, 0)),
+            LOADED
+        );
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
     }
 }
