@@ -8705,6 +8705,59 @@ it.each([
   120_000,
 );
 
+const PLATE_EDGE_TRACK_Z = 240;
+const INNER_TRACK_Z = 200;
+
+it.each([
+  {
+    what: "the plate's edge studs it would mate are clear of the track, so it settles on them",
+    trackZ: INNER_TRACK_Z,
+    shown: [
+      [0, 320, 0, true, null],
+      [0, 320, 0, true, null],
+      [40, 320, 0, true, null],
+    ],
+  },
+  {
+    what: "the track runs along the plate's edge, so it stays where it's held on the bare table",
+    trackZ: PLATE_EDGE_TRACK_Z,
+    shown: [
+      [0, 340, 0, true, null],
+      [0, 360, 0, true, null],
+      [40, 340, 0, true, null],
+    ],
+  },
+])(
+  "a brick held on the bare table beside a baseplate with track on it is never pulled onto a pose the track refuses: $what",
+  async ({ trackZ, shown }) => {
+    const { editor, backend, catalog, frame } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+    );
+    await loadCatalogItem(catalog, HELD_BRICK);
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-320, trackZ], [320, trackZ]);
+    const hovers = [];
+    for (const [x, z] of [
+      [0, 340],
+      [0, 360],
+      [40, 345],
+    ] as const) {
+      await chosen(editor, HELD_BRICK);
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      const pose = hover?.placement?.pose;
+      hovers.push([pose?.x, pose?.z, pose?.yPlates, hover?.placement?.accepted, hover?.refusal]);
+    }
+
+    expect(hovers).toEqual(shown);
+  },
+  120_000,
+);
+
 const MY_MODULE_FILE = "my-module.ldr";
 
 function myModuleOnItsOwnBaseplate(): Uint8Array {
