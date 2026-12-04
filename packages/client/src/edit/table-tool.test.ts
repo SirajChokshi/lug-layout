@@ -1,4 +1,4 @@
-import type { LduRect } from "@brr/domain";
+import { mmRectInWorld, type LduRect } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
@@ -165,6 +165,71 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
     },
     beside: [table(0, 0), table(WIDE, 0)],
     flipped: [{ minX: -16 * STUD_LDU, minZ: 0, maxX: 0, maxZ: DEEP }, table(WIDE, 0)],
+  });
+});
+
+it("draws aisles while armed: one behind the tables flush to their back edge, a second at its own place in front, a press inside an aisle moves it and a drag on its edge resizes it with no aisle added, and the tables underneath neither move nor resize", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(WIDE, 0));
+  const tool = new TableTool(plans, 0);
+  tool.armAisles(true);
+  const aisles = () => {
+    const plan = plans.plans().find((region) => region.id === plans.activePlanId());
+    if (!plan) throw new Error("no active plan");
+    return plan.footprint.aisles.map((aisle) => [aisle.name, mmRectInWorld(plan, aisle.rect)]);
+  };
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return tool.press;
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.end();
+  };
+  const BEHIND = -16 * STUD_LDU;
+  const IN_FRONT = DEEP + 16 * STUD_LDU;
+  const STEP = 8 * STUD_LDU;
+
+  drag([0, BEHIND], [2 * WIDE, -CLEAR]);
+  drag([0, DEEP + CLEAR], [2 * WIDE, IN_FRONT]);
+  const drawn = aisles();
+  const presses = {
+    insideTheFirstAisle: pressAt(WIDE, BEHIND / 2),
+    onItsBackEdge: pressAt(WIDE, BEHIND + 1),
+    onATable: pressAt(WIDE / 2, DEEP / 2),
+    onATableEdge: pressAt(WIDE - 1, DEEP / 2),
+  };
+  drag([WIDE, BEHIND / 2], [WIDE + STEP, BEHIND / 2 - STEP]);
+  const moved = aisles();
+  drag([WIDE, BEHIND - STEP + 1], [WIDE, BEHIND - 2 * STEP]);
+
+  expect({ drawn, presses, moved, resized: aisles(), tables: surfaces() }).toEqual({
+    drawn: [
+      ["Aisle 1", { minX: 0, minZ: BEHIND, maxX: 2 * WIDE, maxZ: 0 }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    presses: {
+      insideTheFirstAisle: "move",
+      onItsBackEdge: "resize-z",
+      onATable: "draw",
+      onATableEdge: "draw",
+    },
+    moved: [
+      ["Aisle 1", { minX: STEP, minZ: BEHIND - STEP, maxX: 2 * WIDE + STEP, maxZ: -STEP }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    resized: [
+      ["Aisle 1", { minX: STEP, minZ: BEHIND - 2 * STEP, maxX: 2 * WIDE + STEP, maxZ: -STEP }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    tables: [table(0, 0), table(WIDE, 0)],
   });
 });
 
