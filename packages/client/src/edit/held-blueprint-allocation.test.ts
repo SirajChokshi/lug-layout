@@ -28,7 +28,7 @@ import type { TrackBlueprint } from "./track-drawing.ts";
 import { TrackEditSession, blueprintId } from "./track-edit-session.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_INLINING = "--no-turbo-inlining";
+const NO_INLINING: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const NINE_VOLT = "ldraw:74746";
 const STUD = 20;
 const NDC_SPAN_LDU = 4000;
@@ -349,8 +349,11 @@ function verdicts(session: TrackEditSession, samples: ReadonlyArray<HeldSample>)
 
 function gcOrThrow(): () => void {
   const collect = globalThis.gc;
-  if (!collect || !process.execArgv.includes(NO_INLINING)) {
-    throw new Error(`run the allocation tests with --expose-gc and ${NO_INLINING}`);
+  const missing = NO_INLINING.filter((flag) => !process.execArgv.includes(flag));
+  if (!collect || missing.length > 0) {
+    throw new Error(
+      `run the allocation tests with ${[...missing, ...(collect ? [] : ["--expose-gc"])].join(" and ")}`,
+    );
   }
   return collect;
 }
