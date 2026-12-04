@@ -74,6 +74,9 @@ export function trackBlockText(block: TrackBlockView): string {
 }
 
 const NO_PART_FITS = "no part fits there exactly";
+const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
+const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
+const ALONG_TRACK = "the stroke follows the track laid there";
 
 function sideMissText({ hand, block }: SideMiss): string {
   if (hand === null) return "no switch toward the stroke fits here";
@@ -86,6 +89,12 @@ export function noFitText(noFit: NoFit): string {
   switch (noFit) {
     case "no-exact":
       return NO_PART_FITS;
+    case "curved":
+      return STRAIGHT_TRACK_ONLY;
+    case "spacing":
+      return NOT_CROSSOVER_SPACING;
+    case "along":
+      return ALONG_TRACK;
     default: {
       const unhandled: never = noFit;
       throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
@@ -232,9 +241,11 @@ export class DragField {
       const id = this.pieceOwner(placement);
       if (id !== NO_OBSTACLE) ids.push(id);
     }
-    this.solidRectOf.forEach((rect, k) => {
-      if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
-    });
+    if (owners.size > 0) {
+      this.solidRectOf.forEach((rect, k) => {
+        if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
+      });
+    }
     return Int32Array.from(ids);
   }
 

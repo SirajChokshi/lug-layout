@@ -455,7 +455,7 @@ export {
   type CanvasKeyEntry,
   type CanvasKeyGroup,
 } from "./commands/canvas-key.ts";
-export { trackBlockText } from "./edit/track-drag.ts";
+export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
