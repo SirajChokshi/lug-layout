@@ -391,7 +391,7 @@ import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool } from "./measure-tool.ts";
 import type { NumberedName } from "./numbered-name.ts";
-import { guideGridAround, TableTool, type ArmedTable } from "./table-tool.ts";
+import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -724,6 +724,9 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly tablePress: TablePress | null;
+  readonly pressedTable: number | null;
+  readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
   readonly fillDraft: FillView | null;
@@ -1952,6 +1955,9 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    tablePress: null,
+    pressedTable: null,
+    tableStoppedAt: null,
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
@@ -6162,6 +6168,9 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tablePress: tables?.press ?? null,
+      pressedTable: tables?.pressedTable ?? null,
+      tableStoppedAt: tables?.stoppedAt ?? null,
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });

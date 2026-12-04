@@ -1101,6 +1101,30 @@ button.plan-issue:hover {
   display: none;
 }
 
+.scene[data-table-cursor="crosshair"] {
+  cursor: crosshair;
+}
+
+.scene[data-table-cursor="move"] {
+  cursor: move;
+}
+
+.scene[data-table-cursor="ew-resize"] {
+  cursor: ew-resize;
+}
+
+.scene[data-table-cursor="ns-resize"] {
+  cursor: ns-resize;
+}
+
+.scene[data-table-cursor="nwse-resize"] {
+  cursor: nwse-resize;
+}
+
+.scene[data-table-cursor="nesw-resize"] {
+  cursor: nesw-resize;
+}
+
 .scene[data-space] {
   cursor: grab;
 }
